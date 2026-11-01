@@ -472,7 +472,7 @@ const CAMPUS_LANDMARKS = [
   { name: "平远楼",   lng: 119.451086, lat: 26.005841 },
   { name: "致远楼",   lng: 119.451285, lat: 26.005003 },
   { name: "西区餐厅", lng: 119.446313, lat: 26.004715 },
-  /* ⚠️ 2026-10-14：坐标必须跟 campus.js 的 CAMPUS_PLACES 一致 ——
+  /* ⚠️ 坐标必须与 campus.js 的 CAMPUS_PLACES 一致 ——
      那边把「西区」改名成「西区宿舍」并移到了西区楼群中心，这里跟着改，
      否则路线文字指引会在**旧位置**上判「途经西区宿舍」。 */
   { name: "西区宿舍", lng: 119.446697, lat: 26.005108 },
@@ -557,16 +557,6 @@ function projectToSeg(px, py, a, b) {
   t = Math.max(0, Math.min(1, t));
   const pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   return { pt, d: haversine(px, py, pt[0], pt[1]), t };
-}
-
-/** 离某坐标最近的路网节点（调试图层用）。 */
-function nearestNode(lng, lat) {
-  let best = null, bestD = Infinity;
-  for (const [id, p] of Object.entries(CAMPUS_GRAPH.nodes)) {
-    const d = haversine(lng, lat, p.lng, p.lat);
-    if (d < bestD) { bestD = d; best = id; }
-  }
-  return { id: best, dist: bestD };
 }
 
 /** 邻接表：id -> [{to, edge, len, pts}]（边双向可用，pts 是「从这个节点出发」方向的折线） */

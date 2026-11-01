@@ -14,8 +14,8 @@ class Settings(BaseSettings):
     GLM_API_KEY: str = ""                       # TODO: 填入智谱 API Key
     GLM_MODEL: str = "glm-4-flash"
     GLM_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4/"
-    # 课表截图识别用的视觉模型。glm-4v-flash 免费，识别课表足够用；
-    # 想要更准可在 .env 覆盖成 glm-4v / glm-4v-plus（按量计费）。
+    # 多模态模型名（图片理解）。glm-4v-flash 免费；
+    # 想要更强的识图能力可在 .env 覆盖成 glm-4v / glm-4v-plus（按量计费）。
     GLM_VISION_MODEL: str = "glm-4v-flash"
 
     # ===== Qdrant Cloud（情绪陪伴长期记忆检索）=====
@@ -54,6 +54,16 @@ class Settings(BaseSettings):
     #       ADMIN_PASSWORD=换成你自己的
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD: str = "zrc666"
+
+    # ---- 评审演示账号（seed.py 的 seed_demo 在启动时建号 + 写一份示例课表）----
+    # 为什么单独建一个学生账号：评审现场注册的新账号课表是空的，
+    # 「今天有课吗」「排一份复习计划」「导航去教学楼」这些演示就无从谈起。
+    # 配空任意一个 = 不建演示账号（不留空口令账号）。
+    # 在 .env 里可以改成自己的：
+    #       DEMO_USERNAME=demo
+    #       DEMO_PASSWORD=换成你自己的
+    DEMO_USERNAME: str = "demo"
+    DEMO_PASSWORD: str = "demo123456"
 
     class Config:
         env_file = str(BASE_DIR / ".env")

@@ -17,7 +17,7 @@
      · 模式：**Byte（8-bit）**。二维码内容一律当 UTF-8 字节流处理，
        所以中文也能编（会自动按 UTF-8 编码成多字节）。
      · 纠错等级：默认 M（约 15% 冗余），和大多数二维码工具一致。
-     · 版本：1~10 自动选择（版本 10 + M 纠错 = 271 字节，远超我们需要的）。
+     · 版本：1~10 自动选择（版本 10 + M 纠错 = 271 字节，远超实际需要）。
      · 掩码：8 种全部试一遍，按标准评分函数挑惩罚分最低的那个。
 
    参考：ISO/IEC 18004（二维码标准）。
@@ -33,11 +33,11 @@
  *   eccPerBlock  —— 每个分块附带的纠错码字数
  *   blocks       —— 分块数
  *
- * ⚠️⚠️ 这张表**必须和标准逐格核对**，别凭印象写。
- * 我第一版就是手写的，把「总码字数」当成「数据码字数」填进去了
- * （比如 v4 写成一整块），结果 39 字节的内容连版本 10 都判定「装不下」，
- * 直接抛异常。现在这组数据是拿参考实现逐项导出来的，不是手抄的。
- * 排查时记住：**任何二维码生成器的 bug，先怀疑这张表**。
+ * ⚠️⚠️ 该表**须与标准逐格核对**，不得凭印象填写。
+ * 首版为手工录入，曾将「总码字数」当作「数据码字数」填入
+ * （如 v4 写成一整块），致使 39 字节的内容在版本 10 仍判定为「装不下」，
+ * 直接抛出异常。当前数据由参考实现逐项导出，非手工抄录。
+ * 排查要点：**二维码生成器出现异常时，优先怀疑这张表**。
  */
 const QR_ECC_TABLE = {
   //          L                  M                   Q                   H
@@ -299,7 +299,7 @@ function qrDrawTiming(m, size) {
 /**
  * 把数据位按「之字形」填进矩阵。
  *
- * ⚠️⚠️ 判断「这个格子归不归我填」**必须用 qrIsReserved()**，不能用 `=== null`。
+ * ⚠️⚠️ 判断「该格是否属于可写数据区」**必须用 qrIsReserved()**，不能用 `=== null`。
  *
  * 注意点（和 qrApplyMask 是同一个病根）：
  *   格式信息（第 8 行 / 第 8 列的那几格）是在填完数据**之后**才写的，所以
@@ -467,10 +467,10 @@ function qrMaskPenalty(m, size) {
   //       pattern1:  10111010000
   //       pattern2:  00001011101
   //    每命中一次加 40 分。
-  //    我原来按「先找 1011101，再看左右各有 4 格浅色」来写 —— 听着等价，
-  //    其实**不等价**：那个写法会漏掉贴着边界的情况，也会因为左右分别判断
-  //    而重复计分。结果就是掩码评分算错、选出的掩码和标准实现不一致，
-  //    生成的图案"能看"，但和别家工具出的不一样（且可能扫得更费劲）。
+  //    原实现按「先找 1011101，再检查左右各 4 格浅色」编写 —— 看似等价，
+  //    两者**并不等价**：该写法会漏掉贴边情况，也会因左右分别判断
+  //    而重复计分，导致掩码评分错误、所选掩码与标准实现不一致，
+  //    生成的图案形式上可用，但与其他工具输出不一致（且可能增加识别难度）。
   //    改成直接匹配这 11 位图样后，选出的掩码与参考实现完全一致。
   const PAT_A = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];   // 10111010000
   const PAT_B = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];   // 00001011101
@@ -595,33 +595,4 @@ function qrSvg(text, opts = {}) {
        + `<rect width="${outSize}" height="${outSize}" fill="${light}"/>`
        + `<g fill="${dark}">${rects}</g>`
        + `</svg>`;
-}
-
-/**
- * 把二维码画到一个 <canvas> 上（用于「保存图片」之类需要位图的场景）。
- * @param {HTMLCanvasElement} canvas
- * @param {string} text
- * @param {{size?: number, margin?: number, ecc?: "L"|"M"|"Q"|"H"}} [opts]
- * @returns {void}
- */
-function qrToCanvas(canvas, text, opts = {}) {
-  const outSize = opts.size || 200;
-  const margin = opts.margin == null ? 2 : opts.margin;
-  const { size, modules } = qrMatrix(text, { ecc: opts.ecc });
-  const total = size + margin * 2;
-  const scale = outSize / total;
-
-  canvas.width = outSize;
-  canvas.height = outSize;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, outSize, outSize);
-  ctx.fillStyle = "#111827";
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      if (!modules[r][c]) continue;
-      ctx.fillRect((c + margin) * scale, (r + margin) * scale, scale + .4, scale + .4);
-    }
-  }
 }

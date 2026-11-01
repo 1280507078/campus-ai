@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 
 # ★ 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）。
-#   这个测试其实用不到数据库，但 study_agent -> config 这条链会建库文件；
+#   该测试本身不使用数据库，但 study_agent -> config 链路会创建库文件；
 #   让 backend/campus_ai.db 冒出来是部署事故（会被原样推上线上覆盖真实数据）。
 _TMP_DB = Path(tempfile.gettempdir()) / "campus_ai_rag_test.db"
 if _TMP_DB.exists():
@@ -113,7 +113,7 @@ _SUBSTANCE = ("申请路径", "流程", "材料", "条件", "时间", "地点", 
               "步骤", "点击", "输入", "登录", "电话", "咨询", "报修", "账号", "系统")
 
 # 允许留着的「薄页」—— 官网原文就这么短，但**不是抓空**，逐篇写上理由。
-# 条目前先问自己：这段正文能独立回答一个问题吗？不能就别列进来。
+# 条目入选条件：该段正文须能独立回答一个问题，否则不列入。
 _THIN_OK = {
     # 全文就是「新教务系统已上线 X/Y/Z 模块，其他陆续更新，具体请查看附件」。
     # 它回答不了「怎么操作」，但能回答「新教务系统有哪些功能」——
@@ -458,10 +458,9 @@ if route_of:
               "docs_fingerprint" in dockerignore or "data/.*" in dockerignore,
               "（.dockerignore 里没显式排除）")
     else:
-        # 开发树暂时不带容器产物（Dockerfile / .dockerignore 是竞赛树的工程化交付），
-        # 没这个文件就没这条规则可查 —— 报 SKIP 而不是 FAIL，
-        # 免得「本树根本没有的东西」被算成失败（假失败比不查更糟）。
-        print("  [SKIP] 本树没有 .dockerignore（无容器产物），跳过镜像排除检查")
+        # 没有容器产物的环境不会有 .dockerignore，此时该规则无对象可查。
+        # 报 SKIP 而不是 FAIL —— 假失败比不查更糟，会让真正的失败淹没在噪声里。
+        print("  [SKIP] 没有 .dockerignore（未启用容器交付），跳过镜像排除检查")
     check("★ 包内结构清单也不统计它",
           "docs_fingerprint" in gen_src,
           "（清单脚本没排除，会出现在 包内结构.txt 里）")

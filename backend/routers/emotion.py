@@ -45,7 +45,7 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
         #    「记得你之前提到的数学建模大赛」—— 而用户压根没说过竞赛。
         #    根因是历史记忆里有别的话题留下的片段（或语义检索串到了不相干的片段），
         #    模型拿到「背景」后当成了确定事实。对情绪陪伴来说，**编造用户的经历**
-        #    比「没记住」伤害大得多 —— 用户会觉得「这 AI 在瞎编」，
+        #    比「未记录」影响更大 —— 用户会认为内容系编造，
         #    整个陪伴的可信度就没了。所以宁可不提。
         system += (
             "\n\n下面是你检索到的历史片段，**只用于帮助你理解用户的情绪状态**：\n"
@@ -93,7 +93,7 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
 
 @router.get("/memory/stats")
 async def memory_stats(user: User = Depends(get_current_user)):
-    """记忆库健康状态（供调试与演示用）。"""
+    """记忆库健康状态（排查检索异常时看：集合是否存在、向量条数、维度）。"""
     return memory.stats()
 
 

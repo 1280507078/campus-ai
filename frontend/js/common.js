@@ -13,7 +13,7 @@ function setToken(t) { localStorage.setItem("token", t); }
  * ⚠️ 这里必须把「跟随账号的本地数据」一并清掉，否则会串号：
  * 用户在同一个浏览器里注册了新账号（比如每次都注册 admin），
  * 但 localStorage 里的情绪对话 / 课表还是上一个账号留下的 ——
- * 表现就是输入里说的「我每次用新压缩包注册 admin 进来还是这个对话」。
+ * 表现为「更换压缩包后以 admin 注册仍进入同一对话」。
  *
  * 后端数据是按 user_id 隔离的（新账号查到的是空库），但前端这三份数据
  * 存在浏览器里、原本用的是全局键名，跟账号没关系，所以必须显式清理。
@@ -142,7 +142,7 @@ async function _probeBase(candidate) {
     // 如果它被浏览器 HTTP 缓存命中，拿到的就是**上次那个后端**的回答 ——
     // 于是「换了新包、页面却仍显示旧构建号」，而且不管重开多少次都一样，
     // 因为缓存没失效。真实事故：用户换了包，页脚一直显示更早的构建号，
-    // 一度被误判成「没换包成功」，其实是这个探测请求被缓存了。
+    // 曾被误判为「未换包成功」，实际是该探测请求被缓存。
     // 判断版本的东西绝不能走缓存 —— 宁可不缓存，也不要一个可能是错的答案。
     const res = await fetch(url + "?t=" + Date.now(), {
       signal: ctl.signal,
@@ -175,7 +175,7 @@ async function resolveApiBase() {
     //      同源同端口，不该再去猜端口。放在最前面 = 一次命中、零探测延迟。
     //      注意点：原来没有这一项，上来就挨个试 8000~8005，每个最多等 1200ms；
     //      首页的天气是「页面加载即请求」，一旦探测排在后面就会迟迟拿不到数据，
-    //      用户看到的是「暂时拿不到天气」——其实后端好端端地开着。
+    //      用户看到「暂时拿不到天气」——实际后端运行正常。
     //   1) 再试「跟当前页面同主机」的默认端口 —— 兼容前后端分开跑（前端 5500）的老方式，
     //      手机访问时会优先命中电脑的局域网地址（不能用 localhost，那是手机自己）。
     //   2) 最后试 config.js 推导出的地址（启动脚本可能已注入实际端口）。
@@ -308,8 +308,8 @@ function toChineseError(data, status) {
     500: "服务器开小差了，请稍后重试",
     502: "服务暂时不可用，请稍后重试",
     // ★ 这两个以前落到「操作失败，请稍后重试」，用户完全看不出是**慢**而不是**坏**
-    //   （2026-10-18：线上排 7 天计划超过网关时限，页面只说「生成失败」）。
-    //   后端已经把单次规划压在 50 秒内（study_agent.BUDGET_S），这里补一句人话。
+    //   （曾出现排 7 天计划超过网关时限、页面仅提示「生成失败」的情况）。
+    //   后端已将单次规划限制在 50 秒内（study_agent.BUDGET_S），此处补充面向用户的说明。
     503: "服务器正忙，等几秒再点一次",
     504: "这次算得太久，服务器先断开了 —— 再点一次通常会快很多",
   };
@@ -366,7 +366,7 @@ function initialOf(user) {
 /* ============================================================
    主题：白天 / 护眼 / 黑夜
    ------------------------------------------------------------
-   颜色本身全在 style.css 的令牌层里，这里只负责「选哪一套 + 记住它」。
+   颜色定义全部位于 style.css 的令牌层，此处仅负责「选择哪一套并持久化」。
 
    为什么放在 common.js：顶栏是 renderTopbar() 统一注入的，
    把开关做进顶栏，就不用每个页面各自接线。
@@ -417,7 +417,7 @@ function applyTheme(setting) {
   else el.setAttribute("data-theme", t);
 }
 
-/** 切换主题并记住。 @param {string} id auto | light | eye | dark @returns {void} */
+/** 切换主题并持久化。 @param {string} id auto | light | eye | dark @returns {void} */
 function setTheme(id) {
   const safe = THEMES.some(x => x.id === id) ? id : "auto";
   try { localStorage.setItem(THEME_KEY, safe); } catch { /* 存不下不影响本次生效 */ }
@@ -525,7 +525,7 @@ function mountThemeSwitch() {
  *      -> 多一次交互：鼠标要悬停、手机窄屏下菜单被平铺，点进去还得再挑。
  *   2. 改成三个一级平铺项（课表、日程提醒、AI伴学）
  *      -> 顶栏被占掉三格，把「情绪陪伴 / 地图导航」挤到边上；
- *         而这三个子页其实是**同一件事的三个视图**，平铺在顶栏会让人
+ *         而这三个子页实际是**同一件事的三个视图**，平铺于顶栏会使
  *         误以为它们是三个并列的功能模块。
  *   3. 现在：顶栏只留**一个**「学习规划」，直接指向课表页（planner.html）。
  *      课表是这三者里最高频的入口，所以点击就直达，不再多一层。
@@ -618,7 +618,7 @@ function renderTopbar(active) {
   // 主题开关的交互必须在这里挂 —— 顶栏刚被插进 DOM，元素才存在
   mountThemeSwitch();
 
-  /* 每个页面顶部补一个「← 返回主页」（2026-10-23，从开发线同步）。
+  /* 每个页面顶部补一个「← 返回主页」。
      ⚠️ 必须在**写完 adminView 之后**调用，否则读到的是上一页的视角。 */
   injectBackHome();
 }
@@ -636,16 +636,16 @@ function renderTopbar(active) {
  *      文案也跟普通用户一样是「← 返回主页」
  *    · 普通用户 -> index.html
  *
- *   用户原话：「管理员进入用户视图点返回主页返回的是用户的主页，而不是管理员的数据页面」。
- *   所以管理员在用户视图里点「返回主页」，就该落在用户那个欢迎页上继续看，
- *   不能一脚把他踹回数据大屏 —— 那样等于「看两眼就被赶走」。
+ *   对应需求：管理员进入用户视图后，点「返回主页」应落在用户主页，而非管理员数据页。
+ *   因此管理员在用户视图点击「返回主页」时，应落在用户欢迎页并可继续浏览，
+ *   不应直接返回数据大屏 —— 否则用户视图无法连续使用。
  *
- *   ⚠️ 用户视角的目标带上 `?view=user`：开发线的 index.html 开头有 adminHome()
- *      会「管理员 + 没这个参数 -> replace 回 admin.html」。竞赛线现在没有那段
- *      （管理员点「主页」不会被弹走），但两边保持同一个 URL 才不会在同步时易错点。
+ *   ⚠️ 用户视角的目标须带上 `?view=user`：index.html 开头的 adminHome()
+ *      会在「管理员 + 缺少该参数」时 replace 回 admin.html。当前版本没有这段
+ *      （管理员点「主页」不会被弹走），但保留同一 URL 可避免后续改动时出错。
  *
  * ⚠️ 视角靠 localStorage 的 `adminView` 判断，它由 renderTopbar 在**调用本函数之前**写好。
- *    别改成读 location.search —— 只有 index.html 会带 ?view=user，点进别的页就丢了。
+ *    不可改为读取 location.search —— 仅 index.html 会带 ?view=user，进入其他页即丢失。
  */
 function injectBackHome() {
   const page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
@@ -664,7 +664,7 @@ function injectBackHome() {
   if (page === "login.html" || onOwnHome) return;
   if (document.querySelector(".back-home")) return;   // 幂等：顶栏可能被刷新多次
 
-  /* ⚠️ 容器选择比开发线多一层兜底：这棵树的页面有的用 <main class="container">，
+  /* ⚠️ 容器选择要多一层兜底：各页面的容器写法不统一 —— 有的用 <main class="container">，
      有的是 <div class="container">（index/planner/account/plan），还有 index 那个
      带 role="main"。只认 <main> 的话，一半页面会把按钮插到 body 最前面 ——
      贴着屏幕左上角、没有左右留白。 */
