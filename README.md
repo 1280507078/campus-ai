@@ -3,7 +3,10 @@
 > 面向在校大学生的校园智能助手：**学习规划 · 学校事务问答 · 情绪陪伴 · 天气地图导航**，一个浏览器页面收齐；另附一套给学校管理员用的数据看板与反馈处理。
 
 <p>
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--01--a-2563EB">
+  <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
+  <img alt="tests" src="https://img.shields.io/badge/tests-461%20passing-2EA043">
+  <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--01--b-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -298,7 +301,7 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 - **提交历史**：仓库保留完整的开发提交记录，每次改动都对应一个可运行的构建号（`YYYY-MM-DD-x`）；
 - **构建号唯一来源**：`backend/build.txt`，由 `tools/bump_build.py` 一处输入、全站同步（含 14 个页面的 `?v=` 与登录页页脚），`--check` 可校验一致性；
 - **CI**：任何推送都会跑后端契约、前端守卫、e2e 与无障碍；被新提交取消的旧轮次标 cancelled，不算失败；
-- **文档**：`docs/技术文档.pdf`（八章，含 AI 技术方案与创新点，共 24 页）；`docs/使用说明.pdf` 为 17 页操作手册，含启动方式与各页面使用说明。
+- **文档**：`docs/技术文档.pdf`（八章，含 AI 技术方案与创新点，共 24 页），源文件为同目录的 `技术文档.md`；启动与使用方式见本文第四节。
 
 ---
 
@@ -318,6 +321,6 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 
 ## 十、说明
 
-- 本项目为竞赛参赛作品，代码与文档仅用于评审与学习交流；
+- 本项目为竞赛参赛作品，**保留所有权利**：代码与文档仅用于大赛评审与学习交流，详见 [`LICENSE`](LICENSE)；
 - 校内点位坐标、路网几何来自公开地图数据的标定；文档语料来自学校教务处公开页面（每篇标注原文链接与抓取日期）；
 - 情绪测评是筛查工具，不构成医学诊断。
