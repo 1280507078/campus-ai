@@ -2976,3 +2976,124 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   .plan-chip { transition: none; }
   .plan-chip:active { transform: none; }
 }
+
+/* ============================================================
+   AI伴学：依据折叠 / 失败重试
+   ------------------------------------------------------------
+   ① 「查看依据」：把这一步查到的原文片段折在 <details> 里。
+      默认收起 —— 片段一百多字，铺开会把回答挤出首屏；
+      但必须点得开 —— 只报「命中 2 篇」是一句无法证伪的话。
+   ② 检索没命中（`hit:false`）的步骤画成灰点，不是绿勾：
+      「查过、没有」和「查到了」长得一样，拒答就成了系统在敷衍。
+   ③ 失败气泡留一个「重试这一句」，否则用户只能自己重打一遍。
+   ============================================================ */
+.at-step-miss .at-ico { color: var(--ink-faint); }
+
+/* `.at-step` 是 flex 单行（图标 / 工具名 / 摘要）。依据块要**独占一整行**，
+   否则它会挤在摘要右边，把「查学校手册 · 命中 2 篇」压成两行。 */
+.at-step { flex-wrap: wrap; }
+.at-more { flex: 0 0 100%; margin: 2px 0 0 22px; }
+.at-more > summary {
+  cursor: pointer; font-size: 12px; color: var(--ink-soft);
+  list-style: none; width: fit-content;
+}
+.at-more > summary::-webkit-details-marker { display: none; }
+.at-more > summary::before { content: "▸ "; }
+.at-more[open] > summary::before { content: "▾ "; }
+.at-more > summary:hover { color: var(--brand-text); }
+.at-more > summary:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 4px; }
+
+.at-snips {
+  list-style: none; margin: 6px 0 0; padding: 8px 10px;
+  border-radius: var(--r-sm); background: var(--brand-soft);
+  display: flex; flex-direction: column; gap: 8px;
+  /* 三篇原文加起来小两千字，铺开会把回答整条推到屏幕外。
+     限高 + 内部滚动：点开是为了核对，不是为了通读。 */
+  max-height: 232px; overflow-y: auto; overscroll-behavior: contain;
+}
+.at-snip-head { font-size: 12px; color: var(--brand-text); font-weight: 600; }
+.at-snip-sec { font-weight: 400; color: var(--ink-soft); margin-left: 6px; }
+/* 手册原文的换行是条目分隔，属信息，不能塌掉 */
+.at-snip-text {
+  margin: 2px 0 0; font-size: 12px; line-height: 1.6;
+  color: var(--ink-soft); white-space: pre-wrap; word-break: break-word;
+}
+
+/* 失败气泡：和气色一起降下来，别让它看起来像一条正经回答。
+   ⚠️ 必须带 `.msg` 前缀：`.msg .bubble.plan-text` 已经指定了颜色，单类盖不住。 */
+.msg .bubble.plan-failed { color: var(--danger-text); }
+.plan-fail-act { margin-top: 8px; }
+
+/* ============================================================
+   AI伴学：回答下面的跳转按钮（目前只有情绪类会带）
+   ------------------------------------------------------------
+   和「追问胶囊」是两种东西，样式必须能分辨：
+     胶囊 = 灰蓝底、点了只填输入框（**不离开这一页**）；
+     跳转 = 品牌色实底、点了去另一个页面 —— 它是这一轮真正该做的下一步。
+   所以这里不用胶囊那套浅色底：一个"要走"的动作不该长得像"随便问问"。
+
+   ⚠️ 品牌色实底 + 白字是这一页原有的组合（主按钮同款），不另开一套。
+   ============================================================ */
+.plan-act { margin: 10px 0 2px; }
+.plan-act a {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--brand); color: #fff;
+  font-size: 13.5px; font-weight: 600; line-height: 1.4;
+  text-decoration: none;
+  transition: filter .15s ease, transform .15s ease;
+}
+/* 悬停不换色：品牌色只有一档，换色会串到别的令牌上；压暗一点点就够 */
+.plan-act a:hover { filter: brightness(1.06); }
+.plan-act a:active { transform: scale(.98); }
+.plan-act a:focus-visible { outline: none; box-shadow: var(--ring); }
+.plan-act-hint {
+  margin: 5px 0 0; font-size: 12px; line-height: 1.55; color: var(--ink-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-act a { transition: none; }
+  .plan-act a:active { transform: none; }
+}
+/* 手机上 9px 纵向内边距按 13.5px 字号算约 37px 高，够点；横向不再加宽，
+   否则一行只剩按钮、把提示语挤到第二行 */
+@media (max-width: 620px) {
+  .plan-act a { padding: 10px 15px; }
+}
+
+/* 情绪页顶部那条「刚从 AI 伴学带过来一句」的提示。
+   语气是"递过去"不是"警告"，所以用品牌浅底，不用 alert 的黄/红。 */
+.ask-carry {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin: 14px 0 0; padding: 10px 12px;
+  border-radius: var(--r-sm); background: var(--brand-soft);
+  font-size: 13px; line-height: 1.6; color: var(--brand-text);
+}
+.ask-carry b { font-weight: 600; }
+.ask-carry > span { min-width: 0; overflow-wrap: anywhere; }
+.ask-carry .btn { flex: 0 0 auto; padding: 3px 10px; font-size: 12px; }
+@media (max-width: 620px) {
+  /* 窄屏上并排会把原话压成两三个字一行，改成上下：先看清带过来的是什么 */
+  .ask-carry { flex-direction: column; align-items: stretch; gap: 8px; }
+  .ask-carry .btn { align-self: flex-start; }
+}
+
+/* 情绪页那个输入框的边框写在 inline style 里（`border:1px solid var(--line)`），
+   类选择器盖不住 —— 聚焦时露出浏览器默认的黑描边。平时不明显，但带 `?ask=`
+   从伴学页跳过来会自动聚焦，用户看到的第一眼就是那个黑框。
+   这里只改 border-color，仍需 !important 才能压过 inline 的简写。 */
+#msg:focus, #msg:focus-visible {
+  outline: none;
+  border-color: var(--brand) !important;
+  box-shadow: var(--ring);
+}
+
+@media (max-width: 620px) {
+  .at-more { margin-left: 0; }
+}
+
+/* 「查看依据」的可点区域：文字只有 12px，实测 boundingBox 高 19px ——
+   触屏上这个高度基本点不中。纵向补内边距做到 30px 左右，横向不动，
+   否则看起来像颗按钮，和这一页"不画边框"的口径冲突。 */
+@media (max-width: 620px) {
+  .at-more > summary { padding: 7px 0; }
+}

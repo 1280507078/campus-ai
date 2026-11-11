@@ -105,7 +105,9 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
       if (!dom) continue;
       const r = dom.getBoundingClientRect();
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      if (cx < 10 || cy < 10 || cx > innerWidth - 10 || cy > innerHeight - 10) continue;
+      // 只挑**中间安全带**里的点：贴边的地方常被顶栏、筛选栏、定位按钮
+      // 这类固定层压住，鼠标移过去事件落到浮层上，测出来是"悬停没反应"。
+      if (cx < 80 || cy < 140 || cx > innerWidth - 80 || cy > innerHeight - 180) continue;
       // ★ 必须确认这个点上真能收到鼠标事件（最顶层元素就是它自己）。
       //   有标记被教学楼常驻标签压住，鼠标移过去事件落在标签上，
       //   测出来的「悬停没反应」是假象。只挑未被遮挡的点来测。
@@ -122,8 +124,13 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
     console.log(`    悬停目标 @ ${Math.round(target.x)},${Math.round(target.y)}`);
 
     const before = (await labels()).filter(x => !x.teaching).length;
-    await page.mouse.move(target.x, target.y);
-    await page.waitForTimeout(450);
+    // 高德的 marker 悬停要先有一次 mousemove 更新它内部的指针位置，再命中；
+    // 瞬移（不带 steps）在无头浏览器里只产生一个事件，标签不会出来。
+    // 这里模拟人手：先离开、再从旁边分几步移进去。
+    await page.mouse.move(2, 2);
+    await page.mouse.move(target.x - 12, target.y, { steps: 4 });
+    await page.mouse.move(target.x, target.y, { steps: 4 });
+    await page.waitForTimeout(650);
     const during = (await labels()).filter(x => !x.teaching);
     if (during.length > before) ok(`悬停后标签出现（非教学标签 ${before} -> ${during.length}）`);
     else bad(`悬停后标签没出现（仍为 ${during.length}）`);
@@ -186,8 +193,8 @@ async function chipState() {
     bad(`单选「${dorm}」后只有 ${s1.withLabel}/${s1.visible} 个点带标签，应全部亮出`);
   }
 
-  // 单选「快递服务」——更少
-  const svc = await clickChip(/快递/);
+  // 单选「食堂餐饮」——比宿舍还少，且一定有名字
+  const svc = await clickChip(/食堂/);
   const s1b = await chipState();
   console.log(`    单选「${svc}」:`, JSON.stringify(s1b));
   s1b.visible > 0 && s1b.withLabel === s1b.visible
@@ -209,12 +216,12 @@ console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」
   await clickChip(/^全部/);
   const n0 = (await chipState()).visible;
 
-  // 点 A -> 只看 A
-  await clickChip(/停车场/);
+  // 点 A -> 只看 A（挑筛选栏里**真正露出来**的两类；停车场是 off 类，不在栏里）
+  await clickChip(/宿舍/);
   const a = await chipState();
 
   // 再点 B -> A+B（旧逻辑这一步没问题，但一起守住）
-  await clickChip(/快递/);
+  await clickChip(/食堂/);
   const b = await chipState();
   b.on.length === 2
     ? ok(`点两类 -> 两个按钮都点亮（${JSON.stringify(b.on)}），可见 ${b.visible} 个`)
@@ -226,19 +233,19 @@ console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」
 
   /* 关键：把 A 取消掉，应该**只剩 B**，而不是弹回全选。
      这正是输入里说的「无法取消全选模式」。 */
-  await clickChip(/停车场/);
+  await clickChip(/宿舍/);
   const c = await chipState();
-  console.log(`    取消「停车场」后:`, JSON.stringify(c));
+  console.log(`    取消「宿舍」后:`, JSON.stringify(c));
   c.visible < n0 && c.visible !== n0
-    ? ok(`取消「停车场」后只去掉它（可见 ${c.visible}），**没有弹回全选 ${n0}**`)
-    : bad(`取消「停车场」后可见 ${c.visible}，疑似弹回了全选 ${n0}`);
+    ? ok(`取消「宿舍」后只去掉它（可见 ${c.visible}），**没有弹回全选 ${n0}**`)
+    : bad(`取消「宿舍」后可见 ${c.visible}，疑似弹回了全选 ${n0}`);
 
-  c.on.length === 1 && /快递/.test(c.on[0])
+  c.on.length === 1 && /食堂/.test(c.on[0])
     ? ok(`取消后只剩「快递」被选中（${JSON.stringify(c.on)}）`)
-    : bad(`取消后选中态应为只剩「快递」，实际 ${JSON.stringify(c.on)}`);
+    : bad(`取消后选中态应为只剩「食堂餐饮」，实际 ${JSON.stringify(c.on)}`);
 
   // 再取消最后一个 -> 兜底回全选（地图不能一片空白）
-  await clickChip(/快递/);
+  await clickChip(/食堂/);
   const d = await chipState();
   console.log('    全部取消后:', JSON.stringify(d));
   d.visible === n0

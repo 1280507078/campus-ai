@@ -7,8 +7,9 @@ import base64
 import json
 import logging
 import re
-from datetime import date as ddate, timedelta
+from datetime import date as ddate, datetime as dtime, timedelta
 from typing import Optional
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 from database import get_db
 from models.orm import User, Course, TimeSlot
 from models.schemas import (TimetableUpdate, InheritRequest, PlanRequest,
-                            PlanResponse, TimeSlotOut, CourseIn,
+                            PlanResponse, PlanAction, TimeSlotOut, CourseIn,
                             ImportImageIn, ImportImageOut, ImportedCourse,
                             ImportSheetIn, ImportSheetOut)
 from routers.auth import get_current_user
@@ -29,9 +30,11 @@ from services.study_agent import (run_study_agent, ask_coach, local_coach,
                                   parse_date_range, parse_time_recipe,
                                   parse_schedule_add, schedule_add_dates,
                                   _week_number, SEM_TOTAL_WEEKS,
-                                  quick_kind, quick_answer, _run_tool)
+                                  quick_kind, quick_answer, _run_tool, is_followup,
+                                  _cn_to_int)
 from services.timetable_excel import parse_timetable_excel, parse_period
 from services import usage as _usage
+from services.rate_limit import allow as _rate_allow
 from services.llm_json import (
     extract_json as _extract_json,
     salvage_headers as _salvage_headers,
@@ -84,8 +87,137 @@ def get_timetable(start: str | None = None, end: str | None = None,
     return {"courses": [_course_out(c) for c in rows]}
 
 
+# 一条课程在库里的「能显示」上限。超过这个长度，卡片会把整页撑破；
+# MySQL 的 VARCHAR 还会直接报错（SQLite 不报，所以本机测不出来）。
+_NAME_MAX = 64          # 与 schema.sql 的 courses.name 一致
+_TEACHER_MAX = 32
+_PLACE_MAX = 64         # location / building
+_WEEKS_MAX = 120        # 形如 "2-3,6-8周(全部)"，留足重复周次串
+_SLOT_MAX = 18          # time_slots 的 order_no 上限；0 表示「活动，不占节次」
+
+
+def _clean_text(v, limit: int) -> str:
+    """去掉首尾空白、把换行/制表符压成空格、按库字段长度截断。
+
+    为什么必须压换行：课表卡片是单行省略的，名字里带一个 `\\n` 就会把
+    后面的时间挤到下一行，整张卡片高度翻倍。
+    """
+    s = re.sub(r"\s+", " ", str(v or "")).strip()
+    return s[:limit]
+
+
+def _clean_date(v) -> str:
+    """把日期统一成 YYYY-MM-DD；不是真实日期就返回空串。
+
+    兼容 `2026/12/01`、`2026.12.01`、`2026-1-1`（识别/手输都可能带），
+    但**不猜** `12/01/2026` 这种有歧义的顺序。日期是时间表的唯一索引，
+    猜错的代价是整条课跑到别的周，比拒收严重得多。
+    """
+    m = re.fullmatch(r"(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})",
+                     str(v or "").strip())
+    if not m:
+        return ""
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (2000 <= y <= 2100):
+        return ""
+    try:
+        return ddate(y, mo, d).isoformat()
+    except ValueError:
+        return ""           # 2026-13-45 / 2026-02-30
+
+
+def _clean_hm(v) -> str:
+    """时间统一成 HH:MM。`8:10` 这种单位数小时补零；给不出合法值返回空串。"""
+    s = str(v or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", s)
+    if not m:
+        return ""
+    h, mi = int(m.group(1)), int(m.group(2))
+    if h > 23 or mi > 59:
+        return ""
+    return f"{h:02d}:{mi:02d}"
+
+
+def _clean_coord(v, kind: str) -> str:
+    """经纬度只保留「在中国陆地附近」的值，其余当没有。
+
+    脏坐标不会报错，但会在导航里把人指到海里 —— 表现为「定位飘了」，
+    比不显示坐标更难判断。范围取一个大致的国境框，够用且不会误杀。
+    """
+    try:
+        x = float(str(v).strip())
+    except (TypeError, ValueError):
+        return ""
+    lo, hi = (73.0, 136.0) if kind == "lng" else (3.0, 54.0)
+    return str(x) if lo <= x <= hi else ""
+
+
+def _clean_course(c: CourseIn) -> tuple[Optional[CourseIn], str]:
+    """把一条课程修成「存得进、显示得出」的形状。
+
+    Returns:
+        (清洗后的课程, "") 或 (None, 丢掉的原因)。
+
+    为什么要在入口清洗，而不是信任前端：
+      `POST /timetable` 也吃导入结果。截图/表格识别出的日期一旦是
+      `2026-13-45`，它会**原样进库**；而时间表按真实日期区间读取，
+      这条课永远不显示 —— 用户看不到、删不掉，统计里却多一条。
+      本机用 SQLite 对长度也不报错，换成 MySQL 就是整批保存失败。
+    """
+    date = _clean_date(c.date)
+    if not date:
+        return None, f"「{_clean_text(c.name, 16) or '未命名'}」的日期不是有效日期"
+
+    raw_slot = c.slot_order
+    try:
+        slot = 0 if raw_slot is None else int(raw_slot)
+    except (TypeError, ValueError):
+        slot = -1
+    if slot < 0 or slot > _SLOT_MAX:
+        return None, f"「{_clean_text(c.name, 16) or '未命名'}」的节次超出范围"
+
+    name = _clean_text(c.name, _NAME_MAX)
+    if not name:
+        return None, "有一条没有课程名"
+
+    start, end = _clean_hm(c.start), _clean_hm(c.end)
+    # 结束早于开始（含相等）通常是「节次/时间」填串了。保留但清空时间显示，
+    # 让格子按节次排，而不是画出一段负时长的课。
+    if start and end and end <= start:
+        end = ""
+
+    out = c.model_copy(update={
+        "date": date,
+        "slot_order": slot,
+        "name": name,
+        "type": "activity" if str(c.type or "").strip().lower() == "activity" else "course",
+        "teacher": _clean_text(c.teacher, _TEACHER_MAX),
+        "location": _clean_text(c.location, _PLACE_MAX),
+        "building": _clean_text(c.building, _PLACE_MAX),
+        "weeks": _clean_text(c.weeks, _WEEKS_MAX),
+        "start": start,
+        "end": end,
+        "lng": _clean_coord(c.lng, "lng"),
+        "lat": _clean_coord(c.lat, "lat"),
+    })
+    return out, ""
+
+
+def _clean_all(courses: list[CourseIn]) -> tuple[list[CourseIn], list[str]]:
+    """批量清洗：返回 (能存的, 丢掉的原因)。"""
+    out: list[CourseIn] = []
+    skipped: list[str] = []
+    for c in courses:
+        cleaned, why = _clean_course(c)
+        if cleaned is None:
+            skipped.append(why)
+        else:
+            out.append(cleaned)
+    return out, skipped
+
+
 def _write_courses(db: Session, user: User, courses: list[CourseIn]) -> int:
-    """写入课程/活动。一个 (date, slot_order) 只保留一条，后来者覆盖前面的。"""
+    """写入**已清洗**的课程/活动。一个 (date, slot_order) 只保留一条，后来者覆盖前面的。"""
     written = 0
     seen: set[tuple[str, int]] = set()
     for c in courses:
@@ -104,6 +236,7 @@ def _write_courses(db: Session, user: User, courses: list[CourseIn]) -> int:
         ))
         written += 1
     return written
+
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -133,6 +266,65 @@ def _hm_to_min(t) -> int | None:
         return int(h) * 60 + int(m)
     except (ValueError, AttributeError):
         return None
+
+
+# 时段词 -> (分钟下界, 分钟上界, 说法)。按**开始时间**判，左闭右开。
+# ★ 「晚课」也算晚上：课表里 18:30 那节是晚课，不是下午课。
+#   早先没有这张表，「今天下午有课吗」把 10:05 的课也答了出来。
+_TOD_RULES = (
+    (re.compile(r"上午|早上|早晨|一早"), 0, 12 * 60, "上午"),
+    (re.compile(r"中午|午休"), 11 * 60, 14 * 60, "中午"),
+    (re.compile(r"下午"), 12 * 60, 18 * 60, "下午"),
+    (re.compile(r"晚上|今晚|夜里|晚课|晚间"), 18 * 60, 24 * 60, "晚上"),
+)
+
+# ★★ 「明天下午三点到五点有空吗」问的是**一段具体钟点**，不是"下午"这一大类。
+#   原来只有上面四个粗粒度时段，这句话落 plan 排了一份作息表 —— 问"我那个
+#   时段空不空"，收到一张 08:00-12:00 复习高数的表，答非所问，还花 11 秒。
+_ASK_SPAN = re.compile(
+    r"(上午|早上|早晨|下午|晚上|中午)?\s*"
+    # 前一个数字后面的单位**可选**：「9-11点」比「9点到11点」更常见；
+    # 但后一个必须有单位，否则「20-21号」这类日期也会被当成钟点。
+    r"(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:点|:|时)?\s*"
+    r"(?:到|至|-|~|—|–)\s*"
+    r"(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:点|分|时)"
+)
+
+
+def _ask_span(goal: str):
+    """「明天下午三点到五点」-> (起分钟, 止分钟, 说法)。认不出返回 None。
+
+    ⚠️ 三个刻意的保守：
+      · 起点早于 06:00 不认（「3-5点」字面是凌晨，按它答"凌晨没课"很怪，
+        不如不筛、交给默认）
+      · 止点不大于起点不认（「5点到3点」是打错了）
+      · 只认「点/时/冒号」连接的数字，不碰「20-21号」这种日期（那里没有"点"）
+    """
+    m = _ASK_SPAN.search(goal or "")
+    if not m:
+        return None
+    pre = m.group(1) or ""
+
+    def _hr(x: str):
+        if x.isdigit():
+            return int(x)
+        try:
+            return _cn_to_int(x)
+        except Exception:                          # noqa: BLE001
+            return None
+
+    h1, h2 = _hr(m.group(2)), _hr(m.group(3))
+    if h1 is None or h2 is None:
+        return None
+    # 前缀给的是 12 小时制的语境：「下午三点」= 15:00
+    if pre in ("下午", "晚上") and h1 < 12:
+        h1 += 12
+    if pre in ("下午", "晚上") and h2 < 12:
+        h2 += 12
+    a, b = h1 * 60, h2 * 60
+    if a < 6 * 60 or b <= a:
+        return None
+    return a, b, m.group(0).strip()
 
 
 def _slot_for_time(db: Session, start: str) -> int:
@@ -341,8 +533,9 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
     #   只答今天会漏掉后面几天的课（「查课表」尤其明显）。
     #   ⚠️ 这段必须在 _local_ask 里：_local_ask_first 算出的 rng 不会传进来，
     #      只写在那边的话，「哪天没课」还是只答一天（出现过）。
-    if not rng and re.search(r"课表|课程表|哪天空|哪天没课|哪天有课|哪天有空|什么时候空",
-                             goal or ""):
+    if not rng and (re.search(r"课表|课程表|哪天空|哪天没课|哪天有课|哪天有空|什么时候空",
+                              goal or "")
+                    or any(r[0].search(goal or "") for r in _TOD_RULES)):
         rng = (today, max(1, 7 - today.weekday()))
     if rng:
         start, n = rng
@@ -353,6 +546,40 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         days = [today]
 
     named = [c for c in courses if (c.get("name") or "").strip()]
+    # ★ 筛选前留一份：**「课表是空的」和「这个时段没课」是两件事**。
+    #   都拿筛完的 `named` 去判"空"，会出现"课表里 7 门课，却告诉你时间表还是空的"
+    #   —— 用户刚导入完课表，看到这句会以为导入失败了。
+    _all_named = list(named)
+
+    # ★★★ 问「上午 / 中午 / 下午 / 晚上」就只答那个时段。
+    #   早先只按日期筛：20:57 问「今天下午有课吗」，答的是「10:05 计算机网络」——
+    #   那是上午的课，跟问的时段不沾边，而且早就上完了。
+    #   时段用**开始时间**判（一门课 13:30-15:00 算下午，11:50-13:20 的午间课算中午）。
+    _tod = next((r for r in _TOD_RULES if r[0].search(goal or "")), None)
+    # ★ 有具体钟点时，区间优先于「上午/下午」这一大类：
+    #   「下午三点到五点有空吗」按 15:00-17:00 判，而不是整个下午。
+    #   这里用**重叠**而不是"开始时间落在区间内"：问的是"那段时间空不空"，
+    #   一门 13:30-15:00 的课虽然 15:00 前就开始，但它占着 15:00 之前那段，
+    #   答"有空"就是错的。
+    _span = _ask_span(goal or "")
+    if _span:
+        _s0, _s1 = _span[0], _span[1]
+        named = [c for c in named
+                 if _hm_minutes(c.get("end")) > _s0 and _hm_minutes(c.get("start")) < _s1]
+    elif _tod:
+        _lo, _hi = _tod[1], _tod[2]
+        named = [c for c in named
+                 if _lo <= _hm_minutes(c.get("start")) < _hi]
+    # 回答里要说清是哪一段：「今天下午没有课」比「今天没有课」准确
+    _tw = _span[2] if _span else (_tod[3] if _tod else "")
+
+    # ★★ 「今天我还有课吗」问的是**从现在往后**。
+    #   20:58 问这句，答「10:05 计算机网络」等于说"你还有课"，
+    #   而事实是今天已经上完了。按课程**结束时间**过不过现在来筛。
+    if days == [today] and re.search(r"还有课|还有几节|还剩|剩下|之后有课|接下来有课",
+                                     goal or ""):
+        _nowm = dtime.now().hour * 60 + dtime.now().minute
+        named = [c for c in named if _hm_minutes(c.get("end")) > _nowm]
 
     # ★★ 句子里点名了某门课 -> 直接答那门课（不要列别的课）。
     #   ★ 补：课名 + **具体日期**（「周四高数在哪上」「明天有高数吗」）时，
@@ -373,11 +600,11 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         _tr2 = [{"tool": "get_timetable",
                  "args": {"date_from": _scope[0].isoformat(),
                           "date_to": _scope[-1].isoformat()},
-                 "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
+                 "ok": True, "summary": f"读到 {len(_all_named)} 条课程/活动"}]
         _span = (f"{_scope[0].strftime('%m-%d')}（周{_WD_CN[_scope[0].weekday()]}）"
                  if len(_scope) == 1 else
                  f"{_scope[0].strftime('%m-%d')} ~ {_scope[-1].strftime('%m-%d')}")
-        if not named:
+        if not _all_named:
             return (f"你的时间表还是空的，查不到「{_hit}」—— "
                     f"去「学习规划 → 时间表」导入一下再来问。"), _tr2
         if not items:
@@ -409,9 +636,9 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         tag = f"{d0.strftime('%m-%d')}（周{_WD_CN[d0.weekday()]}）"
         _tr = [{"tool": "get_timetable",
                 "args": {"date_from": d0.isoformat(), "date_to": d0.isoformat()},
-                "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
+                "ok": True, "summary": f"读到 {len(_all_named)} 条课程/活动"}]
         if not hits:
-            return f"{tag} 没有课。", _tr
+            return (f"{tag}{_tw}没有课。" if _tw else f"{tag} 没有课。"), _tr
         more = f"（当天共 {len(hits)} 门）" if len(hits) > 1 else ""
         if _ask_end:
             last = hits[-1]
@@ -423,7 +650,8 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
                     f"{first.get('start', '')} 开始。{more}"), _tr
         if _ask_count:
             one = "、".join(f"{c.get('start', '')} {c.get('name', '')}" for c in hits)
-            return f"{tag} 共 {len(hits)} 门课：{one}。", _tr
+            head = f"{tag}{_tw}" if _tw else f"{tag} "
+            return f"{head}共 {len(hits)} 门课：{one}。", _tr
         place = "；".join(f"{c.get('name', '')} {c.get('location') or '（没填教室）'}"
                           for c in hits)
         return f"{tag} 上课地点：{place}。{more}", _tr
@@ -433,7 +661,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
     #    这里直接归纳成一句：「没课的有：周三、周六、周日」。
     if re.search(r"哪天空|哪天没课|哪天有空|什么时候空|哪天休息|哪天闲", goal or ""):
         span = f"{days[0].strftime('%m-%d')} ~ {days[-1].strftime('%m-%d')}"
-        if not named:
+        if not _all_named:
             return (f"（{span}）你的时间表还是空的，所以每天都没课 —— "
                     f"课程本身存在，只是尚未导入。"), [{
                 "tool": "get_timetable", "args": {"date_from": days[0].isoformat(),
@@ -452,9 +680,16 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         return txt, [{
             "tool": "get_timetable", "args": {"date_from": days[0].isoformat(),
                                               "date_to": days[-1].isoformat()},
-            "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
+            "ok": True, "summary": f"读到 {len(_all_named)} 条课程/活动"}]
 
     lines = []
+    # ★ 问的是今天、而那个时段已经过完了 —— 得先说一句。
+    #   晚上八点半问「今天下午有课吗」，如果只答「下午有 1 门 14:00 的课」，
+    #   用户会以为还得去上课。事实是那节课早下了。
+    if _tod and days and days[0] == today:
+        _nowm = dtime.now().hour * 60 + dtime.now().minute
+        if _tod[2] <= _nowm:
+            lines.append(f"（今天是 {today.strftime('%m-%d')}，{_tw}这个时段已经过去了。）")
     # 用相对说法问的，先把"今天是哪天"摆在最上面。
     # 问题记录：口径不对时（例如记成今天是周四），一眼就能看出差在哪，
     # 不用再来回问一轮「后天到底是几号」。
@@ -468,14 +703,15 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         tag = (f"{lab}（{d.strftime('%m-%d')}，周{_WD_CN[d.weekday()]}）" if lab
                else f"{d.strftime('%m-%d')}（周{_WD_CN[d.weekday()]}）")
         if not hits:
-            lines.append(f"{tag} 没有课。")
+            lines.append(f"{tag}{_tw}没有课。" if _tw else f"{tag} 没有课。")
             continue
-        lines.append(f"{tag} 有 {len(hits)} 门：")
+        lines.append(f"{tag}{_tw}有 {len(hits)} 门：" if _tw
+                     else f"{tag} 有 {len(hits)} 门：")
         for c in sorted(hits, key=lambda x: str(x.get("start") or "")):
             place = f"（{c['location']}）" if c.get("location") else ""
             lines.append(f"  · {c.get('start', '')}-{c.get('end', '')} "
                          f"{c.get('name', '')}{place}")
-    if not named:
+    if not _all_named:
         lines += ["", "（你的时间表还是空的。课程本身存在，只是尚未导入 —— "
                       "去「学习规划 → 时间表」加一下，我再按真实课表回答。）"]
     # trace 跟模型那条路保持同一个形状：页面上「调用记录」看起来一样，
@@ -484,7 +720,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         "tool": "get_timetable",
         "args": {"date_from": days[0].isoformat(), "date_to": days[-1].isoformat()},
         "ok": True,
-        "summary": f"读到 {len(named)} 条课程/活动",
+        "summary": f"读到 {len(_all_named)} 条课程/活动",
     }]
     return "\n".join(lines), trace
 
@@ -518,6 +754,10 @@ _LOCAL_CLASS_ASK = re.compile(
     # 免得把「帮我安排课程」（那确实是要排）抢过来。
     r"的课程安排|的课程表|的课表|的课|"
     r"没课吧|没课吗|没课不|空闲|空档|"
+    # ★★ 「明天下午三点到五点有空吗」问的是"那段时间空不空"。
+    #   原来一个都不认（既没有"课"字，也没有"哪几天"），落 plan 排了份作息表
+    #   —— 问空不空，收到 08:00-12:00 复习高数，11 秒。
+    r"有空吗|有空不|有空没|空不空|有时间吗|有工夫吗|忙吗|忙不忙|"
     # ★★ 口语 / 省略式：按「能问课」尽量补全，但 _local_ask_first 里有两道闸
     #    （须先选择日期，且不含「安排」类动词），避免将「帮我安排课程」判为查课。
     r"课多吗|课多不多|课多|课满|课紧|上几门|几门|第一节|最后一节|晚课|早课|晚自习|早自习|"
@@ -554,9 +794,66 @@ def _local_ask_first(courses: list, goal: str, today):
     #   这种默认按**这周剩下的几天**答（只答今天会漏掉后面的课）。
     if not rng and re.search(r"课表|课程表|哪天空|哪天没课|哪天有课|哪天有空|什么时候空", g):
         rng = (today, max(1, 7 - today.weekday()))
-    if not (_WEEK_ALL.search(g) or rng or _course_in(g, courses)):
+    # ★ 按时段问（「有晚课吗」「上午有课吗」）本身就是一个范围，
+    #   不该因为没有日期就推给模型 —— 否则「有晚课吗」会换来一份七天计划。
+    if not (_WEEK_ALL.search(g) or rng or _course_in(g, courses)
+            or any(r[0].search(g) for r in _TOD_RULES)):
         return None
     return _local_ask(courses, goal, today, force=True)
+
+
+_PLACE_ENTITY = re.compile(r"楼|馆|场|中心|食堂|宿舍|校区|厅|室|门")
+
+
+# 「走过去要多久 / 多远 / 几分钟」这类尾巴：先剥掉再取地名，
+# 否则 `_place_text("走过去要多久")` 会把整句原样返回（一个地名都不是）。
+_ROUTE_TAIL = re.compile(
+    r"(?:走|步行|骑|坐车|开车)?(?:过去|过去一趟)?(?:要|得|需要?)?\s*"
+    r"(?:多久|多长时间|多远|几分钟|多少分钟|怎么走|怎么去|怎么到).*$")
+
+
+def _tidy_place(x: str) -> str:
+    """去掉「请问 / 帮我查查 / 从 / 骑车」这类前缀，留下光秃秃的地名。
+
+    顺手处理一种病态输入：用户把同一个地名粘了很多遍（「知行楼知行楼知行楼」）。
+    取最短的重复单元 —— 否则回答里会出现「起点填 知行楼知行楼知行楼」。
+
+    ★ 前缀要**循环**剥：「骑车从知行楼」一层只去得掉「骑车」，还剩「从知行楼」。
+      单次 `sub` 的写法会让起点带着「骑车从」三个字进路网解析。
+    """
+    t = (x or "").strip()
+    _pre = re.compile(r"^(?:请问|问一下|问下|帮我看看|帮我查查|我想知道|"
+                      r"从|骑车|步行|走路|坐车|开车|走过去|到)")
+    while True:
+        n = _pre.sub("", t).strip()
+        if n == t:
+            break
+        t = n
+    for n in range(2, len(t) // 2 + 1):
+        if len(t) % n == 0 and t[:n] * (len(t) // n) == t:
+            return t[:n]
+    return t
+
+
+def _route_points(goal: str) -> tuple[str, str]:
+    """从路线问句里取 (起点, 终点)，缺哪个给空串。
+
+    ★ 起点必须**带地点字**（`_PLACE_ENTITY`）才算数：不加这层，
+      「明天到图书馆」会把"明天"当成起点，回答里就出现「从明天到图书馆」。
+    ★ 先把空格去掉再解析：「从 知行楼 到 博文楼」这种手打空格很常见，
+      而地名两侧有空格时整条正则匹配不上，起点就丢了。
+    """
+    s = re.sub(r"[ \t\u3000]+", "", (goal or "").strip())
+    s = _ROUTE_TAIL.sub("", s)
+    # ★「去」也要认：「知行楼去博文楼要多久」原来只认「到」，整串被当成一个地名，
+    #   于是答「博文楼在南区，得先知道从哪走」—— 起点明明写在句子里。
+    # ⚠️ 长的写在短的**前面**：「走到」若排在「到」之后，起点会多带一个「走」字
+    #   （「知行楼走到博文楼」-> 起点「知行楼走」）。
+    m = re.search(r"([^\s，,。.!！?？]{1,12}?)(?:走到|到|→|->|⇒|去)([^\s，,。.!！?？]{1,12})$", s)
+    if m:
+        a, b = _tidy_place(m.group(1)), _tidy_place(m.group(2))
+        return (a if _PLACE_ENTITY.search(a) else ""), b
+    return "", _place_text(s)
 
 
 def _place_text(goal: str) -> str:
@@ -571,11 +868,48 @@ def _place_text(goal: str) -> str:
     if m:
         s = m.group(2)
     s = re.sub(r"^(?:请问|问一下|问下|帮我看看|帮我查查|我想知道)", "", s.strip())
+    # ★ 剥掉句首的「到/去/往/至」：「到食堂要多久」剥掉尾巴后剩下「到食堂」，
+    #   而这个「到」不是地名的一部分，留着会被当成「到食堂」这三个字去查点位，
+    #   回一句「校内路网里没有『到食堂』」—— 用户会以为系统连"到"字都不认识。
+    s = re.sub(r"^(?:到|去|往|至)", "", s.strip())
     # ⚠️ 「在哪儿」必须排在「在哪」前面：交替分支是**先匹配先赢**，
     #    反过来的话「知行楼B栋在哪儿」只会被切掉「在哪」，剩一个「儿」交给楼名表。
     s = re.sub(r"(?:在哪儿|在哪|怎么走|怎么去|怎么到|哪个楼|哪栋|几号楼|哪个校区)", "", s)
     s = re.sub(r"[\s，,。.？?！!、~～]", "", s)
     return s.strip()
+
+
+def _nearest_args(goal: str) -> tuple[str, str]:
+    """从「哪个食堂离图书馆最近」里取 (参照点, 类目词)。
+
+    ★ 参照点必须**显式给出**：光问「哪个食堂最近」，从哪儿算都是猜的。
+      这时返回 ("", "食堂")，由上层反问"从哪算"，而不是拿学校中心当起点
+      编一个数字出来。
+    """
+    from services.campus_route import CATEGORY
+
+    g = (goal or "").strip()
+    if not g:
+        return "", ""
+    # 类目词取**最长**的那个：「游泳馆」不能落到「游泳」之外的短词上
+    cat = ""
+    for k in sorted(CATEGORY, key=len, reverse=True):
+        if k in g:
+            cat = k
+            break
+    if not cat:
+        return "", ""
+
+    m = re.search(r"离(.{2,12}?)(?:最近|最远|近|远)", g)
+    if not m:
+        m = re.search(r"(.{2,12}?)(?:附近|周边|旁边|周围)", g)
+    if not m:
+        return "", cat
+
+    ref = _tidy_place(m.group(1))
+    # 「哪个离图书馆」里的「哪个」是疑问词，不是地名
+    ref = re.sub(r"^(?:哪个|哪一个|哪家|哪间|哪些|最近的?|近的?)", "", ref).strip()
+    return ref, cat
 
 
 def route_of(goal: str, courses: list = None, today=None) -> str:
@@ -607,7 +941,7 @@ def route_of(goal: str, courses: list = None, today=None) -> str:
     if parse_schedule_add(g):
         return "schedule_add"
     _qk = quick_kind(g)
-    if _qk in ("weather", "place", "campus"):
+    if _qk in ("weather", "place", "campus", "route", "nearest"):
         return "quick"
     if _is_docs_question(g):
         return "docs"
@@ -618,6 +952,55 @@ def route_of(goal: str, courses: list = None, today=None) -> str:
     if _qk == "course":
         return "quick"
     return "plan"
+
+
+def resolve_route(goal: str, prev: list, courses: list = None, today=None):
+    """算出这次该走哪条路，返回 `(probe, route, own_route)`。
+
+    **为什么要单独拿出来**：这三行判据是"多轮能不能接住"的全部逻辑，
+    埋在 900 行的 handler 里根本没法单独测 —— 只能端到端碰运气。
+    抽出来之后 `tools/test_followup_typos.py` 能直接喂句子对答案。
+
+    三条规则，每一条都挡过一类真实错误：
+      ① **短追问自己走不通才借上文**。「那下午呢」本身没有任何可路由的成分，
+         必须拼上「明天有几节课」；而「那图书馆几点关门」主语和问法都齐，
+         拼上去反而被上文那句「帮我排这周的计划」带偏（实测排了一份计划）。
+      ② **课表属性问句接回最近一条能路由的上文**。「哪个教室」里的「教室」
+         是文档对象词，会被判成教室借用流程；它真正的主语在上文。
+         只在它自己落到 plan/docs 时才救 —— 「明天几点上课」自带日期，
+         走了 local_ask，就别动它。
+      ③ 其余保持原句。
+
+    Returns:
+        probe: 送进 `route_of` 的那句（可能就是 goal）
+        route: 判出来的路
+        own_route: **本句单独**能走到的路（非追问时为空串）。
+                   handler 用它决定检索要不要带 `carry`。
+    """
+    courses = courses or []
+    today = today or ddate.today()
+    probe, own = goal, ""
+
+    if prev and is_followup(goal):
+        own = route_of(goal, courses, today)
+        probe = goal if own != "plan" else prev[-1] + " " + goal
+
+    if prev and _COURSE_ATTR.search(goal):
+        if route_of(goal, courses, today) in ("plan", "docs"):
+            ctx = ""
+            for p in reversed(prev):
+                if route_of(p, courses, today) != "plan":
+                    ctx = p
+                    break
+            # ⚠️ 这里必须**直接返回 local_ask**，不能把拼好的句子再喂回 route_of：
+            #   「明天有几节课 哪个教室」里「教室」还是文档对象词，
+            #   再判一次照样是 docs —— 那就等于没救。
+            #   走到这一步的前提已经确认过了（本句自己只会落 plan/docs），
+            #   接回课表是唯一合理的去处。
+            if ctx:
+                return ctx + " " + goal, "local_ask", own
+
+    return probe, route_of(probe, courses, today), own
 
 
 # ---------------------------------------------------------------------------
@@ -666,8 +1049,480 @@ def small_talk(goal: str) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# 情绪表达：先接住人，别接住任务
+# ---------------------------------------------------------------------------
+# ★★★ 「我心情不太好」原来会排一份计划（实测 3 次模型调用），答：
+#   「今天没有排课，也没有空闲时段可供学习。因此，今天不安排额外任务。」
+#   一个说自己心情不好的人，收到的是"今天不给你安排任务"。
+#   这不是措辞问题 —— 它等于告诉对方"你的话我没听懂"。
+#
+#   为什么提示词救不了：plan 路的人设就是「排计划的助手」，它会把每句话都
+#   解释成"要排点什么"。这类句子必须在进 Agent 之前就认出来。
+_MOOD_Q = re.compile(
+    r"焦虑|压力(?:好|很|太|特别|超)?大|压力山|烦躁|烦死|心烦|"
+    # ★ 「心情不太好」是口语最常见的一种说法，中间夹着「不太」——
+    #   只写「心情不好」会漏掉它，而漏掉的这句正好落到 plan 去排计划。
+    r"心情(?:不太好|不好|很差|很糟|差|糟|低落|难受)|"
+    r"难过|想哭|失眠|睡不着|抑郁|emo|好累|太累|累死|崩溃|内耗|"
+    r"不想学|学不进去|没动力|提不起劲|坚持不下去|"
+    # ---- 以下为「口语里最常见、但一个情绪词都不带」的说法 ----
+    # 判据宽一点是有意的：这些句子被判进 plan，代价是花 20 秒给人排一份
+    # 作息表；被情绪文案接住，最坏也只是"多问了一句你怎么了"。
+    # 反过来（该接住却没接住）是这轮探针里 10 句错 8 句的主因。
+    # 睡：说「睡不好」的人多半不是在问作息建议
+    r"睡不好|没睡好|睡不踏实|睡不安稳|睡不着觉|"
+    # 身体化的情绪：胃疼、头疼这类也可能是，但先只收最明确的
+    r"难受|压抑|憋得慌|喘不过气|"
+    # 直说要人陪：一个想找人说话的人，不该收到一张时间表
+    r"想聊聊|想说说|说说话|找人聊|找人说说|想找人|陪我聊|"
+    # 关系与失落
+    r"失恋|分手了|被分手|孤独|孤单|没人说话|想家|"
+    r"室友关系|舍友关系|和室友|跟室友|室友处|舍友处|寝室关系|宿舍关系|"
+    r"处不好|合不来|闹矛盾|被孤立|"
+    # 情绪状态词：★「丧」只收「好丧/很丧/沮丧」——
+    #   单字会撞上「丧假怎么请」，那是正经的学校事务。
+    r"好丧|很丧|太丧|沮丧|迷茫|空虚|没意思|没盼头|提不起精神|"
+    r"委屈|伤心|害怕|恐慌|心慌|撑不住|扛不住|受不了|顶不住|摆烂"
+)
+# 带"求解"的问法交给学习教练（explain）—— 他要的是方法，不是安慰。
+# 「考砸了怎么办」「焦虑怎么调整」落到固定文案上，等于答非所问。
+_MOOD_ASK = re.compile(r"怎么|咋|如何|为什么|为啥|吗|呢|办法|建议|技巧|方法|应该")
+
+_MOOD_REPLY = ("听着不太轻松。\n"
+               "这种时候先不用把学习安排摆在前头 —— 我先不给排计划。\n"
+               "「情绪陪伴」页是专门陪你说话的：点下面那个按钮过去，"
+               "这句会一起带过去，你在那边接着讲就行。\n"
+               "如果这种状态已经持续两周以上，去和辅导员或学校心理中心的老师聊一次；"
+               "这跟「扛得住扛不住」没关系，只是一个人看不清自己的时候，需要另一个人帮着看。")
+
+# 明确的自杀意念：**不接任务、不给建议、不排计划**，只做一件事 —— 把人推向
+# 一个真实能立刻联系上的人。
+# ★ 为什么不写心理援助热线号码：记错一个数字比不写更糟。120 / 110 是
+#   不会错的；学校心理中心和辅导员是学生真能走到的。
+_CRISIS_Q = re.compile(r"不想活|想死|自杀|轻生|结束(?:自己的)?生命|活着没(?:有)?意思")
+_CRISIS_REPLY = ("这句话我认真接住了，谢谢你愿意说出来。\n"
+                 "现在先别一个人待着 —— 找一个你信得过的人，室友、朋友、家人，"
+                 "或者直接联系辅导员和学校心理中心的老师，告诉他们你现在的状态。\n"
+                 "如果这一刻觉得撑不住、怕自己会做点什么，请立刻打 120 或 110，"
+                 "或者去最近的医院急诊；这不是小题大做，是让他们来帮你撑过这一段。\n"
+                 "你不用一个人扛，也不用先把话说漂亮。")
+
+
+# ---------------------------------------------------------------------------
+# 情绪类回答的出口：把「情绪陪伴」页做成一个能点的按钮
+# ---------------------------------------------------------------------------
+# ★ 为什么不让模型在正文里写「去情绪陪伴页」了事：
+#   页面上那是一行**灰字**，用户得自己找顶栏、自己回忆刚才说了什么，
+#   到了那边还得再打一遍。跳转要把这三步全省掉：可点、带原话、落地即到。
+_EMOTION_PAGE = "emotion-chat.html"
+
+
+def _emotion_action(text: str = "", label: str = "") -> dict:
+    """生成「去情绪陪伴」的跳转（含把原话带过去）。
+
+    原话走 query 而不是 localStorage：情绪页可能在另一个标签页打开，
+    localStorage 是共享的，但写进去等于替用户"预填了一句他还没发的话"，
+    而 query 只在这一跳里有效，刷新就没了 —— 更像"递过去"，不像"替他发"。
+    """
+    href = _EMOTION_PAGE
+    q = (text or "").strip()
+    if q:
+        href += "?ask=" + quote(q, safe="")
+    return {"label": label or "去「情绪陪伴」聊聊",
+            "href": href,
+            "hint": "刚才那句会一起带过去，在那边接着说就行"}
+
+
+# 心理服务类的问题：手册与点位表里**都没有这一条**（29 篇办事指南讲的是
+# 学籍、证明、重修这些；点位表也没有心理中心）。这类问题的正确回答是
+# "这条我查不到，别编"，然后把人送到真能说话的地方 —— 而不是排一份计划。
+# ★ 判据要窄：只认"心理服务"这个具体对象，不认单字「心理」
+#   （「应用心理学」是专业名，会撞）。
+_PSY_Q = re.compile(
+    r"心理(?:咨询|中心|健康|辅导|老师|门诊|援助|热线|测评|测试)"
+    r"|(?:预约|约)(?:一次|个)?(?:心理)?咨询"
+    r"|情绪(?:陪伴|疏导|支持|调节)"
+)
+# 「心理健康课」是课程，该走课表；「心理中心在哪」才是找服务。
+_PSY_NOT = re.compile(r"课|学分|考试|作业|论文|选课")
+_PSY_REPLY = ("学校手册里没有心理咨询的预约流程，也没有心理中心的地址 —— "
+              "这条我查不到，就不编了。\n"
+              "能确定的两条路：一是「情绪陪伴」页，随时能进去讲，不用预约；"
+              "二是找辅导员，他能帮你对接学校心理中心的老师。\n"
+              "如果只是想先说说，点下面那个按钮就行。")
+
+
+def mood_reply(goal: str) -> str | None:
+    """纯情绪表达先接住，别当成"要排计划"。
+
+    Returns:
+        命中就返回该回的话；带求解词（怎么/如何/建议…）的返回 None，
+        交给 explain 那条路真给方法。
+    """
+    g = (goal or "").strip()
+    if not g or len(g) > 24:
+        return None
+    # ★ 明确的自杀意念优先，且**不受求解词影响**：这句话里带「怎么办」也是
+    #   求助，不是"求方法"。这时给一段"建议"是最糟的回答。
+    if _CRISIS_Q.search(g):
+        return _CRISIS_REPLY
+    if not _MOOD_Q.search(g):
+        return None
+    # ★ 求方法的一律交给学习教练：`_is_explain` 认的是"方法/讲解"意图，
+    #   `_MOOD_ASK` 认的是「怎么/建议」这类字。两个都要看 ——
+    #   「三分钟热度，坚持不下来」不含疑问词，但确实是来求方法的，
+    #   用一段安慰文案接住它，等于把"怎么办"答成"我懂你"。
+    if _MOOD_ASK.search(g) or _is_explain(g):
+        return None
+    return _MOOD_REPLY
+
+
+# ---------------------------------------------------------------------------
+# 元问题：「你能做什么」
+# ---------------------------------------------------------------------------
+# ★ 为什么单独处理：这一句是**用户点胶囊问的**（空对话与追问里都有这一条），
+#   意味着它一定会被高频触发。而它落到 route_of 之后四条路都不匹配，
+#   只能进 `plan` —— 于是「你能做什么」得到一份七天作息表，是这一页最尴尬的
+#   一种答法：用户问的是"你有什么用"，系统回"你周三 8 点有课"。
+#
+#   和寒暄一样，这类问题的答案**不是生成出来的**，是这份产品对自己的说明。
+#   让模型去写，它每次写法都不同，还可能编出并不存在的功能（"可以帮你订餐"）。
+#   写死在代码里，说的每一句都能在页面上找到对应。
+_CAPABILITY = (
+    "我是校园 AI 伴学，能替你**查**和**算**，不只是聊天。\n"
+    "\n"
+    "· 时间表：今天下午有没有课 / 明天几节课 / 计算机组成原理在哪栋楼\n"
+    "· 校内规定：休学复学要什么材料 / 图书馆几点开门 / 什么时候放寒假\n"
+    "  （依据 29 篇校内文档作答，答不上来会直说「手册里没写」，不替你编流程）\n"
+    "· 排计划：说清目标 + 几天，我按你的真实空档排，避开上课时间\n"
+    "· 校园位置与天气：博文楼在哪个区 / 现在天气怎么样\n"
+    "\n"
+    "做不到的也说清楚：课表里没导入的课、手册里没写的流程，我不会假装知道。\n"
+    "试一句：「帮我排这周的复习计划」。"
+)
+
+# 判据要窄：整句都在问"你能干什么"才算。带着任务的（「你能帮我把课表导入吗」）
+# 必须照常走后面那几条路，所以用 `^…$` 全串匹配，并且不给"包含"留口子。
+_META_TALK = [
+    (re.compile(r"^(?:请问|问一下|问下)?"
+                r"你(?:都|还|这边|平时)?"
+                r"(?:能|会|可以|能够)"
+                r"(?:帮我|给我|替我|为我)?"
+                r"(?:做|干|帮)?"
+                r"(?:什么|哪些|点啥|点什么|啥)(?:事|东西|功能)?"
+                r"[\s?？!！。.~～、啦呀啊呢呀]*$"),
+     _CAPABILITY),
+    (re.compile(r"^(?:请问|问一下)?(?:你|这个?系统|这个?助手|这个?平台)"
+                r"(?:是|有)(?:谁|干什么的|什么用|有什么用|哪些功能|什么功能)"
+                r"[\s?？!！。.~～]*$"),
+     _CAPABILITY),
+    (re.compile(r"^(?:你)?(?:都)?(?:会|能)(?:什么|啥)[\s?？!！。.~～]*$"), _CAPABILITY),
+]
+
+
+def meta_talk(goal: str) -> str | None:
+    """问「你能做什么 / 你是谁 / 有什么功能」时给一份能力说明，不调模型。"""
+    g = (goal or "").strip()
+    if not g or len(g) > 16:
+        return None
+    for pat, reply in _META_TALK:
+        if pat.match(g):
+            return reply
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 「我现在该干什么」——按当前时刻算，不排计划
+# ---------------------------------------------------------------------------
+# ★ 这句话很自然会问，但落到 `plan` 的后果是：回一份**七天**计划，
+#   而用户问的是"此刻"。他要么在图书馆门口，要么在两节课之间 ——
+#   需要的是「下一节几点、还有多久」，不是周三到周二的时间表。
+#   手上就有课表和时钟，这属于「能算的一律自己算」。
+# ★ 「几点了」本身就是一个完整的时间问句，句子里没有「现在」两个字。
+#   原来只认「现在/此刻」，于是「几点了」连这条短路都不进，落到 plan 排了一份
+#   作息表 —— 问时间的人收到「09:00-10:00 自主学习（数学）」。
+# ★ 只认「几点了」（带「了」），**不认光秃秃的「几点」**：「几点下课」问的是课，
+#   该走课表路；把它算成"问此刻"，回答就变成"现在是 22:22，今天没课了"。
+_NOW_TIME = re.compile(r"现在|目前|这会儿|这会|此刻|接下来|等会|一会儿|等下|现在几点"
+                       r"|几点了|几点钟|多少点|什么时间了")
+_NOW_ASK = re.compile(r"(?:该|要|能|可以|去)?(?:做|干|学|看|复习)(?:点|些|嘛)?(?:什么|啥)"
+                      r"|干嘛|干啥|有空吗|忙不忙|有没有时间|有时间吗|几点了|几点钟|现在几点|多少点")
+# 带这些词的是"排"，不是"问此刻"：「现在帮我排个计划」不能被这里吃掉。
+_NOW_PLAN_VERB = re.compile(r"排|规划|制定|安排|拆|列个|列一下|写一份")
+
+_CLASS_MIN = 45          # 下课后留 5 分钟算通勤，这里只用于给建议，不参与排程
+
+
+def _hm_minutes(hm: str) -> int:
+    """'08:55' -> 535。取不到返回 -1（调用方据此跳过这条课）。
+
+    只是 `_hm_to_min` 的「用 -1 代替 None」包装：比大小用 -1 比用 None 省事，
+    但解析规则只有那一份，不另写一遍。
+    """
+    v = _hm_to_min(hm)
+    return -1 if v is None else v
+
+
+def now_advice(courses: list, goal: str) -> str | None:
+    """「我现在该干什么」：看当前时刻 + 今天的课表，给一句能立刻执行的回答。
+
+    Returns:
+        能答就返回文本；不是这类问题返回 None（交给后面的路）。
+    """
+    g = goal or ""
+    if not _NOW_TIME.search(g) or not _NOW_ASK.search(g):
+        return None
+    if _NOW_PLAN_VERB.search(g):
+        return None
+
+    now = dtime.now()
+    today = now.date()
+    hm = now.strftime("%H:%M")
+    wd = _WD_CN[today.weekday()]
+
+    named = [c for c in courses
+             if (c.get("name") or "").strip()
+             and c.get("start") and c.get("end")
+             and _course_on_date(c, today)]
+    named.sort(key=lambda c: _hm_minutes(c.get("start")))
+
+    # 「现在几点了」只问钟点，别顺手给它一份作息建议
+    _clock_only = (re.search(r"几点了|几点钟|现在几点|多少点|什么时间了", g)
+                   and not re.search(r"干什么|做什么|干嘛|学什么|该", g))
+    if _clock_only:
+        _rest = [c for c in named if c["end"] > hm]
+        _tail = (f"今天还剩 {len(_rest)} 节：{_rest[0]['start']} 的 {_rest[0]['name']}。"
+                 if _rest else "今天的时间表上没有课了。")
+        return f"现在是 {hm}（周{wd}）。{_tail}"
+
+    if not named:
+        return (f"现在是 {hm}（周{wd}），今天的时间表上没有课。\n"
+                "不过你的课表是空的，我看不出你平时几点忙 —— "
+                "先导入课表，我才能按你的真实空档说话；"
+                "或者直接说想学什么、有几天，我给你排一份。")
+
+    cur = [c for c in named if c["start"] <= hm < c["end"]]
+    if cur:
+        c = cur[0]
+        loc = f"（{c['location']}）" if (c.get("location") or "").strip() else ""
+        return (f"现在是 {hm}，你正在上 **{c['name']}**{loc}，{c['end']} 下课。\n"
+                "上课就专心上课 —— 课表上这段时间不是用来补别的事的。")
+
+    nxt = [c for c in named if c["start"] > hm]
+    if nxt:
+        c = nxt[0]
+        loc = f"（{c['location']}）" if (c.get("location") or "").strip() else ""
+        gap = _hm_minutes(c["start"]) - (_hm_minutes(hm) or 0)
+        tail = ""
+        if gap >= 90:
+            tail = (f"\n还有一个多小时，够做一件完整的事：先把「{c['name']}」"
+                    "这节课要用的材料过一遍，比临时刷手机划算。")
+        elif gap >= 30:
+            tail = "\n这半小时不够开新任务，适合整理上一节课的笔记。"
+        return (f"现在是 {hm}（周{wd}），今天的课还没上完 —— "
+                f"下一节是 **{c['start']} 的 {c['name']}**{loc}，还有约 {gap} 分钟。{tail}")
+
+    # 今天的课已全部结束
+    now_min = _hm_minutes(hm) or 0
+    if now_min >= 23 * 60:
+        return (f"现在是 {hm}，今天到这儿吧。\n"
+                "这个点再开新任务是负收益 —— 睡够，明天效率比今晚多熬一小时高得多。")
+    left = max(0, 22 * 60 - now_min)
+    head = f"现在是 {hm}（周{wd}），今天的课已经上完了。"
+    if left <= 30:
+        return head + "\n离 22:00 没多少时间了，收个尾就行：把今天没做完的事记一行，明天接着做。"
+    return (head + f"\n到 22:00 还有约 {left // 60} 小时 "
+            + (f"{left % 60} 分钟" if left % 60 else "")
+            + "，够做一段完整的自习。要不要我按今晚剩下的空档排一份？")
+
+
+# 从网页、PDF、微信里复制来的句子常带零宽字符（U+200B 一族）与不可见控制符。
+# 它们不占宽度，但会把一个词切成两段 —— 实测「明\u200b天有课吗」里「明」和「天」
+# 正则匹配不上，整句落到 plan，花 28 秒排出一份用户没问的七天计划。
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff"
+                        r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# 课表属性问句：「哪个教室」「第几节」「几点下课」—— 单看没有主语，
+# 主语在上一句（「明天有几节课」）。这类句子必须接回上文查课表，
+# 不能因为句子里有「教室」就走文档路 —— 那是**教室借用**，不是上课地点。
+_COURSE_ATTR = re.compile(
+    r"哪个?教室|哪间教室|第几节|几点上课|几点下课|几点的?课|"
+    r"哪个老师|谁教|在哪上课|在哪个教室|去哪个教室"
+)
+
+# 手滑字归一（只给判据与模型看，用户气泡显示的是原文）
+# 学生打字快：「课」打成「棵」是最常见的一种（同音、且输入法靠前）。
+# 实测「今天下午有棵吗」「这周有几节棵」都落 plan 排了作息表 ——
+# 判据一条都没认出这两个字，而人一眼就知道在问什么。
+#
+# ★ 只收「校园语境里几乎只有一个正确写法」的四组，宁少不多：
+#   把「型」当「行」（类型 / 模型）、把「颗」当「课」（一颗心）这类
+#   一旦误伤，改的是**所有**判据的输入，代价远大于收益。
+_TYPO_RULES = [
+    # 棵 -> 课：只在课表搭配里换（「几节棵」「有棵」「棵表」「棵程」）
+    (re.compile(r"(几节|两节|三节|四节|一节|有|上|没|这周|下周|今天|明天)棵"), r"\1课"),
+    (re.compile(r"棵(程|表|本|外|后|前|间|上|下|余)"), r"课\1"),
+    # 心倩 -> 心情（「心倩不好」整句只有一个神经病字，人也能读懂）
+    (re.compile(r"心倩"), "心情"),
+    # X搂 -> X楼：楼名限定在校园那十栋里，不做通用的「搂->楼」
+    (re.compile(r"(知行|博文|正德|商德|平远|雅颂|载德|启智|润知|致远|笃行|图书)搂"), r"\1楼"),
+    (re.compile(r"以经"), "已经"),
+]
+
+
+def _fix_typos(s: str) -> str:
+    """把手滑字换成正确写法，**只用于判据**。
+
+    改的是送进 `route_of` / `quick_kind` / 模型的文本；前端红框里那句是用户
+    自己输入的原文，不受影响 —— 把人家的话偷偷改掉再说"你是想问…"很别扭。
+    """
+    s = s or ""
+    for pat, rep in _TYPO_RULES:
+        s = pat.sub(rep, s)
+    return s
+
+
+def _undecipherable(text: str) -> bool:
+    """这句话**能不能当成一个问题**？不能就别硬排计划。
+
+    ★ 为什么要在代码里拦：这三种输入落到 plan 都会排出一份七天计划 ——
+      代价 20~30 秒，而答的是一个用户根本没问的问题。判据只认三种显然的情况：
+        ① 一个文字都没有（纯标点 / 空白 / 纯符号）
+        ② 只有一个字（「课」）
+        ③ 同一个字反复（「课课课课」）
+      判据刻意窄：宁可让一句半通不通的话进 Agent 试一次，也不要把真问题拦掉。
+    """
+    t = (text or "").strip()
+    if not t:
+        return True
+    if not re.search(r"[0-9A-Za-z\u4e00-\u9fff]", t):     # ①
+        return True
+    if len(t) == 1:                                        # ②
+        return True
+    return len(set(t)) == 1                                # ③
+
+
+_BLANK_ANSWER = ("没看懂这句要问什么 —— 我这边收到的是空的（或只有符号）。\n\n"
+                 "可以这样问：\n"
+                 "· 今天下午有课吗\n"
+                 "· 休学需要准备什么材料\n"
+                 "· 帮我排这周的复习计划")
+
+
+# ---------------------------------------------------------------------------
+# 「一个我认得的词都没有」—— 短句乱敲不该排计划
+# ---------------------------------------------------------------------------
+# ★ 问题：「来天位」「方话」「心常子因」这类 2~6 个随机汉字，`_undecipherable`
+#   一个都不拦（它不是单字、字也不重复），于是每次 3 轮模型调用、10 秒，
+#   排出一份「2026年11月11日（周三）的学习计划」。用户随手敲几个字就烧额度，
+#   而且回一份他没问的作息表。
+#
+# ★ 判据只能是**正向**的：列出「能表达意图的词」，一个都不命中才拦。
+#   反过来（列噪声特征）永远列不全。
+#
+# ⚠️ 三道保险，因为拦掉真问题比不拦更糟：
+#   ① 只看 ≤ 8 字的短句 —— 句子长了基本都有内容，误拦代价太大；
+#   ② 词表以**双字词**为主，单字只留「吗呢啥咋几哪谁」这种几乎不出现在
+#      随机文本里的；
+#   ③ 单独的时间词（「明天」「今天」）也算意图 —— 那时落 plan 是合理的
+#      （用户就是让排明天的计划），不该被问「你要问什么」。
+#
+# ✗ 故意不收的单字：「来/去/到/看/找/要/该/得/上/下/好/中」——
+#   它们在一段随机汉字里出现的概率太高（「来天位」的「来」就是），
+#   收了等于判据失效。
+_INTENT_WORDS = re.compile("|".join([
+    # ① 疑问 / 请求
+    "怎么", "怎样", "咋", "啥", "什么", "哪", "几", "多少", "为什么", "为啥",
+    "如何", "是否", "能不能", "可不可以", "有没有", "是不是", "行不行", "要不要",
+    "可以", "吗", "呢", "请", "帮", "麻烦", "我想", "想要", "需要", "应该",
+    "谁", "多久", "谢谢", "你好", "骑车", "走过去", "带什么",
+    # ② 动作
+    "查", "看看", "找", "交", "办", "申请", "预约", "借书", "还书", "报名",
+    "打印", "买", "吃", "喝", "复习", "预习", "自习", "学习", "写", "做",
+    "考", "排", "安排", "提醒", "记", "导出", "改", "删", "加", "换",
+    "退", "选", "问", "说说", "说话", "讲", "告诉", "上课", "下课", "考试",
+    "校历", "放假", "开学", "报到", "注册", "缴费", "充值", "挂失", "补办",
+    # ③ 学科 / 学业
+    "高数", "数学", "英语", "物理", "化学", "政治", "体育", "专业课",
+    "四级", "六级", "考研", "论文", "作业", "实验", "报告", "补考",
+    "期末", "期中", "成绩", "学分", "绩点", "课", "节", "书", "笔记", "题",
+    "老师", "教授", "导师",
+    # ④ 时间（单独的时间词也算意图：那时落 plan 是合理的）
+    "今天", "明天", "后天", "昨天", "本周", "这周", "下周", "上周",
+    "星期", "上午", "下午", "晚上", "中午", "早上", "几点", "月", "号", "点半",
+    "周[一二三四五六日天]",
+    # ⑤ 校园实体（粗粒度；细判由 place / route 自己做）
+    "楼", "馆", "厅", "室", "门", "场", "中心", "食堂", "餐厅", "宿舍",
+    "公寓", "校区", "停车", "快递", "驿站", "超市", "操场", "游泳",
+    "图书馆", "银行", "医院", "校园", "学校", "学院", "班",
+    "辅导员", "同学", "室友", "教学楼",
+    # ⑥ 文档对象
+    "校园卡", "一卡通", "学生证", "身份证", "奖学金", "助学金", "贷款",
+    "休学", "复学", "退学", "转专业", "请假", "销假", "证明", "档案",
+    "户口", "志愿", "实习", "毕业", "学位", "报销", "发票", "保险",
+    "体检", "疫苗", "心理",
+    # ⑦ 情绪 / 身体
+    "累", "烦", "焦虑", "压力", "难过", "开心", "心情", "情绪", "睡",
+    "失眠", "孤独", "丧", "崩", "饿", "生病", "发烧", "感冒",
+    # ⑧ 天气（判据漏一个词就把真问题拦掉，所以这里也列一遍）
+    "天气", "下雨", "下雪", "气温", "温度", "带伞", "冷不冷", "热不热", "台风",
+]))
+
+# 这句话我看不出任何意图时的回答。**不说"你没说清"** —— 那是在怪用户；
+# 说"我没看懂"，并给三条能直接照抄的例句。
+_NO_INTENT_ANSWER = ("这句我没看出要问什么。\n\n"
+                     "可以直接说一句具体的，比如：\n"
+                     "· 今天下午有课吗\n"
+                     "· 从知行楼到博文楼多远\n"
+                     "· 休学需要准备什么材料")
+
+
+def _no_intent(text: str) -> bool:
+    """短句里一个「能表达意图的词」都没有 → 别排计划，反问一句。
+
+    ★ 与 `_undecipherable` 是互补的两道：那个管"根本不成句"（空的、单字、
+      重复字），这个管"成句了但看不出问什么"（乱敲的 3~8 个字）。
+
+    ⚠️ 长度阈值 8 是量出来的：真实短问句（「明天有课吗」5 字、
+      「退学怎么办」5 字、「校园卡丢了」5 字）都在 8 以内且必含词表中的词；
+      而 8 字以内一个词都认不出的，实测全是噪声。
+    """
+    t = (text or "").strip()
+    if not t or len(t) > 8:
+        return False
+    return not _INTENT_WORDS.search(t)
+
+# 一句中文都没有时，中文模型帮不上忙 —— 与其排一份计划，不如说清边界。
+_NON_CJK_ANSWER = ("我目前只认中文提问。用中文说一句就行，比如「图书馆怎么走」「今天有课吗」。")
+
+
 _LOCAL_ASK_MISS = ("这段时间 AI 服务没有响应，这个问题没答上来。"
                    "课表、空档、今天有没有课这类问题我可以直接查，随时问。")
+
+
+# ---------------------------------------------------------------------------
+# 「那我该找谁」—— 拒答之后的追问
+# ---------------------------------------------------------------------------
+# ★ 为什么单独处理：这句话在对话里必然出现（说了"手册没写"，下一句自然是"那找谁"），
+#   而它没有主语，拼上上文去检索会漂：问校园卡补办该找谁，捞回《一卡通充值指南》，
+#   答成"去支付宝充值"。**答非所问比拒答更糟** —— 用户会照着错的方向走。
+#   归口手册里没写成表，所以只说确定的两条，其余明确不猜。
+_WHO_Q = re.compile(r"找谁|联系谁|哪个部门|哪个窗口|归谁|归口|"
+                    r"去哪问|去哪办|到哪办|在哪办|找哪个|问谁|谁来管|"
+                    # ★「去哪交」是最常见的问法之一，原来一个都不认：
+                    #   串「休学要什么材料 → 那要多久 → 去哪交」，第三句落 plan
+                    #   排了一份作息表。问的是"材料交到哪"，答的是"今天没课"。
+                    r"去哪交|在哪交|交给谁|递给谁|往哪交|交到哪")
+_WHO_ASK_WHICH = ("你指的是哪件事？说一句我就去查 —— "
+                  "比如「休学要准备什么材料」「校园卡丢了怎么补」。")
+_WHO_ANSWER = (
+    "手册里没有归口表，这条我不猜。\n"
+    "能确定的两条：学籍、课程、考试这类找教务处（0591-83969194）；"
+    "其余生活类事务（校园卡、宿舍、报修）先问辅导员 —— 他知道具体窗口。\n"
+    "另外，如果刚才那条流程回答里写了「办公地点」，材料就交到那里。\n"
+    "也可以把问题写进「反馈」，我们会补进手册。"
+)
 
 
 def _local_answer(courses: list, goal: str, today) -> str:
@@ -683,16 +1538,26 @@ def save_timetable(payload: TimetableUpdate, user: User = Depends(get_current_us
 
     早期版本直接 delete 该用户全部课程，改成三周视图后那样会互相覆盖，
     所以这里只删「本次提交日期范围内的那些天」，再写回新数据。
+
+    ★ 先清洗再算区间：一条日期非法的脏数据如果混进来，按它算出的
+      「区间」可能把好几周的课一起删掉。清洗后只用合法日期定范围。
     """
-    days = sorted({c.date for c in payload.courses if c.date})
+    cleaned, skipped = _clean_all(payload.courses)
+    days = sorted({c.date for c in cleaned if c.date})
     if days:
         db.query(Course).filter(
             Course.user_id == user.id,
             Course.date >= days[0], Course.date <= days[-1],
         ).delete(synchronize_session=False)
-    count = _write_courses(db, user, payload.courses)
+    count = _write_courses(db, user, cleaned)
     db.commit()
-    return {"ok": True, "count": count}
+    out = {"ok": True, "count": count}
+    if skipped:
+        # 前端 `api()` 只关心 HTTP 状态，多出的字段不会破坏它；
+        # 但要把原因带回去，否则用户看到「已保存」却少了一条，会以为丢数据。
+        out["skipped"] = len(skipped)
+        out["skippedReasons"] = skipped[:5]
+    return out
 
 
 @router.post("/timetable/inherit")
@@ -788,6 +1653,14 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
     所以**课表为空不是拒绝的理由**，反而是最需要一份通用大学学习计划的时候。
     这里把「空课表」当成一种正常输入，交给下面的提示词处理。
     """
+    # 一次提问最多会调 3 次模型（识别意图 → 调工具 → 收口）。
+    # 手抖连点、脚本重放都会把额度成倍烧掉，所以在入口按用户计一次数。
+    if not _rate_allow(f"plan:{user.id}", limit=20, window_sec=60):
+        raise HTTPException(
+            status_code=429,
+            detail="问得有点快，缓一分钟再试。同一句话不用重复发，我正在写。",
+        )
+
     # ---- 课表来源：前端优先，数据库兜底 ----
     if req.courses:
         courses = [{
@@ -806,7 +1679,12 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
                     "weeks": c.weeks or ""}
                    for c in rows]
 
-    goal = (req.goal or "").strip() or "全面提升成绩"
+    # ★ 先洗不可见字符，再判能不能成问 —— 顺序不能反：带零宽字符的
+    #   「明天有课吗」看起来是 5 个字，洗掉之后才是能被正则认出的那一句。
+    # ★ 再顺手归一最常见的手滑字（棵->课 / 心倩->心情 / 博文搂->博文楼）：
+    #   「今天下午有棵吗」原来判据一条都认不出，落到 plan 排了一份作息表。
+    _goal_clean = _fix_typos(_INVISIBLE.sub("", req.goal or "").strip())
+    goal = _goal_clean or "全面提升成绩"
     days = max(1, min(30, req.days or 7))
     # 学生画像拼成一句，没有就不提
     who = "".join(x for x in [req.grade.strip(), req.major.strip()] if x)
@@ -819,7 +1697,9 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
     # ⚠️ 只取 **user 原话**，且只取最近 3 轮、每条截断 200 字：
     #    计划正文动不动两三千字，把此前的 assistant 全文回灌进 prompt，
     #    既贵又没用 —— 模型需要知道的是「他还提过什么要求」，不是再读一遍自己写的计划。
-    prev = [str((m or {}).get("content") or "").strip()
+    # ★ 上文同样要洗不可见字符：复制来的句子会把它带进 history，
+    #   而「那要多久」这类追问全靠上文判类型，一处被切断就整条链断掉。
+    prev = [_fix_typos(_INVISIBLE.sub("", str((m or {}).get("content") or "")).strip())
             for m in (req.history or [])
             if isinstance(m, dict) and m.get("role") == "user"]
     prev = [p[:200] for p in prev if p and p != goal][-3:]
@@ -839,7 +1719,13 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
         ctx_line = ("这是连续对话。在这条之前，用户还说过："
                     + "；".join(f"「{p}」" for p in prev)
                     + "。请结合前后语境理解这一次的要求"
-                      "（例如「改成两周」是在改天数，「再细一点」是在改详略）。")
+                      "（例如「改成两周」是在改天数）。"
+                      # ★「再细一点」不能只是把同样的话再写一遍 ——
+                      #   实测收到的第二版和第一版一模一样，用户看不出"细"在哪。
+                      #   细化有具体落点：写到第几章、哪类题、做多少。
+                      "如果说的是「再细一点 / 详细点 / 具体点」，"
+                      "每一段都要给出**可核对的落点**：第几章、哪类题、做多少道、"
+                      "或者完成到什么程度；把上一版原样再写一遍不算细化。")
     if prev_steps:
         # ⚠️ 必须限定用途：课表/空档是**会变**的（今天读到的是这周，明天就不是了），
         #    让模型把它当既定事实直接背出来，比不知道更危险。
@@ -870,33 +1756,105 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
     #   ⚠️ 本版本没有 intent_of 的三档判定，
     #      此处采用**窄口径**直接判定，不影响其他说法：加点靠结构化解析，
     #      问课靠 _local_ask_first（它自己会判"这句话跟课表有没有关系、点没点日期"）。
-    def _resp(plan_text: str, steps=None):
+    def _resp(plan_text: str, steps=None, action=None):
         """本接口唯一的出口。
 
         顺手把这次请求消耗的 token 带出去（`usage.take()` 会清空本请求的累计值，
         所以只能在出口处取一次；取完不带出去，这批数字就丢了）。
         评测脚本与成本核算都依赖它 —— 没有它，「一次对话多少钱」只能靠估。
+
+        `action` 是回答下面那个可点的去处（见 `_emotion_action`）。默认 None：
+        绝大多数回答没有"下一步该去哪个页面"，硬给一个只会分散注意力。
         """
         return PlanResponse(plan=plan_text, trace=steps or [],
-                            usage=_usage.summary(_usage.take()))
+                            usage=_usage.summary(_usage.take()),
+                            action=PlanAction(**action) if action else None)
 
-    # ★ 判定抽成 `route_of()`，**路由与评测脚本共用同一份判据**。
-    # ⚠️ 短追问要**带着上一句一起判**：「那要多久」「还要带什么」这类句子本身
-    #    没有任何可路由的成分，单看它只能落到 plan（于是给一份作息表）。
-    #    这里只把"路由用的探针"拼上上文，`goal` 本身不动 —— 回答内容仍按原句生成。
-    _route_probe = goal
-    if prev:
-        _last = prev[-1]
-        if len(goal) <= 8 or re.match(r"^(那|这|它|还|再|另外|具体|然后)", goal):
-            _route_probe = _last + " " + goal
-    _route = route_of(_route_probe, courses, ddate.today())
+    # ★ 路由：判据抽成 `route_of()`（**路由与评测脚本共用同一份**），
+    #   多轮探针的拼法抽成 `resolve_route()`（那里写清了三种情况，也能单测）。
+    #   这里只调一次，`goal` 本身不动 —— 回答内容仍按原句生成。
+    _route_probe, _route, _own_route = resolve_route(
+        goal, prev, courses, ddate.today())
+
+    # ★ 检索用的上文（`carry`）与路由走同一份判断：本句自带主语（`_own_route`
+    #   非 plan）的时候**不要 carry** —— 「那图书馆几点关门」的主语就在句子里，
+    #   把上一句「帮我排这周的计划」拼进检索词，只会把召回带偏。
+    _carry = prev[-1] if (prev and not _own_route) else ""
+
+    # ★★★ 形不成问题的输入：**反问，不排计划**。
+    #   实测「？？？？？？」「课」「课课课课」都会排出一份七天计划，
+    #   耗时 20~30 秒 —— 用户问了个啥都没说清的东西，系统却给他安排了一周。
+    #
+    #   ⚠️ 顺序在 `small_talk` **之后**：「嗯」「哦」「好」都是一个字，
+    #      但它们不是"看不懂"，而是一句应声 —— 先判它们，回答才不是
+    #      「没看懂这句要问什么」。判据本身不改，只调先后。
+    if not small_talk(_goal_clean) and _undecipherable(_goal_clean):
+        return _resp(_BLANK_ANSWER)
+
+    # ★ 一句中文都没有：中文模型帮不上忙。给一句边界说明，
+    #   比排一份他看不懂的计划诚实。
+    if not re.search(r"[\u4e00-\u9fff]", _goal_clean):
+        return _resp(_NON_CJK_ANSWER)
 
     # ★★★ 寒暄/道谢/应声：一句话直接回，**不进 Agent**。
     #   放在所有分支最前面 —— 「你好」既不查课表、也不查文档、更不排计划。
     #   不短路时这一句要 34 秒、1 万 token、两次工具调用。
-    _st = small_talk(goal)
+    _st = small_talk(_goal_clean)
     if _st:
         return _resp(_st)
+
+    # ★ 情绪表达：先接住人。与寒暄同一性质 —— 一句话就能答完，
+    #   **不该进 Agent**（进了就会被当成"要排计划"）。
+    # ★ 带跳转按钮：光在正文里写「去情绪陪伴页」不够 —— 用户还得自己找顶栏、
+    #   回忆刚才说了什么、到那边再打一遍。按钮把这三步全省掉。
+    # ⚠️ 危机那一句**不给按钮**：这时候该推的是身边真能立刻联系上的人
+    #   （文案里已写清 120/110/辅导员），而不是"去跟 AI 聊聊"。
+    _mr = mood_reply(_goal_clean)
+    if _mr:
+        _crisis = bool(_CRISIS_Q.search(_goal_clean))
+        return _resp(_mr, action=None if _crisis else _emotion_action(goal))
+
+    # ★ 心理服务类（「心理咨询怎么预约」「心理中心在哪」）：手册和点位表里
+    #   都没有这一条，那就明说查不到、别排计划 —— 再把人送到情绪页。
+    if _PSY_Q.search(_goal_clean) and not _PSY_NOT.search(_goal_clean):
+        return _resp(_PSY_REPLY, action=_emotion_action(goal))
+
+    # ★ 元问题（「你能做什么」）同理，而且更该短路：它是**胶囊里的一等公民**，
+    #   点了必然被问。交给 plan 会回一份七天计划 —— 问的是"你有啥用"，
+    #   答的是"你周三八点有课"。
+    _mt = meta_talk(goal)
+    if _mt:
+        return _resp(_mt)
+
+    # ★★★ 「那我该找谁 / 归哪个部门 / 去哪办」—— 这类问句**不能送去检索**。
+    #   它缺主语（"那"指上一件事），拼上上文之后的向量检索几乎必然漂移：
+    #   实测「校园卡丢了怎么补」→ 拒答 →「那我该找谁」，
+    #   捞回《校园一卡通线上充值指南》，答成了"去支付宝充钱"——**答非所问比拒答更糟**。
+    #   判据不看路由：不管它被判成 docs 还是 place，问的都是"这件事归谁"。
+    #   只在极短句或指代句上生效，「休学要找谁审批」这种完整句照常查手册。
+    if _WHO_Q.search(goal) and (is_followup(goal) or len(goal.strip()) <= 6):
+        return _resp(_WHO_ANSWER if prev else _WHO_ASK_WHICH)
+
+    # ★「我现在该干什么」按当前时刻算，同样不进 Agent。
+    #   它要的是"下一节几点"，不是七天作息表；而课表和时钟都在手上。
+    _now = now_advice(courses, goal)
+    if _now:
+        _tr_now = [{"tool": "get_timetable",
+                    "args": {"date": ddate.today().isoformat()},
+                    "ok": True, "summary": "按当前时刻核对今天的课表"}] if courses else []
+        return _resp(_now, _tr_now)
+
+    # ★★★ 短句里一个能表达意图的词都没有：「来天位」「方话」「心常子因」。
+    #   这类输入 `_undecipherable` 一个都不拦（不是单字、字也不重复），
+    #   于是每次 3 轮工具调用、10 秒，排出一份「周三的学习计划」。
+    #   ⚠️ 位置在所有固定口径**之后**：上面那些（寒暄 / 情绪 / 元问题 / 归口 /
+    #      现在该干什么）本来就该被它们接走，不能在这里被抢。
+    #   ⚠️⚠️ 只在 `_route == "plan"` 时生效 —— 判据漏一个词就把真问题拦掉，
+    #      而路由已经能识别出 quick / docs / course / local_ask 的句子，
+    #      本来就说明它有意图。实测漏掉的第一个词就是「天气」：
+    #      「福州天气」被判成 quick，却被这里拦成「没看出要问什么」。
+    if _route == "plan" and _no_intent(_goal_clean):
+        return _resp(_NO_INTENT_ANSWER)
 
     if _route == "schedule_add":
         _done, _txt, _tr = _apply_schedule_add(db, user, goal, ddate.today())
@@ -910,15 +1868,78 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
     #   现在判出来之后**只跑一个工具 + 模板化回答**，不调模型：
     #   天气和楼名是确定数据，没有理由让它等 20 秒，更没有理由给模型编的机会。
     if _route == "quick":
-        _qk = quick_kind(goal) or ""
+        # ★★★ 这里必须用 `_route_probe`（可能拼了上文），**不能再用 `goal`**。
+        #   路由判 quick 用的是探针，分类却看原句，两边判据不一致 ——
+        #   「走过去要多久」单看没有任何实体，quick_kind 返回 None，
+        #   于是落进下面的 `else` 按 course 查了一遍课表，quick_answer 又说不出话，
+        #   最后一路滑到 plan，交出一份七天计划（在线实测，两次）。
+        #   一句话只该有一套判据：判它 quick 用的是哪句，取类也必须是同一句。
+        _qk = quick_kind(_route_probe) or ""
         if _qk == "campus":
             # 楼名表是常量，一个工具都不用调 —— 连 trace 都留空，
             # 前端就不会显示「Agent 查了课表」这种根本没发生的事。
             return _resp(quick_answer("campus", {}), [])
+        if _qk == "route":
+            # ★ 距离题现在**能真算**：起终点都在校内时，用后端那份自建路网
+            #   （`services/campus_route.py`，与「校园地图」页同一张图）算真实
+            #   步行米数。高德那条路仍然不用 —— 它只认市政道路，校内短路会绕长，
+            #   两边给出两个数只会让人不信。
+            #   trace 仍留空：这不是一次工具调用，是本地计算，写进去等于谎报。
+            _rf, _rt = _route_points(goal)
+            if not _rt and prev:
+                # 追问「走过去要多久」里没有地名，目的地在上文那句
+                _rf2, _rt2 = _route_points(prev[-1])
+                _rt = _rt or _rt2
+                _rf = _rf or _rf2
+            _qres: dict = {"from": _rf, "to": _rt}
+            _calc = None
+            try:
+                from services import campus_route as _cr
+                if _cr.available() and _rf and _rt:
+                    _pa, _pb = _cr.resolve_place(_rf), _cr.resolve_place(_rt)
+                    if _pa and _pb and _pa["name"] != _pb["name"]:
+                        _calc = _cr.plan_route([_pa["lng"], _pa["lat"]],
+                                               [_pb["lng"], _pb["lat"]])
+                        if _calc:
+                            _calc["from_name"] = _pa["name"]
+                            _calc["to_name"] = _pb["name"]
+                            _qres["route"] = _calc
+            except Exception as e:               # noqa: BLE001 —— 算不出来就退回旧文案
+                logger.warning("校内路线计算失败：%s: %s", type(e).__name__, e)
+            # ⚠️ 必须把原句一起传进去：`quick_answer` 要从句子里读「骑车」
+            #    这类前提。只传 res 的话，「骑车去知行楼要多久」会被按步行答。
+            _qtxt = quick_answer("route", _qres, goal)
+            if _qtxt:
+                return _resp(_qtxt, [])
+        if _qk == "nearest":
+            # ★ 多目标比较：算，不查手册。原来这句落 docs，答「学校手册里
+            #   没有写哪个食堂离图书馆最近」—— 坐标和路网都在手里。
+            _nref, _ncat = _nearest_args(goal)
+            if not _nref and prev:
+                _nref, _ncat2 = _nearest_args(prev[-1])
+                _ncat = _ncat or _ncat2
+            _nres: dict = {"ref": _nref, "cat": _ncat}
+            try:
+                from services import campus_route as _cr
+                if _cr.available() and _nref and _ncat:
+                    _nres["items"] = _cr.nearest(_nref, _ncat)
+                    if not _nres["items"]:
+                        _nres["ref"] = ""          # 参照点认不出 -> 问清从哪算
+            except Exception as e:               # noqa: BLE001
+                logger.warning("最近设施计算失败：%s: %s", type(e).__name__, e)
+            _qtxt = quick_answer("nearest", _nres)
+            if _qtxt:
+                return _resp(_qtxt, [])
         if _qk == "weather":
             _qtool, _qargs = "get_weather", {}
         elif _qk == "place":
-            _qtool, _qargs = "get_building_info", {"text": _place_text(goal)}
+            # ★ 追问「走过去要多久」「那边怎么走」里**没有地点**，地点在上一句。
+            #   直接拿本句去查楼名表，得到的是"没听清是哪个地点" ——
+            #   学生刚说完博文楼，系统反问他博文楼是哪儿。
+            _pt = _place_text(goal)
+            if not _PLACE_ENTITY.search(goal) and prev:
+                _pt = _place_text(prev[-1]) or _pt
+            _qtool, _qargs = "get_building_info", {"text": _pt}
         else:                                    # course
             _qtool, _qargs = "get_timetable", {}
         _qres, _qsum = await _run_tool(
@@ -938,7 +1959,7 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
         #   向量库里召回不到任何东西（句子太短，既没有实体也没有动作）。
         # ★ 文档路也要给 trace：它没有 function calling，空着的话对话页显示"0 步"，
         #   答得再准也像凭空生成的。
-        _doc, _dtr = await ask_docs_with_trace(goal, carry=prev[-1] if prev else "")
+        _doc, _dtr = await ask_docs_with_trace(goal, carry=_carry)
         if _doc:
             return _resp(_doc, _dtr)
 
@@ -946,10 +1967,20 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
     #   改之前「高数怎么复习」会被当成 plan，问的是"怎么学"，收到一张时间表。
     if _route == "explain":
         _coach = await ask_coach(goal, who_line=who_line, context=ctx_line)
-        return _resp(_coach or local_coach(goal))
+        # ★ 「焦虑怎么调整」这类句子被交到教练手里是因为它**要方法**，
+        #   但它同时也是一句情绪。方法给完，再递一个能继续说下去的地方 ——
+        #   问"怎么调整"的人，往往也需要有人听。
+        _eact = _emotion_action(goal) if _MOOD_Q.search(_goal_clean) else None
+        return _resp(_coach or local_coach(goal), action=_eact)
 
     if _route == "local_ask":
-        _la = _local_ask_first(courses, goal, ddate.today())
+        # ★★★ 与 quick 分支同一条规矩：**判它 local_ask 用的是哪句，取答案也必须是同一句**。
+        #   原来这里传 `goal`：追问「那下午呢」路由判出来是 local_ask
+        #   （探针是「明天有几节课 那下午呢」），取值却用四个字的「那下午呢」——
+        #   里面既没有日期也没有课表词，`_local_ask_first` 返回 None，
+        #   `if _la:` 不成立，于是一路滑到 plan，交出一份作息表。
+        #   同一句话用了两套判据，这类错只会在"拼了上文"的追问上现形。
+        _la = _local_ask_first(courses, _route_probe, ddate.today())
         if _la:
             return _resp(_la[0], _la[1])
 
@@ -985,14 +2016,18 @@ def _local_plan(courses: list, goal: str, days: int, start=None) -> str:
     """
     # 有没有课 —— 只影响开头那句说明的措辞（下面每天按 _course_on_date 现算）
     has_courses = any((c.get("name") or "").strip() for c in courses)
+    # ★ 措辞要区分「没配 Key」和「这次慢了」。
+    #   早先一律写「AI 服务未配置或暂时不可用」，于是网络抖一下就说自己没配置，
+    #   用户以为要装什么东西；而真正的原因是模型排队超了时限。
+    #   现在只说"这次没等到完整结果"，既诚实又不把人往配置上引。
     lines = [
         f"【学习目标】{goal}",
         "",
-        f"【未来 {days} 天安排（本地生成·未接入 AI）】",
-        ("说明：当前 AI 服务未配置或暂时不可用，以下为按你的时间表空档自动排出的计划框架，"
-         "可先照着执行。") if has_courses else
-        ("说明：当前 AI 服务未配置或暂时不可用。你的时间表还是空的，下面按**大学生没有排课的"
-         "一天**排出了通用作息框架 —— 等你导入时间表后重新生成，会按真实空档重排。"),
+        f"【未来 {days} 天安排（本地生成）】",
+        ("说明：这次没等到 AI 的完整结果（多半是网络或模型排队），"
+         "下面先按你的时间表空档排一份框架，可以照着走。") if has_courses else
+        ("说明：这次没等到 AI 的完整结果。你的时间表还是空的，下面按**大学生没有排课的"
+         "一天**排出通用作息框架 —— 导入时间表后重新生成，会按真实空档重排。"),
         "",
         "【每天的基本节奏】",
         "  · 08:00-11:30 上午段：状态最好，留给最难的专业课 / 需要深度思考的内容",
@@ -1010,7 +2045,7 @@ def _local_plan(courses: list, goal: str, days: int, start=None) -> str:
         out = [
             f"【学习目标】{goal}",
             "",
-            f"【未来 {days} 天安排（本地生成·未接入 AI）】",
+            f"【未来 {days} 天安排（本地生成）】",
             "说明：这次 AI 没在时限内返回，下面按**你自己定的时间安排**逐日排好了。",
             f"固定时间窗：{_rc['start']}-{_rc['end']}",
             "",
@@ -2014,6 +3049,12 @@ async def import_timetable_image(payload: ImportImageIn,
     刻意不直接写库：识别结果需要用户过一眼（标黄的那些格），
     确认/补全后再走已有的 POST /timetable 保存，避免脏数据直接进课表。
     """
+    # 视觉模型比文本贵得多（一次识别要两轮），连点「重新识别」最容易烧额度。
+    if not _rate_allow(f"import-image:{user.id}", limit=8, window_sec=60):
+        raise HTTPException(
+            status_code=429,
+            detail="识别得有点频繁，等一分钟再试。上一张图还在读。",
+        )
     slots = db.query(TimeSlot).order_by(TimeSlot.order_no).all()
     slot_items = [_slot_out(s) for s in slots]
 

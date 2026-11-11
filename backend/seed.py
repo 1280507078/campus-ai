@@ -125,7 +125,7 @@ def seed_admin(db):
     """
     from config import settings
     from models.orm import User
-    from routers.auth import hash_pwd      # 懒导入：避免 seed 与 routers 循环引用
+    from routers.auth import hash_pwd, verify_pwd   # 懒导入：避免循环引用
 
     name = (getattr(settings, "ADMIN_USERNAME", "") or "").strip()
     pwd = (getattr(settings, "ADMIN_PASSWORD", "") or "").strip()
@@ -140,7 +140,7 @@ def seed_admin(db):
         #   叫 admin 的普通账号；升级后无条件提权，等于把后台送给抢注这个名字的人。
         #   所以**只有密码和配置一致时**才升级（也就是「这本来就是当初
         #   用默认密码建的那个管理员，只是老版本没有 is_admin 字段」）。
-        if u.hashed_password == hash_pwd(pwd):
+        if verify_pwd(u.hashed_password, pwd):
             u.is_admin = True               # 老库里的同名管理员升级
             db.commit()
             return 1
@@ -185,7 +185,7 @@ def seed_demo(db):
     from config import settings
     from datetime import date as ddate, timedelta
     from models.orm import User, Course
-    from routers.auth import hash_pwd      # 懒导入：避免 seed 与 routers 循环引用
+    from routers.auth import hash_pwd      # 懒导入：避免循环引用
 
     name = (getattr(settings, "DEMO_USERNAME", "") or "").strip()
     pwd = (getattr(settings, "DEMO_PASSWORD", "") or "").strip()

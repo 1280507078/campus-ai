@@ -24,6 +24,7 @@ const HTML = fs.readFileSync(path.join(ROOT, "frontend/plan.html"), "utf8");
 const JS = fs.readFileSync(path.join(ROOT, "frontend/js/planner-plan.js"), "utf8");
 const CSS = fs.readFileSync(path.join(ROOT, "frontend/css/style.css"), "utf8");
 const CORE = fs.readFileSync(path.join(ROOT, "frontend/js/planner-core.js"), "utf8");
+const EMO = fs.readFileSync(path.join(ROOT, "frontend/js/emotion-chat.js"), "utf8");
 
 let pass = 0, fail = 0;
 function check(title, cond, detail = "") {
@@ -237,6 +238,147 @@ check("★ 示例问题胶囊有样式、且带焦点环（不是裸按钮）",
   /\.plan-chip \{/.test(CSS) && /\.plan-chip:focus-visible/.test(CSS));
 check("★ reduced-motion 下胶囊不做位移",
   /prefers-reduced-motion: reduce\) \{\s*\.plan-chip/.test(CSS));
+
+console.log("\n--- ⑤ 依据可见 / 失败可重试 ---");
+// ★ 只报「命中 2 篇」是一句无法证伪的话：学生核对不了，评审也看不出是不是真查了。
+check("★ 调用记录能展开原文依据（snippetsHtml + details）",
+  /function snippetsHtml/.test(JS) && /<details class="at-more">/.test(JS)
+  && /snippetsHtml\(s\.snippets\)/.test(JS));
+// 「查过、没有」和「查到了」画成同一个绿勾，拒答就变成了系统在敷衍
+check("★ 检索没命中画中性点，不画绿勾",
+  /s\.hit === false/.test(JS) && /at-step-miss/.test(JS) && /"○"/.test(JS));
+// 拒答那一轮压根没有流程可讲，再让人问「要跑几个部门」是自相矛盾
+check("★ 拒答之后不给「这个流程要跑几个部门」",
+  /const refused = docs\.hit === false/.test(JS) && /if \(refused\) return/.test(JS));
+// 「这个流程」在屏幕上无所指：用检索词当主语，句子才有主
+check("★ 追问带主题词（从检索词里抠）",
+  /function docTopic/.test(JS) && /kw \+ "要跑几个部门"/.test(JS));
+// 失败只把错误文本塞进气泡，用户唯一能做的是自己重打一遍那句话
+check("★ 失败气泡带「重试这一句」",
+  /function retryPlan/.test(JS) && /onclick="retryPlan\(/.test(JS)
+  && /failed: true, retry: text/.test(JS));
+// sendPlan 会重新 push 用户这句，不摘就会看见两条一样的提问
+check("★ 重试时把原提问一起摘掉（否则同样的问题出现两条）",
+  /last\.content === q\) keep\.pop\(\)/.test(JS));
+check("★ 依据折叠与失败气泡有样式",
+  /\.at-more > summary/.test(CSS) && /\.plan-failed/.test(CSS) && /\.at-step-miss \.at-ico/.test(CSS));
+
+console.log("\n--- ⑥ 胶囊只放答得好的问题 ---");
+// 胶囊是这一页对外的承诺：点了一定会被问，答不上来比不提供更伤。
+// 「你能做什么」由后端固定文案回答（meta_talk），「什么时候放寒假」查的是校历。
+check("★ 空对话给「你能做什么」「什么时候放寒假」",
+  /"你能做什么"/.test(JS) && /"什么时候放寒假"/.test(JS));
+check("★ 追问里也带这两句（换轨，不再重复问课表）",
+  /return \["明天有几节课", "有晚课吗", "什么时候放寒假"\]/.test(JS));
+// ★ 追问建议必须剔掉刚问过的那句：问「明天有几节课」，答完又给「明天有几节课」，
+//   点下去问的还是同一件事，看起来像系统没在听。
+check("★ 追问建议会剔掉刚问过的那句（pickChips）",
+  /function pickChips\(m, idx\)/.test(JS) && /\.filter\(t => t !== asked\)/.test(JS)
+  && /chipsHtml\(pickChips\(m, idx\)\)/.test(JS));
+// 每轮都挂「这周哪天空」重复度高，且和刚答的内容常常是一回事
+check("★ 追问胶囊里不再出现「这周哪天空」",
+  !/["']这周哪天空["']/.test(JS));
+// 排过计划就该围绕这份计划改，而不是让人从课表问起
+check("★ 排过计划时追问是「改成 3 天」而不是查课表",
+  /find_free_slots"\) >= 0\) \{\s*\n\s*return \["改成 3 天"/.test(JS));
+
+// ---------------------------------------------------------------------------
+// ⑦ 依据折叠的可点区域
+// ---------------------------------------------------------------------------
+// ★ 「查看依据」文字只有 12px，实测 boundingBox 高 19px —— 手机上点不中。
+//   桌面鼠标能忍，触屏不能：这一行是「回答可核对」的唯一入口。
+check("★ 手机上「查看依据」补了纵向内边距（19px 太难点）",
+  /@media \(max-width: 620px\)[\s\S]{0,160}\.at-more > summary \{ padding: 7px 0; \}/.test(CSS));
+
+// ---------------------------------------------------------------------------
+// ⑧ 情绪类回答的跳转按钮（去「情绪陪伴」）
+// ---------------------------------------------------------------------------
+// ★ 为什么光有 href 不算完：`action.href` 是后端给的字符串（常量 + 用户原话）。
+//   直接拼进 `<a href="...">` 就是把外部字符串当属性值，一个 `javascript:`
+//   就够了。这里把 `safeHref` 抠出来**真跑**，确认它挡得住。
+const SAFE_M = JS.match(/function safeHref\(h\) \{[\s\S]*?\n\}/);
+check("planner-plan.js 里能定位到 safeHref", !!SAFE_M);
+if (SAFE_M) {
+  // eslint-disable-next-line no-eval
+  const safeHref = eval("(function(){" + SAFE_M[0] + ";return safeHref;})()");
+  check("放行站内相对地址", safeHref("emotion-chat.html?ask=%E6%88%91") !== "",
+    safeHref("emotion-chat.html?ask=%E6%88%91"));
+  check("★ 挡住 javascript: 伪协议", safeHref("javascript:alert(1)") === "");
+  check("★ 挡住 data: 伪协议", safeHref("data:text/html,<b>x</b>") === "");
+  check("★ 挡住协议相对地址 //evil.com", safeHref("//evil.com/x") === "");
+  check("空值返回空串", safeHref("") === "" && safeHref(null) === "" && safeHref(undefined) === "");
+}
+
+const ACT_M = JS.match(/function actHtml\(a\) \{[\s\S]*?\n\}/);
+check("planner-plan.js 里能定位到 actHtml", !!ACT_M);
+if (ACT_M) {
+  const esc = s => String(s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // actHtml 调 safeHref，两个一起注入（缺一个就是 ReferenceError）
+  // eslint-disable-next-line no-eval
+  const actHtml = eval("(function(escapeHtml){"
+    + (SAFE_M ? SAFE_M[0] : "function safeHref(h){return String(h||\"\");}")
+    + ACT_M[0] + ";return actHtml;})")(esc);
+  const html = actHtml({ label: "去「情绪陪伴」聊聊",
+    href: "emotion-chat.html?ask=%E6%88%91", hint: "刚才那句会一起带过去" });
+  check("渲染出 .plan-act 容器与可点链接",
+    /class="plan-act"/.test(html) && /<a href="emotion-chat\.html/.test(html), html);
+  check("按钮有去向、下面有一行说明", /去「情绪陪伴」聊聊/.test(html) && /plan-act-hint/.test(html));
+  check("没有 action 时不渲染任何东西", actHtml(null) === "" && actHtml({}) === "");
+  check("★ href 不合法时整块不渲染（不是渲染成死链）",
+    actHtml({ label: "x", href: "javascript:alert(1)" }) === "");
+  check("★ 文案里的尖括号会被转义（用户原话不能进 HTML）",
+    actHtml({ label: "<img onerror=1>", href: "emotion-chat.html" }).indexOf("<img") < 0);
+}
+
+check("★ sendPlan 把响应里的 action 存进消息", /action = data\.action \|\| null/.test(JS)
+  && /content: plan, trace, action \}/.test(JS));
+// ★ 带跳转的那一条不挂追问胶囊：这一轮下一步已经明确，再摆两句「帮我排计划」
+//   等于刚说完"先不排"就把人往计划上拽。
+check("★ 带 action 的回答不挂追问胶囊",
+  /isLast && !m\.action \? chipsHtml/.test(JS));
+
+// 样式：跳转必须是品牌色实底，和「只填输入框」的灰蓝胶囊在视觉上分开
+check("★ 跳转按钮用品牌实底、和追问胶囊分得开",
+  /\.plan-act a \{[\s\S]{0,200}background: var\(--brand\); color: #fff;/.test(CSS));
+check("焦点走 --ring 双环（与站内其它按钮一致）",
+  /\.plan-act a:focus-visible \{ outline: none; box-shadow: var\(--ring\); \}/.test(CSS));
+
+// ---------------------------------------------------------------------------
+// ⑨ 正文里的行内反引号
+// ---------------------------------------------------------------------------
+// ★ 模型会把提示词里的举例连反引号一起抄出来：`来源：《图书馆开放时间》`。
+//   正文只认加粗，那两个反引号在屏幕上就是两个裸符号。
+//   这里真跑 planTextHtml 确认它被去掉，且来源行仍然转灰。
+const PT_M = JS.match(/function planTextHtml\(text\) \{[\s\S]*?\n\}/);
+check("planner-plan.js 里能定位到 planTextHtml", !!PT_M);
+if (PT_M) {
+  const esc = s => String(s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // eslint-disable-next-line no-eval
+  const planTextHtml = eval("(function(escapeHtml){" + PT_M[0] + ";return planTextHtml;})")(esc);
+  const out = planTextHtml("`来源：《图书馆开放时间》`");
+  check("★ 反引号被去掉，不留在屏幕上", !out.includes("`"), out);
+  check("来源行仍转成 .doc-src（灰一档）", /class="doc-src"/.test(out), out);
+  check("加粗照旧", /<b>重点<\/b>/.test(planTextHtml("**重点**")));
+  check("正常正文里的反引号成对去掉、单边不动",
+    planTextHtml("看 `A` 这一段") === "看 A 这一段"
+    && planTextHtml("落单的 ` 符号") === "落单的 ` 符号");
+}
+
+// ---------------------------------------------------------------------------
+// ⑩ 情绪页接住「带过来的一句」
+// ---------------------------------------------------------------------------
+check("情绪页会读 ?ask= 参数", /URLSearchParams\(location\.search\)\.get\("ask"\)/.test(EMO));
+check("★ 只预填、不自动发送（预填后由用户按回车）",
+  /input\.value = ask;/.test(EMO) && !/\bsend\(\)/.test(EMO.slice(EMO.indexOf("function carryFromPlanner"),
+    EMO.indexOf("/* ---------- 启动 ---------- */"))));
+check("★ 原话用 textContent 写进去（innerHTML 就是 XSS 口）",
+  /quote\.textContent = ask/.test(EMO) && !/innerHTML\s*=\s*[^;]*ask/.test(EMO));
+check("带过来之后把 query 从地址栏抹掉（刷新不再冒一次）",
+  /history\.replaceState\(null, "", location\.pathname \+ location\.hash\)/.test(EMO));
+check("有「不用了」能清掉预填", /drop\.textContent = "不用了"/.test(EMO)
+  && /input\.value = ""; bar\.remove\(\);/.test(EMO));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

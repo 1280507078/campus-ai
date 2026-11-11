@@ -169,14 +169,29 @@ from errors import register_exception_handlers  # noqa: E402
 
 register_exception_handlers(app)
 
-# 开发期放开跨域；部署时改为具体前端域名
+# 跨域：本项目的凭据走请求头（Authorization / X-Campus-Token），**不用 Cookie**。
+# 因此这里刻意不打开 allow_credentials —— 浏览器规范里 "*" 与 credentials
+# 同时出现是非法组合，带凭据的请求会被直接拒掉；而我们的请求不带凭据，
+# 关掉它不影响任何客户端，反而少一类"看着配了、其实不生效"的坑。
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# 基础安全响应头。
+# 用 SAMEORIGIN 而不是 DENY：评审/演示平台可能把站点嵌在同源 iframe 里预览，
+# DENY 会让整站变成一块白板，而这种问题在本地永远复现不出来。
+@app.middleware("http")
+async def _security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(planner.router, prefix="/api/planner", tags=["planner"])

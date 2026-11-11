@@ -612,10 +612,18 @@ function dijkstra(src, dst, adj) {
   return { nodePath, edgePath, meters: Math.round(dist[dst]) };
 }
 
-/** 取折线的一段：从第 f.segIdx 段上的 f.pt 走到第 t.segIdx 段上的 t.pt（同向） */
+/** 取折线的一段：从第 f.segIdx 段上的 f.pt 走到第 t.segIdx 段上的 t.pt。
+ *
+ *  ⚠️ 必须处理反向（t.segIdx < f.segIdx）：只写正向循环时区间为空，
+ *  函数退化成「f 点 → t 点」一条直线，比沿边走短几十米。同一条路正反各算一次，
+ *  一个沿边、一个直线，两个方向就给出不同的米数（致远楼→平远楼 199 / 144）。 */
 function slicePoly(pts, f, t) {
   const out = [f.pt];
-  for (let i = f.segIdx; i <= t.segIdx - 1; i++) out.push(pts[i]);
+  if (t.segIdx >= f.segIdx) {
+    for (let i = f.segIdx; i <= t.segIdx - 1; i++) out.push(pts[i]);
+  } else {
+    for (let i = f.segIdx - 1; i >= t.segIdx; i--) out.push(pts[i]);
+  }
   out.push(t.pt);
   return out;
 }

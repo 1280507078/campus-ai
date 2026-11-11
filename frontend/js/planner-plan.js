@@ -97,6 +97,13 @@ function detectDays(text, prev) {
 let planMessages = [];
 let planDays = DAYS_DEFAULT;
 
+// 有没有一轮请求还在飞。
+// ★ 光禁用按钮挡不住：输入框的回车是内联 `onkeydown` 直接调 sendPlan()，
+//   按钮 disabled 对它无效。等待期间用户再敲一句回车，就会**并发**发两轮：
+//   两次模型调用（额度翻倍）、两条回复乱序插进对话，history 还会取到
+//   对方尚未落定的上下文。实测「配额怎么这么快超限」里就有这一份。
+let planBusy = false;
+
 /* ===========================================================================
    渲染
    =========================================================================== */
@@ -121,6 +128,36 @@ const TOOL_LABELS = {
 };
 
 /**
+ * 「查看依据」折叠块：把这一步查到的原文片段摊开。
+ *
+ * ★ 为什么要有它：回答末尾那行 `来源：《休学手续办理流程》` 是**结论**，
+ *   学生没有办法核对。评审查代码时会问「你怎么知道它没编」——
+ *   能当场点开原文，这个问题就不用解释。
+ *
+ * 折叠而不是直接铺开：片段动辄一百多字，铺开会把回答挤到屏幕外，
+ * 而绝大多数时候用户只想看答案。默认收起、点开看原文，是按需取证的顺序。
+ *
+ * @param {Array<{source?:string,section?:string,text?:string}>|undefined} list
+ * @returns {string} HTML，空数组时是空串（这一步没有依据就不显示）
+ */
+function snippetsHtml(list) {
+  const items = (Array.isArray(list) ? list : [])
+    .filter(s => s && (s.text || s.source));
+  if (!items.length) return "";
+  const rows = items.map((s, i) => {
+    // 手册入库时章节名常常等于文件名（《休学手续办理流程》/「休学手续办理流程」），
+    // 照抄会渲染成《X》X —— 一样就不重复
+    const dup = s.section && s.source && s.section.trim() === s.source.trim();
+    const head = escapeHtml(s.source ? "《" + s.source + "》" : "片段 " + (i + 1))
+      + (s.section && !dup ? `<span class="at-snip-sec">${escapeHtml(s.section)}</span>` : "");
+    return `<li class="at-snip"><div class="at-snip-head">${head}</div>`
+      + `<p class="at-snip-text">${escapeHtml(s.text || "")}</p></li>`;
+  }).join("");
+  return `<details class="at-more"><summary>查看依据 · ${items.length} 篇</summary>`
+    + `<ol class="at-snips">${rows}</ol></details>`;
+}
+
+/**
  * 渲染 **Agent 的工具调用记录**（一条回答一份，贴在回答上方）。
  *
  * 这一块是「AI伴学」和普通「AI 问答」最直观的区别：用户能看见它不是凭空生成，
@@ -139,12 +176,18 @@ function traceHtml(trace) {
   const items = steps.map(s => {
     const label = TOOL_LABELS[s.tool] || s.tool;
     const summary = escapeHtml(s.summary || "");
-    // 失败的一步要显出来（红点），否则「Agent 说它查了」就成了无法证伪的话
+    // 三种状态要画出区别，不能都是绿勾：
+    //   · ok === false  跑失败了（红）—— 「Agent 说它查了」否则无法证伪
+    //   · hit === false 跑通了但没这条（灰）—— 拒答时画成绿勾等于说「查到了」
+    //   · 其余          拿到东西了（绿）
     const bad = s.ok === false;
-    return `<li class="at-step${bad ? " at-step-bad" : ""}">`
-      + `<span class="at-ico">${bad ? "⚠️" : "✓"}</span>`
+    const miss = !bad && s.hit === false;
+    const ico = bad ? "⚠️" : miss ? "○" : "✓";
+    return `<li class="at-step${bad ? " at-step-bad" : miss ? " at-step-miss" : ""}">`
+      + `<span class="at-ico">${ico}</span>`
       + `<span class="at-name">${escapeHtml(label)}</span>`
       + (summary ? `<span class="at-sum">${summary}</span>` : "")
+      + snippetsHtml(s.snippets)
       + `</li>`;
   }).join("");
 
@@ -172,10 +215,48 @@ function planTextHtml(text) {
   return escapeHtml(String(text || ""))
     .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
     .replace(/^###?\s+(.+)$/gm, "<b>$1</b>")
+    // ★ 行内反引号：模型偶尔会把「`来源：《图书馆开放时间》`」连反引号一起抄出来，
+    //   而正文只认加粗，反引号在屏幕上就是两个裸符号（实测出现在图书馆那条回答上）。
+    //   这里只**去掉**，不渲染成 <code>：正文里的反引号从来不是代码，是模型多加的标记；
+    //   渲染成等宽块反而让「来源」那行看起来像另一段代码。
+    //   提示词那边也改了口径（不再用反引号举例），这条是兜底。
+    .replace(/`([^`\n]+)`/g, "$1")
     // 出处那行（`来源：《休学手续办理流程》`）单独成块、灰一档：
     // 它是**证据**不是答案，和正文糊在一起学生会以为"这句话也是结论"。
     // 连前面的换行一起吃掉 —— .chat-box 是 pre-wrap，留着会多一个空行。
     .replace(/\n*来源：([^\n]+)/g, '<span class="doc-src">来源：$1</span>');
+}
+
+/* ===========================================================================
+   回答下面的跳转按钮
+   ---------------------------------------------------------------------------
+   和后端 `PlanAction` 一一对应（label / href / hint）。目前只有情绪类回答会带：
+   问「我最近睡不好」，回答下面要有一个能直接进「情绪陪伴」的地方，
+   而不是让用户自己去顶栏找、再回忆刚才说了什么、到了那边重打一遍。
+
+   ⚠️ href 只放行**站内相对地址**。后端现在给的是常量 + 用户原话（已 urlencode），
+      但这段代码将来可能接别处的 action，`javascript:` 进 href 就是一个 XSS 口子。
+      判据：带协议头（`xxx:`）或协议相对（`//`）的一律丢掉。
+   =========================================================================== */
+
+/** @param {string} h @returns {string} 安全的站内地址，不安全则空串 */
+function safeHref(h) {
+  const s = String(h || "").trim();
+  if (!s) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return "";   // javascript: / data: / http:
+  if (s.startsWith("//")) return "";               // 协议相对，会跳到别的站
+  return s;
+}
+
+/** 把 action 渲染成一行（没有就返回空串，什么都不占）。 */
+function actHtml(a) {
+  if (!a || typeof a !== "object") return "";
+  const href = safeHref(a.href);
+  if (!href) return "";
+  const hint = a.hint ? `<p class="plan-act-hint">${escapeHtml(a.hint)}</p>` : "";
+  return `<div class="plan-act">`
+    + `<a href="${escapeHtml(href)}">${escapeHtml(a.label || "去这里")}`
+    + `<span aria-hidden="true">→</span></a>${hint}</div>`;
 }
 
 /* ===========================================================================
@@ -208,32 +289,93 @@ function fillPlanChip(btn) {
   try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* 忽略 */ }
 }
 
-/** 空对话时问什么：有课表就围绕课表问，没有就先给三句不依赖课表的。 */
+/**
+ * 空对话时问什么：有课表就围绕课表问，没有就先给两句不依赖课表的。
+ *
+ * ⚠️ 每一条都必须是**真的答得好**的：胶囊是这一页对外的承诺，
+ *    点了答不上来比不提供更伤。所以这里只放三类 —— 查课表 / 查手册 / 问能力。
+ *    「什么时候放寒假」放进来的理由：校历收在文档库里（2026-2027 学年校历），
+ *    实测能给出具体日期与出处，一眼就能看出"它连校历都查得到"；
+ *    「你能做什么」则由后端固定文案回答，不经过模型，不会编出不存在的功能。
+ */
 function emptyChips() {
   const n = (typeof courses !== "undefined" ? courses : []).filter(c => c.name).length;
   return n
-    ? ["我今天下午有课吗", "帮我排这周的复习计划", "休学需要准备什么材料"]
-    : ["帮我排这周的复习计划", "博文楼在哪", "学校手册里怎么办理休学"];
+    ? ["我今天下午有课吗", "什么时候放寒假", "你能做什么"]
+    : ["帮我排这周的复习计划", "什么时候放寒假", "你能做什么"];
 }
 
 /**
- * 一条回答之后还能问什么 —— 看这一轮**实际用了哪个工具**决定。
- * 不用固定三句：问完手册却让人接着问「这周哪天空」，等于没读上下文。
+ * 从这一轮的检索词里抠出「问的是哪件事」。
+ *
+ * 追问胶囊原来写死「这个流程要跑几个部门」——「这个流程」在屏幕上无所指，
+ * 用户点下去还得自己回想刚才问的是休学还是转专业。用检索词的开头几个字
+ * 当主语，句子才有主。
+ *
+ * @param {object} step `search_campus_docs` 那一步
+ * @returns {string} 主题词，抠不出来时是空串（调用方退回泛化说法）
+ */
+function docTopic(step) {
+  const q = String((step && step.args && step.args.query) || "").trim();
+  if (!q) return "";
+  // 「休学要准备什么材料」->「休学」；「学分认定流程」->「学分认定」
+  const m = q.match(/^(.{2,10}?)(?:要|需|需要|怎么|如何|办理|流程|手续|材料|多久|多少|在哪|是谁)/);
+  return (m ? m[1] : q.slice(0, 8)).trim();
+}
+
+/**
+ * 追问建议最终显示哪两条。
+ *
+ * ★ 必须剔掉**刚问过的那句**：问「明天有几节课」，答完又给一句「明天有几节课」，
+ *   点下去问的还是同一件事 —— 看起来像系统没在听。候选池留 3 条、剔掉刚问的、
+ *   只显示 2 条，就不会撞。
+ *
+ * @param {object} m  刚渲染的这条 AI 消息
+ * @param {number} idx 它在本轮 `planMessages` 里的下标
+ */
+function pickChips(m, idx) {
+  const prev = planMessages[idx - 1];
+  const asked = (prev && prev.role === "user" ? String(prev.content || "") : "").trim();
+  const pool = followupChips(m);
+  const rest = pool.filter(t => t !== asked);
+  return (rest.length ? rest : pool).slice(0, 2);
+}
+
+/**
+ * 一条回答之后还能问什么 —— 看这一轮**实际用了什么、拿到了什么**决定。
+ * 不用固定三句：问完手册却让人接着问课表，等于没读上下文。
  */
 function followupChips(m) {
-  const tools = (Array.isArray(m && m.trace) ? m.trace : []).map(t => t && t.tool);
-  if (tools.indexOf("search_campus_docs") >= 0) {
-    return ["这个流程要跑几个部门", "还要带什么材料"];
+  const trace = (Array.isArray(m && m.trace) ? m.trace : []).filter(t => t && t.tool);
+  const tools = trace.map(t => t.tool);
+  const docs = trace.filter(t => t.tool === "search_campus_docs").pop();
+
+  if (docs) {
+    // ★ 拒答之后不能再给「这个流程要跑几个部门」：这一轮压根没有流程可讲。
+    //   那时候用户真正想知道的是「那我该找谁 / 还能问点别的什么」。
+    const refused = docs.hit === false
+      || /没有(?:相关)?条目|没有写|未收录|查不到/.test(String((m && m.content) || ""));
+    if (refused) return ["学校手册里都写了哪些流程", "教务处怎么联系", "你能做什么"];
+    const kw = docTopic(docs);
+    return [kw ? kw + "要跑几个部门" : "这个流程要跑几个部门", "什么时候放寒假", "还要带什么材料"];
   }
   if (tools.indexOf("get_building_info") >= 0 || tools.indexOf("get_weather") >= 0) {
-    return ["走过去要多久", "这周哪天空"];
+    return ["走过去要多久", "博文楼在哪", "什么时候放寒假"];
+  }
+  // ★ 排过计划（动了 find_free_slots）就围绕这份计划改，别再让人从课表问起
+  if (tools.indexOf("find_free_slots") >= 0) {
+    return ["改成 3 天", "再细一点", "明天有几节课"];
   }
   if (tools.indexOf("get_timetable") >= 0
-      || tools.indexOf("get_class_schedule") >= 0
-      || tools.indexOf("find_free_slots") >= 0) {
-    return ["明天有几节课", "这周哪天空"];
+      || tools.indexOf("get_class_schedule") >= 0) {
+    // ★ 不再给「这周哪天空」：每轮都挂同一句，重复度高，而且和刚答的内容常是一回事
+    //   （刚报完明天几节课，再问哪天空等于让人把课表再念一遍）。
+    //   换成两句**换轨**的：一句按时段问（新能力）、一句跨到校历。
+    return ["明天有几节课", "有晚课吗", "什么时候放寒假"];
   }
-  return ["改成 3 天", "再细一点"];
+  // 走到这儿的多半是"没动工具就答完"的轮次（能力清单、此刻建议、寒暄）——
+  // 再给「你能做什么」等于刚答完又问一遍。换成换个方向的：排计划 / 校历。
+  return ["帮我排这周的复习计划", "什么时候放寒假", "我现在该干什么"];
 }
 
 /**
@@ -243,18 +385,51 @@ function followupChips(m) {
  *    （那是给"计划正文"用的），模板里的换行和缩进会被原样渲染成空行，
  *    消息之间就会莫名其妙多出一片空白。所以一律用单行拼接。
  *
- * @param {{role:string, content:string, trace?:Array}} m
+ * @param {{role:string, content:string, trace?:Array, failed?:boolean}} m
  * @param {boolean} [isLast] 最后一条才挂「接下来还能问什么」
+ * @param {number} [idx] 在 planMessages 里的下标（失败那条的「重试」要它定位原话）
  */
-function planMsgHtml(m, isLast) {
+function planMsgHtml(m, isLast, idx) {
   if (m.role === "user") {
     return `<div class="msg me"><div class="bubble">${escapeHtml(m.content)}</div></div>`;
   }
+  // 失败这一条不给追问建议：这一轮什么都没答上，接着问什么都是空的
+  if (m.failed) {
+    return `<div class="msg ai"><div class="stack">`
+      + `<div class="bubble plan-text plan-failed">${planTextHtml(m.content)}</div>`
+      + `<div class="plan-fail-act">`
+      + `<button type="button" class="plan-chip" onclick="retryPlan(${Number(idx) || 0})">重试这一句</button>`
+      + `</div></div></div>`;
+  }
   // AI 这条：调用记录在上、正文在下，一起包在 .stack 里（宽度比普通气泡宽）
+  // ★ 带 action（情绪类）的那一条**不挂追问胶囊**：这一轮的下一步很明确 ——
+  //   去情绪页。底下再摆两句「帮我排这周的复习计划」，等于刚说完"先不排计划"
+  //   就把人往计划上拽。少给一个选项，是把注意力留给那个按钮。
   return `<div class="msg ai"><div class="stack">${traceHtml(m.trace)}`
     + `<div class="bubble plan-text">${planTextHtml(m.content)}</div>`
-    + (isLast ? chipsHtml(followupChips(m)) : "")
+    + actHtml(m.action)
+    + (isLast && !m.action ? chipsHtml(pickChips(m, idx)) : "")
     + `</div></div>`;
+}
+
+/**
+ * 「重试这一句」：摘掉失败那条，把原话重新发一次。
+ *
+ * ⚠️ 上一条用户消息要一起摘掉 —— `sendPlan()` 会重新 push 用户这句，
+ *    不摘的话对话里会出现两条一模一样的提问，看着像连点了两次。
+ */
+function retryPlan(idx) {
+  const m = planMessages[idx];
+  if (!m || !m.retry) return;
+  const q = m.retry;
+  const keep = planMessages.slice(0, idx);
+  const last = keep[keep.length - 1];
+  if (last && last.role === "user" && last.content === q) keep.pop();
+  planMessages = keep;
+  try { localStorage.setItem(PLAN_CHAT_KEY, JSON.stringify(planMessages)); } catch (e) { /* 忽略 */ }
+  const input = onEl("plan-msg");
+  if (input) { input.value = q; autoGrowPlanInput(input); }
+  sendPlan();
 }
 
 /** 整屏重绘。开场白**永远在最上面**，清空对话也留着 —— 它是这页的说明书。 */
@@ -267,7 +442,7 @@ function renderPlanChat() {
   box.innerHTML = `<div class="msg ai"><div class="stack">`
     + `<div class="bubble plan-text greeting">${escapeHtml(PLAN_GREETING)}</div></div></div>`
     + (planMessages.length ? "" : chipsHtml(emptyChips()))
-    + planMessages.map((m, i) => planMsgHtml(m, i === planMessages.length - 1)).join("");
+    + planMessages.map((m, i) => planMsgHtml(m, i === planMessages.length - 1, i)).join("");
   box.scrollTop = box.scrollHeight;
 }
 
@@ -510,6 +685,7 @@ async function sendPlan() {
 
   const text = input.value.trim();
   if (!text) { toast("先说点什么吧，比如「期末数据结构冲 90 分」", "info"); return; }
+  if (planBusy) { toast("上一条还在答，等它出来再发", "info"); return; }
 
   // ★ 天数从这句话里认（认不出来沿用此前）。必须在发请求**之前**算好。
   planDays = detectDays(text, planDays);
@@ -537,6 +713,7 @@ async function sendPlan() {
   pushPlanMsg({ role: "user", content: text });
 
   // 发送期间禁止重复点击，避免连点产生多轮请求
+  planBusy = true;
   const originalHtml = btn.innerHTML;
   btn.disabled = true;
   // 问流程却写「正在排」，等于告诉用户"我以为你要排计划"
@@ -546,6 +723,8 @@ async function sendPlan() {
   const t0 = Date.now();
   let plan = "";
   let trace = [];
+  let action = null;
+  let failed = false;
   try {
     const data = await api("/planner/plan", {
       method: "POST",
@@ -567,17 +746,27 @@ async function sendPlan() {
     });
     plan = data.plan || "（这次没有拿到内容，换个说法再问一次试试）";
     trace = data.trace || [];
+    action = data.action || null;
   } catch (e) {
-    plan = "生成失败：" + (e && e.message ? e.message
-      : "请确认后端已启动，且 backend/.env 里填了 GLM_API_KEY");
+    // ★ 失败要留一条能走下去的路：原来只把错误文本塞进气泡就结束了，
+    //   用户唯一能做的是自己重新打一遍那句话。重试按钮记着原话（`retry`）。
+    // ⚠️ 技术细节只进控制台：屏幕上写「看后台那个黑色窗口」，
+    //    演示和评审时没人看得懂，也帮不上忙。
+    failed = true;
+    plan = "这一句没答上 —— 服务暂时没有响应。\n"
+      + "点下面的「重试这一句」，通常再试一次就好。";
+    console.warn("[AI伴学] 请求失败：", e);
   } finally {
     rememberMs(Date.now() - t0, askKind);
     wait.stop();
+    planBusy = false;
     btn.disabled = false;
     btn.innerHTML = originalHtml;
   }
 
-  pushPlanMsg({ role: "assistant", content: plan, trace });
+  pushPlanMsg(failed
+    ? { role: "assistant", content: plan, trace, failed: true, retry: text }
+    : { role: "assistant", content: plan, trace, action });
 
   // ★ 刚往时间表里写了一条，就把本地那份课表读回来。
   //   不读的话页面内存里的 courses 还是旧的：页脚还说「当前时间表为空」，

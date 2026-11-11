@@ -1,25 +1,29 @@
 /* AI 倾听对话页：只有对话，不含测评。测评已拆到 emotion-quiz.html */
 requireAuth();
 
-let history = JSON.parse(localStorage.getItem("emotion_history") || "[]");
+/* ⚠️ 变量名不能叫 `history`：顶层 `let history` 会**遮蔽 `window.history`**，
+   而这一页要用 `history.replaceState` 抹掉地址栏里的 `?ask=`。
+   实测后果是 `history.replaceState is not a function` —— 静默失败，页面照常，
+   只是刷新时那句话说一次又冒出来一次。 */
+let chatLog = JSON.parse(localStorage.getItem("emotion_history") || "[]");
 
 function renderChat() {
   const box = document.getElementById("chat");
-  if (!history.length) {
+  if (!chatLog.length) {
     box.innerHTML =
       `<div class="msg ai"><div class="bubble">你好，我是你的情绪陪伴伙伴。<br>
        今天过得怎么样？有什么想说的，我都在听。</div></div>`;
     return;
   }
-  box.innerHTML = history.map(m =>
+  box.innerHTML = chatLog.map(m =>
     `<div class="msg ${m.role === "user" ? "me" : "ai"}">
        <div class="bubble">${escapeHtml(m.content)}</div></div>`).join("");
   box.scrollTop = box.scrollHeight;
 }
 
 function addMsg(role, content) {
-  history.push({ role, content });
-  localStorage.setItem("emotion_history", JSON.stringify(history));
+  chatLog.push({ role, content });
+  localStorage.setItem("emotion_history", JSON.stringify(chatLog));
   renderChat();
 }
 
@@ -83,7 +87,7 @@ function rememberMs(ms) {
 /**
  * 在当前对话流末尾挂一个「正在写」的气泡，并每秒更新剩余时间。
  *
- * 这个气泡**不进 history**（那会污染对话记录、还会被写进 localStorage）——
+ * 这个气泡**不进 chatLog**（那会污染对话记录、还会被写进 localStorage）——
  * 它只是 DOM 上的临时节点，回复到了就摘掉。
  *
  * @param {number} estMs 预估耗时
@@ -118,12 +122,19 @@ function showWaiting(estMs) {
   };
 }
 
+// 有没有一轮还在等回复。
+// 输入框是内联 `onkeydown="send()"`，按钮 disabled 拦不住回车；
+// 等待期间再敲一次回车会并发两轮，回复次序会乱，向量与对话也各写两份。
+let sending = false;
+
 async function send() {
   const input = document.getElementById("msg");
   const btn = document.getElementById("btn-send");
   const text = input.value.trim();
   if (!text) return;
+  if (sending) { toast("上一条还在写，等它出来再说", "info"); return; }
 
+  sending = true;
   input.value = "";
   addMsg("user", text);
 
@@ -138,10 +149,10 @@ async function send() {
     const data = await api("/emotion/chat", {
       method: "POST",
       // ⚠️ `slice(0, -1)` 去掉刚 push 进去的**这一条用户消息**：
-      //    后端 `messages = [system, *history[-10:], {"role":"user","message": text}]`
-      //    会自己再补一条，history 里带着就会把同一句话连说两遍。
-      //    （若在这里切掉的是占位气泡，用户消息会留在 history 里，同一句话被说两遍。）
-      body: { message: text, history: history.slice(0, -1) },
+      //    后端 `messages = [system, *chatLog[-10:], {"role":"user","message": text}]`
+      //    会自己再补一条，chatLog 里带着就会把同一句话连说两遍。
+      //    （若在这里切掉的是占位气泡，用户消息会留在 chatLog 里，同一句话被说两遍。）
+      body: { message: text, history: chatLog.slice(0, -1) },
     });
     reply = data.reply || localComfort(text);
   } catch {
@@ -150,6 +161,7 @@ async function send() {
   } finally {
     rememberMs(Date.now() - t0);
     wait.stop();
+    sending = false;
     btn.disabled = false;
     btn.textContent = "发送";
   }
@@ -166,13 +178,61 @@ function localComfort(text) {
 }
 
 function clearChat() {
-  history = [];
+  chatLog = [];
   localStorage.removeItem("emotion_history");
   renderChat();
   toast("对话已清空", "ok");
+}
+
+/* ============================================================
+   从「AI 伴学」带过来的一句话
+   ------------------------------------------------------------
+   伴学页里问「我最近睡不好」，回答下面有个「去情绪陪伴」的按钮，
+   地址里带着原话（`?ask=...`）。到这里**只预填、不自动发**：
+     · 自动发等于替他把话又说了一遍，可能他只想先看看这个页面；
+     · 预填后他能改个说法（「睡不好」改成「被室友吵得睡不着」）再发。
+   预填完把 query 从地址栏抹掉 —— 刷新时不该再冒出来一次。
+
+   ⚠️ 原话一律用 textContent 写进去：它是用户输入，放 innerHTML 就是一个 XSS 口。
+   ============================================================ */
+function carryFromPlanner() {
+  let ask = "";
+  try {
+    ask = (new URLSearchParams(location.search).get("ask") || "").trim();
+  } catch (e) {
+    return;                 // 老浏览器没有 URLSearchParams，当作没带
+  }
+  if (!ask) return;
+  if (ask.length > 200) ask = ask.slice(0, 200);
+
+  const input = document.getElementById("msg");
+  const box = document.getElementById("chat");
+  if (!input || !box) return;
+  input.value = ask;
+  try { input.setSelectionRange(ask.length, ask.length); } catch (e) { /* 忽略 */ }
+
+  const bar = document.createElement("div");
+  bar.className = "ask-carry";
+  const text = document.createElement("span");
+  text.append("刚从「AI 伴学」带过来一句：");
+  const quote = document.createElement("b");
+  quote.textContent = ask;
+  text.append(quote);
+  const drop = document.createElement("button");
+  drop.type = "button";
+  drop.className = "btn ghost";
+  drop.textContent = "不用了";
+  drop.onclick = () => { input.value = ""; bar.remove(); input.focus(); };
+  bar.append(text, drop);
+  box.parentNode.insertBefore(bar, box);
+
+  try { window.history.replaceState(null, "", location.pathname + location.hash); }
+  catch (e) { /* 忽略 */ }
+  input.focus();
 }
 
 /* ---------- 启动 ---------- */
 renderTopbar("emotion");
 hydrateIcons();
 renderChat();
+carryFromPlanner();

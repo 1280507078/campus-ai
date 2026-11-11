@@ -160,7 +160,10 @@ console.log("\n--- ⑦ 后端展示给用户的文案 ---");
 check("★ 沿用上周的失败提示已改",
   backendPlanner.includes("如果上周时间表还没点过「保存时间表」"));
 check("★ 兜底计划的说明已改",
-  backendPlanner.includes("以下为按你的时间表空档自动排出的计划框架")
+  // 这条守卫的是术语：一律叫「时间表」，不叫「课表 / 日程表」。
+  // 具体措辞会调整（这轮把「AI 未配置」改成「这次没等到结果」），
+  // 断言的落点是**术语**与"课表为空"这个分支，不是整句话。
+  backendPlanner.includes("按你的时间表空档排一份框架")
   && backendPlanner.includes("你的时间表还是空的"));
 check("★ 表格导入的失败提示已改",
   backendExcel.includes("没在这张表里找到「星期一~日」的时间表格子")

@@ -288,13 +288,25 @@ async function saveTimetable(opts) {
   const mine = courses.filter(c => c.date >= sem.start && c.date <= sem.end);
   localStorage.setItem(LOCAL_KEY, JSON.stringify(courses));
   try {
-    await api("/planner/timetable", {
+    const res = await api("/planner/timetable", {
       // _ 开头的是纯前端标记（_id / _uncertain），后端不认识，统一剥掉
       method: "POST",
       body: { courses: mine.map(stripLocal) },
     });
     markClean();                 // 已落库 = 不再有未保存改动
-    if (!quiet) toast("时间表已保存到你的账号", "ok");
+    // 后端清洗掉的脏行（日期不是真实日期、节次越界…）要当面说清楚。
+    // 只说「已保存」会让人以为全存上了，回头发现少一门课，比报错更难查。
+    const skipped = Number(res && res.skipped) || 0;
+    if (skipped > 0) {
+      const why = ((res && res.skippedReasons) || [])[0] || "数据不完整";
+      const saved = Number(res && res.count) || 0;
+      // 一条都没存上时不能说「其余已存到账号」—— 那等于告诉用户保存成功了
+      toast(saved > 0
+        ? `有 ${skipped} 条没能保存（${why}），其余已存到账号`
+        : `有 ${skipped} 条没能保存（${why}）`, "error");
+    } else if (!quiet) {
+      toast("时间表已保存到你的账号", "ok");
+    }
     return true;
   } catch {
     toast("已保存到本地（未连接后端）", "error");

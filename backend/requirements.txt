@@ -64,7 +64,10 @@ openpyxl
 qdrant-client
 
 # ---- NOT listed on purpose ----
-# passlib[bcrypt] : the demo hashes passwords with a plain placeholder
-#                   (see routers/auth.py hash_pwd), so bcrypt is unused.
-#                   Listing it would add a compile step that often fails
-#                   on Windows. Re-add it if you switch to real hashing.
+# passlib[bcrypt] : passwords are hashed with PBKDF2-HMAC-SHA256 from the
+#                   Python standard library (see routers/auth.py hash_pwd),
+#                   so bcrypt is unused. Listing it would add a compile step
+#                   that often fails on Windows for no security gain here.
+#                   Stdlib PBKDF2 is slower to crack per hash than a bare
+#                   MD5/SHA, needs no extra wheel, and supports the legacy
+#                   plaintext records already in existing databases.

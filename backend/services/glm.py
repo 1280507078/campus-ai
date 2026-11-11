@@ -51,7 +51,8 @@ def is_configured() -> bool:
 
 async def glm_chat(messages: list, temperature: float = 0.8,
                    timeout: float = DEFAULT_READ_TIMEOUT,
-                   max_tokens: int | None = None) -> str:
+                   max_tokens: int | None = None,
+                   model: str | None = None) -> str:
     """调用 GLM 对话接口，返回回复文本。
 
     Args:
@@ -78,7 +79,7 @@ async def glm_chat(messages: list, temperature: float = 0.8,
         "Content-Type": "application/json",
     }
     payload: dict = {
-        "model": settings.GLM_MODEL,
+        "model": model or settings.GLM_MODEL,
         "messages": messages,
         "temperature": temperature,
         "stream": False,
@@ -139,7 +140,8 @@ async def glm_chat_tools(messages: list, tools: list,
                          temperature: float = 0.5,
                          timeout: float = DEFAULT_READ_TIMEOUT,
                          max_tokens: int | None = None,
-                         tool_choice: str = "auto") -> dict:
+                         tool_choice: str = "auto",
+                         model: str | None = None) -> dict:
     """带**工具（function calling）**的一轮对话，返回 assistant 的 message 字典。
 
     这是「AI Agent」的基础能力：模型看到 `tools` 里有哪些函数可用后，可以**不直接回答**，
@@ -170,7 +172,7 @@ async def glm_chat_tools(messages: list, tools: list,
         "Content-Type": "application/json",
     }
     payload: dict = {
-        "model": settings.GLM_MODEL,
+        "model": model or settings.GLM_MODEL,
         "messages": messages,
         "temperature": temperature,
         "stream": False,

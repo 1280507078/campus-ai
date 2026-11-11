@@ -1,7 +1,7 @@
 """情绪陪伴：AI 倾听对话（GLM + Qdrant 长期记忆）+ 情绪测评问卷。"""
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -10,6 +10,7 @@ from models.schemas import ChatIn, ChatOut, AssessIn, AssessOut
 from routers.auth import get_current_user
 from services.glm import glm_chat
 from services import qdrant as memory
+from services.rate_limit import allow as _rate_allow
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,14 @@ EMBED_DIM = 2048
 @router.post("/chat", response_model=ChatOut)
 async def chat(data: ChatIn, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
+    # 每轮要算两次向量 + 一次对话，脚本重放会成倍烧额度。
+    # 情绪对话本来就该慢慢说，限得比学习问答松一点，但仍有上限。
+    if not _rate_allow(f"emotion:{user.id}", limit=30, window_sec=60):
+        raise HTTPException(
+            status_code=429,
+            detail="说得有点快，歇一会儿再说。我一直在这儿。",
+        )
+
     # 1) 检索这个用户此前说过的相关片段，让 AI「记得」他
     past = await memory.search_memory(user.id, data.message, dim=EMBED_DIM)
 

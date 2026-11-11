@@ -4,9 +4,9 @@
 
 <p>
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
-  <img alt="tests" src="https://img.shields.io/badge/tests-472%20passing-2EA043">
+  <img alt="tests" src="https://img.shields.io/badge/tests-544%20passing-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--10--a-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--11--e-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -16,7 +16,7 @@
 | 在线演示 | https://campus-ai-assistant-61569.app.workbuddy.host/ |
 | 评审账号（学生） | `demo` / `demo123456`（已预置 7 条示例课程，登录即可演示） |
 | 评审账号（管理员） | `admin` / `zrc666` |
-| 构建号 | `2026-11-10-a`（唯一来源 `backend/build.txt`） |
+| 构建号 | 见登录页页脚（唯一来源 `backend/build.txt`；`tools/bump_build.py` 一处输入，14 个页面的 124 处静态引用与页脚同步） |
 | 运行形态 | 单端口 Web 应用；Windows 双击即用，也可 Docker |
 
 ---
@@ -47,7 +47,7 @@
 | 学校事务问答 | 29 篇语料的向量检索、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | AI 倾听对话（带长期记忆）、8 题测评、结果分级与建议 | `emotion-chat.html` `emotion-quiz.html` `emotion-result.html` |
 | 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示 | `nav.html` |
-| 账号 | 注册 / 登录 / 扫码登录、改昵称、改密码、注销（级联删数据 + 清向量记忆） | `login.html` `account.html` `scan-confirm.html` |
+| 账号 | 注册 / 登录 / 扫码登录、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `scan-confirm.html` |
 | 反馈 | 学生提交反馈、查看自己的历史 | `feedback.html` |
 | 管理端 | 数据看板（ECharts）、反馈处理 | `admin.html` `admin-feedback.html` |
 
@@ -245,6 +245,10 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 - `.env` 被 `.gitignore` 排除，**仓库里只有 `.env.example`（全部留空）**；
 - 数据库 `campus_ai.db`、数据导出目录 `data_export/`、`__pycache__` 均不进仓库、不进镜像；
 - 交付压缩包内的 `.env` 为演示配置，请勿转发到公开渠道。
+- **口令不落明文**：注册即写入 PBKDF2-HMAC-SHA256（每人随机盐、12 万轮）。老库里已有的明文记录在本人下次登录成功时自动升级，用户无感。
+- **烧额度的接口有闸**：规划 20 次/分、识图 8 次/分、情绪对话 30 次/分、登录 10 次/分（按用户/用户名计）。超限返回 429 和一句人话，前端照常提示。
+- **入口数据先清洗**：课表保存在写库前统一日期格式、截断超长字段、丢弃非法日期与越界节次，并把丢掉的原因回传页面 —— 避免"存进去了但永远不显示"的幽灵记录。
+- 响应头带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: no-referrer`；跨域不使用 Cookie，因此未开 `allow_credentials`。
 
 ---
 
@@ -278,7 +282,11 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 
 | 想做 | 命令 | 说明 |
 |------|------|------|
-| 后端契约 | `python tools/test_rag_docs.py`（另有 `test_study_agent.py` / `test_scan_login_contract.py` / `test_data_export.py`） | 脚本式，自带「结论: N 通过 / M 失败」与退出码 |
+| 后端契约 | `python tools/test_rag_docs.py`（另有 `test_study_agent.py` / `test_scan_login_contract.py` / `test_data_export.py` 等 15 个） | 脚本式，自带「结论: N 通过 / M 失败」与退出码 |
+| 故障注入 | `python tools/test_llm_fault.py` | 本地假模型返回 429 / 500 / 坏 JSON / 空 choices，断言接口仍 200 且有降级文案 |
+| 口令与限流 | `python tools/test_password_hash.py` / `python tools/test_rate_limit.py` | 哈希形状、老明文升级、改密注销；四类接口的 429 与用户隔离 |
+| 入口清洗 | `python tools/test_timetable_dirty.py` | 非法日期/越界节次/超长字段不许进库，且不能撑大删除区间 |
+| 连点守卫 | `node tools/test_send_guard.mjs` | 真实浏览器连发两次，断言只走一轮（不烧双份额度） |
 | 前端纯逻辑 | `node tools/test_term_timetable.mjs`（按周判断）等 | 不起服务、不开浏览器，秒级 |
 | 全站 e2e | `node tools/test_site_smoke.mjs` | 逐页打开，断言无控制台错误、无白屏 |
 | 无障碍 | `node tools/audit_a11y.mjs` | axe-core 扫 WCAG 2.1 A/AA，浅色 + 黑夜两轮 |
@@ -286,7 +294,7 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 | Agent 路由评测 | `python tools/eval_agent.py` | 离线，只跑路由函数，秒级不花钱 |
 | Agent 端到端 | `python tools/eval_agent.py --live` | 真跑接口，单条不超过 50 秒（受总预算约束） |
 
-共 18 个 `test_*` 脚本。CI 配置在 `.github/workflows/ci.yml`：后端契约 + 覆盖率、前端静态守卫、e2e + 无障碍、镜像构建。
+共 28 个 `test_*` 脚本（后端 15、前端 13）。CI 配置在 `.github/workflows/ci.yml`：后端契约 + 覆盖率、前端静态守卫、e2e + 无障碍、镜像构建。
 
 ### 7.1 一个关键实现细节：课表按「周次」存，不按日期铺开
 

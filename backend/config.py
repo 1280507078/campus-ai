@@ -14,6 +14,15 @@ class Settings(BaseSettings):
     GLM_API_KEY: str = ""                       # TODO: 填入智谱 API Key
     GLM_MODEL: str = "glm-4-flash"
     GLM_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4/"
+    # 排学习计划单独用的模型。**留空表示跟 GLM_MODEL 一致，也就是免费档**。
+    #
+    # ★ 为什么留这个开关：模型档位对计划的可用性影响很大 ——
+    #   同一句「期末计算机网络和操作系统都要冲 85 分，排这周」，
+    #   flash 排出来十几条几乎都是「复习 X（完成本章习题）」，
+    #   plus 会写到「第三章 · 习题 1-10 题」「模拟卷限时 90 分钟」，还更快。
+    #   但 plus 按量计费（实测一次约 0.34 元），所以**默认不开**：
+    #   想把计划质量再提一档，只在 `.env` 填一行，代码不用改。
+    PLAN_MODEL: str = ""
     # 多模态模型名（图片理解）。glm-4v-flash 免费；
     # 想要更强的识图能力可在 .env 覆盖成 glm-4v / glm-4v-plus（按量计费）。
     GLM_VISION_MODEL: str = "glm-4v-flash"

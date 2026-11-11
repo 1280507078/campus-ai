@@ -279,11 +279,38 @@ class AgentStep(BaseModel):
 
     Agent 和「黑盒问答」最直观的区别就在这里：调用过程对用户可见 ——
     「先查了你的课表 → 又算了这 7 天的空档 → 顺手看了下天气 → 才动笔」。
+
+    ⚠️ **这里是白名单，不是说明**：后端往 trace 里塞的每个键都必须在这里声明，
+    否则 pydantic 会静默丢掉（响应体里看不见，也不报错）。
     """
     tool: str                       # 工具名，如 find_free_slots
     args: dict = {}                 # 模型传进来的参数
-    ok: bool = True                 # 是否执行成功
+    ok: bool = True                 # 工具是否执行成功
     summary: str = ""               # 一句话结果摘要（给人看，不是原始 JSON）
+    # 检索类工具专用：`ok` 说的是「跑通没有」，`hit` 说的是「有没有这一条」。
+    # 两者必须分开 —— 查过但没收录也是成功执行，可它不该画成绿勾。
+    hit: bool = True
+    # 命中的原文片段（source / section / text），前端折进「查看依据」，
+    # 让学生能核对答案出自哪一段，而不是只看一句「命中 2 篇」。
+    snippets: List[dict] = []
+
+
+class PlanAction(BaseModel):
+    """回答下面那一个可点的去处（不是「继续问」的胶囊，是真的跳页）。
+
+    ★ 为什么不让模型自己写 Markdown 链接：模型写 `[去情绪陪伴](emotion-chat.html)`
+      会出现三种毛病 —— 链接地址瞎编（写个不存在的页面）、文案一版一个样、
+      而且 `.plan-text` 只认 `**加粗**`，链接根本渲染不出可点的效果。
+      改成后端给结构化字段、前端按同一套样式渲染。
+
+    ⚠️ 与 `AgentStep` 同理：**这里是白名单**，多塞的键会被 pydantic 静默丢掉。
+    """
+    # 按钮上的字，如「去「情绪陪伴」聊聊」
+    label: str
+    # 站内相对地址（可带 query），如 `emotion-chat.html?ask=...`
+    href: str
+    # 按钮下面那行小字：说清点过去会发生什么，别让用户猜
+    hint: str = ""
 
 
 class PlanResponse(BaseModel):
@@ -295,6 +322,9 @@ class PlanResponse(BaseModel):
     #   默认 None —— 降级路径（没调模型）就是没有，前端不该显示「消耗 0 token」。
     #   前端不读它也不影响任何东西，纯附加信息；评测脚本靠它拿到真实成本。
     usage: Optional[Dict[str, Any]] = None
+    # ★ 回答下面的跳转按钮（目前只有情绪类回答会带）。
+    #   默认 None —— 绝大多数回答没有"下一步该去哪个页面"，硬给一个只会分散注意力。
+    action: Optional[PlanAction] = None
 
 
 class ChatIn(BaseModel):

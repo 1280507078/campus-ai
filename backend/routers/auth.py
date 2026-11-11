@@ -1,5 +1,8 @@
 """登录 / 注册 / 账号设置。鉴权依赖 get_current_user 供其它路由复用。"""
+import hashlib
+import hmac
 import logging
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_
@@ -19,10 +22,53 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 ALG = "HS256"
 
+# 口令存储：PBKDF2-HMAC-SHA256 + 每人一个随机盐。
+#
+# 为什么不能存明文：库文件会被导出、备份、拷进压缩包；明文口令等于
+# 「谁拿到 db 谁就拿到所有人的密码」—— 而人普遍复用密码，泄露的就不只是
+# 这个站。哈希用标准库，不引入 passlib/bcrypt 依赖，解压即跑的性质不变。
+_PWD_ALGO = "pbkdf2_sha256"
+_PWD_ITER = 120_000
+_SALT_BYTES = 16
+
 
 def hash_pwd(p: str) -> str:
-    # TODO: 生产环境请用 passlib 做 bcrypt 哈希，这里仅占位
-    return p
+    """把口令转成 `算法$轮数$盐$摘要`。每次调用盐都不同。"""
+    salt = os.urandom(_SALT_BYTES).hex()
+    dk = hashlib.pbkdf2_hmac("sha256", str(p).encode("utf-8"), salt.encode(), _PWD_ITER)
+    return f"{_PWD_ALGO}${_PWD_ITER}${salt}${dk.hex()}"
+
+
+def verify_pwd(stored: str, p: str) -> bool:
+    """校验口令。兼容**老库里的明文**，登录成功后再由 `needs_rehash` 升级。
+
+    为什么必须兼容：线上已经有账号，直接换成只认哈希会让所有人登不进来。
+    兼容分支只在「存的不是已知哈希格式」时走，升级一次后就不再命中。
+    """
+    stored = str(stored or "")
+    if not stored:
+        return False
+    if not stored.startswith(_PWD_ALGO + "$"):
+        # 老数据：明文比对。用 compare_digest 是为了不让响应时间随前缀匹配长度变化。
+        return hmac.compare_digest(stored.encode("utf-8"), str(p).encode("utf-8"))
+    try:
+        _algo, iter_s, salt, dk_hex = stored.split("$", 3)
+        dk = hashlib.pbkdf2_hmac("sha256", str(p).encode("utf-8"),
+                                 salt.encode(), int(iter_s))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(dk.hex(), dk_hex)
+
+
+def needs_rehash(stored: str) -> bool:
+    """这条记录要不要在本次登录后重算（老明文 / 轮数偏低）。"""
+    s = str(stored or "")
+    if not s.startswith(_PWD_ALGO + "$"):
+        return True
+    try:
+        return int(s.split("$", 2)[1]) < _PWD_ITER
+    except (IndexError, ValueError):
+        return True
 
 
 def create_token(uid: int) -> str:
@@ -133,9 +179,28 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(data: UserLogin, db: Session = Depends(get_db)):
+    # 登录闸：同一个用户名每分钟最多试 10 次。
+    # 为什么要限：PBKDF2 只是让离线爆破变慢，**在线**猜密码它挡不住 ——
+    # 一个脚本换着密码打同一个账号，服务端照样每次都认真算一遍。
+    # 按用户名（而不是 IP）计数：同一间机房 NAT 出去是一个 IP，
+    # 按 IP 限会把正常同学一起拦掉，而攻击者换个代理就绕开了。
+    from services.rate_limit import allow as _rate_allow
+    if not _rate_allow(f"login:{str(data.username or '').strip().lower()}",
+                       limit=10, window_sec=60):
+        raise HTTPException(
+            status_code=429,
+            detail="密码试得有点多，等一分钟再试。忘记密码可以先用扫码登录。",
+        )
+
     user = db.query(User).filter(User.username == data.username).first()
-    if not user or user.hashed_password != hash_pwd(data.password):
+    if not user or not verify_pwd(user.hashed_password, data.password):
         raise HTTPException(status_code=401, detail="用户名或密码不正确，请重新输入")
+    # 老库（明文 / 轮数低）在登录成功后**顺手升级**，用户无感。
+    # 放在这里而不是启动迁移：只有本人输入了口令才拿得到明文，
+    # 启动时没有这个条件（也正因如此，明文存量的窗口会随每个人登录逐步关闭）。
+    if needs_rehash(user.hashed_password):
+        user.hashed_password = hash_pwd(data.password)
+        db.commit()
     return Token(access_token=create_token(user.id))
 
 
@@ -175,7 +240,7 @@ def update_profile(data: ProfileUpdate, user: User = Depends(get_current_user),
 def change_password(data: PasswordChange, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     """改密码：先验旧密码，再写新密码。"""
-    if user.hashed_password != hash_pwd(data.old_password):
+    if not verify_pwd(user.hashed_password, data.old_password):
         raise HTTPException(status_code=400, detail="原密码不正确，请重新输入")
     if data.new_password == data.old_password:
         raise HTTPException(status_code=400, detail="新密码不能和原密码相同")
@@ -199,7 +264,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     检索到前一个人的隐私记录。复现过（新用户 id=1 检索出旧用户含学号的记忆）。
     ⚠️ 取 user.id 必须在 db.delete(user) **之前** —— 删了就取不到了。
     """
-    if user.hashed_password != hash_pwd(data.password):
+    if not verify_pwd(user.hashed_password, data.password):
         raise HTTPException(status_code=400, detail="密码不正确，无法注销账号")
 
     uid = int(user.id)          # 先留存，后面 db.delete 之后就取不到了

@@ -10,7 +10,9 @@
 未配置 AMAP_WEB_KEY 时，前端地图仍可用（那是 JS API，走前端 config.js），
 只是后端的「天气提示」和「路径规划」会走占位。
 """
+import asyncio
 import logging
+import time
 from typing import Optional
 
 import httpx
@@ -21,6 +23,13 @@ logger = logging.getLogger(__name__)
 
 BASE = "https://restapi.amap.com/v3"
 TIMEOUT = 10.0
+
+# 天气缓存：高德实况接口给的是「最近一次观测」，本身 20~40 分钟才更新一次，
+# 每问一句「今天冷吗」都打两次外部请求既慢又白烧并发额度（CUQPS 是每秒并发，
+# 超了直接返回 infocode=10021）。10 分钟足够新，也把重复提问压到 0 次请求。
+WEATHER_TTL = 600.0
+_weather_cache: dict = {}          # adcode -> (monotonic 时间戳, 结果 dict)
+_weather_inflight: dict = {}       # adcode -> asyncio.Task，冷启动时合并并发请求
 
 
 def is_configured() -> bool:
@@ -40,7 +49,7 @@ def _check(data: dict, api_name: str) -> bool:
 
 
 async def amap_weather(city_adcode: str) -> dict:
-    """查询实况天气 + 未来预报。
+    """查询实况天气 + 未来预报（结果按 adcode 缓存 10 分钟）。
 
     Args:
         city_adcode: 城市 adcode，如福州 "350100"、北京 "110101"。
@@ -49,11 +58,48 @@ async def amap_weather(city_adcode: str) -> dict:
         实况天气 dict（含 weather/temperature/humidity/winddirection 等），
         外加一个 "forecast" 键放未来 3 天预报列表。
         未配置或失败时返回 {}。
+
+    ★ 缓存只存**成功**结果：接口抖动一次就锁死 10 分钟空数据，
+      用户会连问十遍都是「查不到」，比不缓存更糟。
+    ★ 并发的第一次请求会合并（single-flight）：页面同时发天气与首页卡片时，
+      原本两路各打 2 次，现在只打 2 次。
     """
     if not is_configured():
         logger.info("未配置 AMAP_WEB_KEY，天气降级为占位。")
         return {}
 
+    now = time.monotonic()
+    hit = _weather_cache.get(city_adcode)
+    if hit and now - hit[0] < WEATHER_TTL:
+        return hit[1]
+
+    # 已有同一城市的请求在飞：等它，不再打一次
+    task = _weather_inflight.get(city_adcode)
+    if task is not None:
+        try:
+            return await asyncio.shield(task)
+        except Exception:                       # noqa: BLE001 —— 对方失败就自己重来一次
+            pass
+
+    task = asyncio.ensure_future(_fetch_weather(city_adcode))
+    _weather_inflight[city_adcode] = task
+    try:
+        result = await task
+    finally:
+        _weather_inflight.pop(city_adcode, None)
+
+    if result:
+        _weather_cache[city_adcode] = (time.monotonic(), result)
+    return result
+
+
+def clear_weather_cache() -> None:
+    """清空天气缓存。测试与「手动刷新」用。"""
+    _weather_cache.clear()
+
+
+async def _fetch_weather(city_adcode: str) -> dict:
+    """真正打高德的两个接口。失败返回 {}，不写缓存。"""
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         live: dict = {}
         casts: list = []

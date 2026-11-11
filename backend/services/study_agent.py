@@ -47,6 +47,7 @@ import re
 import time
 from datetime import date as _date, datetime, timedelta
 
+from config import settings
 from services.glm import glm_chat, glm_chat_tools
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,14 @@ CITY_ADCODE = "350100"
 MAX_ROUNDS = 4
 # 单轮工具调用的读取超时：工具轮不需要长文输出，给 60 秒足够
 TOOL_TIMEOUT = 60.0
+# ★★ 工具轮真正的超时。工具轮只要回一个 `tool_calls`（几十个 token），
+#    40 秒纯属浪费；而最后那一轮要写几百字的计划，恰恰最缺时间。
+#    实测：两轮工具 + 一轮正文 = 三次模型往返，40 秒读超时正好把 50 秒预算吃穿，
+#    日志是「Agent 第 3 轮拿不到模型响应」→ 用户拿到「未接入 AI」的兜底。
+TOOL_ROUND_TIMEOUT = 18.0
+# 计划正文的输出上限。不设上限时模型会写很长，又慢又容易被网关掐断；
+# 1100 tokens ≈ 700 字，7 天每天 2~4 条正好。
+PLAN_MAX_TOKENS = 1600
 # 最终作答的读取超时（与 glm_chat 的默认口径一致，长计划要等得起）
 FINAL_TIMEOUT = 180.0
 
@@ -78,6 +87,18 @@ BUDGET_S = 50.0
 # 一个空档至少多长才值得排进计划（分钟）。
 # 课间只有 5 分钟，把它当"空闲"返回，模型就会往缝里塞「预习」「自由学习」。
 MIN_USABLE_MIN = 25
+
+# 单个空档最多给模型多长的段（分钟）。
+# 超过就切成多段（见 `_split_long_slot`）—— 一整段四五小时的"自由学习"
+# 既不像人排的，也没法执行；切成 2 小时一段，提示词里那句"拆成 1~2 小时的具体任务"
+# 才落得到实处。
+SLOT_MAX_MIN = 120
+
+# 一天最多给模型几段可以排的空档。
+# ★ 标 `optional` 它不当回事：实测给它 7 段，它就排 7 段 ——
+#   一天从 08:00 排到 22:00、连续十二小时"复习操作系统"，周末照排不误。
+#   一份从早填到晚的计划不是计划，是罚抄。真正有效的办法是**不给它那么多段**。
+MAX_DAY_SLOTS = 4
 
 
 # ===========================================================================
@@ -124,10 +145,15 @@ TOOLS = [
         "function": {
             "name": "find_free_slots",
             "description": (
-                "算出某一天（或多天）的空闲时段：把当天的时间表占用从 08:00-22:00 里扣掉，"
-                "返回可以自由安排的连续时间段及各自时长（分钟）。"
+                "算出某一天（或多天）的**建议学习时段**：把当天的时间表占用从 08:00-22:00 "
+                "里扣掉，再按时段分散挑出最多 4 段（上午/下午/晚上各一段，其余按时长补足）。"
                 "排学习计划前**务必**先调这个，这样「几点到几点学什么」才是真的可行，"
-                "而不是排在上课时间里。"
+                "而不是排在上课时间里。\n"
+                "返回的每段带 `seq` / `of`（今天第几段、共几段）与 `minutes`；"
+                "`free_total_minutes` 是**全部**空档时长（比给出的几段多，剩下的是留给休息的）。"
+                "同一天的几段要安排**不同**的事（读书→做题→整理→复盘这样轮），"
+                "不要把同一门课从头写到尾 —— 几段都写「复习操作系统」等于只写了一句。"
+                "带 `meal: true` 的段跨中午的饭点，只排半段或者留出来吃饭。"
             ),
             "parameters": {
                 "type": "object",
@@ -373,6 +399,67 @@ def _course_dates_in(c: dict, lo: _date, hi: _date) -> list[str]:
     return out
 
 
+def _pick_day_slots(free: list, limit: int = MAX_DAY_SLOTS) -> list:
+    """从一天的空档里挑出最多 `limit` 段，尽量覆盖上午 / 下午 / 晚上。
+
+    ★ 为什么不是"取最长的 N 段"：那样会连着挑中下午的几段，
+      一天变成"下午连排八小时"，早上和晚上反而空着 —— 比原来更不像人排的。
+      先保证三个时段各有一段（各取该时段最长的一段），再按剩余时长补足，
+      最后按时间排序返回。
+
+    ⚠️ 只是**建议可排**的时段；总空档时长仍按全部 free 统计，
+      所以 `free_total_minutes` 不会因为少给了几段就变小（那样"空档 55 小时、
+      计划只排 8 小时"看起来就像算错了）。
+    """
+    if len(free) <= limit:
+        return free
+    buckets = {"am": [], "pm": [], "ev": []}
+    for f in free:
+        s = _minutes(f.get("start"))
+        buckets["am" if s < 12 * 60 else ("pm" if s < 18 * 60 else "ev")].append(f)
+    picked, taken = [], set()
+    for key in ("am", "pm", "ev"):
+        if buckets[key] and len(picked) < limit:
+            best = max(buckets[key], key=lambda x: x["minutes"])
+            picked.append(best)
+            taken.add(id(best))
+    for f in sorted((x for x in free if id(x) not in taken), key=lambda x: -x["minutes"]):
+        if len(picked) >= limit:
+            break
+        picked.append(f)
+    return sorted(picked, key=lambda x: x.get("start"))
+
+
+def _hm(minutes: int) -> str:
+    """分钟数（自 0 点起）-> 'HH:MM'。"""
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _split_long_slot(seg: dict) -> list:
+    """把一段长空档切成不超过 SLOT_MAX_MIN 的子段。
+
+    ★ 为什么切在**工具层**而不是提示词层：模型对"一段空档该排几件事"没有
+      稳定判断，同一个提示词下它会写「10:50-22:00 自由学习」，也会写
+      「08:00-10:05 预习」——取决于当天上下文，改提示词压不住。
+      把段长变成数据本身的属性，输出就自然跟着变。
+
+    ⚠️ 末段不足 MIN_USABLE_MIN 时并进前一段（不产生 15 分钟的碎段），
+      否则又会回到"课间 5 分钟也要塞点东西"的老毛病。
+    """
+    total = int(seg.get("minutes") or 0)
+    if total <= SLOT_MAX_MIN:
+        return [seg]
+    out, cur, left = [], _minutes(seg.get("start")), total
+    while left > 0:
+        take = min(SLOT_MAX_MIN, left)
+        if 0 < left - take < MIN_USABLE_MIN:
+            take = left                      # 尾巴太短，并进这一段
+        out.append({"start": _hm(cur), "end": _hm(cur + take), "minutes": take})
+        cur += take
+        left -= take
+    return out
+
+
 def _tool_find_free_slots(ctx: dict, args: dict) -> tuple[dict, str]:
     """算空闲时段：08:00-22:00 减去当天的课表占用。"""
     days = int(args.get("days") or 1)
@@ -397,12 +484,22 @@ def _tool_find_free_slots(ctx: dict, args: dict) -> tuple[dict, str]:
             base = datetime.fromisoformat(win_from).date()
 
     courses = ctx.get("courses") or []
-    day_start, day_end = 8 * 60, 22 * 60        # 08:00 - 22:00
+    day_end = 22 * 60                            # 每天排到 22:00
+    today = _date.today()
+    # ★★ 今天**已经过去的时间不能排进计划**。
+    #   晚上 20:12 问「帮我排这周的计划」，输出第一行是
+    #   「08:00-10:05 复习计算机网络」—— 那段时间早过去了，
+    #   整份计划从第一行起就不可执行，而模型自己不会意识到。
+    #   加 10 分钟余量（起身、翻书），免得排出「20:12-20:15 做两道题」这种段。
+    now_min = datetime.now().hour * 60 + datetime.now().minute
 
     result = []
     for i in range(days):
         d = (base + timedelta(days=i)).isoformat()
         day = base + timedelta(days=i)
+        day_start = 8 * 60
+        if day == today:
+            day_start = max(day_start, now_min + 10)
         busy = []
         for c in courses:
             # ★ 用「星期 + 周次」判断，不是 `c["date"] == d`。
@@ -444,19 +541,52 @@ def _tool_find_free_slots(ctx: dict, args: dict) -> tuple[dict, str]:
         #   它排不了任何事，报给模型只会被滥用。
         free = [f for f in free if f["minutes"] >= MIN_USABLE_MIN]
 
+        # ★★★ 长空档在这里**就切开**，不交给模型去拆。
+        #   提示词第 ④ 条早就写了「务必拆成 1~2 小时的具体任务，不要写成一整块
+        #   自由学习时间」，实测照抄不误：输出里反复出现
+        #   「10:50-22:00 自由学习」「08:00-14:00 自由学习」——
+        #   十一小时、六小时一段，等于没排，而且一眼就是"AI 凑出来的"。
+        #   数据形状决定输出形状：喂进去的最长只有 2 小时，
+        #   它想写成一整块也没有那个时间段可写。
+        free = [seg for f in free for seg in _split_long_slot(f)]
+        # ★ 总空档先算好再挑段：挑了之后 free 变短，
+        #   但"这天空出 9.2 小时"这句话必须还是真实的全部空档。
+        _all_free_min = sum(f["minutes"] for f in free)
+        free = _pick_day_slots(free)
+
+        # ★★★ 每段带上「今天第几段」。
+        #   切段解决"段太长"之后，紧接着冒出两个新毛病：
+        #   ① 一天几段全写「复习操作系统（完成 20 道选择题）」——把一句话重复几遍；
+        #   ② 从早排到晚。
+        #   第一个毛病试过给每段配 `suggest: "读书 / 理解（看教材这一章）"`，
+        #   结果模型**原样照抄**，计划里只剩这行字、连科目都没了 ——
+        #   凡是看起来像成品文案的字段，它都会当答案复制。
+        #   所以只给序号（`seq` / `of`）：序号不是文案，抄不成句子，
+        #   但模型看到"第 1 段 / 第 3 段"会意识到这是同一天里的不同时段。
+        #   第二个毛病靠 `_pick_day_slots` 从数据上限制（每天最多 4 段），
+        #   标 `optional` 没用 —— 给它 7 段它就排 7 段。
+        for _i, _f in enumerate(free):
+            _f["seq"] = _i + 1
+            _f["of"] = len(free)
+            # 与 12:00-13:00 有交叠的段标成饭点：这一段排满学习，
+            # 计划第一眼就假（"12:00-14:00 复习"意味着不吃饭）。
+            if _minutes(_f["start"]) < 13 * 60 and _minutes(_f["end"]) > 12 * 60:
+                _f["meal"] = True
+
         result.append({
             "date": d,
             "busy": [{"start": f"{s // 60:02d}:{s % 60:02d}", "end": f"{e // 60:02d}:{e % 60:02d}",
                       "what": "、".join(n for n in names if n)} for s, e, names in merged],
             "free": free,
-            "free_total_minutes": sum(f["minutes"] for f in free),
+            "free_total_minutes": _all_free_min,
         })
 
     total_free = sum(r["free_total_minutes"] for r in result)
     out = {"days": result, "min_slot_minutes": MIN_USABLE_MIN}
     if clamp_note:
         out["note"] = clamp_note
-    return out, f"算出 {days} 天共 {total_hours(total_free)} 小时空档"
+    return out, (f"算出 {days} 天共 {total_hours(total_free)} 小时空档"
+                 f"（已按每段 ≤{SLOT_MAX_MIN // 60} 小时切开）")
 
 
 def total_hours(minutes: int) -> str:
@@ -774,6 +904,10 @@ _DOCS_QUESTION = re.compile(
     r"怎么办|怎么弄|怎么申请|怎么办理|怎么补|怎么开|怎么查|怎么报销|怎么"  # 「怎么」垫底，靠对象兜住
     r"|几点|多久|多长时间|在哪|去哪里|去哪个|要带|需要什么|要什么|"
     r"|什么时候|几号|哪天"
+    # ★「班助是谁」原来落到 plan，回「今天没有排课，也不安排额外任务」——
+    #   问一个人是谁，收到的是作息表。这类「谁是/叫什么」配上学校里的角色词
+    #   就该走文档路：手册里有就答，没有就明说没有并给联系人。
+    r"|是谁|是哪位|是哪一位|叫什么|谁负责|谁管"
 )
 
 _DOCS_OBJECT = re.compile(
@@ -788,7 +922,11 @@ _DOCS_OBJECT = re.compile(
     # ★ 扩语料时暴露：语料里已经有《校园网准入系统密码找回方法》，
     #   但「校园网密码忘了怎么办」判不成文档题，落到 plan 去排了一份学习计划。
     #   补的是**对象词**，不是问法 —— 问法那层已经够了。
-    r"校园网|上网认证|网络密码|一卡通|完美校园|开水房|专座|自习室|研修间"
+    r"校园网|上网认证|网络密码|一卡通|完美校园|开水房|专座|自习室|研修间|"
+    # ★ 学校里「找谁」的那几个角色。「班助是谁」原来落 plan 排作息表：
+    #   学生问的是一个人，系统答的是"今天没有排课"。
+    #   手册里没有这些角色的联系方式，就该走文档路明说没有、并指向辅导员。
+    r"班助|辅导员|班主任|宿管|宿管员|导师|系主任|院办|教务处电话"
 )
 
 
@@ -863,6 +1001,42 @@ _WHERE_Q = re.compile(
 #   「图书馆几点开门」「报到在哪办」→ 手册里查，别答成地图
 _WHERE_NOT = re.compile(r"几点|开放时间|什么时候|预约|申请|手续|材料|规定|流程|办理|要带")
 
+# 「走过去要多久 / 知行楼到博文楼多远 / 几分能到」—— 问的是**距离与时长**。
+#
+# ★ 为什么必须和「博文楼在哪」分开：两者只差几个字，但要的东西完全相反。
+#   归属题（在哪）要的是楼属于哪个校区，查楼名表就能答；
+#   路线题要的是**起点**，没有起点算不出任何数字。
+#   合在一起的结果是把路线题答成「博文楼 在 南区。南区和北区的作息最多差 10 分钟」
+#   —— 问的是走多久，答的是作息差，等于没答（这条是界面上「走过去要多久」那个
+#   追问胶囊点出来的）。
+#
+# ★ 为什么不走高德报米数 —— 两条各自独立的理由，都不是"配额不够"：
+#   ① **地理编码落不到楼**：`amap_geocode("阳光学院博文楼")` 不带城市约束时
+#      会解析到外省（实测 → 云南红河学院博文楼，直线差 700 公里）；带上
+#      `city=350100&citylimit=true` 后只会收敛成「阳光学院(西区)」一个点 ——
+#      起终点都落在同一点，算出来是 0 米。**要落楼得用 POI 搜索**（`/place/text`），
+#      不是 geocode。
+#   ② **高德的步行规划会把校内短路绕长**：它只认市政道路，知行楼到致远楼
+#      实际 200 米它会绕 1.7 公里。
+#   → 所以米数改由 `services/campus_route.py` 用自建路网算（就是「校园地图」
+#     页那张图，172 节点 / 205 条边，数据从 campus-graph.js 派生）。
+#     对话与地图因此是同一个数；`tools/test_campus_route.py` 逐条对拍守着。
+#   另外 `infocode=10021`（CUQPS_HAS_EXCEEDED_THE_LIMIT）是**每秒并发**超限，
+#   不是日配额用完 —— 单次调用复测正常（OK/10000）。别把它当"没额度了"。
+_ROUTE_Q = re.compile(
+    r"(?:走|步行|骑|坐车|开车)(?:过去)?(?:要|得|需要?)?\s*"
+    r"(?:多久|多长时间|多远|几分钟|多少分钟)"
+    r"|(?:到|去).{0,12}?(?:要多久|多远|几分钟|多长时间)"
+    r"|多远|几分钟能到"
+    # ★「从知行楼到博文楼怎么走」问的也是路线（不是"这楼在哪"）。
+    #   判给 place 的话，回答是「博文楼在南区」—— 用户在问怎么走，收到一句归属。
+    #   现在路线能算真实米数了，这类句子给「661 米 + 途经」才有用。
+    r"|怎么走|怎么去|怎么到"
+    # ★ 箭头写法：「知行楼→博文楼 几分钟」。没有「走/到/去」这些字，
+    #   原来匹配不上，一路落到 plan 排了份学习计划（实测 3 次模型调用）。
+    r"|(?:→|->|⇒).{0,16}(?:几分钟|多远|多久|多长时间)"
+)
+
 # 「某门课的老师 / 教室」——课表里查得到，查课表就够，不该顺带排计划
 _COURSE_DETAIL_Q = re.compile(
     r"哪位老师|哪个老师|谁教|老师是谁|任课|授课老师|在哪上|哪间教室|哪个教室|第几节上|"
@@ -876,6 +1050,21 @@ _COURSE_DETAIL_Q = re.compile(
 #   就为了回答「有几个楼」—— 楼名表是常量，翻一下就有。
 _CAMPUS_COUNT_Q = re.compile(
     r"(?:几个|多少)(?:栋|座|个)?(?:教学)?楼|(?:几|多少)(?:栋|座)楼|学校有多大|校园有多大"
+)
+
+# 「哪个食堂离图书馆最近」—— 多目标比较题。
+# ★ 它原来落 docs，回「学校手册里没有写哪个食堂离图书馆最近」。坐标和路网
+#   都在手里，算一下的事，却说"手册没写"，是最让人失望的一种回答。
+# ★ 判据要**同时**有「类目词」和「最近/离」，否则「图书馆在哪」也会进来。
+_NEAREST_CAT = (r"食堂|餐厅|宿舍|自习|超市|便利店|快递|停车|打印|操场|游泳馆?")
+# ⚠️ 判据**必须**同时出现「类目词」与「最近/最远/离/附近」：
+#    只用「哪个 + 类目」会吃掉「哪个食堂好吃」「哪个宿舍楼新」这类问题，
+#    而它们根本不是"算距离"，反问一句"从哪算"只会让人莫名其妙。
+_NEAREST_Q = re.compile(
+    r"(?:离|距).{1,12}(?:最近|最远|近)"
+    r"|(?:最近|最远)的?(?:" + _NEAREST_CAT + r")"
+    r"|(?:" + _NEAREST_CAT + r").{0,8}(?:最近|最远)"
+    r"|(?:" + _NEAREST_CAT + r")?.{0,4}(?:附近|周边|旁边|周围).{0,6}(?:" + _NEAREST_CAT + r")"
 )
 
 
@@ -919,7 +1108,7 @@ def quick_kind(s: str) -> str | None:
     """这句话能**只查一个工具**就答完吗？能就返回该走哪一类。
 
     Returns:
-        `"weather"` / `"place"` / `"course"` / `"campus"` / `None`
+        `"weather"` / `"place"` / `"course"` / `"campus"` / `"route"` / `"nearest"` / `None`
 
     ★ 判据放在 `services` 里而不是 `routers` 里，是因为**要用工具的语义**：
       「place」对应 `get_building_info`、「weather」对应 `get_weather`、
@@ -930,9 +1119,17 @@ def quick_kind(s: str) -> str | None:
     # 天气优先：命中了「天气」就不该再按别的类判（「下雨天要不要带伞去图书馆」）
     if _WEATHER_Q.search(s):
         return "weather"
+    # ★ 路线题排在位置题**前面**：「博文楼走过去要多久」也含地点，但问的是距离。
+    #   放进 place 会答成「在南区」，而那句已经在上文说过了。
+    if _ROUTE_Q.search(s) and not _WHERE_NOT.search(s):
+        return "route"
     # 位置题：先排除「借问路之名问规定」的说法
     if _WHERE_Q.search(s) and not _WHERE_NOT.search(s):
         return "place"
+    # ★ 多目标比较放在 place **之后**：「最近的食堂在哪」问的是位置（place 接），
+    #   「哪个食堂离图书馆最近」不带「在哪」，才轮到比较。
+    if _NEAREST_Q.search(s):
+        return "nearest"
     # 「几个楼」放在 place 之后：带「在哪」的仍按位置处理
     if _CAMPUS_COUNT_Q.search(s):
         return "campus"
@@ -949,7 +1146,8 @@ DOCS_PROMPT = (
     "① 第一句直接给结论（能不能办 / 在哪办 / 是哪天），不要「同学你好」这种开场。\n"
     "② 需要多步的，用 1./2./3. 写清：走哪个系统或去哪个办公室、找谁、带什么、"
     "有没有前置条件（比如「以报告形式附家长意见」）。\n"
-    "③ 最后**单独一行**写出处：`来源：《文档名》`，多篇用「、」并列。\n"
+    "③ 最后**单独一行**写出处，写法是「来源：《文档名》」，多篇用「、」并列。\n"
+    "   ⚠️ 不要给这一行加反引号、引号或任何标记 —— 原样写这七个字加书名号就行。\n"
     "④ 片段里没有的细节（办理时限、具体表格名、电话）**一律不写**，"
     "不要用常识补全 —— 补出来的东西学生照着做会白跑一趟。\n"
     "⑤ 如果片段明显答不上这个问题，就直说「学校手册里没有写这一条」，"
@@ -969,6 +1167,51 @@ _HEDGE_RE = re.compile(r"没(?:有)?(?:明确)?(?:写|规定|说明|提到)|"
                        r"未(?:明确)?(?:收录|提及|规定)|没有收录|查不到")
 _CONTACT_RE = re.compile(r"教务处|辅导员|0591|反馈")
 
+# 回答里那一行出处（`来源：《休学手续办理流程》`）。
+# ⚠️ 不能只认「行首」：模型经常把出处接在最后一句后面（`…没有明确规定。来源：《…》`），
+#    按行首匹配会漏掉 —— 线上实测就是这么漏的。
+_SRC_LINE_RE = re.compile(r"\n?[ \t]*来源[：:][^\n]*")
+
+# ---- 「这句话是不是在接着上一句说」 ----
+# ★ 判据必须窄。早先用的是「≤12 字就算追问」，于是「校园卡丢了怎么补」这种
+#   8 字但**自身完整**的问题也被拼上上一句去检索 —— 上一句问的是休学，
+#   向量库于是捞回休学文档，答的是校园卡、标的是休学的出处。
+#   现在只认两种：开头就是指代词；或者整句只剩一个属性（「要多久」「还有吗」）。
+_FOLLOW_HEAD = re.compile(r"^(那|这|它|他|她|还|再|另外|具体|然后|所以|于是|并且|呢)")
+_FOLLOW_BODY = re.compile(
+    # ★ 走路/骑车这类「怎么去、多远」的追问，句子本身是完整的疑问句，但**缺起点终点**。
+    #   不认它的话，「走过去要多久」判不出是追问，路由退回 plan ——
+    #   上一句刚问完「博文楼在哪」，这一句得到一份七天作息表（在线实测）。
+    r"^(?:(?:走|步行|骑|坐车|开车)?(?:过去)?(?:要|得|需|需要)?)?"
+    r"(?:要|需|需要|得|大概|一般|约|一共|总共)?"
+    r"(?:多久|多长时间|多远|几分钟|几天|几周|多少钱|多少|几个|几点|什么|怎么办|怎么弄|"
+    r"然后呢|还有呢|还有吗|呢|是吗|对吗)")
+# 「这周」「这学期」是**时间限定**，不是指代：「这周有什么课」自带完整语境，
+# 拼上上一句只会把课表问题带去查手册。
+_FOLLOW_ABS = re.compile(r"^(?:这|那)(?:学期|周|星期|天|月|年|门课|节课|次|几天|两天)")
+
+
+def is_followup(text: str) -> bool:
+    """这句话缺主语、只在问上一件事的某个属性吗（「那要多久」「还要带什么」）。
+
+    用在两处：**检索时要不要拼上文**、**路由探针要不要拼上文**。
+    两处共用一份判据 —— 分成两份必然出现「路由觉得是追问、检索觉得不是」。
+    """
+    s = (text or "").strip()
+    if not s or _FOLLOW_ABS.match(s):
+        return False
+    return bool(_FOLLOW_HEAD.match(s)) or bool(_FOLLOW_BODY.match(s))
+
+
+def _strip_sources(text: str) -> str:
+    """删掉回答里的「来源：…」那一行。
+
+    只在**这一轮判为拒答**时调用。说了「手册里没有写」还标出处，
+    等于把一份不相干的文档当成依据 —— 学生会照着去办，白跑一趟。
+    提示词里已经交代过不许标，但模型会沿用上一轮的格式，所以这里做硬拦。
+    """
+    return _SRC_LINE_RE.sub("", text or "").strip()
+
 
 def _with_way_out(text: str) -> str:
     """拒答之后补一个能走下去的出口（已有联系方式就不重复加）。"""
@@ -977,6 +1220,29 @@ def _with_way_out(text: str) -> str:
         return body
     return body + ("\n\n可以这样办：教务处 0591-83969194；"
                    "也可以在「反馈」页留言，我们核实后补进手册。")
+
+
+# 行内多余的「来源：」：写多篇时模型会给每篇都带一次
+# （`《A》·A、来源：《B》·B`），前端只把行首那个转灰，后面的露在正文里像错字。
+_SRC_INLINE_RE = re.compile(r"[、，,；;]\s*来源：")
+# `《X》·X`：小节名与文档名相同时重复一遍，纯冗余
+_SRC_DUP_RE = re.compile(r"《([^》]+)》·([^、，,。；;\n]+)")
+
+
+def _tidy_sources(text: str) -> str:
+    """把写歪的出处收敛成一行 `来源：《A》、《B》`。
+
+    ★ 为什么在代码里改，而不是再加一条提示词：出处行是**最后一公里**的排版，
+      模型每轮都可能写歪（实测一次回答里出现了三个「来源：」）。
+      提示词管不住这种逐字的格式，前端又只认行首那一个。
+    """
+    s = _SRC_INLINE_RE.sub("、", text or "")
+
+    def _dedup(m):
+        name, sec = m.group(1).strip(), m.group(2).strip()
+        return f"《{name}》" if sec == name else f"《{name}》·{sec}"
+
+    return _SRC_DUP_RE.sub(_dedup, s)
 
 
 async def ask_docs(goal: str, carry: str = "") -> str:
@@ -1015,24 +1281,40 @@ async def ask_docs_with_trace(goal: str, carry: str = "") -> tuple[str, list]:
     if not question:
         return "", []
 
-    # 短句或开头就是指代词 —— 这两种情况必须借上文才能定位到同一篇文档
-    _follow = bool(re.match(r"^(那|这|它|还|再|另外|具体|然后)", question)) \
-        or len(question) <= 12
+    # ★ 短句未必是追问：「校园卡丢了怎么补」只有 8 个字，但它自身完整，
+    #   拼上上一句反而把检索带偏（详见 is_followup 的注释）。
+    _follow = is_followup(question)
     query = (carry.strip() + " " + question).strip() if (carry and _follow) else question
     _args = {"query": query[:40]}
 
+    _search_failed = False
     try:
         hits = await qd.search_docs(query, top_k=4)
     except Exception as e:                      # noqa: BLE001
         logger.warning("文档检索失败：%s: %s", type(e).__name__, e)
         hits = []
+        _search_failed = True
+
+    if _search_failed:
+        # ★★★ 「检索挂了」和「手册里没写」是两件事，对用户的影响正好相反：
+        #   前者这次没连上（再问一次就行），后者学校确实没写（得去找人）。
+        #   混成一句「手册里没有写」，学生会以为学校没这个规定，然后去别的渠道白跑。
+        #   trace 也必须画成失败（ok=False → 红点），不能给绿勾 ——
+        #   「查过、没有」和「根本没查成」长得一样的话，拒答就成了敷衍。
+        return ("这次没能连上学校手册的检索 —— 不是「手册里没写」。稍后再问一次就好。\n"
+                "急的话直接问教务处（0591-83969194）或辅导员。"), \
+            [{"tool": "search_campus_docs", "args": _args, "ok": False, "hit": False,
+              "summary": "检索服务这次没连上"}]
 
     if not hits:
+        # ★ `hit: False` 不是失败：检索本身跑通了，只是没有这一条。
+        #   前端据此把这一步画成中性色而非绿勾 —— 「查过、没有」和「查到了」
+        #   长得一样的话，拒答看起来像系统在敷衍。
         return _with_way_out(
             "学校公开的手册里没有写这一条，我不替你编流程。\n"
             "建议直接问教务处（0591-83969194）或辅导员，他们能给准确答复。"), \
-            [{"tool": "search_campus_docs", "args": _args, "ok": True,
-              "summary": "手册里没有相关条目"}]
+            [{"tool": "search_campus_docs", "args": _args, "ok": True, "hit": False,
+              "summary": "手册里没有相关条目", "snippets": []}]
 
     snippets = []
     for i, h in enumerate(hits, 1):
@@ -1064,8 +1346,23 @@ async def ask_docs_with_trace(goal: str, carry: str = "") -> tuple[str, list]:
                  "⚠️ 也**不要自己提一个办事窗口的名字**（例如「校园卡服务中心」"
                  "「一卡通服务点」这类片段里没有的说法）—— 只建议去问教务处或辅导员。")
 
+    # ★ 依据随 trace 一起上去，前端折叠成「查看依据」。
+    #   只报「命中 2 篇」，学生没法核对，评委也看不出是不是真查了 ——
+    #   一段无法证伪的话，和凭空生成在观感上没有区别。
+    #   正文截到 180 字：够看清说的是哪件事，又不至于让一次响应多出几 KB。
+    _snips = [{"source": str(h.get("source") or "").strip("《》"),
+               "section": str(h.get("section") or "").strip(),
+               "text": str(h.get("text") or "").strip()[:180]}
+              for h in hits[:3]]
+
     _tr = [{"tool": "search_campus_docs", "args": _args, "ok": True,
-            "summary": f"手册命中 {len(hits)} 篇"}]
+            # ★ 命中 ≠ 有用：问「补办」却只检索到「充值」，向量库确实返回了 3 篇，
+            #   但没有一篇讲到用户问的这件事。这种情况仍算没查到 —— 画成绿勾、
+            #   再让人点开三篇无关原文，比直接说「没收录」更容易误导。
+            "hit": not _miss,
+            "summary": (f"命中 {len(hits)} 篇，未涉及这条" if _miss
+                        else f"手册命中 {len(hits)} 篇"),
+            "snippets": [] if _miss else _snips}]
 
     try:
         answer = (await glm_chat(
@@ -1074,7 +1371,21 @@ async def ask_docs_with_trace(goal: str, carry: str = "") -> tuple[str, list]:
             temperature=0.2, max_tokens=700,
         )).strip()
         if answer:
-            return _with_way_out(answer), _tr
+            _refused = bool(_HEDGE_RE.search(answer))
+            # ★ 说了「没写」就不许标出处：模型会沿用上一轮的格式，
+            #   把休学的文档名挂到校园卡的问题底下。这条只能代码拦。
+            _ans = _with_way_out(_strip_sources(answer) if _refused
+                                 else _tidy_sources(answer))
+            # ★ 以回答为准回填一步状态：模型自己说「手册里没有写」，
+            #   这一步就不该留着绿勾 + 「命中 3 篇」—— 那两句摆在一起，
+            #   学生会以为下面那段不相关的原文就是依据。
+            #   依据保留（点开能看见确实不相关），但状态改成未命中。
+            if _refused and _tr and _tr[0].get("hit"):
+                _tr[0]["hit"] = False
+                # 「未直接答复」而不是「未涉及这条」：这类多半是**部分命中**
+                # （手册有流程、但没写办理时长），说重了会让人觉得一篇都没查到。
+                _tr[0]["summary"] = f"命中 {len(hits)} 篇，未直接答复"
+            return _ans, _tr
     except Exception as e:                      # noqa: BLE001
         logger.warning("文档问答调用模型失败，降级为原文摘录：%s: %s", type(e).__name__, e)
 
@@ -1082,6 +1393,35 @@ async def ask_docs_with_trace(goal: str, carry: str = "") -> tuple[str, list]:
     top = hits[0]
     return (f"（AI 暂时不可用，先给你最相关的一段原文）\n\n{top['text']}\n\n"
             f"来源：《{top['source']}》"), _tr
+
+
+# 「骑车去知行楼要多久」「要不要带伞」—— 这两个都是从原句里读出来的**前提**，
+# 不读就会答非所问：问骑行按步行算、问带伞只报气温。
+_BIKE_Q = re.compile(r"骑|单车|自行车|电动车|电瓶车|小电驴")
+_UMBRELLA_Q = re.compile(r"带伞|雨伞|雨衣|下雨|淋雨|会不会下雨|要不要伞")
+_RAINY_WORDS = ("雨", "雪", "雷", "冰雹")
+
+
+def _weather_day(goal: str):
+    """这句话问的是**哪一天**的天气。问今天 / 没说日期时返回 None。
+
+    ★ 存在的理由：`amap_weather()` 本来就带未来三天预报（`forecast`），
+      但模板回答只用实况，于是「那明天呢」在追问里判成"要排明天的计划"，
+      交出一张作息表。有数据不给，比没有数据更说不过去。
+    """
+    rng = parse_date_range(goal or "", _date.today())
+    if not rng:
+        return None
+    d, n = rng
+    if int(n or 1) > 1 or d == _date.today():
+        return None
+    return d
+
+
+# 地名位置上残留的疑问词：「哪个教室」「哪儿」「哪个楼」——
+# 那不是地名，是用户还没说出来的地方。照直答「没有『哪个教室』这个点位」，
+# 等于把"你倒是说是哪"回成"查无此地"。
+_ASKY_PLACE = re.compile(r"哪|什么|几")
 
 
 def quick_answer(kind: str, res: dict, goal: str = "") -> str:
@@ -1101,9 +1441,60 @@ def quick_answer(kind: str, res: dict, goal: str = "") -> str:
         res:  工具返回的结构化结果。
         goal: 原句（课程题要从里面取课名）。
     """
+    if kind == "nearest":
+        # ★ 这类问题原来落到文档路，答「学校手册里没有写哪个食堂离图书馆最近」。
+        #   坐标和路网都在手里，算一下就有 —— 没必要去翻手册，更没必要说没写。
+        cat = res.get("cat") or ""
+        ref = (res.get("ref") or "").strip()
+        items = res.get("items") or []
+        if not cat:
+            return None                     # 认不出类目，交给后面正常流程
+        if not ref:
+            return (f"要算哪个{cat}最近，得先知道从哪儿算 —— 说一句"
+                    f"「哪个{cat}离图书馆最近」这样带上参照点就行。")
+        if not items:
+            return (f"离{ref}最近的{cat}这次没算出来（可能{ref}不在校内路网的覆盖范围内）。\n"
+                    f"打开「校园地图」页选这个点，能看到它在图上哪个位置。")
+        top = items[0]
+        line = (f"离{ref}最近的{cat}是 **{top['name']}**，"
+                f"走校内步行道约 {top['meters']} 米（{top['minutes']} 分钟）。")
+        if len(items) > 1:
+            line += ("\n其他几个："
+                     + " · ".join(f"{x['name']} {x['meters']} 米" for x in items[1:]))
+        line += "\n（按校内路网算的，和「校园地图」页画的是同一条路。）"
+        return line
+
     if kind == "weather":
         if res.get("error"):
             return f"天气查不到（{res['error']}）。学校所在地是福州马尾，可以自己看一眼天气 App。"
+        # ★ 问的是「明天/后天/周六」时答预报，不能拿此刻实况冒充 ——
+        #   那是"有数据却说错"，比查不到更糟。预报只有三天，超出就明说超出。
+        _wd = _weather_day(goal)
+        if _wd:
+            _casts = res.get("forecast") or []
+            _hit = [c for c in _casts
+                    if str(c.get("date") or "")[:10] == _wd.isoformat()]
+            _cn = "一二三四五六日"[_wd.weekday()]
+            _stamp = f"{_wd.month} 月 {_wd.day} 日（周{_cn}）"
+            if not _hit:
+                return (f"{_stamp}不在预报范围内 —— 这个接口只给未来三天，"
+                        "再往后得看天气 App。")
+            _c = _hit[0]
+            _day, _night = (str(_c.get("dayweather") or "").strip(),
+                            str(_c.get("nightweather") or "").strip())
+            _sky = _day if (not _night or _night == _day) else f"{_day}转{_night}"
+            _hi, _lo = _c.get("daytemp"), _c.get("nighttemp")
+            _temp = (f"{_lo}~{_hi}℃" if (_hi and _lo)
+                     else (f"{_hi}℃" if _hi else ""))
+            _txt = (_stamp + (_sky or "天气未知") + (f"，{_temp}" if _temp else "")
+                    + "。")
+            if _UMBRELLA_Q.search(goal):
+                # 问"要不要带伞"就要给结论，不能只报天气让他自己判断
+                if any(w in (_day + _night) for w in _RAINY_WORDS):
+                    _txt += "\n要带伞 —— 这天预报有雨雪。"
+                else:
+                    _txt += "\n不用特意带伞 —— 这天预报没有雨雪。"
+            return _txt + "\n（未来三天预报，临近当天可能变）"
         parts = [f"福州马尾 现在 {res.get('weather') or '未知天气'} "
                  f"{res.get('temperature') or '—'}℃"]
         wind = "".join(str(res.get(k) or "") for k in ("winddirection", "windpower"))
@@ -1112,21 +1503,167 @@ def quick_answer(kind: str, res: dict, goal: str = "") -> str:
         if res.get("humidity"):
             parts.append(f"湿度 {res['humidity']}%")
         line = "，".join(parts) + "。"
+
+        # ★ 「今天要带伞吗」问的是**结论**，答一堆温度湿度等于让他自己判断。
+        #   判断用的是实况 + 今天那条预报，两个都说不下雨才说"不用带"。
+        if _UMBRELLA_Q.search(goal):
+            _casts = res.get("forecast") or []
+            _today = next((c for c in _casts
+                           if str(c.get("date") or "")[:10] == _date.today().isoformat()),
+                          None)
+            _skies = [str(res.get("weather") or "")]
+            if _today:
+                _skies += [str(_today.get("dayweather") or ""),
+                           str(_today.get("nightweather") or "")]
+            _wet = next((s for s in _skies if any(w in s for w in _RAINY_WORDS)), "")
+            if _wet:
+                line += f"\n要带伞 —— 今天有「{_wet}」。"
+            else:
+                line += ("\n这会儿没下雨，今天预报也没有雨雪，不用特意带伞；"
+                         "福州午后阵雨多，出门前再看一眼。")
+
         if res.get("reporttime"):
             line += f"\n（数据时间 {res['reporttime']}）"
         return line
 
+    if kind == "route":
+        # ★ 现在能报数了：起终点都在校内时，`services/campus_route.py` 用
+        #   **与「校园地图」页同一张自建路网**算出真实步行米数，对话和地图
+        #   给出的是同一个数字（前后端逐条对拍过，见 tools/test_campus_route.py）。
+        #   仍然不用高德：它只认市政道路，知行楼到致远楼会给 1.7 公里。
+        #   没有米数只有三种原因 —— 缺起点、地名不在点位表、超出路网范围，
+        #   三种分别说清，**不猜一个数字糊弄过去**。
+        from services import campus_route as _cr
+
+        r = res.get("route") or {}
+        a = (res.get("from") or "").strip()
+        b = (res.get("to") or "").strip()
+        _ok = _cr.available()
+        pa = _cr.resolve_place(a) if (_ok and a) else None
+        pb = _cr.resolve_place(b) if (_ok and b) else None
+
+        # ① 地名先认一遍 —— 认不出就问起点没有意义：给了起点照样算不出来，
+        #    还会让用户以为「说了起点就能算」。
+        for _bad, _hit in ((a, pa), (b, pb)):
+            if _ok and _bad and not _hit:
+                # ★ 「走过去要多久」接在「哪个教室」后面时，取出来的"地名"就是
+                #   「哪个教室」本身 —— 那不是地名，是用户还没给出的东西。
+                #   照直答"没有『哪个教室』这个点位"很蠢：他要的是"你倒是说是哪"。
+                if _ASKY_PLACE.search(_bad):
+                    return ("要去的地方还没说定 —— 你给我一个具体的地名，"
+                            "我就能算出走多久（比如「图书馆」「博文楼」「东区餐厅」）。")
+                _cands = _cr.suggest_places(_bad)
+                if _cands:
+                    # 「食堂」不是任何一个点位的名字（它们叫「XX餐厅」）。
+                    # 不猜是哪一个 —— 把候选摆出来让用户挑。
+                    return (f"「{_bad}」对不上具体点位，学校里有几个："
+                            + " / ".join(_cands) + "。\n"
+                            f"说清是哪一个就能算，比如「从{_cands[0]}到图书馆」。")
+                # ★ 手滑打错字（知型楼 / 博闻楼）：编辑距离找最像的那个，
+                #   直接问"是不是想说 X"。光说"没有这个点位"，用户还得自己找。
+                _near = _cr.closest_place(_bad)
+                if _near:
+                    return (f"校内路网里没有「{_bad}」，你是不是想说「{_near}」？\n"
+                            f"如果是，问一句「从宿舍到{_near}多远」就行。")
+                return (f"校内路网里没有「{_bad}」这个点位。\n"
+                        f"能认的是教学楼、宿舍、食堂、图书馆、操场这类具体名字；"
+                        f"换个说法再问，或者打开「校园地图」页直接选起终点。")
+
+        if pa and pb and pa["name"] == pb["name"]:
+            return f"起点和终点都是「{pa['name']}」，不用走。"
+
+        # ② 调用方没带现成结果时自己算一遍。纯本地几何、毫秒级；
+        #    交给调用方先算再传进来反而容易漏（漏了就误报「路网没接上」）。
+        if not r and pa and pb:
+            r = _cr.plan_route([pa["lng"], pa["lat"]], [pb["lng"], pb["lat"]]) or {}
+        if r:
+            meters = int(r.get("meters") or 0)
+            f = r.get("from_name") or (pa or {}).get("name") or a
+            t = r.get("to_name") or (pb or {}).get("name") or b
+            # 途经点里剔掉起终点自己：它们在 45 米判定半径内必然上榜
+            via = [x for x in (r.get("via") or []) if x not in (f, t)]
+            # ★ 问「骑车要多久」就按骑行算：同一段路答成走路时间，
+            #   等于把用户说的"骑车"换成了"走路"，还不解释。
+            _bike = bool(_BIKE_Q.search(goal))
+            _mins = _cr.bike_minutes(meters) if _bike else _cr.walk_minutes(meters)
+            _way = "骑过去" if _bike else "正常速度"
+            _road = "沿校内道路" if _bike else "走校内步行道"
+            line = (f"从{f}到{t}，{_road}约 **{meters} 米**，"
+                    f"{_way} {_mins} 分钟。")
+            if _bike:
+                line += "\n（按 15 km/h 估的，校园里人多、上下车另算。）"
+            if via:
+                line += "\n途中经过：" + " → ".join(via) + "。"
+            line += ("\n（这个数和「校园地图」页画出来的路线一致 —— 同一张校内路网；"
+                     "高德只认市政道路，会把校内短路绕远，所以没让它算。）")
+            return line
+
+        if a and b:
+            if not _ok:
+                # 只有「路网数据没加载上」才会走到这里（打包漏了
+                # backend/data/campus_graph.json）。不是算不出来 —— 是这次真没数据，
+                # 诚实说明并给出口，别编一个「大概十分钟」。
+                return (f"「{a} → {b}」这次算不了（校内线路数据没加载上）。\n"
+                        f"打开「校园地图」页，起点填 {a}、终点填 {b}，"
+                        f"那里能画校内步行道并给出真实米数。")
+            return (f"「{a}→{b}」都在校内，但中间那段路没接进路网，算不出米数。\n"
+                    f"打开「校园地图」页选这两个点，它会吸附到最近的路口画出来。")
+
+        if b:
+            # 缺起点时顺带把目的地的归属答了：「博文楼怎么走」问的既是路线
+            # 也可能只是想知道它在哪个区，一句里两件事都办掉，省一轮追问。
+            _reg = ""
+            try:
+                from routers import planner as _pl
+                if pb and pb["name"] in _pl.NORTH_BUILDINGS:
+                    _reg = "北区"
+                elif pb and pb.get("type") == "teaching":
+                    _reg = "南区"
+            except Exception:                        # noqa: BLE001 —— 拿不到就不提
+                _reg = ""
+            _head = f"{pb['name']}在 **{_reg}**。\n" if (_reg and pb) else ""
+            _tgt = pb["name"] if pb else b
+            _verb = "骑行" if _BIKE_Q.search(goal) else "步行"
+            return (_head +
+                    f"要算到「{_tgt}」的{_verb}时间，得先知道从哪走 —— 说一句"
+                    f"「从宿舍到{_tgt}」这样带上起点就行（宿舍、食堂、教学楼都认）。\n"
+                    f"也可以直接打开「校园地图」页，起点终点各选一个，"
+                    f"路线会画在校内步行道上。")
+        return ("要算步行时间得知道起点和终点 —— 说一句「从 A 到 B」就行，"
+                "比如「从知行楼到博文楼」；也可以打开「校园地图」页自己选。")
+
     if kind == "place":
         if res.get("error"):
             return "没听清是哪个地点，可以说得再具体一点（比如「博文楼」「知行楼B栋」）。"
+        # ★ 先查点位表，再谈"是不是教学楼"。
+        #   「操场在哪」原来走的是「可能是线上课（腾讯会议这类）」那个分支 ——
+        #   操场当然不是腾讯会议。点位表里有它，就说清它是什么。
+        _p = None
+        try:
+            from services import campus_route as _cr2
+            if _cr2.available():
+                _p = _cr2.resolve_place(res.get("input") or "")
+        except Exception:                        # noqa: BLE001
+            _p = None
+        if _p and _p["type"] != "teaching":
+            # 非教学楼：说清它是什么。教学楼仍走下面那段（要答南北区）。
+            _type_cn = {"dorm": "宿舍区", "food": "食堂", "other": "校内场馆",
+                        "parking": "停车场", "facility": "院系/场馆",
+                        "campus": "校区", "school": "附属学校",
+                        "landmark": "路线地标"}
+            _start = "知行楼" if "宿舍" in _p["name"] else "宿舍"
+            return (f"「{_p['name']}」是{_type_cn.get(_p['type'], '校内点位')}，"
+                    f"不在那 10 栋教学楼里 —— 只有教学楼分南北区、按南北区作息。\n"
+                    f"要过去就打开「校园地图」页搜这个名字，它能直接当起终点；"
+                    f"也可以问我「从{_start}到{_p['name']}多远」。")
         if res.get("virtual"):
-            return (f"「{res.get('input')}」不是教学楼，可能是线上课（腾讯会议这类），"
-                    f"也可能是田径场、体育馆这样的校园场馆 —— 场馆在校内地图上有独立点位，"
-                    f"但不按南北区算作息。")
+            return (f"「{res.get('input')}」不是已收录的校内点位。"
+                    f"如果它是课程地点，可能是线上课（腾讯会议这类），那就不在校内；"
+                    f"如果是学校新盖的楼或场馆，可以在「校园地图」页搜搜看。")
         if not res.get("building"):
-            return (f"校园教学楼表里没有「{res.get('input')}」。"
-                    f"它可能是宿舍、食堂这类生活设施，或者是学校新盖的楼。"
-                    f"你可以在「校园地图」页直接搜名字，那里收的点位比教学楼表全。")
+            return (f"校园点位表里没有「{res.get('input')}」。"
+                    f"它可能是学校新盖的楼，或者名字跟地图上的不一样。"
+                    f"你可以在「校园地图」页直接搜关键词，那里收的点位比教学楼表全。")
         return (f"{res['building']} 在 **{res.get('region_label')}**。\n"
                 f"南区和北区的作息最多差 10 分钟，赶课的话别按另一区的点走。\n"
                 f"要走路路线就打开「校园地图」，输入起点终点，会给校内步行道（不是机动车道）。")
@@ -1193,6 +1730,10 @@ SYSTEM_PROMPT = (
     "① 你有一组工具可以调用。**先查再答**，不要凭印象编造学生的时间表、时间、天气。"
     "排计划前至少调用 find_free_slots 拿到真实空档；需要写节次/时间点时先调 "
     "get_class_schedule；拿不准上课地点在南区还是北区就调 get_building_info。\n"
+    "   ★★ **get_timetable 与 find_free_slots 请在同一个回合里一起发出** ——"
+    "两者入参互不依赖，不需要等前一个的结果。每分一轮就多一次十几秒的等待，"
+    "而整轮预算只有 50 秒；分成两轮的直接后果是最后写正文那一轮没时间，"
+    "学生看到的是“生成失败”。\n"
     "② 工具返回的是**事实**，以它为准。如果时间表为空，那是正常情况（还没导入），"
     "按「一名没有排课的大学生的一天」给通用节奏，**不要因为空时间表就拒绝生成**。\n"
     "③ 计划要贴合大学生真实节奏：有早八、有下午课、有晚自习式高效自学段，"
@@ -1201,6 +1742,15 @@ SYSTEM_PROMPT = (
     "   工具给的空档可能长达四五小时，**务必拆成 1~2 小时的具体任务**"
     "（写明学哪一章、做哪类题），不要原样写成一整块「自由学习时间」——"
     "那等于没排。每个时段后面可以带一句完成标准（如「做完 20 道选择题」）。\n"
+    "   · **同一天的几个时段必须做不同的事**：读书 / 做题 / 整理笔记 / 复盘交替着来。"
+    "把同一门课从早写到晚（「复习计算机网络」连写七段）不算计划 ——"
+    "那只是把一句话重复了七遍，学生会直接放弃执行。\n"
+    "   · 课表里的**体育、军训、班会、讲座、实验课不是「复习」对象**。"
+    "写「复习体育（羽毛球）」「复习军训」既帮不上忙，也一眼就是机器拼的 ——"
+    "这类课跳过不排，也不必拿别的词占位。\n"
+    "   · 「自由活动」「自由学习」「自行安排」「机动」**都不算内容**，和空白一样。"
+    "每一条都必须写清：做什么 + 哪一门 / 哪一章 + 做到什么程度。"
+    "宁可一天只写两条实打实的，也不要四条空话 —— 空话会被当成没排。\n"
     "⑤ 照顾多元目标：专业课、四六级、竞赛/项目、社团、实习、考研，按用户目标分配权重。\n"
     "⑥ 每周留出至少半天机动时间和一晚休息，不要把时间排满。\n"
     "⑦ 最终输出用中文、分天列出、条理清晰，可以直接照着执行；"
@@ -1290,7 +1840,11 @@ def _parse_relative_dates(s: str, today: _date):
         elif pre == "下":
             sat = next_mon + timedelta(days=5)
         else:                                    # 这/本/没说 → 最近的周末（含今天）
-            sat = today + timedelta(days=(5 - wk) % 7)
+            # ★★★ 周日当天**就在周末里**，不能推到下周六。
+            #   原来写的是 `(5 - wk) % 7`：周日 wk=6 时得 6，一路加到下周六 ——
+            #   于是周日下午问「这周末有课吗」，答的是**下个周末**的课表。
+            #   周六 → 就是今天；周日 → 从昨天（周六）起算，两天里包含今天。
+            sat = (today - timedelta(days=wk - 5)) if wk >= 5 else (today + timedelta(days=5 - wk))
         return sat, 2
 
     # ★ 补：「明后天」是**两天**（明天 + 后天），
@@ -1322,11 +1876,11 @@ def _parse_relative_dates(s: str, today: _date):
         if pre == "下":
             return next_mon + timedelta(days=5), 2
         if pre in ("这", "本"):
-            d = today - timedelta(days=wk) + timedelta(days=5)
-            if d < today:
-                d = next_mon + timedelta(days=5)
+            # 同上：本周末已经开始了（周六/周日）就不要再顺延到下周
+            d = today - timedelta(days=wk - 5) if wk >= 5 else today + timedelta(days=5 - wk)
             return d, 2
-        return today + timedelta(days=(5 - wk) % 7), 2
+        return ((today - timedelta(days=wk - 5)) if wk >= 5
+                else (today + timedelta(days=5 - wk))), 2
 
     def _day_of(wd: int, pre: str = "") -> _date:
         """「周X」落到具体哪天。pre 是前面的「下下 / 下 / 这 / 本」。"""
@@ -1521,6 +2075,14 @@ def parse_date_range(goal: str, today: _date, allow_past: bool = False):
     rel = _parse_relative_dates(s, today)
     if rel:
         if not allow_past and rel[0] < today:
+            # ★★★ 起点在过去、但**范围还跨着今天**时不要整个丢掉。
+            #   「周末」在周日是 (昨天周六, 2 天)，直接 `return None` 会让
+            #   排计划那条路当成"没点名日期"，从今天起默认天数 —— 用户说的
+            #   "这周末"就这么没了。钳到今天、只留还没过的那几天才对。
+            #   真的全过去了（「昨天」）仍然返回 None：排计划不该从昨天开始。
+            gone = (today - rel[0]).days
+            if gone < rel[1]:
+                return today, rel[1] - gone
             return None
         return rel
     return None
@@ -1772,6 +2334,10 @@ async def run_study_agent(db, user, courses: list, goal: str, days: int,
     window = (start.isoformat(), (start + timedelta(days=days - 1)).isoformat())
     ctx = {"db": db, "user": user, "courses": courses or [], "window": window}
 
+    # ★ 计划这条路单独给模型：`PLAN_MODEL` 留空时就是 GLM_MODEL。
+    #   换个档位的差别不是"好一点"，是"能不能照着做"（见 config.py 的注释）。
+    _plan_model = (settings.PLAN_MODEL or "").strip() or None
+
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user",
@@ -1791,13 +2357,27 @@ async def run_study_agent(db, user, courses: list, goal: str, days: int,
             break
         # 最后一轮 / 预算见底：强制作答，不允许再调工具，避免无限循环
         last = round_no == MAX_ROUNDS - 1
-        force_answer = last or left < 18
+        # ★★ 只看剩余时间不够。工具轮被压到 18 秒之后跑得很快，
+        #    `left` 一直大于 30，于是三轮全是 auto —— 第三轮又按工具轮给了 18 秒，
+        #    超时后照样降级（日志：「第 3 轮拿不到模型响应」）。
+        #    更准的判据是**数据够没够**：空档已经拿到，下一轮就该动笔，不必再要工具。
+        #    `round_no >= 2` 是兜底 —— 不管拿到什么，第三轮必须出正文。
+        _have_slots = any(t.get("tool") == "find_free_slots" for t in trace)
+        force_answer = (last or left < 30 or round_no >= 2
+                        or (_have_slots and round_no >= 1))
+        # ★★ 工具轮给短超时、正文轮给长超时。两边共用一个 TOOL_TIMEOUT 时，
+        #    工具轮白白占着 40 秒，正文轮反而被预算挤到 30 秒以下 ——
+        #    结果是最该给时间的那一步最没时间。
+        _tool_round = not force_answer
+        _timeout = (min(TOOL_ROUND_TIMEOUT, max(8.0, left - 3)) if _tool_round
+                    else min(TOOL_TIMEOUT, max(8.0, left - 3)))
         msg = await glm_chat_tools(
             messages, TOOLS,
             temperature=0.5,
-            # 单轮超时也不能超过剩下的预算，否则一轮就把网关等穿
-            timeout=min(TOOL_TIMEOUT, max(8.0, left - 3)),
+            timeout=_timeout,
+            max_tokens=None if _tool_round else PLAN_MAX_TOKENS,
             tool_choice="none" if force_answer else "auto",
+            model=_plan_model,
         )
         if not msg:
             logger.info("Agent 第 %d 轮拿不到模型响应，中止并降级。", round_no + 1)
@@ -1841,7 +2421,8 @@ async def run_study_agent(db, user, courses: list, goal: str, days: int,
         logger.warning("最终作答只剩 %.0f 秒，降级到本地计划", left)
         return "", trace
     plan = await glm_chat(messages, temperature=0.5,
-                          timeout=min(FINAL_TIMEOUT, left), max_tokens=1600)
+                          timeout=min(FINAL_TIMEOUT, left), max_tokens=1600,
+                          model=_plan_model)
     return (plan or "").strip(), trace
 
 # ══════════════════════════════════════════════════════════════════
@@ -1976,7 +2557,38 @@ _SA_DAY_WORDS = ("大后天", "后天", "明早", "明晚", "明天", "明日", 
 _SA_VERB_HEAD = ("上", "去", "参加", "有", "在", "到", "约", "开始", "弄")
 
 # 名称不能是这些 —— 它们说明"是什么事"没说出来（「周六18-19点有课」）
-_SA_NAME_BAD = {"课", "上课", "有课", "一节课", "节课", "活动", "事情", "事", "安排"}
+_SA_NAME_BAD = {"课", "上课", "有课", "一节课", "节课", "活动", "事情", "事", "安排",
+                # 提问里常被抽成"名称"的残片，一个都不能写进时间表
+                "有空", "时间", "几点", "什么时候", "是否", "吗", "呢"}
+
+
+# ★★★ 这句话是**指令**还是**提问**？原来一个判据都没有，只要句子里同时有
+#   「周X/明天」+「时间段」+ 能抽出名字，就当成"往时间表里加一条"。
+#   实测：「我明天下午三点到五点有空吗」被写成一条名为
+#   **「我明天下午 有空吗」15:00–17:00** 的课 —— 问一句"有空吗"，
+#   时间表里就多了一条垃圾，而且之后每次排计划都会绕开这个时间段。
+#   写错数据比不写严重得多，所以这里的口径是「像提问就不写」。
+_SA_QUESTION = re.compile(
+    r"[?？]\s*$"                       # 问号结尾
+    r"|吗\s*$|呢\s*$|么\s*$"
+    r"|有没有|是否|是不是|空不空|忙不忙|行不行"
+    r"|有(?:空|课|时间|安排)吗|安排(?:了)?吗|能(?:排|加|写)吗"
+)
+
+# ★★ 第二道：句子像陈述，但抽出来的「名称」不是一件事，而是**状态或征求意见**。
+#   实测这几句都被写进了时间表：
+#     「明天下午3-5点我在图书馆」-> 名称「我在图书馆」
+#     「周三晚上7-9点我没空」   -> 名称「我没空」
+#     「明天下午三点到五点没课」 -> 名称「没课」
+#     「明天下午3-5点想休息一下」-> 名称「想休息一下」
+#     「这周六下午2-4点好不好」 -> 名称「好不好」
+#   时间表是"什么时候有什么事"，不是一个形容词。以「我在/你在」开头的尤其危险：
+#   它描述的是**状态**，而状态不该变成一条需要用户手动删的记录。
+_SA_NOT_EVENT = re.compile(
+    r"^(?:我|你|他|她|它|俺|咱)?(?:们)?(?:在|不在)"
+    r"|没空|有空|没课|有课|休息|睡觉|睡一会"
+    r"|好不好|怎么样|行不行|对不对|可以吗|好吗|如何"
+)
 
 
 def _sa_clock_range(s: str):
@@ -2055,6 +2667,11 @@ def parse_schedule_add(goal: str):
     if not s or len(s) > 80:
         return None
 
+    # ★ 提问不是指令：「明天下午三点到五点有空吗」问的是空档，不是让我加课。
+    #   判据放在最前面 —— 一旦判成指令就会写进数据库，写错了要用户手删。
+    if _SA_QUESTION.search(s):
+        return None
+
     # ★★ 除了「周X」，也要认「今天 / 明天 / 后天 / 大后天」。
     #    「明天下午3-5点体检」被判成"说不清哪天"，整句落给模型又变成排计划。
     base_off = None
@@ -2090,6 +2707,12 @@ def parse_schedule_add(goal: str):
         return None
     name = _sa_clean_name(s)
     if len(name) < 2 or len(name) > 16 or name in _SA_NAME_BAD:
+        return None
+    # 第二道：抽出来的"名称"里还带着疑问成分，说明这句本来就不是在报一件事
+    if re.search(r"[吗呢么]|什么|几|多少|是否|\?|？", name):
+        return None
+    # 第三道：名称是状态 / 征求意见，不是一件事（见 `_SA_NOT_EVENT`）
+    if _SA_NOT_EVENT.search(name):
         return None
     if not re.search(r"[\u4e00-\u9fa5A-Za-z]", name):
         return None
