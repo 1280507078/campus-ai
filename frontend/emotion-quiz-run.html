@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>答题 · 情绪测评 · 校园 AI 助手</title>
+  <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
+</head>
+<body>
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="target" data-icon-size="22"></span><span id="run-title">测评</span></h1>
+        <p class="muted" id="run-sub">加载中…</p>
+      </div>
+      <div class="row tight">
+        <a class="btn ghost" href="emotion-quiz.html">换一个测评</a>
+      </div>
+    </div>
+
+    <div class="subnav-row">
+      <a class="subnav-pill" href="emotion-chat.html">情绪陪伴</a>
+      <a class="subnav-pill active" href="emotion-quiz.html">情绪测评</a>
+    </div>
+
+    <div class="quiz-progress card" style="margin-bottom:20px;">
+      <div class="spread" style="margin-bottom:10px;">
+        <span class="muted" style="display:flex; align-items:center;">
+          <span class="h-ico" data-icon="check" data-icon-size="16"></span>
+          作答进度
+        </span>
+        <span class="tag"><b id="quiz-count">0</b> / <span id="quiz-total">0</span></span>
+      </div>
+      <div class="bar"><i id="quiz-bar" style="width:0%"></i></div>
+      <p class="muted" id="quiz-tip" style="margin:10px 0 0; font-size:12.5px;"></p>
+    </div>
+
+    <div class="card">
+      <!-- 提交时如果有没答的题，这里列出**全部**题号（点一下就跳过去），
+           而不是只在 toast 里报个数量 —— 用户要知道到底差哪几题 -->
+      <div class="quiz-missing" id="quiz-missing" hidden></div>
+      <div id="quiz"><div class="skel-line w60"></div><div class="skel-line w40"></div></div>
+      <!-- 翻页条（每 5 题一页），由 quiz-run.js 渲染：上一页 / 第 X / Y 页 / 下一页 -->
+      <div class="quiz-pager" id="quiz-pager"></div>
+      <div class="row" style="margin-top:14px;">
+        <button class="btn block" id="btn-submit">提交并查看结果</button>
+      </div>
+      <p class="muted" style="margin-top:10px; text-align:center; font-size:12.5px;" id="quiz-disclaimer">
+        本测评仅供自我参考，不作为医学诊断。
+      </p>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <!-- 题库：每个量表一个文件，量表清单在 scales.js -->
+  <script src="js/quiz/scales.js?v=20261112z"></script>
+  <script src="js/quiz/scale-phq.js?v=20261112z"></script>
+  <script src="js/quiz/scale-scl90.js?v=20261112z"></script>
+  <script src="js/quiz/quiz-engine.js?v=20261112z"></script>
+  <script src="js/quiz/quiz-run.js?v=20261112z"></script>
+</body>
+</html>

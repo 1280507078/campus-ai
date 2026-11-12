@@ -26,16 +26,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from routers import auth, planner, emotion, map_weather, feedback, admin
+from routers import auth, planner, emotion, map_weather, canteen, feedback, admin
 
 # ---- 日志配置 ----
-# 以前整个项目没有 basicConfig，导致各模块里已经写好的 logger.info / logger.warning
-# **一条都打不出来**（默认 root logger 等级是 WARNING，且没配 handler）。
-# 结果是「AI 识别失败」这类问题发生时后端一片安静，只能靠前端猜，非常难排查。
+# 未调用 basicConfig 时，各模块的 logger.info / logger.warning 不会输出
+# （root logger 默认等级为 WARNING，且未配置 handler），
+# 「AI 识别失败」等问题在后端无日志可查。
 #
-# 这里统一开 INFO。刻意**不加 force=True**：uvicorn 自己也会配 logging，
-# force=True 会把它的 handler 一起冲掉，反而让访问日志消失。
-# 只补一个 handler 给 root，uvicorn 的配置仍然生效。
+# 此处统一设为 INFO。**不加 force=True**：uvicorn 自身也会配置 logging，
+# force=True 会覆盖其 handler，导致访问日志消失。
+# 仅为 root 补充 handler，uvicorn 的配置仍然生效。
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -169,10 +169,9 @@ from errors import register_exception_handlers  # noqa: E402
 
 register_exception_handlers(app)
 
-# 跨域：本项目的凭据走请求头（Authorization / X-Campus-Token），**不用 Cookie**。
-# 因此这里刻意不打开 allow_credentials —— 浏览器规范里 "*" 与 credentials
-# 同时出现是非法组合，带凭据的请求会被直接拒掉；而我们的请求不带凭据，
-# 关掉它不影响任何客户端，反而少一类"看着配了、其实不生效"的坑。
+# 跨域：凭据通过请求头传递（Authorization / X-Campus-Token），**不使用 Cookie**。
+# 因此不开启 allow_credentials：浏览器规范中 "*" 与 credentials 同时出现属非法组合，
+# 带凭据的请求会被拒绝；本项目请求不携带凭据，关闭该选项不影响任何客户端。
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -197,6 +196,8 @@ app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(planner.router, prefix="/api/planner", tags=["planner"])
 app.include_router(emotion.router, prefix="/api/emotion", tags=["emotion"])
 app.include_router(map_weather.router, prefix="/api/map", tags=["map"])
+# 食堂档口是公开参考数据，与 /api/map 一样不要求登录（见 routers/canteen.py 顶部说明）
+app.include_router(canteen.router, prefix="/api/canteen", tags=["canteen"])
 # 意见反馈：用户提一条、看自己提过的（含管理员回复）。
 app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 # 管理后台：数据统计 + 反馈列表 + 回复。整个 router 挂 get_admin_user，
@@ -204,21 +205,18 @@ app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 
 
-# ---- 构建标记：只从「一个地方」读，不再硬编码 ----
+# ---- 构建标记：只从单一来源读取 ----
 #
-# 为什么要这么绕：以前构建号是**硬编码在这个文件里**的字符串，同时包里还有一个
-# 构建标记文件，启动脚本也会把它印在横幅上。于是同一件事有两个来源，打包时改了
-# 一个忘了另一个，就会出现「横幅说 h、接口说 g」—— 而构建号的全部意义就是
-# **判断到底跑的哪份代码**，它自己都对不上就毫无意义了。
+# 构建号若硬编码在本文件，同时另存于构建标记文件与启动横幅，即出现多个来源；
+# 打包时遗漏其一会导致「横幅与接口返回不一致」。构建号用于**判断实际运行的代码版本**，
+# 多来源会使其失去意义。
 #
-# ⚠️ 为什么不用 .package_marker：那个文件是**另一个用途**，由 database.py 在每次
-#    启动时用「核心源码最新 mtime」**自动覆写**，用来检测「换了新包」并清库。
-#    它必须保持机器生成，人工往里写版本号会在下次启动就被冲掉（易错点：
-#    手写的构建号启动后被覆写成时间戳）。
-#    所以展示用的版本号另放一个文件：build.txt，只由打包脚本写。
+# ⚠️ 不使用 .package_marker：该文件用于另一用途，由 database.py 在每次启动时
+#    以「核心源码最新 mtime」**自动覆写**，用于检测换包并清库。
+#    该文件必须保持机器生成，人工写入的版本号会在下次启动时被覆盖。
+#    展示用版本号单独存放于 build.txt，仅由打包脚本写入。
 #
-# 读不到时给一个显眼的 UNKNOWN，而不是悄悄回落到旧号 —— 宁可显眼地报未知，
-# 也不要给出一个「看起来正常但可能是错的」版本号。
+# 读取失败时返回显眼的 UNKNOWN，不回落旧号：避免给出看似正常但实际错误的版本号。
 def _build_tag() -> str:
     build = Path(__file__).resolve().parent / "build.txt"
     try:
@@ -251,11 +249,11 @@ def root():
 
 @app.get("/api/ping")
 def ping():
-    """前端的「找后端」探针：无需登录、必定 200。
+    """前端的「查找后端」探针：无需登录，必定返回 200。
 
-    以前前端用 /api/auth/me 探测，未登录时返回 401，浏览器控制台会留一条红色
-    报错（虽然功能正常，但演示时容易被误认为出错）。改用这个公开端点后，
-    探测既准确又干净。静态文件服务器不会有 /api/ping，仍能区分前后端。
+    不使用 /api/auth/me 探测：未登录时返回 401，控制台会出现红色报错，
+    虽功能正常但易被误认为异常。该公开端点无副作用；
+    静态文件服务器不存在 /api/ping，仍可区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
     新旧两版包从外面看**长得一模一样**，用户遇到「某个能力不生效」时，

@@ -14,12 +14,11 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 
-# ⚠️ 以前这里是一份**硬编码的文件清单**，结果新增 check-lan.bat 时
-#    检查器未扫到该文件（结果全绿，实际漏检），同时遗漏了 CRLF 错误。
-#    「清单式」在任何自动化里都是隐患：忘记登记 = 静默跳过 = 假绿。
-#    改成自动发现项目里所有 .bat，就不会再有「忘了加进来」这回事。
+# ⚠️ 不使用**硬编码的文件清单**：清单式校验在新增文件时会静默跳过，
+#    导致检查全部通过但实际漏检（如新增 check-lan.bat 及 CRLF 问题）。
+#    此处自动发现项目内全部 .bat 文件。
 #
-#    排除 .git 等目录，避免扫到版本库内部的东西。
+#    排除 .git 等目录，避免扫描版本库内部文件。
 _EXCLUDE_DIRS = {".git", ".codebuddy", "node_modules", "__pycache__", "screenshots"}
 
 
@@ -185,7 +184,7 @@ def _check_rebuild_and_resplit(lines: list[str]) -> list[str]:
             concat_vars[m.group(1).lower()] = i
             continue
 
-        # 之后如果再对那个变量做 tokens=... delims=: 切分，就是踩问题了
+        # 若后续再对该变量执行 tokens=... delims=: 切分，分隔符已被消耗，结果将为空
         if "delims=:" not in s:
             continue
         for var, decl_line in concat_vars.items():

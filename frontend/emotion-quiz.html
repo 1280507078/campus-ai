@@ -3,14 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>情绪测评问卷 · 校园 AI 助手</title>
+  <title>情绪测评 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
-       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
-       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。 -->
   <script>
     (function () {
       try {
@@ -22,49 +21,44 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
-  <div class="container">
+  <main id="main" class="container">
     <div class="page-head">
       <div>
-        <h2><span class="h-ico" data-icon="target" data-icon-size="22"></span>情绪测评问卷</h2>
-        <p class="muted">简化版 PHQ-9 / GAD-7，共 8 题，约 1 分钟。请根据最近两周的实际情况作答。</p>
+        <h1><span class="h-ico" data-icon="target" data-icon-size="22"></span>情绪测评</h1>
+        <p class="muted">两种筛查量表：<b>精简</b>（PHQ-9 + GAD-7，16 题）看近两周的抑郁/焦虑两个维度；<b>完整</b>（SCL-90，90 题）出十项因子的剖面。<b>两套结果不通用</b>，按各自的分档读。作答时按最近两周的实际情况选。</p>
       </div>
       <div class="row tight">
-        <a class="btn ghost" href="emotion-chat.html">
-          <span class="h-ico" data-icon="chat" data-icon-size="16"></span>去倾诉一下
-        </a>
+        <a class="btn ghost" href="emotion-result.html">上次结果</a>
       </div>
     </div>
 
-    <!-- 作答进度 -->
-    <div class="quiz-progress card" style="margin-bottom:20px;">
-      <div class="spread" style="margin-bottom:10px;">
-        <span class="muted" style="display:flex; align-items:center;">
-          <span class="h-ico" data-icon="check" data-icon-size="16"></span>
-          作答进度
-        </span>
-        <span class="tag"><b id="quiz-count">0</b> / 8</span>
-      </div>
-      <div class="bar"><i id="quiz-bar" style="width:0%"></i></div>
+    <!-- 与聊天页同一排页签：这一排只有聊天与测评两项（竞赛包没有日历页） -->
+    <div class="subnav-row">
+      <a class="subnav-pill" href="emotion-chat.html">情绪陪伴</a>
+      <a class="subnav-pill active" href="emotion-quiz.html">情绪测评</a>
     </div>
 
-    <div class="card">
-      <div id="quiz"></div>
-      <div class="row" style="margin-top:18px; gap:10px;">
-        <button class="btn block" id="btn-submit" onclick="submitQuiz()" disabled>提交测评并查看结果</button>
-      </div>
-      <p class="muted" style="margin-top:10px; text-align:center;">
-        本测评仅供自我参考，不作为医学诊断。
-      </p>
+    <!-- 量表清单由 js/quiz/quiz-center.js 渲染（题数/时长都从 scales.js 取，
+         不在这里手写 —— 否则加一个量表要改两处，早晚会不一致） -->
+    <div id="scale-groups">
+      <div class="skel-line w60"></div>
+      <div class="skel-line w40"></div>
     </div>
-  </div>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
-  <script src="js/quiz-data.js?v=20261111k"></script>
-  <script src="js/emotion-quiz.js?v=20261111k"></script>
+    <p class="muted" style="margin-top:18px; font-size:12.5px;">
+      题目按公开描述改编，不是官方量表；结果仅供自我参考，不作为医学诊断。
+      结果只存在这台设备的浏览器与你的账号里，换设备看不到本机那份。
+    </p>
+  </main>
+
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/quiz/scales.js?v=20261112z"></script>
+  <script src="js/quiz/quiz-engine.js?v=20261112z"></script>
+  <script src="js/quiz/quiz-center.js?v=20261112z"></script>
 </body>
 </html>

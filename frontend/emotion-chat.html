@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 倾听对话 · 校园 AI 助手</title>
+  <title>情绪陪伴 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,27 +22,27 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
   <div class="container">
     <div class="page-head">
       <div>
-        <h2><span class="h-ico" data-icon="chat" data-icon-size="22"></span>AI 倾听对话</h2>
+        <h1><span class="h-ico" data-icon="chat" data-icon-size="22"></span>情绪陪伴</h1>
         <p class="muted">我在这里听你说。慢慢讲，不着急，你的每一种感受都值得被认真对待。</p>
       </div>
-      <div class="row tight">
-        <a class="btn" href="emotion-quiz.html">
-          <span class="h-ico" data-icon="target" data-icon-size="16"></span>去做情绪测评
-        </a>
-      </div>
+    </div>
+
+    <div class="subnav-row">
+      <a class="subnav-pill active" href="emotion-chat.html">情绪陪伴</a>
+      <a class="subnav-pill" href="emotion-quiz.html">情绪测评</a>
     </div>
 
     <!-- 引导卡：通往测评的另一条路 -->
     <div class="alert info" style="margin-bottom:20px;">
       <span class="h-ico" data-icon="sparkle" data-icon-size="18"></span>
       <div>
-        不太确定自己的状态？可以花 1 分钟做一次
+        不太确定自己的状态？可以花几分钟做一次
         <a href="emotion-quiz.html" style="color:inherit;font-weight:600;text-decoration:underline;">情绪测评</a>，
         从抑郁与焦虑两个维度看看最近的自己。
       </div>
@@ -64,9 +64,9 @@
     </div>
   </div>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
-  <script src="js/emotion-chat.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/emotion-chat.js?v=20261112z"></script>
 </body>
 </html>

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>数据大屏 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <script>
     (function () {
       try {
@@ -19,15 +19,14 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
   <!--
-    ★ 管理员的两件事拆分为两个页面（设计要求）：
+    ★ 管理员功能分为两个页面：
         admin.html          数据（ECharts 大屏）        ← 本页
-        admin-feedback.html 反馈（收到的反馈 + 回复）
-      以前两块挤在一页里（大屏在上、列表在下），又高又杂，也不好单独把某一页发给别人看。
-      顶栏由 common.js 的 renderTopbar("admin") 注入（NAV_ADMIN），只有「数据 / 反馈」两项。
+        admin-feedback.html 反馈（反馈列表 + 回复）
+      顶栏由 common.js 的 renderTopbar("admin") 注入（NAV_ADMIN），仅含「数据 / 反馈」两项。
   -->
   <main id="main" class="container adm">
     <header class="adm-head">
@@ -82,9 +81,27 @@
             <figcaption class="adm-cap">反馈回复率</figcaption>
             <div class="adm-chart" id="ch-fbreply"></div>
           </figure>
+          <!-- 满分不写死：精简版 27（16 题）、旧 8 题版 12、完整版 SCL-90 是另一把尺子。
+               具体数字由后端 emotion.maxScore 传上来，标题只说到「近 30 天均值」。 -->
           <figure class="adm-card">
-            <figcaption class="adm-cap">情绪测评（近 30 天均值 · 满分 12）</figcaption>
+            <figcaption class="adm-cap">
+              <span>情绪状态（近 30 天均值）</span>
+              <!-- 两种量表不是一把尺子：精简版是 0~27 的抑郁/焦虑分，
+                   完整版是 1~5 的 GSI 与十项因子。同一张图里换数据源，
+                   比并排两张小图好读，也不用把两套刻度塞进一个纵轴。 -->
+              <span class="adm-seg" id="ad-emo-seg" role="group" aria-label="选择量表">
+                <button type="button" class="adm-seg-btn is-on" data-mode="phq"
+                        aria-pressed="true">精简 16 题</button>
+                <button type="button" class="adm-seg-btn" data-mode="scl"
+                        aria-pressed="false">完整 SCL-90</button>
+              </span>
+            </figcaption>
             <div class="adm-chart" id="ch-emotion"></div>
+          </figure>
+          <!-- 各量表各做过几次：答辩会问「真的有人用完整版吗」 -->
+          <figure class="adm-card adm-span3">
+            <figcaption class="adm-cap">测评类型分布（累计）</figcaption>
+            <div class="adm-chart" id="ch-scales"></div>
           </figure>
         </div>
 
@@ -94,11 +111,11 @@
     </div>
   </main>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
   <!-- ★ ECharts 用**本地文件**，不走 CDN：演示机常常没外网，走 CDN 会白屏 -->
-  <script src="js/vendor/echarts.min.js?v=20261111k"></script>
-  <script src="js/admin.js?v=20261111k"></script>
+  <script src="js/vendor/echarts.min.js?v=20261112z"></script>
+  <script src="js/admin.js?v=20261112z"></script>
 </body>
 </html>

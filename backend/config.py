@@ -14,14 +14,14 @@ class Settings(BaseSettings):
     GLM_API_KEY: str = ""                       # TODO: 填入智谱 API Key
     GLM_MODEL: str = "glm-4-flash"
     GLM_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4/"
-    # 排学习计划单独用的模型。**留空表示跟 GLM_MODEL 一致，也就是免费档**。
+    # 排学习计划单独使用的模型。**留空表示与 GLM_MODEL 一致（免费档）**。
     #
-    # ★ 为什么留这个开关：模型档位对计划的可用性影响很大 ——
+    # ★ 保留该开关的原因：模型档位对计划的可用性影响明显。
     #   同一句「期末计算机网络和操作系统都要冲 85 分，排这周」，
-    #   flash 排出来十几条几乎都是「复习 X（完成本章习题）」，
-    #   plus 会写到「第三章 · 习题 1-10 题」「模拟卷限时 90 分钟」，还更快。
-    #   但 plus 按量计费（实测一次约 0.34 元），所以**默认不开**：
-    #   想把计划质量再提一档，只在 `.env` 填一行，代码不用改。
+    #   flash 生成的十余条多为「复习 X（完成本章习题）」；
+    #   plus 可细化到「第三章 · 习题 1-10 题」「模拟卷限时 90 分钟」，速度也更快。
+    #   但 plus 按量计费（单次约 0.34 元），因此**默认不开启**：
+    #   需要提升计划质量时，仅在 `.env` 中填写该项，无需修改代码。
     PLAN_MODEL: str = ""
     # 多模态模型名（图片理解）。glm-4v-flash 免费；
     # 想要更强的识图能力可在 .env 覆盖成 glm-4v / glm-4v-plus（按量计费）。
@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # 默认 SQLite：零配置，解压即可运行。数据库文件固定放在 backend/ 目录下
     # （绝对路径），不随启动时的工作目录变化。
     # 想改用 MySQL（Navicat 管理）时，在 backend/.env 里覆盖成下面这行即可：
-    #   DATABASE_URL=mysql+pymysql://root:你的密码@127.0.0.1:3306/campus_ai?charset=utf8mb4
+    #   DATABASE_URL=mysql+pymysql://root:<password>@127.0.0.1:3306/campus_ai?charset=utf8mb4
     DATABASE_URL: str = ""
 
     # ===== 服务端口（供启动脚本读取，改端口时两边保持一致）=====
@@ -49,18 +49,18 @@ class Settings(BaseSettings):
 
     # ===== 鉴权 =====
     # 注意：密钥长度建议 >= 32 字节，否则 PyJWT 会给出 InsecureKeyLengthWarning。
-    # 部署前请在 .env 里改成自己的随机串，例如：
+    # 部署前须在 .env 中替换为随机串，生成方式：
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
     SECRET_KEY: str = "campus-ai-assistant-dev-secret-key-change-me-in-production-2026"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 天
 
     # ---- 管理员账号（seed.py 的 seed_admin 在启动时按这两个值建号）----
-    # 为什么要写进配置而不是硬编码在 seed.py 里：改密码应该改配置，不该改代码；
-    # 而且演示机、自己机器、线上可以各用各的。
+    # 写入配置而非硬编码在 seed.py：修改口令只需改配置，无需改代码；
+    # 不同部署环境可使用各自的口令。
     # 配空任意一个 = **不建管理员**（后台入口自动关掉），不会留下空口令账号。
     # 在 .env 里写：
     #       ADMIN_USERNAME=admin
-    #       ADMIN_PASSWORD=换成你自己的
+    #       ADMIN_PASSWORD=<自定义口令>
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD: str = "zrc666"
 
@@ -68,9 +68,9 @@ class Settings(BaseSettings):
     # 为什么单独建一个学生账号：评审现场注册的新账号课表是空的，
     # 「今天有课吗」「排一份复习计划」「导航去教学楼」这些演示就无从谈起。
     # 配空任意一个 = 不建演示账号（不留空口令账号）。
-    # 在 .env 里可以改成自己的：
+    # 可在 .env 中覆盖为自定义值：
     #       DEMO_USERNAME=demo
-    #       DEMO_PASSWORD=换成你自己的
+    #       DEMO_PASSWORD=<自定义口令>
     DEMO_USERNAME: str = "demo"
     DEMO_PASSWORD: str = "demo123456"
 

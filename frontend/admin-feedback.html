@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>用户反馈 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <script>
     (function () {
       try {
@@ -19,15 +19,14 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
   <!--
-    ★ 管理员的两件事拆分为两个页面（设计要求）：
+    ★ 管理员功能分为两个页面：
         admin.html          数据（ECharts 大屏）
-        admin-feedback.html 反馈（收到的反馈 + 回复）  ← 本页
-      以前两块挤在 admin.html 里，点「反馈」只是滚到下面那一块，
-      一页里又是大屏又是列表，看着乱，也不好单独发给别人看。
+        admin-feedback.html 反馈（反馈列表 + 回复）  ← 本页
+      分页后数据与反馈各自独立，避免单页过长，也便于单独分享。
   -->
   <main id="main" class="container adm">
     <header class="adm-head">
@@ -59,7 +58,7 @@
 
     <section class="adm-block" id="ad-fb" hidden>
       <div class="ad-filters" id="ad-filters" role="group" aria-label="反馈筛选">
-        <button class="btn ghost sm btn-on" data-only="" type="button">全部</button>
+        <button class="btn ghost sm is-on" data-only="" type="button">全部</button>
         <button class="btn ghost sm" data-only="pending" type="button">待回复</button>
         <button class="btn ghost sm" data-only="replied" type="button">已回复</button>
       </div>
@@ -70,9 +69,9 @@
     </section>
   </main>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
-  <script src="js/admin-feedback.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/admin-feedback.js?v=20261112z"></script>
 </body>
 </html>

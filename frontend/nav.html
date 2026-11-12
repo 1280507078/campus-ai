@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>天气地图导航 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,15 +22,22 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
   <main id="main" class="container">
     <div class="page-head">
       <div>
-        <h2><span class="h-ico" data-icon="map" data-icon-size="22"></span>天气地图导航</h2>
+        <h1><span class="h-ico" data-icon="map" data-icon-size="22"></span>天气地图导航</h1>
         <p class="muted">今日天气与降雨提醒，校园地图，校内任意点位之间导航，起终点可自选。</p>
       </div>
+    </div>
+
+    <!-- 两个页签，与「学业规划」那一排同一个写法：
+         地图和食堂是同一件事的两个看法 —— 一个是「怎么走」，一个是「有什么吃的」 -->
+    <div class="subnav-row">
+      <a class="subnav-pill active" href="nav.html">地图导航</a>
+      <a class="subnav-pill" href="canteen.html">食堂档口</a>
     </div>
 
     <!-- 天气提示（API 空：先占位） -->
@@ -55,6 +62,7 @@
            让它内部滚而不是把整页往下顶 —— 页面高度锁在视口内，
            地图和输入框始终停在原地，看路线不用来回滚。 -->
       <div class="card side-pane">
+        <div class="nav-setup">
         <h3>导航设置</h3>
         <p class="muted" style="margin:-4px 0 12px;">
           点左边地图上的标记，就会自动填进你<b>刚点过</b>的那个框（看框的高亮）。
@@ -82,23 +90,26 @@
 
         <!-- 分步路线指引（JS 填充） -->
         <div id="route-steps" class="route-steps"></div>
+        </div>
 
         <hr />
+        <div class="nav-pois">
         <h3>校内点位</h3>
         <p class="muted" style="margin:-4px 0 10px;font-size:12.5px;">
           点一下即可填入起终点。教学楼之外，宿舍、食堂、图书馆等也都能导航。
         </p>
         <div class="poi-list" id="poi-list"><!-- JS 生成 --></div>
-        <p class="muted" style="margin-top:10px;">提示：从「学业规划助手」点课程可直接带终点进入本页。</p>
+        <p class="muted" style="margin-top:10px;">在「学业规划」里点课程，会带着终点打开本页。</p>
+        </div>
       </div>
     </div>
   </main>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/campus.js?v=20261111k"></script>
-  <script src="js/campus-graph.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
-  <script src="js/nav.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/campus.js?v=20261112z"></script>
+  <script src="js/campus-graph.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/nav.js?v=20261112z"></script>
 </body>
 </html>

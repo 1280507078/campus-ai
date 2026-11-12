@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>日程提醒 · 学业规划 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,21 +22,21 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
   <div class="container">
     <div class="page-head">
       <div>
-        <h2><span class="h-ico" data-icon="clock" data-icon-size="22"></span>日程提醒</h2>
+        <h1><span class="h-ico" data-icon="clock" data-icon-size="22"></span>日程提醒</h1>
         <p class="muted">今天和明天要上什么课，一眼看清。临近上课会高亮，也可以开启浏览器通知到点提醒你。</p>
       </div>
       <div class="row">
         <button class="btn ghost" onclick="toggleNotify()" id="btn-notify"
                 aria-pressed="false" title="点击开启上课提醒">开启通知</button>
-        <!-- ★ 刷新必须真的去后端拉一次数据，见 planner-reminder.js 的 refreshReminder()。
-             原来这里写的是 renderReminders() —— 那只是拿内存里的数据重画一遍，
-             画出来和刚才一模一样，用户点完看不到任何变化，就是「刷新没反应」。 -->
+        <!-- ★ 刷新必须请求后端数据，见 planner-reminder.js 的 refreshReminder()。
+             不可调用 renderReminders()：该函数仅按内存数据重绘，结果与当前一致，
+             点击后页面无变化。 -->
         <button class="btn ghost" onclick="refreshReminder()" id="btn-refresh-reminder"
                 title="重新从账号读取时间表">刷新</button>
       </div>
@@ -45,7 +45,7 @@
     <div class="subnav-row">
       <a class="subnav-pill" href="planner.html">时间表</a>
       <a class="subnav-pill active" href="reminder.html">日程提醒</a>
-      <a class="subnav-pill" href="plan.html">AI伴学</a>
+      <a class="subnav-pill" href="plan.html">学业规划</a>
     </div>
 
     <div class="card" id="reminder-card">
@@ -63,11 +63,11 @@
     </p>
   </div>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/campus.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
-  <script src="js/planner-core.js?v=20261111k"></script>
-  <script src="js/planner-reminder.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/campus.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/planner-core.js?v=20261112z"></script>
+  <script src="js/planner-reminder.js?v=20261112z"></script>
 </body>
 </html>

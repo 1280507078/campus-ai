@@ -1,20 +1,18 @@
-/* 「时间表」术语契约测试（纯 Node，不开浏览器）
+/* 「时间表」术语契约测试（纯 Node，不启动浏览器）
  *
  * 跑法：node tools/test_term_timetable.mjs
  *
- * 为什么要有这个文件：
- *   需求：学习规划三个子页里，**界面上这个功能一律叫「时间表」**，
- *   不再叫「课表」。这个改动天生容易被"顺手改回去"——它只是文案，
- *   没有类型保护，改错了不会报错，只会让页面之间口径打架。
+ * 目标：三个子页的**界面文案统一为「时间表」**，不使用「课表」。
+ *   文案改动缺少类型保护，出错时不影响运行，只会造成页面间口径不一致。
  *
- * 更要紧的是**边界**：只改「给人看的字」，**不许碰代码里的名字**。
- *   变量 / 函数 / localStorage key / DOM id / 后端接口 / Agent 工具名，
- *   继续叫 timetable / courses —— 这些是链条，改一个就断一片。
- *   所以本文件既做正向断言（新词在），也做反向守卫（旧词没了、内部名没动）。
+ * 边界：仅修改**面向用户的文案**，**不改代码中的标识符**。
+ *   变量 / 函数 / localStorage key / DOM id / 后端接口 / Agent 工具名
+ *   继续使用 timetable / courses —— 改动会破坏调用链。
+ *   因此本文件同时做正向断言（新词存在）与反向守卫（旧词不再出现、内部名未改）。
  *
- * ⚠️ 源码注释里出现「课表」是**故意的**（它们在讲历史与内部机制），
- *    所以 HTML 一律先剥掉注释再断言；JS 用「精确旧文案」而不是全文扫，
- *    否则会把正确实现判成失败（这个问题在 test_plan_chat.mjs 上已经出现过一次）。
+ * ⚠️ 源码注释中出现「课表」属正常（用于说明内部机制与术语差异），
+ *    因此 HTML 先剥离注释再断言；JS 使用「精确旧文案」匹配而非全文扫描，
+ *    避免把正确实现判为失败。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -22,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
-/** HTML 注释里写着"以前叫课表"，断言前必须剥掉。 */
+/** HTML 注释中可能提到旧称，断言前需剥离注释。 */
 const stripHtmlComments = s => s.replace(/<!--[\s\S]*?-->/g, "");
 
 const PAGE_TIMETABLE = "frontend/planner.html";
@@ -71,7 +69,7 @@ check("★ 按钮是「保存时间表」", html[PAGE_TIMETABLE].includes("保�
 check("★ 导入按钮的 title 提示也同步了", html[PAGE_TIMETABLE].includes("支持时间表截图"));
 check("★ 识别进度弹窗标题已同步", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
 check("★ 日程提醒页加载文案已同步", html[PAGE_REMINDER].includes("正在读取你的时间表"));
-check("★ AI伴学页副标题已同步", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
+check("★ 学业规划页副标题已同步", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
 
 console.log("\n--- ④ JS 里给人看的文案 ---");
 check("planner-core 三条 toast 已改",

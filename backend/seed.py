@@ -223,3 +223,117 @@ def seed_demo(db):
     db.commit()
     print(f"[seed] 已创建评审演示账号 {name}（含 {len(DEMO_COURSES)} 条示例课程）", flush=True)
     return 1
+
+
+# =====================================================================
+# 食堂与档口
+# ---------------------------------------------------------------------
+# 参考数据（不属于任何用户），唯一来源是 backend/data/canteens.json。
+# 与 DEFAULT_TIME_SLOTS 的分工：时间槽写死在 .py 里（它跟作息强绑定、很少改），
+# 食堂档口放 JSON（它会**持续采集**，一次几十条，用 JSON 补数据最省事）。
+# =====================================================================
+
+CANTEEN_DATA_FILE = "data/canteens.json"
+
+
+def load_canteen_data():
+    """读 data/canteens.json。文件缺失或格式坏掉时返回空列表（不让启动失败）。"""
+    import json
+    import logging
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent / CANTEEN_DATA_FILE
+    if not p.exists():
+        logging.getLogger("campus.seed").warning("没有找到食堂数据文件：%s", p)
+        return []
+    try:
+        with p.open("r", encoding="utf-8") as f:
+            return (json.load(f) or {}).get("canteens") or []
+    except Exception as e:                                  # noqa: BLE001
+        logging.getLogger("campus.seed").warning("食堂数据解析失败（%s）：%s", p, e)
+        return []
+
+
+def _as_int(v, default=None):
+    """把 JSON 里的数字/数字字符串转成 int，转不动就回默认值。
+
+    采集时「价位」很容易写成 "12元" / "约15" 这种，这里统一兜住，
+    免得一条脏数据把整个 seed 搞崩（原则同课表导入：一格脏数据不让整张表报废）。
+    """
+    s = str(v if v is not None else "").strip()
+    return int(s) if s.isdigit() else default
+
+
+def seed_canteens(db):
+    """幂等写入食堂 + 档口。
+
+    食堂按 key upsert（保留 id，否则档口的外键会断）；
+    **档口整组重建** —— 档口是只读参考数据、没有用户编辑，以 JSON 为准最省事：
+    采集回来补进 JSON、重启即生效，也不需要迁移脚本，还不会留下已下架的档口。
+
+    返回写入的档口条数。
+    """
+    from models.orm import Canteen, Stall
+    import logging
+
+    data = load_canteen_data()
+    if not data:
+        return 0
+
+    n = 0
+    seen = set()
+    for item in data:
+        key = (item.get("key") or "").strip()
+        if not key:
+            continue
+        seen.add(key)
+        c = db.query(Canteen).filter(Canteen.key == key).one_or_none()
+        if c is None:
+            # ⚠️ 必须先把 name 一起传进来再 add：name 是 NOT NULL，
+            #    只给 key 就 flush 会直接 IntegrityError 把启动搞崩。
+            c = Canteen(key=key, name=(item.get("name") or key).strip())
+            db.add(c)
+        c.name = (item.get("name") or key).strip()
+        c.short = (item.get("short") or "").strip()
+        c.floors = max(1, _as_int(item.get("floors"), 1) or 1)
+        c.order_no = _as_int(item.get("order"), 0) or 0
+        c.note = (item.get("note") or "").strip()
+        db.flush()                                          # 拿到 id 给下面的档口用
+
+        db.query(Stall).filter(Stall.canteen_id == c.id).delete()
+        for i, s in enumerate(item.get("stalls") or []):
+            name = (s.get("name") or "").strip()
+            if not name:
+                continue                                    # 没名字的档口跳过，别造数据
+            db.add(Stall(
+                canteen_id=c.id,
+                floor=max(1, _as_int(s.get("floor"), 1) or 1),
+                name=name,
+                hours=(s.get("hours") or "").strip(),
+                price=_as_int(s.get("price")),
+                signature=(s.get("signature") or "").strip(),
+                photo=(s.get("photo") or "").strip(),
+                note=(s.get("note") or "").strip(),
+                order_no=_as_int(s.get("order"), i) or 0,
+            ))
+            n += 1
+
+    # JSON 是唯一来源：**删掉已经不在 JSON 里的食堂**（连同它的档口）。
+    # 不做这一步的话，以后改 key（或撤掉一个食堂）旧记录会一直留在页面上 ——
+    # 不会报错，只会多出一个谁也说不清来历的食堂。
+    # ⚠️ 档口必须**先显式删**：SQLite 默认不强制外键级联，只 delete 食堂会留下
+    #    一堆孤儿档口行 —— 它们不再属于任何食堂，却仍然被 /api/canteen 的
+    #    group by 之外的查询数进去（数得出来、页面看不见，最难查）。
+    for c in db.query(Canteen).all():
+        if c.key not in seen:
+            db.query(Stall).filter(Stall.canteen_id == c.id).delete()
+            db.delete(c)
+
+    try:
+        db.commit()
+    except Exception as e:                                  # noqa: BLE001
+        # 食堂数据坏掉**不许把后端启动带崩**：回滚后照常跑，页面走空态。
+        db.rollback()
+        logging.getLogger("campus.seed").warning("食堂数据写入失败（不影响启动）：%s", e)
+        return 0
+    return n

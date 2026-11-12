@@ -49,12 +49,14 @@ def init_db():
     was_empty = _is_fresh_sqlite()   # 建表前判断：是不是一个全新的空库
     _ensure_columns()          # 老库补新列（SQLite 没有自动迁移）
     Base.metadata.create_all(bind=get_engine())
-    from seed import seed_time_slots, migrate_course_dates, polish_slot_labels, seed_admin, seed_demo
+    from seed import (seed_time_slots, migrate_course_dates, polish_slot_labels,
+                      seed_canteens, seed_admin, seed_demo)
     db = get_session_factory()()
     try:
         seed_time_slots(db)
         polish_slot_labels(db)     # 老库节次名去掉「第」字
         migrate_course_dates(db)   # 旧 day 数据补 date
+        seed_canteens(db)          # 食堂 + 档口（参考数据，以 data/canteens.json 为准）
         # 管理员账号（用户名/密码见 config.ADMIN_USERNAME / ADMIN_PASSWORD）。
         # ★ 放在最后：它依赖 users 表已建好，且不该影响任何参考数据的写入。
         # ★ 它是**幂等**的：每次启动都跑，已存在就什么都不做（不重置密码）。

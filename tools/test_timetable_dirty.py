@@ -3,7 +3,7 @@
 ## 为什么要测这个
 
 `POST /planner/timetable` 不只接前端表单，也接**识别结果**（截图/Excel）。
-识别出的日期一旦是 `2026-13-45`，以前会原样进库：时间表按真实日期区间
+识别出的日期若为 `2026-13-45`，原样入库会使时间表按真实日期区间
 读取，这条课永远不显示 —— 用户看不到、也删不掉，统计里却多一条。
 
 同一个入口还负责长度：SQLite 不校验 VARCHAR 长度，本机写 10KB 的课名
@@ -66,7 +66,7 @@ with TestClient(app) as client:
     print("\n== 1. 坏日期不能进库 ==")
     # 错的时候：接口返回 ok，库里多一条 date='2026-13-45' 的记录；
     # 页面永远不显示它，用户想删都找不到入口。
-    r = save([row(date="2026-13-45", name="幽灵课"),
+    r = save([row(date="2026-13-45", name="无效课"),
               row(date="2026-02-30", name="假日期"),
               row(date="", name="空日期"),
               row(date="2026-12-01", name="正常课")])
@@ -76,7 +76,7 @@ with TestClient(app) as client:
     check("回传丢掉条数", data.get("skipped") == 3, str(data))
     check("回传原因是人话", any("日期" in s for s in data.get("skippedReasons", [])), str(data))
     got = load()
-    check("库里没有幽灵行", all(c["date"] == "2026-12-01" for c in got), str([c["date"] for c in got]))
+    check("库中无无效行", all(c["date"] == "2026-12-01" for c in got), str([c["date"] for c in got]))
 
     print("\n== 2. 分隔符可以宽容，顺序不猜 ==")
     r = save([row(date="2026/12/08", name="斜杠日期"),

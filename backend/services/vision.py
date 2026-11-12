@@ -452,8 +452,8 @@ async def recognize_timetable(image_b64: str, prompt: str, detail_prompt: str,
                 #    不需要任何事后猜测或偏移推断。
                 "weeks": [_weekday_from_header(str(h)) for h in col_headers[1:]],
             })
-        # 顺手把换算后的 rows 回写进 grid_data，让上层（planner）也能直接用，
-        # 不必自己再解析一遍 grid（两边解析逻辑不一致是错位的常见源头）。
+        # 同时将换算后的 rows 回写进 grid_data，供上层（planner）直接使用，
+        # 避免其再次解析 grid 造成两套逻辑不一致。
         grid_data = {"rows": rows, "col_headers": col_headers}
         logger.info("grid 格式已归一化：表头 %d 列（其中星期列 %d 个），节次行 %d 行",
                     len(col_headers),

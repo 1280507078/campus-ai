@@ -15,12 +15,12 @@ const BASE = process.env.CAMPUS_BASE || 'http://127.0.0.1:8000';
    如果升过版，会去找一个更新的 build 号（比如 chromium_headless_shell-1243），
    机器上没有，直接报 “Executable doesn't exist”——表现为测试失败，实际是环境不匹配。
    所以和其它测试脚本统一：显式指向已下载的那份浏览器。 */
-/* ★ CI 兼容：原来这里写死了
-   '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome'。
-   但 GitHub runner 的 HOME 是 /home/runner（不是 /root），而且浏览器目录名带版本号，
-   playwright 一升级就变 —— 写死 = 「CI 上必然 Executable doesn't exist」，
-   报错还会长得像业务代码坏了。现在：只认 CHROME_PATH（本机 run_all_tests.py 会传），
-   没传就让 playwright 自己找它刚装好的那一份。 */
+/* ★ CI 兼容：不写死浏览器路径。
+   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
+   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
+   playwright 升级后即失效，报错表现为 Executable doesn't exist。
+   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
+   未传入时交由 playwright 查找已安装的浏览器。 */
 const CHROME = process.env.CHROME_PATH || undefined;
 
 const results = [];
@@ -69,16 +69,14 @@ check('二维码目标 = 登录页自己（login.html?t=）', scanTarget.include
 const pcHint = await pc.evaluate(() => (document.getElementById('scan-hint') || {}).textContent.trim());
 check('电脑端提示是「让手机扫」', pcHint.includes('请用手机'), pcHint.slice(0, 30));
 
-/* ★ 底部那段「手机怎么扫」的说明，**第一句必须跟着部署形态变**。
+/* ★ 「手机如何扫码」说明的第一句必须随部署形态变化。
  *
- * 为什么专门守这一条：这句话原来写死在 login.html 里，内容是"手机与电脑连
- * 同一个 Wi-Fi"。本机 / 局域网演示时它是对的（二维码里放的是局域网 IP，
- * 手机不连同一网络确实够不着）；**但公网部署之后就是错的** —— 那时二维码里
- * 已经是公网域名，手机用 4G/5G 就能打开，跟 Wi-Fi 没半点关系。
- * 留着一句过时说明的代价不是"不准确"这么轻：评委看到"要连同一 Wi-Fi"
- * 很可能直接放弃扫码，一个本来更好用的入口就这么没了。
+ * 固定为"手机与电脑连同一个 Wi-Fi"在本机 / 局域网演示下成立
+ * （二维码中为局域网 IP，手机未连接同一网络无法访问）；
+ * 公网部署下不成立：二维码中为公网域名，手机使用移动网络即可打开。
+ * 过时的使用前提会导致用户放弃扫码入口。
  *
- * 这里守**本机这一侧**（公网那一侧由 gtest/e2e_scan_public.mjs 守），两边都不能丢。
+ * 此处校验**本机形态**（公网形态由 gtest/e2e_scan_public.mjs 校验），两者均需覆盖。
  */
 const pcNote = await pc.evaluate(() => (document.getElementById('scan-note') || {}).textContent.replace(/\s+/g, ' ').trim());
 check('★ 本机形态：说明里明确「手机要和电脑连同一个网络」（局域网 IP 手机够不着）',
@@ -86,15 +84,12 @@ check('★ 本机形态：说明里明确「手机要和电脑连同一个网络
 check('★ 本机形态：不该出现「不用连同一个网络」——那是公网才成立的话',
   !pcNote.includes('不用'), pcNote.slice(0, 46));
 
-/* ★★ 口径统一（2026-10-14 需求：「本机也统一：只说浏览器，全站一致」）
+/* ★★ 口径统一：本机与公网均只提示「用浏览器」。
  *
- * 这里原来守的是**反向**的东西：「本机形态仍推荐微信」。当时的分工是本机劝微信、
- * 公网劝浏览器。这个分工后来被明确否掉了 —— 界面上只需要回答"用什么打开"，
- * 本机 / 公网都是「用浏览器」最省事，也不会在同一屏里出现互相打架的说法。
- * 所以这条守卫**必须跟着反转**，否则它会把正确的实现判成失败。
+ * 界面只需回答"用什么打开"，统一为浏览器可避免同屏出现相互矛盾的说法。
  *
- * 三处（副标题 #auth-sub / 提示语 #scan-hint / 图标 #scan-apps）都要守，因为
- * 它们在同一屏里，任何一处漏改都会让页面自相矛盾。
+ * 三处（副标题 #auth-sub / 提示语 #scan-hint / 图标 #scan-apps）均需校验：
+ * 它们位于同一屏，任何一处不一致都会使页面自相矛盾。
  */
 const pcSub = await pc.evaluate(() => (document.getElementById('auth-sub') || {}).textContent.trim());
 check('★ 本机形态：提示语只说浏览器', pcHint.includes('浏览器'), pcHint);

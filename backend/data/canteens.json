@@ -1,0 +1,500 @@
+{
+  "_note": "食堂与档口参考数据（唯一来源，改完重启后端即生效，不需要迁移脚本）。",
+  "_about_note_field": "食堂上的 note 字段后端仍然支持，但**界面上不显示**（层数已有徽章、单层的食堂没什么可说的），所以这里不再写。真需要时加回一个 note 键即可。",
+  "_how_to_add_stalls": "在对应食堂的 stalls 数组里按后面示例补条目即可。name 是唯一的必填项，其他可以不填 —— 没采集到的字段留空/不写，页面会显示成待补充，不要瞎填。",
+  "_stall_fields": "floor 只对东区餐厅有意义（其余食堂都是 1 层），且楼层条只列真有档口的楼层（东区 1 楼不显示）；signature 写的是门头/档口上写明的主营品类，没写就留空，**不要编招牌菜**；photo 相对 frontend 目录，按 <食堂>-<楼层>-<序号>.webp 命名。**价位与营业时间都不采集、也不显示**，所以没有 price / hours 键（后端字段仍在，加回来要连前端一起改）。",
+  "_stall_example": {
+    "floor": 3,
+    "name": "老碗面",
+    "signature": "油泼面,臊子面",
+    "photo": "img/stalls/dongqu-3-01.webp",
+    "order": 1
+  },
+  "canteens": [
+    {
+      "key": "dongqu",
+      "name": "东区餐厅",
+      "short": "东区",
+      "floors": 7,
+      "order": 1,
+      "stalls": [
+        {
+          "floor": 2,
+          "name": "塔斯汀中国汉堡",
+          "signature": "中国汉堡",
+          "photo": "img/stalls/dongqu-2-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 2,
+          "name": "香鸭面 自选水饺",
+          "signature": "面食·水饺",
+          "photo": "img/stalls/dongqu-2-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 2,
+          "name": "二楼有间小火锅",
+          "signature": "小火锅",
+          "photo": "img/stalls/dongqu-2-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 3,
+          "name": "临榆炸鸡腿",
+          "signature": "炸鸡",
+          "photo": "img/stalls/dongqu-3-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 3,
+          "name": "六点鲜包",
+          "signature": "包子·早餐",
+          "photo": "img/stalls/dongqu-3-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 3,
+          "name": "蜜雪冰城",
+          "signature": "饮品",
+          "photo": "img/stalls/dongqu-3-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 4,
+          "name": "瓦罐木桶饭",
+          "signature": "瓦罐·木桶饭",
+          "photo": "img/stalls/dongqu-4-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 4,
+          "name": "肠粉肉片",
+          "signature": "石磨肠粉·福鼎肉片",
+          "photo": "img/stalls/dongqu-4-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 4,
+          "name": "包子记忆",
+          "signature": "包子·早餐",
+          "photo": "img/stalls/dongqu-4-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 4,
+          "name": "福香满园",
+          "photo": "img/stalls/dongqu-4-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 4,
+          "name": "鲜牛肉汤粉",
+          "signature": "汤粉",
+          "photo": "img/stalls/dongqu-4-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 4,
+          "name": "江西小炒",
+          "signature": "小炒",
+          "photo": "img/stalls/dongqu-4-06.webp",
+          "order": 6
+        },
+        {
+          "floor": 4,
+          "name": "老北京炸酱面",
+          "signature": "面食",
+          "photo": "img/stalls/dongqu-4-07.webp",
+          "order": 7
+        },
+        {
+          "floor": 5,
+          "name": "南浦拌饭",
+          "signature": "拌饭",
+          "photo": "img/stalls/dongqu-5-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 5,
+          "name": "瓦罐",
+          "signature": "瓦罐汤",
+          "photo": "img/stalls/dongqu-5-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 5,
+          "name": "千里香馄饨",
+          "signature": "馄饨",
+          "photo": "img/stalls/dongqu-5-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 5,
+          "name": "古茗",
+          "signature": "饮品",
+          "photo": "img/stalls/dongqu-5-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 5,
+          "name": "鸡排天下",
+          "signature": "炸鸡排",
+          "photo": "img/stalls/dongqu-5-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 5,
+          "name": "金日升烤盘饭",
+          "signature": "烤盘饭",
+          "photo": "img/stalls/dongqu-5-06.webp",
+          "order": 6
+        },
+        {
+          "floor": 6,
+          "name": "咕嘟花小甲",
+          "signature": "花甲粉",
+          "photo": "img/stalls/dongqu-6-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 6,
+          "name": "水果超人",
+          "signature": "水果·便利店",
+          "photo": "img/stalls/dongqu-6-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 6,
+          "name": "楚山牛炒饭铺",
+          "signature": "炒饭",
+          "photo": "img/stalls/dongqu-6-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 6,
+          "name": "兰州拉面",
+          "signature": "拉面（清真）",
+          "photo": "img/stalls/dongqu-6-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 6,
+          "name": "醉沙县",
+          "signature": "沙县小吃",
+          "photo": "img/stalls/dongqu-6-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 6,
+          "name": "朱海龙全牛粉面",
+          "signature": "牛肉粉面",
+          "photo": "img/stalls/dongqu-6-06.webp",
+          "order": 6
+        },
+        {
+          "floor": 6,
+          "name": "风云汉堡",
+          "signature": "汉堡",
+          "photo": "img/stalls/dongqu-6-07.webp",
+          "order": 7
+        },
+        {
+          "floor": 6,
+          "name": "匠心卤",
+          "signature": "卤味",
+          "photo": "img/stalls/dongqu-6-08.webp",
+          "order": 8
+        },
+        {
+          "floor": 6,
+          "name": "猪肚鸡",
+          "signature": "猪肚鸡",
+          "photo": "img/stalls/dongqu-6-09.webp",
+          "order": 9
+        },
+        {
+          "floor": 6,
+          "name": "金大嫂麻辣烫·香锅",
+          "signature": "麻辣烫·香锅",
+          "photo": "img/stalls/dongqu-6-10.webp",
+          "order": 10
+        },
+        {
+          "floor": 6,
+          "name": "十六稻简餐",
+          "signature": "简餐",
+          "photo": "img/stalls/dongqu-6-11.webp",
+          "order": 11
+        },
+        {
+          "floor": 7,
+          "name": "缘味先石锅饭",
+          "signature": "石锅饭",
+          "photo": "img/stalls/dongqu-7-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 7,
+          "name": "闽菜盖浇饭",
+          "signature": "盖浇饭",
+          "photo": "img/stalls/dongqu-7-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 7,
+          "name": "孙记港式扒饭",
+          "signature": "港式扒饭",
+          "photo": "img/stalls/dongqu-7-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 7,
+          "name": "吖先知 闽南鸭粉·沙茶面",
+          "signature": "鸭粉·沙茶面",
+          "photo": "img/stalls/dongqu-7-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 7,
+          "name": "大内脆皮鸭",
+          "signature": "脆皮鸭",
+          "photo": "img/stalls/dongqu-7-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 7,
+          "name": "港式卤肉饭",
+          "signature": "卤肉饭",
+          "photo": "img/stalls/dongqu-7-06.webp",
+          "order": 6
+        }
+      ]
+    },
+    {
+      "key": "xiqu",
+      "name": "西区餐厅",
+      "short": "西区",
+      "floors": 1,
+      "order": 2,
+      "stalls": [
+        {
+          "floor": 1,
+          "name": "港式烧腊",
+          "signature": "烧腊",
+          "photo": "img/stalls/xiqu-1-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 1,
+          "name": "三沁园·瓦罐",
+          "signature": "瓦罐汤",
+          "photo": "img/stalls/xiqu-1-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 1,
+          "name": "新佰味套餐",
+          "signature": "套餐·小炒",
+          "photo": "img/stalls/xiqu-1-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 1,
+          "name": "艾优客 中国汉堡",
+          "signature": "中国汉堡",
+          "photo": "img/stalls/xiqu-1-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 1,
+          "name": "兰州拉面",
+          "signature": "拉面（清真）",
+          "photo": "img/stalls/xiqu-1-05.webp",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "key": "wuqi",
+      "name": "五期餐厅",
+      "short": "五期",
+      "floors": 1,
+      "order": 3,
+      "stalls": [
+        {
+          "floor": 1,
+          "name": "馋小玥",
+          "signature": "麻辣烫·麻辣香锅",
+          "photo": "img/stalls/wuqi-1-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 1,
+          "name": "小昙烧腊",
+          "signature": "烤鸭·叉烧饭",
+          "photo": "img/stalls/wuqi-1-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 1,
+          "name": "招财進堡",
+          "signature": "中式汉堡·炸鸡",
+          "photo": "img/stalls/wuqi-1-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 1,
+          "name": "冰雪时光",
+          "signature": "饮品",
+          "photo": "img/stalls/wuqi-1-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 1,
+          "name": "那坊西 风味沙县",
+          "signature": "沙县小吃",
+          "photo": "img/stalls/wuqi-1-05.webp",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "key": "liuqi",
+      "name": "六期餐厅",
+      "short": "六期",
+      "floors": 1,
+      "order": 4,
+      "stalls": [
+        {
+          "floor": 1,
+          "name": "面夫子",
+          "signature": "手工包子·早餐",
+          "photo": "img/stalls/liuqi-1-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 1,
+          "name": "0090汉堡工厂",
+          "signature": "汉堡",
+          "photo": "img/stalls/liuqi-1-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 1,
+          "name": "阳光里美食",
+          "signature": "自选快餐",
+          "photo": "img/stalls/liuqi-1-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 1,
+          "name": "813木桶饭",
+          "signature": "木桶饭",
+          "photo": "img/stalls/liuqi-1-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 1,
+          "name": "朱家小馆",
+          "signature": "牛肉面·羊杂面",
+          "photo": "img/stalls/liuqi-1-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 1,
+          "name": "老上海馄饨肠粉",
+          "signature": "馄饨·肠粉",
+          "photo": "img/stalls/liuqi-1-06.webp",
+          "order": 6
+        },
+        {
+          "floor": 1,
+          "name": "米家流汁拌饭",
+          "signature": "拌饭",
+          "photo": "img/stalls/liuqi-1-07.webp",
+          "order": 7
+        }
+      ]
+    },
+    {
+      "key": "chuangsi",
+      "name": "创四小镇",
+      "short": "创四",
+      "floors": 1,
+      "order": 5,
+      "stalls": [
+        {
+          "floor": 1,
+          "name": "1點點",
+          "signature": "饮品",
+          "photo": "img/stalls/chuangsi-1-01.webp",
+          "order": 1
+        },
+        {
+          "floor": 1,
+          "name": "广式烧腊",
+          "signature": "烧腊饭",
+          "photo": "img/stalls/chuangsi-1-02.webp",
+          "order": 2
+        },
+        {
+          "floor": 1,
+          "name": "蒙自源",
+          "signature": "米线",
+          "photo": "img/stalls/chuangsi-1-03.webp",
+          "order": 3
+        },
+        {
+          "floor": 1,
+          "name": "椿涧 融合料理",
+          "signature": "韩式拌饭·泰式料理",
+          "photo": "img/stalls/chuangsi-1-04.webp",
+          "order": 4
+        },
+        {
+          "floor": 1,
+          "name": "子母",
+          "signature": "铁板石锅",
+          "photo": "img/stalls/chuangsi-1-05.webp",
+          "order": 5
+        },
+        {
+          "floor": 1,
+          "name": "楊國福麻辣烫",
+          "signature": "麻辣烫",
+          "photo": "img/stalls/chuangsi-1-06.webp",
+          "order": 6
+        },
+        {
+          "floor": 1,
+          "name": "mua 摩造汉堡",
+          "signature": "汉堡",
+          "photo": "img/stalls/chuangsi-1-07.webp",
+          "order": 7
+        },
+        {
+          "floor": 1,
+          "name": "酱卤坊",
+          "signature": "卤味·凉拌",
+          "photo": "img/stalls/chuangsi-1-08.webp",
+          "order": 8
+        },
+        {
+          "floor": 1,
+          "name": "陳家生煎饺子",
+          "signature": "生煎·饺子",
+          "photo": "img/stalls/chuangsi-1-09.webp",
+          "order": 9
+        },
+        {
+          "floor": 1,
+          "name": "糖巢省钱超市",
+          "signature": "超市",
+          "photo": "img/stalls/chuangsi-1-10.webp",
+          "order": 10
+        }
+      ]
+    }
+  ]
+}

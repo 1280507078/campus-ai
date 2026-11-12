@@ -14,15 +14,16 @@ const BASE = API + '/app';
    机器上没有，直接报 “Executable doesn't exist”——表现为测试失败，实际是环境不匹配。
    所以这里和其它测试脚本统一：显式指向已下载的那份浏览器，
    找不到就退回让 playwright 自己找（用户本机 npx playwright install 过也能跑）。 */
-/* ★ CI 兼容：原来这里写死了
-   '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome'。
-   但 GitHub runner 的 HOME 是 /home/runner（不是 /root），而且浏览器目录名带版本号，
-   playwright 一升级就变 —— 写死 = 「CI 上必然 Executable doesn't exist」，
-   报错还会长得像业务代码坏了。现在：只认 CHROME_PATH（本机 run_all_tests.py 会传），
-   没传就让 playwright 自己找它刚装好的那一份。 */
+/* ★ CI 兼容：不写死浏览器路径。
+   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
+   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
+   playwright 升级后即失效，报错表现为 Executable doesn't exist。
+   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
+   未传入时交由 playwright 查找已安装的浏览器。 */
 const CHROME = process.env.CHROME_PATH || undefined;
 const PAGES = ['index.html','plan.html','planner.html','reminder.html','account.html',
-               'emotion-chat.html','emotion-quiz.html','emotion-result.html',
+               'emotion-chat.html','emotion-quiz.html','emotion-quiz-run.html?scale=phq-full',
+               'emotion-result.html','canteen.html',
                'login.html','scan-confirm.html','feedback.html'];
 
 const noise = (t) => !/favicon|404 \(Not Found\)|Failed to load resource.*favicon/i.test(t);

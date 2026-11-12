@@ -141,11 +141,59 @@ def stats(db: Session = Depends(get_db)):
     course_users -= admin_ids
 
     # ---- 情绪：近 30 天的两个维度均值（只陈述数字，不做判断）----
+    # ★★★ 只统计**带 depression 字段**的记录（phq-lite / phq-full）。
+    #   SCL-90 结果不含这两个字段，其因子分为 1~5 的均分，与 PHQ 的 0~27
+    #   量纲不同。若用 `or 0` 按 0 分计入，一次 SCL-90 即会显著拉低均值。
     recent = _only_users(db.query(Assessment), Assessment, admin_ids) \
         .filter(Assessment.created_at >= since30).all()
-    dep = [int((r.result or {}).get("depression") or 0) for r in recent]
-    anx = [int((r.result or {}).get("anxiety") or 0) for r in recent]
+    phq_recent = [r for r in recent if "depression" in (r.result or {})]
+    dep = [int((r.result or {}).get("depression") or 0) for r in phq_recent]
+    anx = [int((r.result or {}).get("anxiety") or 0) for r in phq_recent]
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else 0
+
+    # 纵轴满分取记录自带 max 的最大值（8 题版 12 / 16 题版 27），**不写死**：
+    # 固定为「满分 12」在 16 题版下不成立。
+    emo_max = max([int((r.result or {}).get("max") or 0) for r in phq_recent] or [0]) or 27
+
+    # ---- 各量表各做过几次 ----
+    # 答辩会问「真的有人用完整版吗」，所以按量表分桶。
+    # ⚠️ result 是 JSON 列，按内部字段 group by 各家数据库写法不同；
+    #    这个接口只有管理员会调、表也就几百行，直接遍历分桶最省事也可移植。
+    SCALE_LABELS = [
+        ("phq-full", "精简 16 题"),
+        ("scl90", "完整 SCL-90"),
+        ("phq-lite", "旧版 8 题"),
+    ]
+    scale_counts: dict = {}
+    for r in _only_users(db.query(Assessment), Assessment, admin_ids).all():
+        key = (r.result or {}).get("scale") or "phq-lite"
+        scale_counts[key] = scale_counts.get(key, 0) + 1
+    by_scale = [{"scale": k, "label": lab, "count": scale_counts.get(k, 0)}
+                for k, lab in SCALE_LABELS]
+
+    # ---- 完整版 SCL-90：GSI 与十项因子（看板可切换查看）----
+    # 与 PHQ 分开聚合：GSI 为 1~5 的均分，与 0~27 的抑郁分量纲不同。
+    # 无 factors 字段的历史记录只计入次数与 GSI。
+    from routers.emotion import SCL_FACTORS
+    scl_recent = [r for r in recent if (r.result or {}).get("kind") == "scl90"]
+    scl_gsi = [float((r.result or {}).get("gsi") or 0) for r in scl_recent
+               if (r.result or {}).get("gsi") is not None]
+    f_sum: dict = {}
+    f_n: dict = {}
+    for r in scl_recent:
+        for k, v in ((r.result or {}).get("factors") or {}).items():
+            f_sum[k] = f_sum.get(k, 0.0) + float(v)
+            f_n[k] = f_n.get(k, 0) + 1
+    scl_factors = [{"key": k, "label": lab,
+                    "value": round(f_sum[k] / f_n[k], 2) if f_n.get(k) else 0,
+                    "n": f_n.get(k, 0)}
+                   for k, lab, _a, _b in SCL_FACTORS]
+    scl = {
+        "count30d": len(scl_recent),
+        "gsi": avg(scl_gsi),
+        "max": 5,
+        "factors": scl_factors,
+    }
 
     # ---- 反馈：按类型分布 + 待回复数 ----
     by_kind = [{"kind": k, "label": v, "count": cnt(Feedback, Feedback.kind == k)}
@@ -196,7 +244,12 @@ def stats(db: Session = Depends(get_db)):
             "chats": cnt(ChatSession),
             "avgDepression30d": avg(dep),
             "avgAnxiety30d": avg(anx),
-            "assessed30d": len(recent),
+            # 近 30 天**有抑郁/焦虑分**的测评次数（不含 SCL-90），
+            # 均值和纵轴上限都按这一批算 —— 别把两种尺子混在一个分母里
+            "assessed30d": len(phq_recent),
+            "maxScore": emo_max,
+            "byScale": by_scale,
+            "scl": scl,
         },
         "feedback": {
             "total": fb_total,

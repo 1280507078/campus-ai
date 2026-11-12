@@ -25,14 +25,12 @@ function renderReminders() {
   const today = todayIso();
   const nowMin = nowMinutes();
 
-  // 今天 / 明天各自的清单（按开始时间排序，没时间的排最后）
+  // 今天 / 明天各自的清单（按开始时间排序，无时间的排在最后）
   //
-  // ★ 修：原来这里是 `c.date === iso`，把「库里存的那一条日期」
-  //   当成了「这门课只在那天有」。而本项目的课是**每周重复**的（见 common.js
-  //   的 courseOnDate）：一条 date=周二、weeks="2-3,6-8周" 的课，第 7 周的周二
-  //   照样要上。用 date 相等判断的结果就是「课表页周二有课、这里却说今天没课」，
-  //   反过来也会把别的周的记录抬到今天来 —— 用户看到的就是
-  //   「今天 6 节、明天 0 节」这种和课表对不上的清单。
+  // ★ 不能使用 `c.date === iso`：date 仅为该课程所属的某一天，
+  //   课程实际**每周重复**（见 common.js 的 courseOnDate）。
+  //   一条 date=周二、weeks="2-3,6-8周" 的课，第 7 周周二仍需上课。
+  //   按 date 相等判断会导致提醒页与课表页结果不一致。
   const listOf = iso => coursesOnDate(courses, iso);
 
   const hasAny = listOf(today).length || listOf(isoOf(addDays(new Date(), 1))).length;
@@ -82,10 +80,12 @@ function dayBlockHtml(iso, title, nowMin) {
       }
     }
     const where = [c.building, c.location].filter(Boolean).join(" ");
-    // 有教学楼就给个「导航」入口，没楼名（线上课等）就不给，避免点了跳空
+    // 有教学楼则提供「导航」入口；无楼名（体育、线上课等）时不提供，避免跳转落空。
+    // 无教室信息时显示灰态「无教室」，表明数据缺失，而非按钮未渲染。
     const nav = c.building
       ? `<a class="rem-nav" href="nav.html?to=${encodeURIComponent(c.building)}"
-            title="在地图上导航到${escapeHtml(c.building)}">导航</a>` : "";
+            title="在地图上导航到${escapeHtml(c.building)}">导航</a>`
+      : `<span class="rem-nav is-off" title="这门课没有登记教室">无教室</span>`;
     return `<div class="rem-item ${cls}">
       <div class="rem-time"><b>${escapeHtml(c.start || "—")}</b>
         <span>${escapeHtml(c.end || "")}</span></div>
@@ -129,16 +129,14 @@ function hhmmNow() {
 /**
  * 顶部「刷新」按钮。
  *
- * ★ 修：这个按钮原来直接绑 `renderReminders()`，也就是
- *   拿内存里那份 courses **原样重画一遍** —— 画出来的 DOM 和刚才完全一样，
- *   用户点完页面没有任何变化，感受就是「按钮坏了 / 点了没反应」。
+ * ★ 刷新必须重新取数，不能直接调用 `renderReminders()`：
+ *   仅重画内存中的 courses 会得到相同 DOM，点击后页面无变化。
  *
- *   真正该刷的是**数据**（可能你在另一台设备上改了课表，或者首屏那次请求
- *   正好失败了）：重新去后端读一次时间表 → 渲染 → 给一句明确的反馈
- *   （带时分的「已刷新 15:01」，让用户看得见这次和上次不一样）。
+ *   正确流程：重新请求时间表 → 渲染 → 给出明确反馈
+ *   （带时分的「已刷新 15:01」，以区分本次与上次）。
  *
- *   刷新期间按钮 disabled + 文案变「刷新中…」，既是反馈也防止连点
- *   （连点会并发发好几个请求，回来顺序不定，反而把新数据盖成旧的）。
+ *   刷新期间按钮 disabled 且文案改为「刷新中…」，既作为反馈，也避免连点
+ *   导致并发请求返回顺序错乱、覆盖新数据。
  */
 async function refreshReminder() {
   const btn = onEl("btn-refresh-reminder");
@@ -180,20 +178,20 @@ let notifyTimer = null;
 let notifiedKeys = null;   // Set，记录已提醒过的「课程+时间」，避免重复推送
 
 /**
- * 提醒开关当前是不是「开着」。
+ * 提醒开关是否处于「开启」状态。
  *
- * ⚠️ 为什么需要这个状态，而不是只看 `Notification.permission`：
+ * ⚠️ 不能只依据 `Notification.permission`：
  *
- * 浏览器权限是**站点级**的，一旦用户点了「允许」，它就是永久的 "granted"。
- * 因此「权限=已允许」≠「用户此刻需要提醒」—— 用户可能已允许权限、
- * 但临时不想被打扰。原来只判断权限，导致：
- *   · 想关掉的时候，点按钮只会又走一遍 startNotifyLoop()，
- *     文案还一直写「通知已开启」，**根本没有关掉的路径**；
- *   · 按钮看着像个开关，实际是个只能开的单向按钮。
+ * 浏览器权限为**站点级**，用户选择「允许」后即为永久的 "granted"。
+ * 因此「权限已允许」≠「用户当前需要提醒」——用户可能已授权，
+ * 但暂时不希望接收提醒。若只判断权限：
+ *   · 关闭操作会再次进入 startNotifyLoop()，文案仍显示「通知已开启」，
+ *     缺少关闭路径；
+ *   · 按钮语义变为只能开启。
  *
- * 现在把「权限」和「开关意愿」拆成两件事：
- *   权限 granted  = 浏览器允许发通知（用户点按钮时才申请）
- *   notifyEnabled = 用户现在想不想要提醒（点按钮切换）
+ * 因此将「权限」与「开关意愿」分离：
+ *   权限 granted  = 浏览器允许发送通知（点击按钮时申请）
+ *   notifyEnabled = 用户当前是否需要提醒（点击按钮切换）
  */
 let notifyEnabled = false;
 
@@ -306,12 +304,12 @@ document.addEventListener("visibilitychange", () => {
 /* ============================================================
    提醒页首屏骨架
    ------------------------------------------------------------
-   和课表页同源的问题：`bootPlanner` 里 await loadTimetable() 之前，
-   #reminder-body 是空的 —— 用户看到一张空白卡，不知道是在加载还是真没课。
+   与课表页相同：`bootPlanner` 中 await loadTimetable() 完成之前，
+   #reminder-body 为空，页面呈现空白卡片，无法区分「加载中」与「无课程」。
 
-   形状照真实 .rem-item 铺（左time块 + 两行文字），4 行足够：
-   提醒清单本身不会很长，铺太多反而像"很多条待办"。
-   数据一到 renderReminders() 会重建整块内容，占位自然消失。
+   结构照真实 .rem-item 铺设（左 time 块 + 两行文字），4 行即可：
+   提醒清单通常不长，行数过多会被理解为"大量待办"。
+   数据到达后 renderReminders() 重建整块内容，占位随之消失。
    ============================================================ */
 function remSkeleton() {
   const body = onEl("reminder-body");
@@ -335,10 +333,10 @@ function remSkeleton() {
   remSkeleton();                       // 先占位，别让卡片空着
   await bootPlanner("reminder", ["renderReminders"]);
 
-  // 恢复上次的开关选择。注意两个条件缺一不可：
-  //   · 用户**之前开过**（localStorage 记着）
-  //   · 浏览器权限**仍然允许**（用户可能事后在站点设置里收回了）
-  // 只有都满足才自动进轮询，否则按钮老老实实显示「开启通知」。
+  // 恢复上次的开关选择。两个条件必须同时满足：
+  //   · 用户**此前开启过**（记录于 localStorage）
+  //   · 浏览器权限**仍然允许**（用户可能在站点设置中撤回）
+  // 均满足才自动进入轮询，否则按钮显示「开启通知」。
   const wantOn = loadNotifyPref();
   if (wantOn && "Notification" in window && Notification.permission === "granted") {
     startNotifyLoop();

@@ -1,19 +1,18 @@
-/* 「发送」按钮的并发守卫：等回复时再按一次回车，不能再发一轮。
+/* 「发送」按钮的并发守卫：等待回复期间再次回车，不得发出第二轮请求。
 
-   跑法（先起后端；前端由后端挂在 /app）：
+   跑法（先启动后端；前端由后端挂载于 /app）：
      CAMPUS_BASE=http://127.0.0.1:8015 node tools/test_send_guard.mjs
 
-   ## 为什么用真实浏览器
+   ## 使用真实浏览器的原因
 
-   页面把回车写成内联 `onkeydown="sendPlan()"` / `onkeydown="send()"`，
-   而 `btn.disabled = true` 只挡点击、**挡不住这个内联处理器**。
-   这种"看起来防住了、其实没防住"的路径，静态检查读不出来，
-   必须在页面里真的连按两次、数一数发了几次请求。
+   页面将回车绑定为内联 `onkeydown="sendPlan()"` / `onkeydown="send()"`，
+   而 `btn.disabled = true` 只阻止点击，**对该内联处理器无效**。
+   此类问题无法通过静态检查发现，需在页面中实际连按两次并统计请求数。
 
-   错的时候：两次请求并发出行，模型额度翻倍；两条回复按返回先后插入，
-   晚发的那句可能先显示，上下文（history）也会取到对方尚未落定的状态。
+   未拦截时：两次请求并发，模型额度翻倍；两条回复按返回顺序插入，
+   后发的内容可能先显示，history 也会取到尚未落定的状态。
 
-   注意：拦截接口后**不真的调模型**，所以这个用例不花钱。
+   注意：接口被拦截，**不实际调用模型**，该用例不产生费用。
 */
 import pw from 'playwright';
 
@@ -67,7 +66,7 @@ await page.route('**/api/emotion/chat', async (route) => {
   });
 });
 
-console.log('\n--- AI 伴学：连发两次只走一轮 ---');
+console.log('\n--- 学业规划：连发两次只走一轮 ---');
 await page.goto(`${BASE}/app/plan.html`, { waitUntil: 'networkidle' });
 await page.fill('#plan-msg', '现在几点');
 // ⚠️ 必须在**同一个同步块**里发两次：`page.evaluate(() => sendPlan())`
@@ -108,13 +107,38 @@ console.log('\n--- 脏课表：后端丢掉的行要当面说清楚 ---');
 // 刷新后那门课消失，却找不到任何提示。
 await page.goto(`${BASE}/app/plan.html`, { waitUntil: 'networkidle' });
 const skipped = await page.evaluate(async () => {
-  courses = [{ date: '2026-13-45', name: '幽灵课', slot_order: 3, type: 'course' }];
+  courses = [{ date: '2026-13-45', name: '无效课', slot_order: 3, type: 'course' }];
   await saveTimetable({ quiet: true });
   const el = document.querySelector('.toast');
   return el ? el.textContent : '';
 });
 check('提示「没能保存」', /没能保存/.test(skipped || ''), String(skipped).slice(0, 60));
 check('提示里带原因', /日期/.test(skipped || ''), String(skipped).slice(0, 60));
+
+console.log('\n--- 追问胶囊：固定整句，不拼检索词 ---');
+const chips = await page.evaluate(() => ({
+  docs: followupChips({ trace: [{ tool: 'search_campus_docs', hit: true, args: { query: '休学要准备什么材料' } }] }),
+  refused: followupChips({ trace: [{ tool: 'search_campus_docs', hit: false, args: { query: '什么时候放寒假' } }] }),
+  plan: followupChips({ trace: [{ tool: 'find_free_slots' }] }),
+  askSubject: followupChips({
+    content: '你的时间表里没有课（读到 0 条），我也就不知道你在上什么课、讲到第几章',
+    trace: [{ tool: 'get_timetable' }],
+  }),
+}));
+check('手册命中给固定三句',
+  JSON.stringify(chips.docs) === JSON.stringify(['教务处怎么联系', '什么时候放寒假', '图书馆几点开门']),
+  JSON.stringify(chips.docs));
+check('不再出现「检索词 + 要跑几个部门」',
+  chips.docs.every((c) => !/要跑几个部门/.test(c)) && chips.refused.every((c) => !/要跑几个部门/.test(c)),
+  JSON.stringify(chips.refused));
+check('问科目时给的是「先按通用节奏排」',
+  JSON.stringify(chips.askSubject) === JSON.stringify(['先按通用节奏排', '明天有几节课', '什么时候放寒假']),
+  JSON.stringify(chips.askSubject));
+check('问科目时不挂「改成 3 天」',
+  chips.askSubject.every((c) => !/改成 3 天/.test(c)), JSON.stringify(chips.askSubject));
+check('排过计划的追问仍是改计划',
+  JSON.stringify(chips.plan) === JSON.stringify(['帮我改成 3 天', '再细一点', '明天有几节课']),
+  JSON.stringify(chips.plan));
 
 await browser.close();
 console.log(`\n结论：${pass} 通过 / ${fail} 失败`);

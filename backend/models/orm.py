@@ -138,3 +138,43 @@ class Feedback(Base):
     replied_at = Column(DateTime, nullable=True)
     replied_by = Column(Integer, nullable=True)      # 回复的管理员 user_id，便于追责
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class Canteen(Base):
+    """食堂。key 是稳定标识（dongqu / xiqu / …），name 与地图点位名保持一致，
+    这样「去这里」可以直接把 name 交给地图页的 ?to= 深链去算路线。"""
+    __tablename__ = "canteens"
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(32), unique=True, index=True, nullable=False)
+    name = Column(String(32), nullable=False)
+    short = Column(String(16), default="")            # 缩略名，如「东区」
+    floors = Column(Integer, default=1)               # 楼层数；1 = 不分层
+    order_no = Column(Integer, default=0)             # 展示顺序
+    note = Column(String(128), default="")
+
+    stalls = relationship("Stall", back_populates="canteen",
+                          cascade="all, delete-orphan", passive_deletes=True)
+
+
+class Stall(Base):
+    """食堂档口：挂在「食堂 + 楼层」下。
+
+    hours 为空 = 「营业时间还没采集」，页面按「时间未知」显示，
+    **不要**当成"全天营业" —— 那会变成一个查不出错的假数据。
+    photo 是静态相对路径；前端用 CSS 背景渲染，不做 <img>
+    （全站约定：图片走 CSS 背景）。
+    """
+    __tablename__ = "stalls"
+    id = Column(Integer, primary_key=True, index=True)
+    canteen_id = Column(Integer, ForeignKey("canteens.id", ondelete="CASCADE"),
+                        index=True, nullable=False)
+    floor = Column(Integer, default=1)
+    name = Column(String(64), nullable=False)
+    hours = Column(String(64), default="")            # "10:30-13:30,16:30-19:30"
+    price = Column(Integer, nullable=True)            # 人均（元）；None = 未采集
+    signature = Column(String(64), default="")        # 招牌菜，逗号分隔
+    photo = Column(String(160), default="")
+    note = Column(String(128), default="")
+    order_no = Column(Integer, default=0)
+
+    canteen = relationship("Canteen", back_populates="stalls")

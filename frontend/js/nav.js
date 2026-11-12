@@ -91,8 +91,8 @@ async function initMap() {
   try {
     const AMap = await loadAMap();
     AMapLib = AMap;
-    // zoom 17 + 校园中心：默认就落在校园上。
-    // 不给太大范围（原来用 16）是因为点位都在校园内，拉远了看不出楼与楼的关系。
+    // zoom 17 + 校园中心：默认落在校园范围。
+    // 不使用更小的缩放级别（如 16），因为点位均在校园内，范围过大会削弱楼栋间的相对关系。
     map = new AMap.Map("map", { zoom: 17, center: CAMPUS_CENTER, mapStyle: mapStyleForTheme() });
     watchMapTheme();
     // 步行路径规划插件：路线由它画在地图上（蓝色实线 + 转向箭头）
@@ -130,9 +130,9 @@ async function initMap() {
       // 标签方向记录在 index 里，applyLabel / hover 时用
       markerIndex.set(marker, idx);
       if (isTeaching) {
-        // 教学楼：常驻标签（用同样的方向错开，南北相邻的楼不会叠字）。
-        // 走自定义 HTML 而不是高德原生字符串标签，是为了和悬停标签字号一致。
-        // ⚠️ 必须走 setHardenedLabel —— 它会顺手按死高德容器自带的纯蓝边框。
+        // 教学楼：常驻标签（按相同方向错开，避免南北相邻楼栋叠字）。
+        // 使用自定义 HTML 而非高德原生字符串标签，以保持与悬停标签一致的字号。
+        // ⚠️ 必须通过 setHardenedLabel 创建 —— 该函数会覆盖高德容器自带的蓝色边框。
         setHardenedLabel(marker, teachingLabelHtml(p, dir), dir);
       } else {
         // 非教学楼：**只有鼠标悬停时才显示名字**，移开立刻收回。
@@ -151,23 +151,20 @@ async function initMap() {
       markerPlace.set(marker, p);
       (markersByType[p.type] = markersByType[p.type] || []).push(marker);
     });
-    // ★ 清理「悬停残留」标签 —— 保证「鼠标不在这点上，名字就不该在」。
+    // ★ 清理「悬停残留」标签：指针不在标记上时，名称不应保留。
     //
-    // 为什么非要这一层（抓到的真 bug，不是防御性洁癖）：
-    //   非教学楼的标签靠 marker 的 "mouseover" / "mouseout" 开关。
-    //   但高德的 marker 事件**在边界情况下靠不住**：悬停一个点之后
-    //   把鼠标移到地图空白处，mouseout **根本没触发**，那个标签就永久
-    //   留在地图上了（复现出来的是「外语系」）。之后再拖地图、滚轮缩放、
-    //   切换筛选，它都赖着不走 —— 滚两下地图，广告牌似的堆一片。
+    // 必要性：
+    //   非教学楼标签依赖 marker 的 "mouseover" / "mouseout" 切换。
+    //   高德 marker 事件在边界情况下不保证触发：指针从标记移动到地图空白处时，
+    //   mouseout 可能不触发，标签会长期停留在地图上；
+    //   拖动地图、缩放、切换筛选后仍然存在。
     //
-    // 做法：不再指望 marker 的 mouseout，改为在**容器原生 DOM 事件**上兜底。
-    //   浏览器给的原生事件是可靠的，高德那套事件系统是它自己的封装。
-    //     mousemove  —— 指针在地图上移动时，检查它是否还在那个标记的 DOM 上，
-    //                   不在就立刻收回。这是最直接、最可靠的一条。
+    // 做法：不依赖 marker 的 mouseout，改在**容器原生 DOM 事件**上兜底。
+    //     mousemove  —— 指针移动时检查其是否仍在标记 DOM 上，不在则立即收回。
     //     mouseleave —— 指针离开整个地图区域。
-    //     movestart / zoomstart —— 拖动、缩放的瞬间（指针这时必然已经离开了原来的点）。
+    //     movestart / zoomstart —— 拖动与缩放开始时（此时指针已离开原标记）。
     //
-    // ⚠️ 只清 hoverShownLabels（悬停临时标签），绝不碰教学楼常驻标签和筛选钉标签。
+    // ⚠️ 只清理 hoverShownLabels（悬停临时标签），不影响教学楼常驻标签与筛选标签。
     const sweepHoverLabels = () => {
       hoverShownLabels.forEach(m => {
         if (!pinnedLabels.has(m)) clearHardenedLabel(m);
@@ -543,17 +540,16 @@ function pickPOI(name) {
   }
 }
 
-/* 来自 planner 的 ?to=<楼名> */
+/* ?to=<点位名>：planner 带课程所在的楼，食堂页带食堂名（两边共用同一入口） */
 function handlePlannerTarget() {
   const q = new URLSearchParams(location.search);
   const to = q.get("to");
 
-  // 只认楼名。以前还会用 ?lng=&lat= 回填一串「经度,纬度」，
-  // 但经纬度输入已经去掉了，填进去反而会解析失败 —— 所以这里改成：
-  // 有楼名就直接用；只给了坐标（没楼名）就反查是哪个楼，查不到就不填。
+  // 仅使用楼名。经纬度输入已移除，写入「经度,纬度」会导致解析失败，
+  // 因此：有楼名时直接使用；仅有坐标时反查对应楼栋，查不到则不填。
   if (to) {
     document.getElementById("dest").value = to;
-    toast("已带入课程所在教学楼，点击「开始导航」", "ok");
+    toast(`已带入终点「${to}」，点击「开始导航」`, "ok");
     return;
   }
 
@@ -933,15 +929,14 @@ function clearRoute() {
 
 /* ---------- 天气提示 ----------
  *
- * 取数分两级，**任何一级成功就能显示真实天气**：
+ * 取数分两级，**任一成功即可显示真实天气**：
  *
- *   ① 后端 `/map/weather`：后端配了高德 Web 服务 Key 时数据最全，
- *      还能让 GLM 顺手写一句口语化出行建议。
- *   ② 浏览器直连 Open-Meteo：免费、免 Key、支持跨域。后端拿不到实况时走它。
+ *   ① 后端 `/map/weather`：后端配置高德 Web 服务 Key 时数据最全，
+ *      并可让 GLM 生成一句出行建议。
+ *   ② 浏览器直连 Open-Meteo：免费、免 Key、支持跨域，用于后端无实况数据时。
  *
- * ⚠️ 出现过：天气检测不到」，根因是 backend/.env 里的 AMAP_WEB_KEY
- *    默认是空的（config.py 里还是个 TODO），于是后端只能返回占位文案
- *    「暂时拿不到实时天气…」。加上第 ② 级兜底后，**不配任何 Key 也能出天气**。
+ * ⚠️ 仅使用第 ① 级时，AMAP_WEB_KEY 为空会使后端返回占位文案
+ *    「暂时拿不到实时天气…」。增加第 ② 级后，未配置 Key 也可显示天气。
  */
 async function loadWeather() {
   const el = document.getElementById("weather-text");
@@ -980,8 +975,8 @@ async function loadWeather() {
   const weather = live.weather || "";
   const badge = `${city} ${weather} ${live.temperature}℃`.replace(/\s+/g, " ").trim();
 
-  // 标题旁的图标 + 文字配色，都跟着实况天气换
-  // （原来固定挂一个「云+雨点」+ 紫色徽标，晴天看着很违和）
+  // 标题旁的图标与文字配色随实况天气切换
+  // （固定使用「云 + 雨点」与紫色徽标时，晴天显示不一致）
   const v = weatherVisual(weather);
   if (icoBox) {
     icoBox.innerHTML = icon(v.name, 20);
@@ -1122,7 +1117,7 @@ function renderPOIs() {
 
   box.innerHTML = html;
 }
-/** 兼容旧调用（常用楼按钮以前叫 usePOI） */
+/** 兼容旧调用（常用楼按钮的旧名 usePOI） */
 function usePOI(name) { pickPOI(name); }
 
 /* ---------- 启动 ---------- */

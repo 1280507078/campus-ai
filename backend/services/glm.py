@@ -113,9 +113,8 @@ async def _post_chat(url: str, headers: dict, payload: dict, timeout: float) -> 
             if not choices:
                 logger.warning("GLM 返回体没有 choices：%s", str(data)[:200])
                 return {}
-            # ★ usage 以前直接丢掉，导致「这次对话花了多少 token / 多少钱」
-            #   在系统里无从得知。现在每次成功返回都记一笔（见 services/usage.py），
-            #   评测报告里的成本数字就是从这儿来的，不是估的。
+            # ★ 每次成功返回都记录 usage（见 services/usage.py），
+            #   使 token 消耗与成本可查询；评测报告中的成本数据即来自该记录。
             try:
                 from services import usage as _usage
                 _u = data.get("usage") or {}

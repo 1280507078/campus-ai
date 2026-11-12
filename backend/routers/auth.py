@@ -195,9 +195,9 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == data.username).first()
     if not user or not verify_pwd(user.hashed_password, data.password):
         raise HTTPException(status_code=401, detail="用户名或密码不正确，请重新输入")
-    # 老库（明文 / 轮数低）在登录成功后**顺手升级**，用户无感。
-    # 放在这里而不是启动迁移：只有本人输入了口令才拿得到明文，
-    # 启动时没有这个条件（也正因如此，明文存量的窗口会随每个人登录逐步关闭）。
+    # 旧库（明文 / 轮数较低）在登录成功后**同时升级**哈希，用户无感知。
+    # 该逻辑置于登录流程而非启动迁移：仅本人输入口令时才能取得明文，
+    # 启动阶段不具备该条件；明文存量因此随用户登录逐步减少。
     if needs_rehash(user.hashed_password):
         user.hashed_password = hash_pwd(data.password)
         db.commit()

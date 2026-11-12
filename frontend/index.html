@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="校园 AI 助手：学业规划、情绪陪伴、天气地图导航，一站式服务大学生活。" />
   <title>校园 AI 助手 · 主页</title>
-  <link rel="icon" href="favicon.ico?v=20261111k" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261111k" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261111k" />
+  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,9 +22,12 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261111k" />
+  <link rel="stylesheet" href="css/style.css?v=20261112z" />
 </head>
 <body>
+  <!-- 左下角的校园：学校山坡红砖楼群的实景线稿，压到水印浓度。
+       纯装饰，不进读屏、不接鼠标，见 style.css 的 .campus-deco。 -->
+  <div class="campus-deco" aria-hidden="true"></div>
   <div class="container" role="main">
     <!-- 首屏轮播：① 品牌紫渐变 → ② 校门实景 → ③ 图书馆实景。
          实景图由 tools/make_hero.py 从原片裁宽压好，放在 img/hero-*.jpg。
@@ -38,7 +41,7 @@
       </div>
       <div class="hero-body">
         <h1><span class="hero-ico" data-icon="cap" data-icon-size="34"></span>欢迎来到校园 AI 助手</h1>
-        <p>一个为大学生打造的智能助手：规划学业、陪伴情绪、导航校园。选择一个功能开始吧。</p>
+        <p>一个为大学生打造的智能助手：规划学业、陪伴情绪、导航校园。</p>
         <p id="hero-user"></p>
       </div>
       <div class="hero-dots" role="tablist" aria-label="首屏图片切换">
@@ -53,7 +56,7 @@
         <!-- 悬停时淡入的渐变主题图（样式见 style.css 的「悬停渐变主题图」） -->
         <div class="feature-bg" aria-hidden="true"></div>
         <div class="ico" data-icon="planner" data-icon-size="26"></div>
-        <h3>学业规划助手</h3>
+        <h3>学业规划</h3>
         <p>导入课表，AI 生成学习计划，课程提醒；点课程直达教学楼导航。</p>
         <div class="go">进入 <span>→</span></div>
       </div>
@@ -62,7 +65,7 @@
         <div class="feature-bg" aria-hidden="true"></div>
         <div class="ico" data-icon="emotion" data-icon-size="26"></div>
         <h3>情绪陪伴</h3>
-        <p>AI 倾听你的心声、温柔安慰，并提供情绪测评问卷。</p>
+        <p>情绪对话倾听你的心声、提供温柔安慰，并附情绪测评问卷。</p>
         <div class="go">进入 <span>→</span></div>
       </div>
 
@@ -104,10 +107,10 @@
     </section>
   </div>
 
-  <script src="js/config.js?v=20261111k"></script>
-  <script src="js/campus.js?v=20261111k"></script>
-  <script src="js/icons.js?v=20261111k"></script>
-  <script src="js/common.js?v=20261111k"></script>
+  <script src="js/config.js?v=20261112z"></script>
+  <script src="js/campus.js?v=20261112z"></script>
+  <script src="js/icons.js?v=20261112z"></script>
+  <script src="js/common.js?v=20261112z"></script>
   <script>
     renderTopbar("home");
     hydrateIcons();

@@ -1,31 +1,29 @@
-/* 无障碍（a11y）审计：用 axe-core 把全站页面扫一遍，按 WCAG 2.1 A/AA 规则判。
+/* 无障碍（a11y）审计：以 axe-core 扫描全站页面，按 WCAG 2.1 A/AA 规则判定。
 
-   跑法（先起后端，前端由后端挂在 /app）：
+   跑法（先启动后端，前端由后端挂载于 /app）：
      cd backend && PORT=8011 python main.py
-     node tools/audit_a11y.mjs                # 默认扫 http://127.0.0.1:8011/app
+     node tools/audit_a11y.mjs                # 默认扫描 http://127.0.0.1:8011/app
      CAMPUS_BASE=http://127.0.0.1:8000 node tools/audit_a11y.mjs
 
-   ## 为什么单独做一个审计脚本，而不是塞进 test_site_smoke.mjs
+   ## 独立于 test_site_smoke.mjs 的原因
 
-   smoke 判的是「页面有没有报错/白屏」，是**能跑**；axe 判的是「看不看得见、
-   读屏读不读得出来」，是**能用**。两者失败的后果完全不同：
-   白屏一眼就发现，而「浅灰字放在白底上」这种事，视力正常的人在好显示器上
-   根本看不出来 —— 本项目就真踩过：`--ink-faint` 原本是 #8b94a8，
-   对比度 3.04:1，低于 WCAG AA 正文要求的 4.5:1，修到 #646e85 才够。
-   这种问题靠人眼看着改是改不干净的，必须有机器逐条算。
+   smoke 校验「页面是否报错或白屏」，关注**可运行**；
+   axe 校验「内容是否可见、读屏是否可读」，关注**可用**。
+   两者失败后果不同：白屏可立即发现，而浅色文字对比度不足难以目视识别。
+   例如 `--ink-faint` 曾为 #8b94a8，对比度 3.04:1，低于 WCAG AA 正文要求的 4.5:1，
+   调整至 #646e85 后达标。此类问题需由工具逐项计算。
 
    ## 两轮扫描：浅色 + 黑夜
 
-   主题是**令牌覆盖**实现的（同一个类名换个 CSS 变量），所以浅色跑通不代表
-   黑夜也通 —— 深色底上再压一层 40% 透明的字，对比度很容易掉下去。
-   只挑三页跑黑夜：它们承载了全站 90% 的文字（登录 / 首页 / AI 伴学）。
+   主题通过**令牌覆盖**实现（同一类名替换 CSS 变量），浅色通过不代表黑夜通过：
+   深色底叠加低透明度文字会显著降低对比度。
+   黑夜仅扫描三页（登录 / 首页 / 学业规划），覆盖全站约 90% 的文字。
 
-   ## 结果怎么读
+   ## 结果判定
 
-   - `critical` / `serious`：必须修，**脚本会以非 0 退出**（CI 里能挡住回归）。
-   - `moderate` / `minor`：打印出来但不判失败。典型是「表单缺少 autocomplete」
-     这类，修了更好但不影响能不能用 —— 如果连它一起判死，这个脚本会长期飘红，
-     然后所有人开始无视它（比不跑更糟）。
+   - `critical` / `serious`：必须修复，**脚本以非 0 退出**（CI 可拦截回归）。
+   - `moderate` / `minor`：输出但不判失败。典型为「表单缺少 autocomplete」，
+     修复更佳但不影响可用性；若一并判失败，脚本将长期失败并被忽略。
 */
 import pw from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
@@ -46,7 +44,8 @@ const CHROME = process.env.CHROME_PATH || (() => {
 
 const PAGES = [
   'index.html', 'plan.html', 'planner.html', 'reminder.html', 'account.html',
-  'emotion-chat.html', 'emotion-quiz.html', 'emotion-result.html',
+  'emotion-chat.html', 'emotion-quiz.html', 'emotion-quiz-run.html?scale=phq-full',
+  'emotion-result.html', 'canteen.html',
   'login.html', 'scan-confirm.html', 'feedback.html',
   'admin.html', 'admin-feedback.html',
 ];

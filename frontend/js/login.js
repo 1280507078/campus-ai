@@ -9,14 +9,14 @@
    ============================================================ */
 
 /**
- * 二维码里带过来的票据（手机扫码打开本页时会有）。
+ * 二维码携带的票据（手机扫码打开本页时存在）。
  *
- * 语义：电脑上点了「扫码登录」出了一张票，手机用微信/QQ 扫到 → 打开本页
- * （login.html?t=xxx）。用户在本页注册或登录成功后，**顺手把票核销掉**，
- * 让电脑那端知道「人已经登进来了」。
+ * 语义：电脑端点击「扫码登录」生成一张票据，手机扫码后打开本页
+ * （login.html?t=xxx）。用户在本页注册或登录成功后，**同时核销该票据**，
+ * 使电脑端同步登录状态。
  *
- * ⚠️ 票据**不参与登录本身**：登录还是靠用户输的账号密码。
- *    票据只用来让电脑端同步状态（见 consumeTicketAfterMobileLogin）。
+ * ⚠️ 票据**不参与登录本身**：登录仍依赖用户输入的账号与密码。
+ *    票据仅用于电脑端同步状态（见 consumeTicketAfterMobileLogin）。
  */
 const QR_TICKET = (() => {
   try {
@@ -53,7 +53,7 @@ function homeTargetFor(u) {
   try {
     const me = await api("/auth/me");
     setUser(me);
-    // 是扫码进来的（URL 带票据）-> 顺手核销，让电脑端也亮起来
+    // 扫码进入（URL 带票据）-> 核销票据，同步电脑端状态
     await consumeTicketAfterMobileLogin();
     location.replace(homeTargetFor(me));
   } catch {
@@ -98,9 +98,8 @@ function switchMode(mode) {
   document.getElementById("tab-slider").classList.toggle("right", !isPwd);
   document.getElementById("pane-pwd").style.display = isPwd ? "block" : "none";
   document.getElementById("pane-scan").style.display = isPwd ? "none" : "block";
-  // ★ 扫码页的副标题**不再按部署形态分叉**：哪儿都是
-  //   「用手机浏览器扫码」。原来本机形态这里写的是"用手机微信扫一扫"，与同一屏
-  //   下面的提示语、图标必须三处口径一致，否则同一页面自己打架。
+  // ★ 扫码页副标题**不按部署形态分叉**：统一为「用手机浏览器扫码」。
+  //   该文案须与同一屏内的提示语、图标保持一致。
   document.getElementById("auth-sub").textContent = isPwd
     ? "登录后即可保存课表、情绪记录与常用路线"
     : "用手机浏览器扫码，在手机上打开登录页";
@@ -141,7 +140,7 @@ async function doLogin(e) {
     setToken(data.access_token);
     const me = await api("/auth/me");
     const switched = setUser(me);
-    // 若是扫码进来的，顺手核销票据（让电脑那端也亮起来）；失败不影响本地已登录
+    // 扫码进入时核销票据（同步电脑端）；失败不影响本地已登录状态
     await consumeTicketAfterMobileLogin();
     toast(switched ? "已切换到新账号，正在进入…" : "登录成功，正在进入…", "ok");
     setTimeout(() => (location.href = homeTargetFor(me)), 600);
@@ -169,7 +168,7 @@ async function doRegister(e) {
     clearUserScopedData();
     const me = await api("/auth/me");
     setUser(me);
-    // 扫码进来的话，注册成功也算「人到位了」，顺手核销票据
+    // 扫码进入时，注册成功同样核销票据
     await consumeTicketAfterMobileLogin();
     toast("注册成功，正在进入…", "ok");
     setTimeout(() => (location.href = "index.html"), 600);
@@ -206,6 +205,10 @@ let pollTimer = null;
 let tickTimer = null;
 /** 剩余秒数 */
 let secondsLeft = 0;
+/** 上一次算出来的二维码主机前缀（局域网 IP 或空）。
+ *  缓存它只为一件事：换主题时要**同步**重画二维码 —— 再 await 一次就晚了，
+ *  View Transition 已经把新的一帧截走了，屏幕上会先闪一下旧配色。 */
+let _qrPrefix = "";
 /** 是否正在领取 token（防止轮询与倒计时同时触发重复领取） */
 let consuming = false;
 
@@ -235,29 +238,28 @@ function isMobileDevice() {
 window.isMobileDevice = isMobileDevice;
 
 /**
- * 二维码里放什么地址。
+ * 二维码中写入的地址。
  *
- * 语义（**这是本项目扫码登录的核心，改之前务必读懂**）：
- *   二维码指向的是**登录页自己**（login.html?t=票据），不是哪个确认页。
- *   手机用微信/QQ「扫一扫」扫到这个码 → 手机上直接打开登录页 →
- *   用户在那里**注册或登录** → 手机自己拿到 token，进入移动版。
+ * 语义（**扫码登录的核心逻辑**）：
+ *   二维码指向**登录页自身**（login.html?t=票据），不是确认页。
+ *   手机扫码后直接打开登录页，用户在该页**注册或登录**，
+ *   手机端取得 token 并进入移动版。
  *
- *   一句话：**扫码负责「把登录页送到手机上」，注册/登录还是走表单。**
+ *   即：**扫码负责「把登录页送到手机上」，注册/登录仍走表单。**
  *
- * ⚠️ 为什么不能做到「扫完自动登录」：
- *   票据里不能携带密码（那等于把账号明文写进二维码）。纯网页没有原生的
- *   账号体系可供静默授权，所以「扫码即登录」在纯网页下做不到 ——
- *   这是形态的边界，不是实现偷懒。真实 App（微信等）能扫码即登录，
- *   是因为扫码方和被登录方都在**同一个 App 的账号体系**内。
+ * ⚠️ 不支持「扫完自动登录」：
+ *   票据中不能携带密码（等于将账号明文写入二维码），纯网页也没有可用于
+ *   静默授权的账号体系，因此扫码即登录在纯网页形态下不可行。
+ *   App 内扫码登录可行，是因为扫码方与被登录方处于**同一账号体系**。
  *
  * ⚠️ 路径前缀**不能写死 `/app/`**：
- *   页面既可能在后端托管下（http://IP:8000/app/login.html），
- *   也可能用 python -m http.server 单跑前端（http://IP:5500/login.html）。
- *   写死 /app/ 时后者会 404（二维码打开是错误页）。所以按**当前页面所在目录**推。
+ *   页面可能由后端托管（http://IP:8000/app/login.html），
+ *   也可能由 python -m http.server 单独提供（http://IP:5500/login.html）。
+ *   写死 /app/ 时后者会 404。因此按**当前页面所在目录**推导。
  *
- * ⚠️ 主机名**要看情况换**（见 scanHostPrefix）：电脑端请用 localhost 打开
- *   （理由见下），此时 `location.host` 是 127.0.0.1 —— 直接写进二维码，
- *   手机扫到连的是手机自己。所以要换成后端告诉的局域网 IP。
+ * ⚠️ 主机名需按场景替换（见 scanHostPrefix）：电脑端常用 localhost 打开，
+ *   此时 `location.host` 为 127.0.0.1；直接写入二维码会使手机连接自身。
+ *   因此替换为后端返回的局域网 IP。
  */
 
 /** 当前页面的主机是不是「本机回环」 */
@@ -304,13 +306,70 @@ let _scanHostCache = null;
  * @param {string} ticket 票据
  * @param {string} [hostPrefix] scanHostPrefix() 的结果，覆盖当前页面的主机
  */
+/**
+ * 当前这份部署的分享码（托管网关要求 ?sharecode= 才放行）。
+ *
+ * ★★★ 为什么需要一个写死的兜底：
+ *   分享链接是 `/?sharecode=XXX`，网关直接 **302** 到 `/app/login.html` ——
+ *   落地时地址栏里已经没有这段了，`Referrer-Policy: no-referrer` 也读不到来路，
+ *   网关下发的 cookie（__wb_rsc）是 HttpOnly 的哈希，前端拿不到原值。
+ *   而二维码是给**另一台设备**看的：那台手机没有这个 cookie，
+ *   少了这段就是网关的「链接不完整」。
+ *
+ *   优先级：地址栏 -> 上次记住的 -> 本文件里的兜底 -> 不拼（本机/局域网）。
+ *   ⚠️ 换 app（换 directory、换域名）会换分享码，SHARE_FALLBACK 要同步改。
+ */
+const SHARE_FALLBACK = "QBTGQZYLQX";
+const SHARE_HOST_SUFFIX = ".app.workbuddy.host";
+const SHARE_STORE_KEY = "campus_sharecode";
+
+function currentShareCode() {
+  let fromUrl = "";
+  try { fromUrl = new URLSearchParams(location.search).get("sharecode") || ""; } catch { /* 极旧浏览器 */ }
+  if (fromUrl) {
+    try { localStorage.setItem(SHARE_STORE_KEY, fromUrl); } catch { /* 隐私模式 */ }
+    return fromUrl;
+  }
+  try {
+    const saved = localStorage.getItem(SHARE_STORE_KEY);
+    if (saved) return saved;
+  } catch { /* 隐私模式 */ }
+  // 只在托管域名上兜底：本机/局域网没有分享码这回事，拼上去是噪音
+  return location.hostname.endsWith(SHARE_HOST_SUFFIX) ? SHARE_FALLBACK : "";
+}
+
 function scanUrl(ticket, hostPrefix) {
   // file:// 打开时 origin 是 "null"，此时拼出来的地址没意义，交给页面上层提示
   const fallback = (location.origin && /^https?:/i.test(location.origin)) ? location.origin : "";
   const origin = hostPrefix || fallback;
   // 取当前页面所在目录：/app/login.html -> /app/ ； /login.html -> /
   const dir = location.pathname.replace(/[^/]*$/, "");
-  return `${origin}${dir}login.html?t=${encodeURIComponent(ticket)}`;
+  const share = currentShareCode();
+  const query = `t=${encodeURIComponent(ticket)}`
+    + (share ? `&sharecode=${encodeURIComponent(share)}` : "");
+  return `${origin}${dir}login.html?${query}`;
+}
+
+/* ------------------------------------------------------------------
+   二维码配色
+   ------------------------------------------------------------------
+   白天：深码点 + 白底（标准二维码，任何扫码器都认）。
+   黑夜：深蓝底 + 浅蓝码点（**反色码**）。整块融进深色卡片，不再像开了盏灯。
+   反色码主流手机相机与微信都能识别，但少数只认「深码点浅底」的老扫码器会失败；
+   这是有意的取舍 —— 深浅两套都要好看，就只能给黑夜单独一套配色。
+
+   ⚠️ 颜色是画进 SVG 的，主题切换后必须**重画**（见文件末尾的 MutationObserver），
+      否则会留下上一套底色，反色码叠在浅底上就彻底扫不出来了。
+   ------------------------------------------------------------------ */
+function qrPalette() {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  return isDark ? { light: "#1f2a4a", dark: "#dbe4ff" }
+                : { light: "#ffffff", dark: "#111827" };
+}
+
+/** 生成二维码 SVG 文本（含当前主题的配色） */
+function qrMarkup(url) {
+  return qrSvg(url, Object.assign({ size: 196, margin: 2, ecc: "M" }, qrPalette()));
 }
 
 /** 申请新票据并重新渲染二维码 */
@@ -335,7 +394,8 @@ async function newTicket() {
       // 电脑端用 127.0.0.1 打开时（推荐：这个地址永远能解析，不受虚拟网卡影响），
       // 二维码里的主机得换成局域网 IP，否则手机连的是它自己。
       const prefix = await scanHostPrefix();
-      qrBox.innerHTML = qrSvg(scanUrl(currentTicket, prefix), { size: 196, margin: 2, ecc: "M" });
+      _qrPrefix = prefix;          // 给「换主题同步重画」留一份
+      qrBox.innerHTML = qrMarkup(scanUrl(currentTicket, prefix));
       // 换不到局域网 IP（没网卡 / 旧后端）：二维码是 127.0.0.1，手机扫了打不开，
       // 与其让用户对着一个「扫了没反应」的码发呆，不如直接把原因和办法说清楚。
       if (!prefix && isLoopbackHost(location.hostname) && !isMobileDevice()) {
@@ -385,22 +445,19 @@ function setScanHint() {
 }
 
 /**
- * 「手机怎么扫」那段说明。
+ * 「手机如何扫码」的说明文案。
  *
- * ★ 动作那句话**全站一套**：`请用手机上的浏览器扫上面这个码…`
+ * ★ 动作描述**全站统一**：`请用手机上的浏览器扫上面这个码…`
  *
- *   这里原来按部署形态分了两套话术，本机推荐「微信「扫一扫」」、公网推荐浏览器，
- *   还搭了一句"网页本身无法调起手机摄像头，所以要借助微信…"来解释为什么。用户
- *   明确否掉了这个方向：**界面上只需要回答"用什么打开"，不要解释
- *   谁不行、也不要解释为什么** —— 把平台限制/技术原因写进用户界面，既啰嗦，
- *   又容易被误读成"这应用有问题"。所以现在哪儿都只有「用浏览器打开」这一句。
+ *   界面只回答"用什么打开"，不解释平台限制及其原因。
+ *   将技术原因写入用户界面会增加理解成本，也容易被误读为应用异常。
+ *   因此统一使用「用浏览器打开」。
  *
- * ⚠️ 唯一保留的差别是**「要不要连同一个网络」这个前提**，而且它不是话术差异、
- *   是**事实差异**：
- *     · 本机 / 局域网：二维码里放的是局域网 IP（见 scanUrl），手机不连同一个
- *       网络**就是打不开**。这属于"使用前提"，不写用户会以为应用坏了。
- *     · 公网部署：二维码里已经是公网域名，手机用 4G/5G 就能开，这句话直接删掉。
- *   写死任何一句都会在另一个形态下变成错话，所以只有这一句跟着 isLocalOnlyOrigin() 走。
+ * ⚠️ 唯一保留的差异是**「是否需连接同一网络」**，这属于**事实差异**：
+ *     · 本机 / 局域网：二维码中为局域网 IP（见 scanUrl），手机未连接同一网络
+ *       则无法打开。这是使用前提，需明确告知。
+ *     · 公网部署：二维码中为公网域名，手机使用移动网络即可打开，该句删除。
+ *   因此该句由 isLocalOnlyOrigin() 控制。
  */
 function scanNoteHtml() {
   const net = isLocalOnlyOrigin()
@@ -598,13 +655,12 @@ renderScanApps();
    ============================================================ */
 
 /**
- * ⚠️ 为什么必须有这个函数（之前缺了它，是个真实缺陷）：
- *   HTML 里账号模式的 class/display 是**写死在标签上的默认值**，页面一加载就是
- *   「账号登录 + 登录表单」。而 switchMode / switchTab / setScanHint 只在**用户点击**
- *   时才被调用 —— 从没有人在初始化时叫过它们。
- *   后果：手机扫码打开 login.html?t=xxx 时，setScanHint() 从来没执行，
- *   scan-hint 一直是给电脑看的「请用手机微信/QQ扫一扫」（手机上看到这句很荒谬）。
- *   所以这里补一次初始化，把界面收敛到与「谁、从哪来」相符的状态。
+ * ⚠️ 初始化入口的作用：
+ *   HTML 中账号模式的 class/display 为**写在标签上的默认值**，页面加载即为
+ *   「账号登录 + 登录表单」。switchMode / switchTab / setScanHint 仅在**用户点击**
+ *   时调用，初始化阶段不会执行。
+ *   因此手机扫码打开 login.html?t=xxx 时，scan-hint 仍显示面向电脑端的
+ *   「请用手机微信/QQ扫一扫」。此处在初始化时统一校正界面状态。
  */
 function initAuthView() {
   // 默认视图：账号登录 + 登录子页。
@@ -612,16 +668,16 @@ function initAuthView() {
   switchMode("pwd");
   switchTab("login");
 
-  /* ★ 进页面就先按形态写一次扫码区文案。
-   *   为什么不能只靠"用户点了扫码页签再写"：switchMode("pwd") 走的是账号分支，
-   *   不会调 setScanHint()，于是扫码区的提示 / 图标**在首次点开页签之前一直是
-   *   HTML 里那套静态默认值** —— 公网部署时那套默认值说的是"用手机微信扫一扫"，
-   *   而微信在公网根本打不开（平台 403）。文案要么一开始就写对，要么就会在
-   *   某个时刻给人看错话。放在这里，一次写清，后面点不点都对。 */
+  /* ★ 页面加载时按部署形态写入一次扫码区文案。
+   *   不能只依赖"用户点击扫码页签时再写"：switchMode("pwd") 走账号分支，
+   *   不会调用 setScanHint()，扫码区的提示与图标在首次切换页签前
+   *   保持 HTML 中的静态默认值；公网部署下该默认值指向微信扫码，
+   *   而微信在公网无法打开（平台返回 403）。
+   *   因此在初始化时一次写清。 */
   setScanHint();
 
-  // 欢迎语：扫码来的说清楚「你在手机上打开的是登录页」，
-  // 其余情况维持原来的产品文案。
+  // 欢迎语：扫码进入时说明「当前在手机上打开的是登录页」，
+  // 其余情况使用常规产品文案。
   const sub = document.getElementById("auth-sub");
   if (sub && QR_TICKET && isMobileDevice()) {
     sub.textContent = "已打开登录页，请登录或注册";
@@ -716,3 +772,18 @@ document.addEventListener("visibilitychange", () => {
     startPolling();
   }
 });
+
+/* 评审演示按钮已经撤掉：登录页只保留正常表单。
+   演示账号写在 README 与技术文档里，不在首屏暴露（评审自己会看说明）。 */
+
+/* 主题切了就把二维码重画一遍。
+   白天是深码点白底、黑夜是浅蓝码点深蓝底，反过来的两套叠在一起谁也扫不出来。
+   票据不换，只换颜色 —— 重画比重新申请一张票省一次请求，也不会让倒计时重置。 */
+new MutationObserver(() => {
+  if (!currentTicket) return;
+  const box = document.getElementById("scan-qr");
+  if (!box || !box.querySelector("svg")) return;
+  // 必须同步：主题切换现在跑在 View Transition 里，新的一帧在下一个绘制步就截走了，
+  // 再 await 一次的话截到的是旧配色，淡入结束后才"啪"地换成新配色。
+  box.innerHTML = qrMarkup(scanUrl(currentTicket, _qrPrefix));
+}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

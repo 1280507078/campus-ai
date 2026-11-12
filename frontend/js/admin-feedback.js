@@ -1,18 +1,16 @@
 // @ts-check
-/* 管理员·用户反馈页：收到的反馈列表 + 筛选 + 逐条回复。
+/* 管理员·用户反馈页：反馈列表 + 筛选 + 逐条回复。
  *
- * ## 为什么和数据分成两个页面
- *   原句：「把数据和反馈分成两个页面，不要在一个页面」。
- *   原来两块都塞在 admin.html 里（大屏在上、列表在下），点「反馈」只是滚下去 ——
- *   一页又高又杂，也不好单独把反馈这一页发给别人看。
- *   现在：admin.html = 数据；本页 = 反馈。顶栏两项各指向各的页面。
+ * ## 与数据页分开
+ *   admin.html 仅承载数据大屏，本页仅承载反馈列表，顶栏两项分别指向。
+ *   若同页上下排列，页面过长且难以单独分享反馈列表。
  *
- * ## 口径（和之前一致）
- *   1. **权限只在后端**：这里问一次 /auth/me 只是为了别把界面摆给普通用户，
- *      真正的门是 /api/admin/feedback 上的 get_admin_user。
- *   2. **回复是单向的**：管理员回一条，用户在「我的反馈」里看到。
- *      不做来回对话（理由见 backend/routers/feedback.py）。
- *   3. **统计数字不在这里算**：本页只关心列表。
+ * ## 口径
+ *   1. **权限校验在后端**：此处请求 /auth/me 仅用于对普通用户隐藏界面，
+ *      实际权限由 /api/admin/feedback 上的 get_admin_user 校验。
+ *   2. **回复为单向**：管理员回复后，用户在「我的反馈」查看。
+ *      不做来回对话（原因见 backend/routers/feedback.py）。
+ *   3. **统计数字不在本页计算**：本页仅负责列表。
  */
 
 renderTopbar("feedback");
@@ -163,7 +161,7 @@ el("ad-filters").addEventListener("click", (ev) => {
   if (!btn) return;
   fbOnly = btn.getAttribute("data-only") || "";
   el("ad-filters").querySelectorAll("[data-only]").forEach((b) => {
-    b.classList.toggle("btn-on", b === btn);
+    b.classList.toggle("is-on", b === btn);
   });
   loadFeedback();
 });

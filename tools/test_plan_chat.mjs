@@ -1,19 +1,17 @@
-/* AI伴学「对话框式」页面的契约测试（纯 Node，不开浏览器、不起服务）
+/* 学业规划「对话框式」页面的契约测试（纯 Node，不启动浏览器与服务）
  *
  * 跑法：node tools/test_plan_chat.mjs
  *
- * 为什么要有这个文件：
- *   需求：「这里使用 AI agent，对话框方式，其他样式去掉」。
- *   这条改动最容易被**顺手改回去**：只要有人觉得"表单更好用"，
- *   把 plan.html 里的输入框加回来、或者把天数做成下拉框，页面照样能跑、
- *   也不会报任何错 —— 但那就不是用户要的那个东西了。
+ * 覆盖目标：
+ *   页面为对话形态，不提供生成设置表单。若重新加入输入框或天数下拉框，
+ *   页面仍可运行且不报错，但交互形态与设计不符。
  *
- *   所以这里把三件事钉死：
- *     ① **旧样式必须真的没了**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
- *     ② **天数只能从话里认**（下拉框撤掉之后，这是天数的唯一来源）；
- *     ③ 由线上问题验证的不变量 —— 发送时**必须带上课表**，不得改动。
+ *   因此固定以下三项：
+ *     ① **旧表单不得复现**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
+ *     ② **天数只能从语句中识别**（下拉框移除后，这是天数的唯一来源）；
+ *     ③ 发送时**必须携带课表**，该不变量不得改动。
  *
- *   本文件不需要浏览器，秒级完成，适合放进每次改动的自检链。
+ *   本文件无需浏览器，秒级完成，适用于每次改动的自检。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -121,10 +119,10 @@ check("发送按钮绑的是 sendPlan()", has('onclick="sendPlan()"'));
 check("有清空对话的入口", has('onclick="clearPlanChat()"'));
 check("页脚提示位 #plan-tip 在（天数怎么改全靠它说）", has('id="plan-tip"'));
 
-// ★ 以下断言对应「移除其他样式」的实质：已移除内容不得复现。
-//   ⚠️ 必须先**剥掉 HTML 注释**再断言：plan.html 里那段注释正是在说明
-//      "这些控件已经被撤掉了"，直接匹配源码会把**正确的新实现判成失败**。
-//      （同一条教训在这个项目里已经出现过：断言"界面不含某词"之前要先剥注释。）
+// ★ 断言已移除的控件不得复现。
+//   ⚠️ 必须先**剥离 HTML 注释**再断言：plan.html 的注释中会说明这些控件已移除，
+//      直接匹配源码会把正确实现判为失败。
+//      凡断言"界面不含某词"，均需先剥离注释。
 const HTML_NO_COMMENT = HTML.replace(/<!--[\s\S]*?-->/g, "");
 const hasVisible = (s) => HTML_NO_COMMENT.includes(s);
 
@@ -188,8 +186,8 @@ check("★ 发送时带上当前课表（不得退回只发 goal/days）",
 check("★ 发送时带上对话上下文 history（多轮追问才接得住）",
   /history,/.test(JS) || /history:/.test(JS));
 
-// ★ 顺序守卫：history 必须在 push 当前这条**之前**取。
-//   反了的话，同一句话会既在 history 里、又作为 goal 发一次（提示词里说两遍）。
+// ★ 顺序守卫：history 必须在 push 当前消息**之前**读取。
+//   顺序颠倒时，同一句会同时出现在 history 与 goal 中。
 const iHistory = JS.indexOf("const history = planMessages");
 const iPush = JS.indexOf('pushPlanMsg({ role: "user"');
 check("★ history 在 push 用户消息之前取（否则同一句话会发两遍）",
@@ -201,8 +199,8 @@ check("★ history 在 push 用户消息之前取（否则同一句话会发两�
 check("★ 上下文里带上上一轮的工具结论（steps），否则追问会丢指代对象",
   /steps:\s*\(Array\.isArray\(m\.trace\)/.test(JS) && /TOOL_LABELS\[t\.tool\]/.test(JS));
 
-// ★ 等待文案按问句类型分三套：问「校园卡怎么补」时屏幕上写「在算你的空档」，
-//   用户会以为系统把问题理解错了（其实路由是对的，只是话说错了）。
+// ★ 等待文案按问句类型分三套：若统一显示「正在计算空档」，
+//   询问「校园卡怎么补」时会给出与问题无关的提示。
 check("★ 等待文案按问句类型分套（plan / docs / quick）",
   /WAIT_LINES\s*=\s*\{/.test(JS) && /docs:\s*\[/.test(JS) && /quick:\s*\[/.test(JS));
 check("★ 按钮也不许一律写「正在排」",
@@ -217,7 +215,7 @@ check("★ 点示例只填输入框、不直接发送",
 check("★ 回答后的追问建议按这一轮实际用的工具给",
   /function followupChips/.test(JS) && /search_campus_docs/.test(JS));
 
-// 等待体验：这三条是用户 2026-10-14 定的口径，AI伴学页照搬
+// 等待体验：这三条是用户 2026-10-14 定的口径，学业规划页照搬
 const WAIT_BLOCK = JS.slice(JS.indexOf("const WAIT_LINES"), JS.indexOf("function pickOne"));
 check("★ 等待文案**不含省略号**（用户明确否掉的写法）",
   !/[…]{1}|\.\.\.|。。。/.test(WAIT_BLOCK));
@@ -250,9 +248,12 @@ check("★ 检索没命中画中性点，不画绿勾",
 // 拒答那一轮压根没有流程可讲，再让人问「要跑几个部门」是自相矛盾
 check("★ 拒答之后不给「这个流程要跑几个部门」",
   /const refused = docs\.hit === false/.test(JS) && /if \(refused\) return/.test(JS));
-// 「这个流程」在屏幕上无所指：用检索词当主语，句子才有主
-check("★ 追问带主题词（从检索词里抠）",
-  /function docTopic/.test(JS) && /kw \+ "要跑几个部门"/.test(JS));
+// 「什么时候放寒假」+「要跑几个部门」曾被拼成一句，点下去必然答非所问；
+// 胶囊一律固定整句，不拼检索词、不猜上下文。
+check("★ 追问胶囊是固定整句（不再拼检索词）",
+  !/function docTopic/.test(JS) && !/kw \+ "要跑几个部门"/.test(JS));
+check("★ 手册命中后的胶囊是固定文案",
+  /"教务处怎么联系", "什么时候放寒假", "图书馆几点开门"/.test(JS));
 // 失败只把错误文本塞进气泡，用户唯一能做的是自己重打一遍那句话
 check("★ 失败气泡带「重试这一句」",
   /function retryPlan/.test(JS) && /onclick="retryPlan\(/.test(JS)
@@ -279,23 +280,23 @@ check("★ 追问建议会剔掉刚问过的那句（pickChips）",
 check("★ 追问胶囊里不再出现「这周哪天空」",
   !/["']这周哪天空["']/.test(JS));
 // 排过计划就该围绕这份计划改，而不是让人从课表问起
-check("★ 排过计划时追问是「改成 3 天」而不是查课表",
-  /find_free_slots"\) >= 0\) \{\s*\n\s*return \["改成 3 天"/.test(JS));
+check("★ 排过计划时追问是「帮我改成 3 天」而不是查课表",
+  /find_free_slots"\) >= 0\) \{\s*\n\s*return \["帮我改成 3 天"/.test(JS));
 
 // ---------------------------------------------------------------------------
 // ⑦ 依据折叠的可点区域
 // ---------------------------------------------------------------------------
-// ★ 「查看依据」文字只有 12px，实测 boundingBox 高 19px —— 手机上点不中。
-//   桌面鼠标能忍，触屏不能：这一行是「回答可核对」的唯一入口。
+// ★ 「查看依据」文字仅 12px，boundingBox 高 19px，触屏上难以点中。
+//   该行是「回答可核对」的唯一入口，需保证可点击。
 check("★ 手机上「查看依据」补了纵向内边距（19px 太难点）",
   /@media \(max-width: 620px\)[\s\S]{0,160}\.at-more > summary \{ padding: 7px 0; \}/.test(CSS));
 
 // ---------------------------------------------------------------------------
 // ⑧ 情绪类回答的跳转按钮（去「情绪陪伴」）
 // ---------------------------------------------------------------------------
-// ★ 为什么光有 href 不算完：`action.href` 是后端给的字符串（常量 + 用户原话）。
-//   直接拼进 `<a href="...">` 就是把外部字符串当属性值，一个 `javascript:`
-//   就够了。这里把 `safeHref` 抠出来**真跑**，确认它挡得住。
+// ★ 仅有 href 不足以保证安全：`action.href` 为后端返回的字符串
+//   （常量 + 用户输入）。直接拼入 `<a href="...">` 会把外部字符串作为属性值，
+//   单个 `javascript:` 即可构成注入。此处实际调用 `safeHref` 验证其拦截效果。
 const SAFE_M = JS.match(/function safeHref\(h\) \{[\s\S]*?\n\}/);
 check("planner-plan.js 里能定位到 safeHref", !!SAFE_M);
 if (SAFE_M) {
@@ -327,7 +328,7 @@ if (ACT_M) {
   check("没有 action 时不渲染任何东西", actHtml(null) === "" && actHtml({}) === "");
   check("★ href 不合法时整块不渲染（不是渲染成死链）",
     actHtml({ label: "x", href: "javascript:alert(1)" }) === "");
-  check("★ 文案里的尖括号会被转义（用户原话不能进 HTML）",
+  check("★ 文案中的尖括号会被转义（外部文本不得进入 HTML）",
     actHtml({ label: "<img onerror=1>", href: "emotion-chat.html" }).indexOf("<img") < 0);
 }
 
@@ -339,8 +340,10 @@ check("★ 带 action 的回答不挂追问胶囊",
   /isLast && !m\.action \? chipsHtml/.test(JS));
 
 // 样式：跳转必须是品牌色实底，和「只填输入框」的灰蓝胶囊在视觉上分开
+// （实底取 --brand-fill：白天等于 --brand，黑夜是压暗过的一档，
+//   见 style.css 顶部那段令牌说明）
 check("★ 跳转按钮用品牌实底、和追问胶囊分得开",
-  /\.plan-act a \{[\s\S]{0,200}background: var\(--brand\); color: #fff;/.test(CSS));
+  /\.plan-act a \{[\s\S]{0,200}background: var\(--brand-fill\); color: #fff;/.test(CSS));
 check("焦点走 --ring 双环（与站内其它按钮一致）",
   /\.plan-act a:focus-visible \{ outline: none; box-shadow: var\(--ring\); \}/.test(CSS));
 

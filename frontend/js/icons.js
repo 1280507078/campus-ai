@@ -33,11 +33,13 @@ function icon(name, size = 24) {
             <path d="M12 5.5v11.4"/>`,
     weather: `<path d="M7 17.5a4 4 0 0 1-.4-8A5.5 5.5 0 0 1 17.3 9a3.8 3.8 0 0 1 .2 8.5z"/>
               <path d="M9.5 20.5l-.8 1.5M14 20.5l-.8 1.5M18.5 20.5l-.8 1.5"/>`,
+    // 食堂档口：碗 + 筷子（与「地图导航」的定位针区分开）
+    food: `<path d="M3.6 12.3h16.8c0 4.7-3.8 8.2-8.4 8.2s-8.4-3.5-8.4-8.2z"/>
+           <path d="M6.4 20.5h11.2"/><path d="M15.15 3.2 10.5 11.9M18.2 3.8 12.9 12.05"/>`,
 
     /* ---------- 按天气切换的一组图标 ----------
-       原来标题旁边永远挂着一个「云+雨点」，晴天看着很别扭。
-       现在按实况的 weather 文案选图标，晴/阴/雨/雪/雾各不相同。
-       几何统一在 24×24 视窗里，互相切换时视觉重量接近。 */
+       按实况 weather 文案选择图标，晴/阴/雨/雪/雾各不相同。
+       几何统一在 24×24 视窗内，切换时视觉重量接近。 */
     // 晴：太阳（光芒八向）
     sun: `<circle cx="12" cy="12" r="4.6"/>
           <path d="M12 2.6v2.2M12 19.2v2.2M4.4 12H2.2M21.8 12h-2.2
@@ -102,8 +104,7 @@ function icon(name, size = 24) {
                <path d="M12 12v6.4a2.2 2.2 0 0 0 4.4 0"/>`,
     // 导入（导入课表：截图 / 文件）
     // ⚠️ 箭头朝**下**（落进托盘），不是朝上。
-    // 问题：「导入图标箭头反一下」—— 原来画的是朝上，读起来像"上传/导出"，
-    // 而这里的动作是把课表**导进来**，箭头应该往下扎进托盘才符合直觉。
+    // 该动作是把课表**导入**，箭头向下指向托盘；朝上会被理解为"上传/导出"。
     upload: `<path d="M12 4.4v11.2"/><path d="m7.8 11.4 4.2 4.2 4.2-4.2"/>
              <path d="M4.4 15.2v3a2 2 0 0 0 2 2h11.2a2 2 0 0 0 2-2v-3"/>`,
     // 魔法棒（AI 识别）
@@ -151,31 +152,33 @@ function hydrateIcons() {
  * @param {string} weather 高德给的天气文案（如「多云」「雷阵雨」）
  * @returns {{name: string, color: string, label: string}}
  *          name  —— 图标名（给 icon() 用）
- *          color —— 图标主题色（晴天暖橙、雨天蓝、雪天青…）
+ *          color —— 主题色令牌（晴天暖橙、雨天蓝、雪天青…），
+ *                   必须是 `var(--wx-*)`：同一个值在黑夜主题下要换成
+ *                   提亮过的一档，写死 hex 会让「阴/雾」压进深色底里。
  *          label —— 人话描述，给 title 提示用
  */
 function weatherVisual(weather) {
   const w = String(weather || "").trim();
 
   // ① 雷（含「雷阵雨」「雷雨」）—— 必须在「雨」之前判
-  if (w.includes("雷")) return { name: "storm", color: "#7c3aed", label: "雷阵雨" };
+  if (w.includes("雷")) return { name: "storm", color: "var(--wx-storm)", label: "雷阵雨" };
   // ② 雪（含「雨夹雪」）—— 必须在「雨」之前判
-  if (w.includes("雪")) return { name: "snow", color: "#0ea5e9", label: "雪" };
+  if (w.includes("雪")) return { name: "snow", color: "var(--wx-snow)", label: "雪" };
   // ③ 雨
-  if (w.includes("雨")) return { name: "rain", color: "#2563eb", label: "雨" };
+  if (w.includes("雨")) return { name: "rain", color: "var(--wx-rain)", label: "雨" };
   // ④ 雾 / 霾 / 沙尘 —— 能见度类
-  if (/雾|霾|沙|尘/.test(w)) return { name: "fog", color: "#64748b", label: "雾霾" };
+  if (/雾|霾|沙|尘/.test(w)) return { name: "fog", color: "var(--wx-fog)", label: "雾霾" };
   // ⑤ 大风
-  if (w.includes("风")) return { name: "wind", color: "#0891b2", label: "大风" };
+  if (w.includes("风")) return { name: "wind", color: "var(--wx-wind)", label: "大风" };
   // ⑥ 晴（含「晴朗」「晴天」）
-  if (w.includes("晴")) return { name: "sun", color: "#f59e0b", label: "晴" };
+  if (w.includes("晴")) return { name: "sun", color: "var(--wx-sun)", label: "晴" };
   // ⑦ 多云（云 + 露出的太阳）
-  if (w.includes("多云")) return { name: "cloudy", color: "#f59e0b", label: "多云" };
+  if (w.includes("多云")) return { name: "cloudy", color: "var(--wx-cloudy)", label: "多云" };
   // ⑧ 阴天（纯云）
-  if (w.includes("阴")) return { name: "overcast", color: "#475569", label: "阴" };
+  if (w.includes("阴")) return { name: "overcast", color: "var(--wx-overcast)", label: "阴" };
 
-  // 认不出来：退回原来的「云+雨点」，保持中性灰
-  return { name: "rain", color: "#64748b", label: w || "天气" };
+  // 无法识别：使用默认「云 + 雨点」图标，保持中性灰
+  return { name: "rain", color: "var(--wx-fog)", label: w || "天气" };
 }
 
 /**

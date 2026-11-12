@@ -143,14 +143,11 @@ def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
         else:
             head, tail = line, ""
 
-        # .bat 里判类型用的是 head（%%a），取 IP 用的是 tail（%%b）。
+        # .bat 中判类型使用 head（%%a），取 IP 使用 tail（%%b）。
         #
-        # ⚠️ TRAP 3 的模拟：旧代码把两段拼成 `head + " " + tail` 之后，
-        #    又对这个重建串做了一次 `tokens=2 delims=:`。由于分隔符已被吃掉，
-        #    那次切分拿不到东西，IP 就是空的。
-        #    这里显式跑一遍「旧做法」，一旦它能成功取到 IP，说明的理解有误；
-        #    正常情况它必须是空 —— 这就是当年 LANIP 为空、脚本打开
-        #    `http://:5500/login.html` 的原因。
+        # ⚠️ TRAP 3 模拟：若将两段拼为 `head + " " + tail` 后再执行
+        #    `tokens=2 delims=:`，分隔符已在前一步被消耗，切分结果为空，IP 缺失。
+        #    此处显式执行该写法，结果必须为空；若不为空，说明对分隔符规则的理解有误。
         rebuilt = head + " " + tail
         legacy_parts = rebuilt.split(":")
         legacy_ip = (legacy_parts[1] if len(legacy_parts) > 1 else "").replace(" ", "")
@@ -321,13 +318,12 @@ def main() -> int:
         bad += 1
         print("  [FAIL] 虚拟网段 192.168.56.1 未被排除")
 
-    # ── 回归：LANIP 绝不能是空（或含空格）────────────────────────────
-    # 真实事故：LANIP 为空 -> 脚本打开 http://:5500/login.html
-    #   -> 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN
-    #   -> 电脑和手机**全都打不开**。
-    # 这个 bug 之所以能溜过当时的测试，是因为当时的实现用了
-    #   `set "LINE=%%a %%b"` 重建字符串再二次 delims=: 切分 —— 掩盖了冒号丢失。
-    # 所以这里对**所有**样本都断言：只要样本里存在可用的 IPv4，结果就不能为空。
+    # ── 回归：LANIP 不得为空或含空格 ────────────────────────────
+    # LANIP 为空时脚本会打开 http://:5500/login.html，
+    # 浏览器解析失败（NXDOMAIN），电脑与手机均无法访问。
+    # 以 `set "LINE=%%a %%b"` 重建字符串再二次 delims=: 切分会丢失冒号，
+    # 从而掩盖该问题。因此对**所有**样本断言：
+    # 只要样本中存在可用 IPv4，结果不得为空。
     print("  --- 回归：结果不能是空串 / 不能带空格 ---")
     for name, text, expect, _why in CASES:
         got, _ = pick_lan_ip(text)

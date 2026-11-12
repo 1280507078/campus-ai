@@ -260,13 +260,12 @@ class PlanRequest(BaseModel):
     # 学生画像：让计划贴合「大学生」而不是泛泛而谈
     major: str = ""          # 专业
     grade: str = ""          # 年级（大一/大二…）
-    # ⚠️ 关键字段：前端**主动把课表传上来**。
-    #    早期这里是空的，后端只能去数据库读 Course 表 —— 结果是
-    #    「用户刚导入/刚编辑、还没点保存」或「只想临时生成一次」时，
-    #    数据库里没数据，AI 看到的是空课表，于是回答「你还没有添加任何课程」。
-    #    现在改为「前端传什么就用什么」，数据库只作为兜底（前端没传时才读）。
+    # ⚠️ 关键字段：前端**主动上传当前课表**。
+    #    该字段为空时后端只能读取 Course 表；若用户刚导入/编辑尚未保存，
+    #    或仅临时生成一次，数据库中无数据，模型会回答「你还没有添加任何课程」。
+    #    因此以「前端传入的课表」为准，数据库仅作兜底（前端未传时读取）。
     courses: List[PlanCourse] = []
-    # ★ AI伴学页改成**对话式**，于是有了"此前说了什么"。
+    # ★ 学业规划页改成**对话式**，于是有了"此前说了什么"。
     #   形如 `[{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]`，
     #   由前端把**当前这条之前**的消息发上来（当前这条在 goal 里，别重复发）。
     #   ⚠️ 后端只用其中的 **user 原话**（见 routers/planner.py 的说明）：
@@ -278,7 +277,7 @@ class AgentStep(BaseModel):
     """Agent 的一次工具调用（用于在前端展示「它到底干了什么」）。
 
     Agent 和「黑盒问答」最直观的区别就在这里：调用过程对用户可见 ——
-    「先查了你的课表 → 又算了这 7 天的空档 → 顺手看了下天气 → 才动笔」。
+    「先查课表 → 再算这 7 天空档 → 查看天气 → 生成计划」。
 
     ⚠️ **这里是白名单，不是说明**：后端往 trace 里塞的每个键都必须在这里声明，
     否则 pydantic 会静默丢掉（响应体里看不见，也不报错）。
@@ -337,6 +336,12 @@ class ChatOut(BaseModel):
 
 
 class AssessIn(BaseModel):
+    """提交一次测评的答卷。
+
+    ⚠️ 只收 `scale` + `answers`，**不收前端算好的分数**：
+       分数由后端按量表重新算，否则改一下请求体就能伪造「我很健康」。
+    """
+    scale: str = "phq-lite"
     answers: List[int] = []          # 各题分值
 
 
@@ -373,3 +378,43 @@ class FeedbackOut(BaseModel):
 class FeedbackReplyIn(BaseModel):
     """管理员回复。允许空串 = **撤回回复**（改回未回复状态）。"""
     reply: str = ""
+
+
+# ---- 食堂档口（公开只读参考数据）--------------------------------------
+
+class StallOut(BaseModel):
+    id: int
+    floor: int = 1
+    name: str
+    hours: str = ""                  # 空 = 营业时间待采集，前端显示「时间未知」
+    price: Optional[int] = None      # None = 未采集
+    signature: str = ""
+    photo: str = ""
+    note: str = ""
+
+
+class CanteenBrief(BaseModel):
+    key: str
+    name: str
+    short: str = ""
+    floors: int = 1
+    note: str = ""
+    stallCount: int = 0
+    # 列表页要「一眼看出这个食堂有什么」，两样都从档口表里取，不做新采集：
+    #   covers = 前三个档口照片（卡片版式拼一张封面；没有照片时是空列表）
+    #   top    = 前三个档口名（列表版式下面那行）
+    covers: List[str] = []
+    top: List[str] = []
+
+
+class CanteenListOut(BaseModel):
+    canteens: List[CanteenBrief] = []
+
+
+class CanteenDetailOut(BaseModel):
+    key: str
+    name: str
+    short: str = ""
+    floors: int = 1
+    note: str = ""
+    stalls: List[StallOut] = []

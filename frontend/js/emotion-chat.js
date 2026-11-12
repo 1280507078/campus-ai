@@ -1,18 +1,17 @@
-/* AI 倾听对话页：只有对话，不含测评。测评已拆到 emotion-quiz.html */
+/* 情绪对话页：只有对话，不含测评。测评已拆到 emotion-quiz.html */
 requireAuth();
 
 /* ⚠️ 变量名不能叫 `history`：顶层 `let history` 会**遮蔽 `window.history`**，
-   而这一页要用 `history.replaceState` 抹掉地址栏里的 `?ask=`。
-   实测后果是 `history.replaceState is not a function` —— 静默失败，页面照常，
-   只是刷新时那句话说一次又冒出来一次。 */
+   而本页需要使用 `history.replaceState` 清除地址栏中的 `?ask=`。
+   否则会抛出 `history.replaceState is not a function`，页面外观正常，
+   但刷新后同一句会再次出现在输入框。 */
 let chatLog = JSON.parse(localStorage.getItem("emotion_history") || "[]");
 
 function renderChat() {
   const box = document.getElementById("chat");
   if (!chatLog.length) {
     box.innerHTML =
-      `<div class="msg ai"><div class="bubble">你好，我是你的情绪陪伴伙伴。<br>
-       今天过得怎么样？有什么想说的，我都在听。</div></div>`;
+      `<div class="msg ai"><div class="bubble">你好，我是你的情绪陪伴伙伴。<br>今天过得怎么样？有什么想说的，我都在听。</div></div>`;
     return;
   }
   box.innerHTML = chatLog.map(m =>
@@ -28,19 +27,19 @@ function addMsg(role, content) {
 }
 
 /* ============================================================
-   等待体验要求
+   等待体验
    ------------------------------------------------------------
-   原来等回复时先插一个「……」的占空气泡。用户否掉了这个做法，三条要求：
-     ① **不要省略号** —— 一串点点看着像卡死，也像敷衍；
-     ② 要给出**大概还要多久**，让人心里有数；
-     ③ 措辞要有**温度** —— 这是情绪陪伴页，不是下载进度条。
+   等待期间不插入「……」占位气泡。三条要求：
+     ① **不使用省略号** —— 连续点号近似卡死，也显得敷衍；
+     ② 给出**预计剩余时间**；
+     ③ 措辞保持**温度** —— 本页为情绪陪伴，不是进度指示器。
 
-   所以现在：先说一句「人话」（我在认真想怎么回你），再跟一个不断缩短的秒数；
-   超过预估时间就换成「还在写，别急」这类安抚语，**绝不干等**。
+   实现：先给出自然的等待说明（"正在想怎么回你"），随后显示递减的秒数；
+   超过预估时间改用安抚性文案（"还在写，别急"），不让页面静止。
 
-   ⚠️ 预估不写死：把上一轮的真实耗时记进 localStorage 做平滑，机器快慢自适应。
-      首次用 12 秒兜底（实测短回复在 10~15 秒量级）。
-   ⚠️ 所有文案一律**不带省略号**，包括按钮上的字。
+   ⚠️ 预估值为动态：将上一轮实际耗时写入 localStorage 做平滑，适应机器快慢。
+      首次使用 12 秒兜底（短回复通常在 10~15 秒）。
+   ⚠️ 所有文案**不带省略号**，包括按钮文字。
    ============================================================ */
 
 /** 此前真实耗时的平滑值（毫秒），存在本地 */
@@ -178,6 +177,9 @@ function localComfort(text) {
 }
 
 function clearChat() {
+  // 清空是**不可撤销**的：这里存的是用户说过的心里话，
+  // 误点一次就没了，所以先问一句。
+  if (!confirm("清空后这段对话就找不回来了，确定清空吗？")) return;
   chatLog = [];
   localStorage.removeItem("emotion_history");
   renderChat();
@@ -185,7 +187,7 @@ function clearChat() {
 }
 
 /* ============================================================
-   从「AI 伴学」带过来的一句话
+   从「学业规划」带过来的一句话
    ------------------------------------------------------------
    伴学页里问「我最近睡不好」，回答下面有个「去情绪陪伴」的按钮，
    地址里带着原话（`?ask=...`）。到这里**只预填、不自动发**：
@@ -214,7 +216,7 @@ function carryFromPlanner() {
   const bar = document.createElement("div");
   bar.className = "ask-carry";
   const text = document.createElement("span");
-  text.append("刚从「AI 伴学」带过来一句：");
+  text.append("刚从「学业规划」带过来一句：");
   const quote = document.createElement("b");
   quote.textContent = ask;
   text.append(quote);

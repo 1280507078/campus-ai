@@ -128,10 +128,10 @@ let _apiInfo = null;
 function getApiInfo() { return _apiInfo; }
 
 async function _probeBase(candidate) {
-  // 注意：不能用根路径「/」来判断，因为前端静态服务器对 / 也返回 200，
-  // 会把前端自己误认成后端。必须打一个只有后端才有的接口。
-  // 这里用 /api/ping：公开端点，必定 200，且静态服务器上没有这个路径。
-  // （早期用 /api/auth/me，未登录返回 401，控制台会留下红色报错，演示时容易被误认为出错。）
+  // 注意：不能用根路径「/」判断，前端静态服务器对 / 同样返回 200，
+  // 会把前端误认成后端。必须请求只有后端才有的接口。
+  // 此处使用 /api/ping：公开端点，必定返回 200，静态服务器上不存在该路径。
+  // （不使用 /api/auth/me：未登录时返回 401，控制台会留下红色报错。）
   const url = candidate.replace(/\/+$/, "") + "/ping";
   try {
     const ctl = new AbortController();
@@ -169,16 +169,15 @@ async function resolveApiBase() {
   _apiBaseProbing = (async () => {
     const host = (typeof window !== "undefined" && window.location && window.location.hostname) || "127.0.0.1";
 
-    // 候选顺序很关键：
-    //   0) 【同源 /api】最优先 —— 这是本项目**默认部署方式**（前端由后端托管在 /app 下）。
-    //      页面 http://IP:8000/app/nav.html 的后端就是 http://IP:8000/api，
-    //      同源同端口，不该再去猜端口。放在最前面 = 一次命中、零探测延迟。
-    //      注意点：原来没有这一项，上来就挨个试 8000~8005，每个最多等 1200ms；
-    //      首页的天气是「页面加载即请求」，一旦探测排在后面就会迟迟拿不到数据，
-    //      用户看到「暂时拿不到天气」——实际后端运行正常。
-    //   1) 再试「跟当前页面同主机」的默认端口 —— 兼容前后端分开跑（前端 5500）的老方式，
-    //      手机访问时会优先命中电脑的局域网地址（不能用 localhost，那是手机自己）。
-    //   2) 最后试 config.js 推导出的地址（启动脚本可能已注入实际端口）。
+    // 候选顺序：
+    //   0) 【同源 /api】最优先 —— 本项目**默认部署方式**（前端由后端托管在 /app 下）。
+    //      页面 http://IP:8000/app/nav.html 的后端即 http://IP:8000/api，
+    //      同源同端口，无需探测。置于首位可一次命中、无探测延迟。
+    //      该候选缺失时，需依次尝试 8000~8005、每个最长等待 1200ms；
+    //      首页天气在页面加载时即发起请求，探测排在后面会导致等待后才取得数据。
+    //   1) 「与当前页面同主机」的默认端口 —— 兼容前后端分开运行（前端 5500）的部署方式。
+    //      手机访问时优先命中电脑的局域网地址（不能使用 localhost，那指向手机自身）。
+    //   2) 最后由 config.js 推导出的地址（启动脚本可能已注入实际端口）。
     const candidates = [];
 
     // 0) 同源（仅 http/https 页面有 origin；file:// 打开时 origin 为 "null"，跳过）
@@ -187,15 +186,15 @@ async function resolveApiBase() {
       if (origin && /^https?:/i.test(origin)) candidates.push(origin + "/api");
     } catch { /* 忽略 */ }
 
-    // 端口候选用**稀疏采样**，不是从 8000 挨个数到 8020。
+    // 端口候选采用**稀疏采样**，而非从 8000 顺序枚举至 8020。
     //
-    // 为什么：启动脚本在 8000 被占用时会一直 +1 试到 8020（见 start-windows.bat
-    // 的 :portcheck）。所以真实端口完全可能落在 8006~8020 区间 —— 早期这里只列到
-    // 8005，一旦真落到 8009，所有候选全部落空，页面就永远连不上后端。
-    // 但也不能真的列 21 个：_probeBase 每个最多等 1200ms，
-    // 21 个全失败最坏要 25 秒，用户会以为页面卡死了。
-    // 折中：前 6 个密集（最常见的端口都在这里，通常第一个就命中），
-    // 后面按 10,20 稀疏兜底，最坏 8 个 ≈ 10 秒，且同源那次命中时只花 0 秒。
+    // 原因：启动脚本在 8000 被占用时会逐次 +1 至 8020（见 start-windows.bat
+    // 的 :portcheck），真实端口可能落在 8006~8020。若候选只列到 8005，
+    // 端口为 8009 时全部落空，页面无法连接后端。
+    // 但也不宜列出全部 21 个：_probeBase 每个最长等待 1200ms，
+    // 全部失败最坏耗时约 25 秒，页面表现为无响应。
+    // 因此前 6 个密集覆盖常见端口，其后按 10、20 稀疏兜底，
+    // 最坏 8 个候选约 10 秒；同源候选命中时耗时为 0。
     for (const p of [8000, 8001, 8002, 8003, 8004, 8005, 8010, 8020]) {
       candidates.push(`http://${host}:${p}/api`);
     }
@@ -307,8 +306,8 @@ function toChineseError(data, status) {
     429: "操作过于频繁，请稍后再试",
     500: "服务器开小差了，请稍后重试",
     502: "服务暂时不可用，请稍后重试",
-    // ★ 这两个以前落到「操作失败，请稍后重试」，用户完全看不出是**慢**而不是**坏**
-    //   （曾出现排 7 天计划超过网关时限、页面仅提示「生成失败」的情况）。
+    // ★ 这两类错误若统一提示「操作失败，请稍后重试」，无法区分**超时**与**故障**
+    //   （排 7 天计划可能超过网关时限，页面仅显示「生成失败」）。
     //   后端已将单次规划限制在 50 秒内（study_agent.BUDGET_S），此处补充面向用户的说明。
     503: "服务器正忙，等几秒再点一次",
     504: "这次算得太久，服务器先断开了 —— 再点一次通常会快很多",
@@ -326,11 +325,10 @@ function requireAuth() {
 }
 
 /**
- * 每个页面在加载最早期就调用：只要没登录，立刻跳登录页。
- * 为什么不用 requireAuth()：requireAuth 由各页面脚本自己调用，一旦某个页面
- * 忘了写就漏出去了（也挡不住用户直接在地址栏敲 URL）。这里由 common.js
- * 在脚本加载时就执行一次，属于「堵在门口」，任何页面都躲不过。
- * 登录页自己会调用 allowGuest() 放行，否则会无限跳转。
+ * 每个页面在加载初期调用：未登录时立即跳转登录页。
+ * 不使用 requireAuth()：该函数由各页面脚本自行调用，遗漏的页面即失去保护
+ * （也无法阻止用户直接在地址栏输入 URL）。此处在 common.js 加载时统一执行，
+ * 覆盖全部页面。登录页调用 allowGuest() 放行，否则会循环跳转。
  */
 (function guardGate() {
   const page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
@@ -421,8 +419,21 @@ function applyTheme(setting) {
 function setTheme(id) {
   const safe = THEMES.some(x => x.id === id) ? id : "auto";
   try { localStorage.setItem(THEME_KEY, safe); } catch { /* 存不下不影响本次生效 */ }
-  applyTheme(safe);
-  syncThemeUI();
+  const apply = () => { applyTheme(safe); syncThemeUI(); };
+
+  /* 整页渐变：把「旧主题的一帧」和「新主题的一帧」交叉淡化，而不是硬切。
+     用 View Transition 做，浏览器负责截图与叠化，不用手写过渡属性 ——
+     手写 `transition: background-color` 只能覆盖写了这条规则的少数元素，
+     卡片、渐变、阴影这些换肤时都会跳一下。
+     ⚠️ 用户开了「减少动态效果」就直接切；不支持 View Transition 的浏览器
+        （老 Firefox）也只是退回硬切，功能不受影响。 */
+  let reduce = false;
+  try { reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { /* 老浏览器 */ }
+  if (typeof document.startViewTransition === "function" && !reduce) {
+    document.startViewTransition(apply);
+  } else {
+    apply();
+  }
 }
 
 /** 系统深色偏好变化时**实时跟随** —— 只在 auto 状态下生效。
@@ -518,23 +529,19 @@ function mountThemeSwitch() {
 /**
  * 注入顶部导航（带登录态）。
  *
- * ## 顶栏为什么只剩一个「学习规划」
+ * ## 顶栏只保留一个「学业规划」
  *
- * 历史演进（三版，每版都是因为上一版的实际体验不够好）：
- *   1. 「学业规划」做悬停下拉菜单（课表 / 日程提醒 / AI伴学）
- *      -> 多一次交互：鼠标要悬停、手机窄屏下菜单被平铺，点进去还得再挑。
- *   2. 改成三个一级平铺项（课表、日程提醒、AI伴学）
- *      -> 顶栏被占掉三格，把「情绪陪伴 / 地图导航」挤到边上；
- *         而这三个子页实际是**同一件事的三个视图**，平铺于顶栏会使
- *         误以为它们是三个并列的功能模块。
- *   3. 现在：顶栏只留**一个**「学习规划」，直接指向课表页（planner.html）。
- *      课表是这三者里最高频的入口，所以点击就直达，不再多一层。
- *      另外两个子页（日程提醒 / AI伴学）的入口下移到**页面内的胶囊条**
- *      （见各页的 .subnav-row），去了课表页就能顺手切过去，功能一个没少。
+ * 三个子页（课表 / 日程提醒 / 学业规划）属于**同一功能的三个视图**，
+ * 若在顶栏平铺为三个一级项，会占用三格宽度，挤压「情绪陪伴 / 地图导航」，
+ * 也会被理解为三个并列模块。分级菜单则需额外悬停或展开，
+ * 窄屏下菜单平铺，仍需二次选择。
  *
- * ⚠️ `active` 取值全部继续接受：timetable / reminder / plan / planner 都会
- *    点亮同一个「学习规划」项 —— 它们在用户眼里本就是同一块功能。
- *    `planner` 是历史别名，等价于 timetable。
+ * 因此顶栏只保留**一个**「学业规划」，直接指向课表页（planner.html）——
+ * 课表是三者中最高频的入口。其余子页入口位于**页面内的胶囊条**
+ * （见各页 .subnav-row），进入课表页即可切换。
+ *
+ * ⚠️ `active` 仍接受全部取值：timetable / reminder / plan / planner 均点亮
+ *    同一个「学业规划」项。`planner` 为历史别名，等价于 timetable。
  *
  * @param {"home"|"timetable"|"reminder"|"plan"|"planner"|"emotion"|"map"} active
  * @returns {void}
@@ -554,14 +561,14 @@ function renderTopbar(active) {
       localStorage.setItem("adminView", "user");
     }
   } catch { /* 隐私模式写不了 localStorage，卡片会退回默认（admin），不影响功能 */ }
-  // 课表 / 日程提醒 / AI伴学 三个子页共用顶栏这一个入口
+  // 课表 / 日程提醒 / 学业规划 三个子页共用顶栏这一个入口
   const PLANNER_KEYS = ["timetable", "reminder", "plan", "planner"];
   const plannerOn = PLANNER_KEYS.includes(active);
   const isAdmin = !!(user && user.is_admin);
 
   /* ★★ 管理员看到的顶栏只有「数据」和「反馈」。
    *
-   *   「主页 / 学习规划 / 情绪陪伴 / 地图导航」是**用户**的四个入口，
+   *   「主页 / 学业规划 / 情绪陪伴 / 地图导航」是**用户**的四个入口，
    *   管理员的入口换成他自己的两件事：看数据、看反馈。
    *
    *   ⚠️ 用户顶栏仍然是 4 项（红线：不加第 5 个）—— 这里只是按身份**二选一**，
@@ -569,7 +576,7 @@ function renderTopbar(active) {
    */
   const NAV_USER = `
       <a href="index.html" class="${active === 'home' ? 'active' : ''}">主页</a>
-      <a href="planner.html" class="${plannerOn ? 'active' : ''}">学习规划</a>
+      <a href="planner.html" class="${plannerOn ? 'active' : ''}">学业规划</a>
       <a href="emotion-chat.html" class="${active === 'emotion' ? 'active' : ''}">情绪陪伴</a>
       <a href="nav.html" class="${active === 'map' ? 'active' : ''}">地图导航</a>`;
   // ★ 管理员的两件事是**两个页面**：
@@ -593,22 +600,17 @@ function renderTopbar(active) {
                   <span class="u-short" aria-hidden="true">${icon("user", 14)} 我的</span>
                   <span class="u-name">${icon("user", 15)} ${escapeHtml(user.nickname || user.username)}</span>
                 </a>
-                <a href="#" id="logout">退出</a>`
+                <a href="#" id="logout" title="退出登录">退出</a>`
               : `<a href="login.html">登录</a>`}
     </nav>`;
 
-  // ⚠️⚠️ 必须幂等：先删掉**已存在的**顶栏再插入新的。
+  // ⚠️⚠️ 必须幂等：先移除**已存在的**顶栏，再插入新的。
   //
-  // 注意点（可见）：账号设置页改完昵称后，顶栏变成了**两条** ——
-  // 上面一条是旧昵称、下面一条是新昵称，像页面被复制了一份。
+  // 若直接 document.body.prepend(bar)，改昵称后刷新顶栏会得到两条：
+  // 旧昵称在上、新昵称在下（account.js 修改成功后再次调用 renderTopbar）。
   //
-  // 原因：改昵称成功后要刷新顶栏上的显示名，account.js 会再调一次
-  // `renderTopbar("account")`；而本函数原来是**无条件** document.body.prepend(bar)，
-  // 于是新旧两条并存。刷新显示名是对的，错在「插入」没把「旧的」清掉。
-  //
-  // 所有现存的顶栏都带 .topbar 类，一并移除即可 ——
-  // 用 querySelectorAll 而不是 querySelector，是为了把历史遗留的多余顶栏
-  // （比如已经叠了两条的页面）也一次清干净，而不是每刷新一次只去掉一条。
+  // 现存的顶栏均带 .topbar 类，可一并移除。
+  // 使用 querySelectorAll 而非 querySelector，以便同时清除已叠加的多余顶栏。
   document.querySelectorAll("body > .topbar").forEach(el => el.remove());
 
   document.body.prepend(bar);
@@ -623,29 +625,29 @@ function renderTopbar(active) {
   injectBackHome();
 }
 
-/* ★ 每个页面都放一个「← 返回主页」。
+/* ★ 每个页面都提供「← 返回主页」。
  *
- * 为什么不靠顶栏就够了：顶栏确实有「主页」，但
- *   ① 课表 / 地图这类长页面要往上滑才看得到；
- *   ② **管理员的顶栏只有「数据 / 反馈」，压根没有回用户主页的入口** ——
- *      他进了用户视图之后，唯一能点的「数据」会把他直接拽回数据大屏。
+ * 顶栏已有「主页」，但存在两个缺口：
+ *   ① 课表 / 地图等长页面需滚至顶部才可见；
+ *   ② **管理员的顶栏只有「数据 / 反馈」，没有返回用户主页的入口**——
+ *      进入用户视图后，点击「数据」会被带回数据大屏。
  *
- * ★★★ 返回目标跟着**当前视角**走，不是跟着身份走：
- *    · 管理视角（admin.html / admin-feedback.html）-> admin.html，「← 回到数据大屏」
- *    · 用户视角（管理员点「进入用户视图」之后逛的每一页）-> **用户主页**，
- *      文案也跟普通用户一样是「← 返回主页」
- *    · 普通用户 -> index.html
+ * ★★★ 返回目标跟随**当前视角**，而非账号身份：
+ *    · 管理视角（数据 / 反馈两页）-> **不注入**：顶栏已含这两项；
+ *      页头再提供「回到数据大屏」属于重复入口。
+ *    · 用户视角（管理员进入用户视图后的所有页面）-> **用户主页**，
+ *      文案与普通用户一致：「← 返回主页」。
+ *    · 普通用户 -> index.html。
  *
- *   对应需求：管理员进入用户视图后，点「返回主页」应落在用户主页，而非管理员数据页。
- *   因此管理员在用户视图点击「返回主页」时，应落在用户欢迎页并可继续浏览，
- *   不应直接返回数据大屏 —— 否则用户视图无法连续使用。
+ *   管理员在用户视图点击「返回主页」应落在用户欢迎页，可继续浏览；
+ *   若返回数据大屏，用户视图无法连续使用。
  *
- *   ⚠️ 用户视角的目标须带上 `?view=user`：index.html 开头的 adminHome()
- *      会在「管理员 + 缺少该参数」时 replace 回 admin.html。当前版本没有这段
- *      （管理员点「主页」不会被弹走），但保留同一 URL 可避免后续改动时出错。
+ *   ⚠️ 用户视角的目标须带 `?view=user`：index.html 的 adminHome()
+ *      会在「管理员 + 缺少该参数」时 replace 回 admin.html。
+ *      保留该参数可避免后续改动引入该行为。
  *
- * ⚠️ 视角靠 localStorage 的 `adminView` 判断，它由 renderTopbar 在**调用本函数之前**写好。
- *    不可改为读取 location.search —— 仅 index.html 会带 ?view=user，进入其他页即丢失。
+ * ⚠️ 视角取自 localStorage 的 `adminView`，由 renderTopbar 在**调用本函数之前**写入。
+ *    不可改为读取 location.search：仅 index.html 会带 ?view=user，进入其他页即丢失。
  */
 function injectBackHome() {
   const page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
@@ -659,8 +661,13 @@ function injectBackHome() {
   const home = !isAdmin ? "index.html"
     : inUserView ? "index.html?view=user"
       : "admin.html";
-  // 「自己的主页」不注入：用户视角里 index.html 就是主页，管理视角里是 admin.html
-  const onOwnHome = isAdmin && !inUserView ? page === "admin.html" : page === "index.html";
+  /* ★ 管理视角（数据 / 反馈）不注入返回入口。
+     管理员的顶栏本来就只有「数据」「反馈」两项，两个页面互相跳靠顶栏就行；
+     页头再挂一条「← 回到数据大屏」既是重复入口，又在浅色页头和 H1 之间多出
+     一个白胶囊，看起来和标题不齐。 */
+  if (isAdmin && !inUserView) return;
+  // 「自己的主页」不注入：用户视角里 index.html 就是主页
+  const onOwnHome = page === "index.html";
   if (page === "login.html" || onOwnHome) return;
   if (document.querySelector(".back-home")) return;   // 幂等：顶栏可能被刷新多次
 
@@ -675,8 +682,9 @@ function injectBackHome() {
   const a = document.createElement("a");
   a.className = "back-home";
   a.href = home;
-  // 只有「管理视角」才需要说明去的是数据大屏；用户视角下他和普通用户看到的是同一句
-  a.textContent = isAdmin && !inUserView ? "← 回到数据大屏" : "← 返回主页";
+  // 走到这里的只有两种人：普通用户，以及管理员点的「进入用户视图」——
+  // 两边看到的都是用户侧页面，文案统一为「← 返回主页」。
+  a.textContent = "← 返回主页";
   host.insertBefore(a, host.firstChild);
 }
 
@@ -714,24 +722,19 @@ function loadAMap() {
 
 
 /* ============================================================
-   学期日历 · 「某天到底该上哪些课」
+   学期日历 · 「某天需要上哪些课」
    ------------------------------------------------------------
-   为什么这段放在 common.js（而不是留在 planner-core.js）：
+   该判断放在 common.js：课表页、日程提醒页、首页「今日课程」卡
+   与后端算空档**四处共用同一口径**。
 
-     课表页、日程提醒页、首页「今日课程」卡、以及后端 AI伴学算空档，
-     **四处都要回答同一个问题**：今天要上什么课。
-     以前它们各写各的：
-       · 课表页 —— 按「星期 + 周次」判断（正确：一门课每周都要出现）
-       · 提醒页 / 首页卡 —— 直接 `c.date === 今天`（错：只认库里那一条的日期）
-     结果就是同一份课表，课表页显示周日没课、提醒页却说今天有 6 节，
-     首页卡也跟着显示 6 节。用户看到的两个页面互相打脸。
+   数据模型：一条课程记录的是**某一周的某一天**（date="2026-10-18"），
+   weeks 说明该课程在哪些周上课。因此「某天是否上课」= 星期相同 + 该周在 weeks 内，
+   **不是** date 相等；date 只表示该课程属于星期几。
+   若按 `c.date === 今天` 判断，同一份课表会在不同页面得到不同结果
+   （课表页显示无课，提醒页与首页卡显示 6 节）。
 
-     根子在数据模型：库里一条课存的是**某一周的某一天**（date="2026-10-18"），
-     weeks 说明「这门课在哪几周上」。所以「今天上不上」= 星期相同 + 本周在 weeks 里，
-     **不是** date 相等。date 只说明「这门课属于星期几」。
-
-     所以把判断收成这里的 courseOnDate()，谁问「某天有什么课」都走它。
-     ⚠️ 别再在页面里手写 `c.date === iso` —— 那是这个 bug 的源头。
+   判断统一收在此处 courseOnDate()，任何「某天有什么课」的查询都调用它。
+   ⚠️ 页面中不得再手写 `c.date === iso`。
    ============================================================ */
 
 /** 开学第 1 周的周一（学校给的绝对概念，写死；不要用「本周」当原点，会漂） */
@@ -841,9 +844,9 @@ function formatWeeksLabel(weeks) {
   const sorted = [...weeks].sort((a, b) => a - b);
   const parts = [];
   let start = sorted[0], prev = sorted[0];
-  // ⚠️ 循环到 `i <= sorted.length`（刻意越界一格）：越界时 sorted[i] 是 undefined，
-  //    `undefined === prev + 1` 为 false，正好触发最后一次 flush。
-  //    这是哨兵写法，别"顺手修正"成 i < length（那样最后一段会丢）。
+  // ⚠️ 循环条件为 `i <= sorted.length`（刻意越界一格）：越界时 sorted[i] 为 undefined，
+  //    `undefined === prev + 1` 为 false，触发最后一次 flush。
+  //    改为 i < length 会丢失最后一段。
   for (let i = 1; i <= sorted.length; i++) {
     const cur = sorted[i];
     if (cur === prev + 1) { prev = cur; continue; }

@@ -25,12 +25,12 @@
  */
 import pw from 'playwright';
 
-/* ★ CI 兼容：原来这里写死了
-   '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome'。
-   但 GitHub runner 的 HOME 是 /home/runner（不是 /root），而且浏览器目录名带版本号，
-   playwright 一升级就变 —— 写死 = 「CI 上必然 Executable doesn't exist」，
-   报错还会长得像业务代码坏了。现在：只认 CHROME_PATH（本机 run_all_tests.py 会传），
-   没传就让 playwright 自己找它刚装好的那一份。 */
+/* ★ CI 兼容：不写死浏览器路径。
+   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
+   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
+   playwright 升级后即失效，报错表现为 Executable doesn't exist。
+   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
+   未传入时交由 playwright 查找已安装的浏览器。 */
 const CHROME = process.env.CHROME_PATH || undefined;
 const P = process.env.CAMPUS_WEB_PORT || '5500';
 const BASE = `http://127.0.0.1:${P}`;
@@ -211,7 +211,7 @@ async function chipState() {
 }
 
 /* ---------- 3b. 多选语义：能"取消某一个"而不是弹回全选 ---------- */
-console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」） ---');
+console.log('\n--- 3b. 多选语义（需支持取消全选） ---');
 {
   await clickChip(/^全部/);
   const n0 = (await chipState()).visible;

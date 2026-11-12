@@ -120,13 +120,12 @@ console.log('='.repeat(62));
     !codeOnly.includes('__API_BASE__'));
 }
 
-// ---- 7) 前端自带静态服务器必须禁缓存（防「页面被缓存住」）------------------
+// ---- 7) 前端静态服务器必须禁用缓存 ----------------------------------------
 //
-// 真实事故：用户换了新包、旧文件删干净、旧窗口也关了，登录页却仍显示更早的
-// 构建号 —— 因为浏览器把旧的 login.html 缓存了，根本没去服务器拿新页面。
-// 端口 8000（后端托管）已经发 no-cache，但启动脚本默认打开的是 5500，
-// 那个服务以前是 `python -m http.server`，它**不发任何 Cache-Control**。
-// 这一节把这个洞钉死：脚本必须存在，且必须对 .html/.js/.css 发 no-store。
+// 浏览器缓存 login.html 时，即使已更换构建包，页面仍显示旧构建号。
+// 端口 8000（后端托管）发送 no-cache，但启动脚本默认打开 5500，
+// 该服务为 `python -m http.server`，不发送任何 Cache-Control。
+// 本节校验：静态服务器脚本必须存在，且对 .html/.js/.css 发送 no-store。
 {
   const p = path.join(ROOT, 'frontend/serve_nocache.py');
   const exists = fs.existsSync(p);
@@ -173,14 +172,13 @@ console.log('='.repeat(62));
       .includes('build-tag'));
 }
 
-// ---- 9) 公网 https 部署------------------------
+// ---- 9) 公网 https 部署 ------------------------
 //
-// 真实风险，值得单独守一节：
-//   config.js 原来一律拼 `http://${host}:8000`。**本机**（http）正好对，
-//   但**公网部署后页面是 https**，用 https 页面去连 http 接口属于混合内容，
-//   浏览器**直接拦掉**；更糟的是探测一旦超时（后端冷启动那几秒），连兜底
-//   都会落到这个 http 地址上 —— 页面就这样白屏了，而且在本机怎么试都复现不出来。
-//   修复：https 页面一律返回**同源**地址，协议跟着页面走。
+// config.js 若固定拼接 `http://${host}:8000`，在本机（http）可用，
+// 但公网页面为 https，请求 http 接口属于混合内容，会被浏览器拦截；
+// 若探测恰逢后端冷启动超时，兜底地址仍为 http，页面将空白，
+// 且本机环境无法复现。
+// 处理：https 页面一律返回**同源**地址，协议随页面。
 {
   const HOST = 'campus-ai-demo.workbuddy.link';
   const base = runConfig(`https://${HOST}/app/login.html`).API_BASE;

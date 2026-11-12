@@ -96,7 +96,7 @@ function renderGrid() {
       // 这周不上课 -> 这里自然为空 -> 显示「＋」，正是「没课就不显示」要的效果。
       td.innerHTML = `<div class="cell">
         ${cellCourses.map(c => renderChip(c, spanOf.get(c._id))).join("")}
-        ${cellCourses.length ? "" : `<div class="add" title="添加课程 / 活动" onclick="openAdd(${s.order_no},'${date}')">＋</div>`}
+        ${cellCourses.length ? "" : `<button type="button" class="add" title="添加课程 / 活动" aria-label="添加课程或活动" onclick="openAdd(${s.order_no},'${date}')">＋</button>`}
       </div>`;
       tr.appendChild(td);
     });
@@ -156,9 +156,12 @@ function renderSlotCell(s, rowHasNorth) {
   const north = slotTimeFor(s, "north");
   const same = south.start === north.start && south.end === north.end;
   if (same) {
-    // 非节次/南北一致的整点行：时间单独一行，居中显示
-    return `<b>${escapeHtml(s.label)}</b>
-      <span class="slot-time-plain">${south.start}-${south.end}</span>`;
+    // 非节次/南北一致的整点行：时间单独一行，居中显示。
+    // 整点行的 label 就是开始时间（06:00），再写一遍会变成
+    // 「06:00 / 06:00-07:00」两行同一个数 —— 只保留区间。
+    const label = String(s.label || "").trim();
+    const head = label && label !== south.start ? `<b>${escapeHtml(label)}</b>` : "";
+    return `${head}<span class="slot-time-plain">${south.start}-${south.end}</span>`;
   }
   return `<b>${escapeHtml(s.label)}</b>
     <div class="slot-times">
@@ -484,17 +487,15 @@ function fillFromReuse(sel) {
 }
 
 /**
- * 教学楼输入时，把开始 / 结束时间换成该楼所在校区的作息。
+ * 选择教学楼时，将开始 / 结束时间替换为该楼所在校区的作息。
  *
- * ⚠️ 这两个输入框现在是**只读**的（用户改不了），所以这里无条件覆盖就行。
- *    原来那句「只在用户没手动改过时间时才覆盖」的守卫不但没必要，本身还是个
- *    真 bug：先选 A 楼（时间变成 A 区作息）再改选 B 楼时，输入框里的值已经不等于
- *    基准节次时间了，守卫会判定为「用户改过」而拒绝更新 —— 时间就永远停在 A 区。
- *    只读之后不存在「用户改过」这种状态，一律按「当前节次 + 当前教学楼校区」
- *    重算，最省事也最不容易错。
+ * ⚠️ 两个时间输入框均为**只读**，因此无条件覆盖即可。
+ *    若增加「仅在用户未手动修改时覆盖」的判断，先选 A 楼再改选 B 楼时，
+ *    输入框的值已不等于基准节次时间，该判断会阻止更新，时间停留在 A 区。
+ *    只读状态下不存在"用户已修改"的情况，一律按「当前节次 + 当前教学楼校区」重算。
  *
- * 教学楼认不出来（清空了、或不在点位表里）时 regionOfBuilding 返回 undefined，
- * slotTimeFor 会回落到基准（南区）时间 —— 顺手把「清空教学楼」也还原了。
+ * 教学楼无法识别（已清空或不在点位表中）时 regionOfBuilding 返回 undefined，
+ * slotTimeFor 回落到基准（南区）时间，清空教学楼时同样还原。
  */
 function onBuildingInput(name) {
   const s = slotByOrder(Number(onEl("f-slot").value));
@@ -536,10 +537,9 @@ function saveFromForm() {
     teacher: type === "activity" ? "" : v("f-teacher").trim(),
     location: v("f-location").trim(),
     building,
-    // 上课周次（选填）。留空 = 每周都上，与「读不到就当每周都上」的兜底一致。
-    // ⚠️ 这一行**必须有**：下面编辑分支是 `courses[i] = obj` 的整体替换，
-    //    obj 里少了 weeks 就会把原来导入的周次**冲成空** ——
-    //    用户表现为「编辑一下课程，它就变成每周都上了」，极难排查。
+    // 上课周次（选填）。留空表示每周都上，与「读不到即每周都上」的兜底一致。
+    // ⚠️ 该字段**必须保留**：编辑分支以 `courses[i] = obj` 整体替换，
+    //    obj 缺少 weeks 会清空原有周次，表现为「编辑一次课程后变为每周都上」。
     weeks: type === "activity" ? "" : v("f-weeks").trim(),
     lng: b ? b.lng : null,
     lat: b ? b.lat : null,
@@ -548,20 +548,19 @@ function saveFromForm() {
     const i = courses.findIndex(x => x._id === id);
     if (i >= 0) courses[i] = obj; else courses.push(obj);
   } else {
-    // 一个时间点只允许一条：同一天同节次已占用就拦下来。
+    // 一个时间点只允许一条记录：同一天同节次已占用时拦截。
     //
-    // ★ 修「添加的课会没显示」：
-    //   原来只比 `date + slot_order`，不看周次。于是会出现最气人的一种情况 ——
-    //   这个格子**已经有一门课**，但它 weeks 只写「1-5周」，当前看的是第 6 周，
-    //   表格按周次把它藏了（看起来是空格、还带着「＋」），用户填完点添加却被告知
-    //   「这个时间点已经有「高等数学」了」，而且**怎么找都找不到那门课**。
-    //   （就是卡在这里：格子空着、加不进去、也看不见到底是谁占了。）
+    // ★ 冲突判断必须包含周次：
+    //   若只比较 `date + slot_order`，可能出现「格子已有课程，但该课程 weeks
+    //   仅为 1-5 周」的情况。当前查看第 6 周时表格按周次将其隐藏，
+    //   显示为空并带「＋」；用户填写后添加却被告知该时间点已有课程，
+    //   而该课程在当周不可见。
     //
-    //   现在分两种情况：
-    //     · 那条课本周看得到 -> 保持原提示（用户自己能看见，拦得合理）
-    //     · 那条课本周看不到 -> 明说它在哪几周，并问一句「要不要让它本周也上」。
-    //       同意就把当前周并进它的 weeks（等价于让它在本周显示），
-    //       而不是新建一条 —— 后者会撞库的 uq_user_date_slot 唯一约束。
+    //   因此分两种情况：
+    //     · 冲突课程在当周可见 -> 保持原提示，拦截合理。
+    //     · 冲突课程在当周不可见 -> 说明其所在周次，并询问「是否让其在当周也上」。
+    //       确认后将当前周并入其 weeks，而不是新建记录 ——
+    //       新建会触发 uq_user_date_slot 唯一约束。
     const taken = courses.find(c => c.date === obj.date && c.slot_order === obj.slot_order);
     if (taken) {
       const curWeek = weekNumberByDate(obj.date);
@@ -1208,7 +1207,7 @@ function markBuildingCell(el, c) {
   el.title = !v ? "从下拉里挑；没有的楼可手输，这类不参与导航"
     : known ? `${v}：已收录，可用于导航`
       : `${v}：校内导航表里没有这栋楼，课程能存但不提供导航`;
-  // 顺手把坐标同步到 pendingImport：已知楼才有坐标，未知楼清空
+  // 同时将坐标同步到 pendingImport：已知楼才有坐标，未知楼清空
   const b = findBuilding(v);
   c.lng = b ? b.lng : null;
   c.lat = b ? b.lat : null;
@@ -1243,7 +1242,7 @@ function paintSpanMarks() {
   });
 }
 
-/** 改了星期 -> 同一天同节次可能撞车，顺手把节次时间重新套一遍 */
+/** 修改星期后，同一天同节次可能冲突，同时重新套用节次时间 */
 function onReviewDate(sel) {
   const idx = Number(sel.closest("tr").dataset.idx);
   pendingImport[idx].date = sel.value;
@@ -1261,7 +1260,7 @@ function onReviewSlot(sel) {
     const t = slotTimeFor(s, region);
     c.start = t.start || c.start;
     c.end = t.end || c.end;
-    // 节次是用户自己选的，之前的「节次存疑」可以消掉了
+    // 节次由用户选择，先前的「节次存疑」标记可清除
     c._uncertain = (c._uncertain || []).filter(k => k !== "slot_order");
     sel.classList.remove("miss");
     sel.closest("tr").classList.toggle("row-bad", (c._uncertain || []).length > 0);
@@ -1386,13 +1385,12 @@ function confirmImport() {
   const list = pendingImport.filter(c => String(c.name || "").trim());
   if (!list.length) { toast("没有可导入的课程", "error"); return; }
 
-  // ★★★ 去重的 key 必须和「课表怎么摆格子」用同一套规则：星期 + 节次。
+  // ★★★ 去重的 key 必须与「课表格子如何摆放」使用同一规则：星期 + 节次。
   //
-  //   以前这里用 `${c.date}#${c.slot_order}` —— 具体日期。可渲染是按**星期**
-  //   往格子里挂的（见 renderGrid：`weekdayOf(c.date)` 决定放哪一列），
-  //   于是同一门课「这周导一次、下周再导一次」，date 变了、星期和节次没变，
-  //   key 就不相等 → 被当成新课追加 → 两块叠在同一个格子里。
-  //   用户看到的就是「重复导入课表，课程会叠加」。
+  //   若使用 `${c.date}#${c.slot_order}`（具体日期），而渲染按**星期**
+  //   挂到列上（见 renderGrid：`weekdayOf(c.date)` 决定列），
+  //   同一门课在不同周导入时 date 变化、星期与节次不变，key 不相等，
+  //   会被当作新课程追加，两条记录叠加在同一格。
   const cellKey = c => `${weekdayOf(c.date)}#${Number(c.slot_order)}`;
   const byCell = new Map();          // 星期#节次 -> 该格已有的课（可能多条：真冲突）
   courses.forEach(c => {
@@ -1415,10 +1413,9 @@ function confirmImport() {
   };
 
   list.forEach(c => {
-    // ⚠️ 节次 / 日期缺失的**必须挡在这里并说出来**。
-    //    以前是静默 push 进去：slot_order=undefined 的课在 renderGrid 里
-    //    永远匹配不到任何一行，等于「导入成功但课表里找不到」——
-    //    用户只能看到条数对不上，完全不知道哪条丢了。
+    // ⚠️ 节次 / 日期缺失的记录**必须在此拦截并提示**。
+    //    若直接 push，slot_order=undefined 的课程在 renderGrid 中匹配不到任何行，
+    //    表现为「导入成功但课表无此课」，且用户只能发现条数不一致。
     if (!c.date || !c.slot_order) { bad++; return; }
 
     const bucket = byCell.get(cellKey(c)) || [];
@@ -1485,9 +1482,9 @@ function confirmImport() {
     added++;
   });
 
-  // ④ 顺手合并**历史遗留的完全重复**（同星期、同节次、同课名、同周次、同地点）。
-  //    用户之前导过几遍留下的叠影，重导一次就能收干净，不用手动一条条删。
-  //    周次不同的（同一格上半学期 / 下半学期两门课）**不算**重复，保留。
+  // ④ 同时合并**完全重复的记录**（同星期、同节次、同课名、同周次、同地点）。
+  //    多次导入产生的重复记录可在一次重导中清理，无需逐条删除。
+  //    周次不同的记录（同一格上半学期 / 下半学期两门课）**不算**重复，予以保留。
   let merged = 0;
   const seen = new Map();
   courses = courses.filter(c => {
@@ -1547,23 +1544,21 @@ function nearestSlot(startStr) {
 /* ============================================================
    课表首屏骨架（占位）
    ------------------------------------------------------------
-   为什么需要：打开课表页要等两个接口（时间槽 + 整学期课程），
-   接口回来之前 tbody 是空的 —— 整张表只剩一行表头加一大片白。
-   网慢的时候用户看到的是「课表空了」，而不是「正在加载」。
+   课表页需等待两个接口（时间槽 + 整学期课程）。接口返回前 tbody 为空，
+   整张表仅剩表头与空白区；网络较慢时页面表现为「课表为空」而非「正在加载」。
 
-   形状照真实行铺：左边节次列 + 6 天，行高与空单元格同高（min-height 56px），
-   数据一到 renderGrid() 会把 tbody 整个重建，占位自然消失 ——
-   所以这里**不需要**任何「移除骨架」的清理代码，少一处可能漏掉的分支。
+   布局与真实行一致：左侧节次列 + 6 天，行高与空单元格相同（min-height 56px）。
+   数据到达后 renderGrid() 重建 tbody，占位随之消失，
+   因此**不需要**额外的「移除骨架」清理代码。
 
-   ⚠️ 行数取 `slots.length`（实测 18 节次），不写死 8：
-      bootPlanner 是「先 await loadSlots() → 再调 pageInit」，轮到本函数时
-      时间槽已经回来了，能拿到真实行数。用真实行数，数据到达前后**表格高度
-      一模一样**，不会出现「骨架 8 行、真表 18 行、页面猛地长高一截」。
-      兜底 8：万一 slots 还没回来（接口失败），也照样有东西可看。
+   ⚠️ 行数取 `slots.length`（18 节次），不写死 8：
+      bootPlanner 先 await loadSlots() 再调用 pageInit，本函数执行时
+      时间槽已返回，可取得真实行数。使用真实行数可使数据到达前后
+      **表格高度一致**，避免「骨架 8 行、真表 18 行」引起的页面跳动。
+      兜底值 8：slots 未返回（接口失败）时仍有占位内容。
 
-   ⚠️ 只在**登录后**才有意义：没登录时 loadTimetable 会走本地缓存，
-      一样要等（读 localStorage 是同步的，但渲染在 await 之后），
-      所以不区分登录态，一律先铺。
+   ⚠️ 不区分登录态，一律先铺：未登录时 loadTimetable 走本地缓存，
+      同样需要等待（localStorage 读取为同步，但渲染在 await 之后）。
    ============================================================ */
 function ttSkeleton() {
   const body = onEl("tt-body");

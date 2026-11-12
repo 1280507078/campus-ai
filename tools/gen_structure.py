@@ -2,21 +2,19 @@
 
 为什么要做成项目里的正式工具，而不是一次性脚本
 --------------------------------------------
-这份清单是**用户排查问题时的第一手资料**：它列了每个文件的大小、本包的构建号、
-以及「改了代码没生效时该看哪里」。它必须随每次打包更新，否则会误导用户
-（清单说构建 g、实际包是 h）。以前它是临时脚本 + 手工清单，容易漏。
+该清单列出每个文件的大小、本包构建号，以及「代码改动未生效时的检查位置」，
+需随每次打包更新，否则会与实际包不一致。
+此前由临时脚本 + 手工清单维护，容易遗漏，因此改为项目内工具。
 
 用法：
     python tools/gen_structure.py            # 按文件系统实际内容重建清单
 
-⚠️ 编码选择（曾出现问题，修改前须知）：
-  最初用 UTF-8 + BOM（`utf-8-sig`）写这个文件，理由是「记事本需要 BOM」。
-  但 tools/check_encoding.py 会**正确**地把它判为错误：
-      .txt 这类会被 cmd / pip 等按系统 ANSI 编码（cp936）读取的文件里，
-      UTF-8 的 BOM 字节 EF BB BF 不是合法的 GBK 序列，
-      在中文 Windows 上会显示成开头的乱码方块。
-  本项目里中文字符全部在 GBK 范围内（已校验），所以直接写 **GBK + 无 BOM**：
-  记事本、type、findstr 都能正常读，也和项目其它 .txt 保持一致。
+⚠️ 编码：**GBK + 无 BOM**。
+  .txt 会被 cmd / pip 等按系统 ANSI 编码（cp936）读取，
+  UTF-8 的 BOM 字节 EF BB BF 不是合法 GBK 序列，
+  在中文 Windows 上会显示为开头的乱码方块。
+  本项目的中文字符均在 GBK 范围内（已校验），
+  记事本、type、findstr 均可正常读取。
 
 ⚠️ 换行必须是 CRLF（记事本否则会显示成一大坨）。
 """
@@ -33,9 +31,9 @@ OUT = ROOT / "包内结构.txt"
 EXCLUDE_DIRS = {
     ".git", ".codebuddy", "node_modules", "__pycache__", "screenshots",
     ".pytest_cache", ".mypy_cache", ".venv", "venv", "dist", "build",
-    # 历史遗留：曾经有一版会生成 backend/certs（自签证书）。那条 https / 定位
-    # 链路已整体删除，但这一条保留着 —— 万一谁的目录里还留着上次生成的
-    # certs（含私钥），也不该被打进交付包。⚠️ 要和 gtest/pack_zip.py 保持一致。
+    # 排除 backend/certs（自签证书，含私钥）：该 https / 定位链路已移除，
+    # 但本地可能残留历史生成的文件，不得进入交付包。
+    # ⚠️ 该排除项需与 gtest/pack_zip.py 保持一致。
     "certs",
     # 数据「输出」目录（services/data_export.py 写的 JSON）：里面是**真实用户数据**
     # （账号名、课表、情绪对话原文、向量统计）。打进交付包就是隐私事故。
@@ -46,31 +44,29 @@ EXCLUDE_DIRS = {
     "reports",
 }
 EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
-# ⚠️ .package_marker 也不打包：它由 database.py 在每次启动时用源码 mtime
-#    **自动生成**，用来检测「换了新包」并清库。把一个本机生成的指纹打进包里，
-#    反而可能让新机器首次启动就误判「换过包」而清掉用户数据。
+# ⚠️ .package_marker 不打包：该文件由 database.py 在每次启动时按源码 mtime
+#    **自动生成**，用于检测换包并清库。将本机生成的指纹写入包内，
+#    会使新机器首次启动误判为换包并清除用户数据。
 #
-# ⚠️ backend/.env **要**打包（2026-10-13 起）。
-#    README 的「快速开始」一直承诺「压缩包里 backend/.env 已经填好全部 Key、
-#    开箱即用」，所以它必须真的在包里 —— 此前这里把它排除了，文档与包对不上，
-#    用户解压后就撞上「27 个接口全在、天气和 AI 却全是占位文案」。
-#    ⚠️ 代价：交付包带着真实 Key，**不要转发给别人、不要上传到公开仓库**。
-#    （.gitignore 仍然排除 .env —— git 仓库里不该有 Key。两条规则各管一段，不冲突。）
+# ⚠️ backend/.env **需要**打包：README 的「快速开始」承诺压缩包内已配置全部 Key、
+#    开箱即用。若排除该文件，文档与包内容不一致，
+#    解压后会出现「接口齐全，天气与 AI 均为占位文案」。
+#    ⚠️ 交付包包含真实 Key，**不得转发或上传至公开仓库**。
+#    （.gitignore 仍排除 .env：仓库中不存放 Key。两条规则作用范围不同。）
 #
-# ⚠️ backend/campus_ai.db 仍然不打包：它是 SQLite 里的**用户数据**，属于本机
-#    运行时产物。之前这里漏了这条：开发机上跑过测试后它就存在了，于是清单会把
-#    「本机才有的东西」列进「包内结构」，而用户解压后对照清单却找不到，白白怀疑
-#    "是不是少文件了"。清单的意义是**如实描述这个包**，所以必须和打包排除规则一致。
+# ⚠️ backend/campus_ai.db 不打包：该文件为 SQLite 用户数据，属本机运行时产物。
+#    若误将其列入清单，用户解压后按清单查找会显示缺失。
+#    清单须如实描述包内内容，因此排除规则必须与打包脚本一致。
 EXCLUDE_REL = {
     # 语料指纹（services/rag_docs.py 写）：运行时产物，进包没意义
     "backend/data/.docs_fingerprint",
     "backend/.package_marker",
     "backend/campus_ai.db",
 }
-# ⚠️ 还要按**前缀**排除：2026-10-14 build q 起「换包」不再删库，而是把旧库另存成
-#    backend/campus_ai.db.bak-<旧标识>。名字带后缀，上面那个精确匹配逮不住 ——
-#    而那是**用户数据**（账号 / 课表 / 情绪记录），绝不能进包、也不该列进清单。
-#    要和 gtest/pack_zip.py 的 EXCLUDE_REL_PREFIX 保持一致。
+# ⚠️ 还需按**前缀**排除：换包时旧库另存为
+#    backend/campus_ai.db.bak-<旧标识>，带后缀，精确匹配无法覆盖。
+#    该文件为**用户数据**（账号 / 课表 / 情绪记录），不得进包或列入清单。
+#    前缀规则需与 gtest/pack_zip.py 的 EXCLUDE_REL_PREFIX 保持一致。
 EXCLUDE_REL_PREFIX = ("backend/campus_ai.db",)
 
 
@@ -91,9 +87,8 @@ def collect() -> list[tuple[str, int]]:
             continue
         if p.suffix == ".pyc":
             continue
-        # ⚠️ 任何 .zip 都不进清单 —— 和 gtest/pack_zip.py 一致。交付包本身也是
-        #    .zip，若有人把上一版包留在项目目录里，清单会把它当成「包内文件」列
-        #    出来，用户对照清单自然找不到它。清单必须如实描述**打包的那一批**。
+        # ⚠️ 所有 .zip 均不进清单，与 gtest/pack_zip.py 一致。交付包本身为 .zip，
+        #    若项目目录中残留旧包，清单会将其误列为包内文件。
         if p.suffix == ".zip":
             continue
         items.append((p.relative_to(ROOT).as_posix(), p.stat().st_size))
@@ -137,12 +132,10 @@ def main() -> int:
     L.append("      双击 start-windows.bat 即可（首次会自动装 Python 依赖）。")
     L.append("      详见 README.md 第四节「快速开始」。")
     L.append("")
-    # ★ 这一段叫「包内说明」而不是「本版变更」：它描述的是**这个包里有什么**，
-    #   不是逐版差异 —— 逐版差异在下面「版本沿革」里，只挑对评审有意义的几条。
-    #   早先叫「本版变更」却列着三四个版本之前的内容（"启动工具/" 早就删了还在写），
-    #   评委照着找会发现包里没有 —— 文档与代码对不上是最高频的错型。
+    # ★ 本段为「包内说明」，描述**当前包内包含的内容**，不列逐版差异。
+    #   内容须与包内实际文件一致。
     L.append(f"包内说明（构建 {tag}）：")
-    L.append("  ① 【技术文档】25 页 PDF，八章：项目概述、需求分析、系统架构、AI 技术方案、")
+    L.append("  ① 【技术文档】27 页 PDF，八章：项目概述、需求分析、系统架构、AI 技术方案、")
     L.append("     核心功能实现、测试与部署、总结与展望、创新点说明；含 6 张图与三级书签。")
     L.append("  ② 【README】按大赛材料要求重写：项目介绍、功能一览、架构与选型、安装运行、")
     L.append("     环境配置、测试说明、开发过程、团队信息。")
@@ -150,8 +143,8 @@ def main() -> int:
     L.append("     两者均为幂等创建，已存在则跳过，不重置密码、不覆盖已修改的课表。")
     L.append("  ④ 【提交包】-ss 包顶层仅保留 README.md 与技术文档.pdf 两份说明；")
     L.append("     逐文件清单与重复的启动说明不进入该包。")
-    L.append(f"  ⑤ 【构建号】{tag}：14 个页面的 ?v= 与登录页页脚同步。")
-    L.append("  ⑥ 【对话能力】AI伴学页六个工具（查时间表 / 节次作息 / 空档 / 地点 /")
+    L.append(f"  ⑤ 【构建号】{tag}：16 个页面的 ?v= 与登录页页脚同步。")
+    L.append("  ⑥ 【对话能力】学业规划页六个工具（查时间表 / 节次作息 / 空档 / 地点 /")
     L.append("     天气 / 学校手册）每次调用都显示在回答上方，可展开看检索到的原文片段；")
     L.append("     支持多轮追问（「那要多久」「再细一点」），手册里没有的条目直接说没有；")
     L.append("     问「从知行楼到博文楼多远」按校内步行路网报真实米数与途经点，")
@@ -161,23 +154,6 @@ def main() -> int:
     L.append("     （「有棵吗」按「有课吗」答），地名打错一个字会给出正确写法；")
     L.append("     问「明天下午三点到五点有空吗」按那个具体时段算空不空，不排计划。")
     L.append("")
-    L.append("版本沿革：")
-    L.append("  2026-11-11-j  乱敲的短句不再排计划（0 调用）；问某时段空不空按钟点算；")
-    L.append("                「去」字也认作路线介词；往返距离一致；周末按含今天算")
-    L.append("  2026-11-11-i  多轮追问接回上文（不拼上一句）；手滑字与地名纠错；出处行收敛")
-    L.append("  2026-11-11-h  情绪类回答可一键跳到情绪陪伴页（原话带过去）；心理服务类直说查不到")
-    L.append("  2026-11-11-g  对话能比较远近（最近设施）、认骑行、答带伞；情绪先接住人")
-    L.append("  2026-11-11-f  问距离报真实米数（与校园地图同一张路网）；天气结果缓存 10 分钟")
-    L.append("  2026-11-11-e  对话接得住：多轮指代、时段筛选、拒答口径、依据可展开")
-    L.append("  2026-11-01-b  文档复核：路由分派、首屏结构、行数与配置项按代码与实拍修正")
-    L.append("  2026-11-01-a  参赛材料包：技术文档、README、评审账号")
-    L.append("  2026-10-25-b  情绪对话写入 chat_sessions，管理端统计不再恒为 0")
-    L.append("  2026-10-24-c  注释与文档表述整理（仅注释，AST 逐节点比对代码零差异）")
-    L.append("  2026-10-23-a  语料扩至 29 篇；手册问答加入三道反幻觉闸（分数/动作词/对象）")
-    L.append("  2026-10-22-c  部署鉴权修正：网关会改写 Authorization，改读 X-Campus-Token")
-    L.append("  2026-10-21-*  地图导航：自建校园步道图、贴路指标核验、移除浏览器定位")
-    L.append("  2026-10-20-*  课表导入容错（四种表头与星期写法、连堂归并）；伴学三种人格")
-    L.append("  2026-10-18-*  时间表改为按周次建模（锚点 + 偏移），不再按日期展开")
     L.append("-" * 56)
     L.append("")
 
@@ -214,7 +190,7 @@ def main() -> int:
     L.append("  backend/main.py                       FastAPI 入口（读 PORT，可公网部署）")
     L.append("  backend/requirements.txt              后端依赖（pandas 已标为可选）")
     L.append("  backend/services/timetable_excel.py   Excel 解析（自带无 pandas 降级路径）")
-    L.append("  backend/services/study_agent.py       AI 伴学 Agent：6 个只读工具的 schema + 实现 + 调用循环")
+    L.append("  backend/services/study_agent.py       学业规划 Agent：6 个只读工具的 schema + 实现 + 调用循环")
     L.append("  backend/services/data_export.py       数据导出：删除前将库与向量库数据打印并写入 JSON（换包取全量，注销取个人）")
     L.append("  start-windows.bat                     启动脚本（含向上找目录的告警 + 手机连通性排查）")
     L.append("  tools/bump_build.py                   单点修改构建号，全项目同步")
@@ -229,10 +205,10 @@ def main() -> int:
     L.append("  tools/test_timetable_freeze.mjs       课表冻结 + 按周显示回归")
     L.append("  tools/test_xls_import.mjs             Excel 导入回归（第 8 节验证缺 pandas 时的降级路径）")
     L.append("  tools/test_campus_places.mjs          校园点位数据契约（27 项，纯 Node，无需浏览器）")
-    L.append("  tools/test_plan_chat.mjs             AI 伴学对话框契约（56 项：旧表单不得复现、天数从语句识别、发送须带课表）")
+    L.append("  tools/test_plan_chat.mjs             学业规划对话框契约（56 项：旧表单不得复现、天数从语句识别、发送须带课表）")
     L.append("  tools/test_term_timetable.mjs        「时间表」术语契约（51 项：三页文案统一、旧词不得复现、内部名不得修改）")
-    L.append("  frontend/js/planner-plan.js          AI 伴学对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）")
-    L.append("  tools/test_study_agent.py             AI 伴学 Agent 契约（82 项：锚点日期、逐天星期清单、多轮 context、防幻觉兜底）")
+    L.append("  frontend/js/planner-plan.js          学业规划对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）")
+    L.append("  tools/test_study_agent.py             学业规划 Agent 契约（82 项：锚点日期、逐天星期清单、多轮 context、防幻觉兜底）")
     L.append("  tools/test_data_export.py            数据导出契约（22 项：换包与注销两条路径，输出须先于删除的顺序守卫）")
     L.append("")
 
