@@ -49,7 +49,7 @@ def _count(db: Session, model, *criteria) -> int:
 def _only_users(q, model, admin_ids):
     """把**管理员自己的记录**排掉。
 
-    需求：「数据不要识别管理员，识别的是用户的数据」。只把「注册用户 /
+    统计数据只计普通用户，不计管理员本人。仅把「注册用户 /
     活跃 / 有课表」三处排掉是不够的 —— 课程条数、测评、情绪对话、反馈、
     每日走势**仍包含管理员本人操作产生的数据**。看板显示「反馈 5 条」时，
     其中 4 条可能是管理员为测试所提交，该数字不可信。因此统一在此排除：
@@ -100,9 +100,9 @@ def _daily_buckets(db: Session, model, col, since, exclude=None) -> dict:
 def stats(db: Session = Depends(get_db)):
     """全站概览。数字全部是**真实库里的**，没有演示用的假数据。
 
-    为什么分成 users / courses / emotion / feedback 四组：
-    答辩时最常被问的三个问题是「有多少人用」「有多少真实数据」「AI 真被用了吗」，
-    分组之后一眼能答；平铺十几个数字反而没人看。
+    按 users / courses / emotion / feedback 四组组织：
+    分组后可直接对应「有多少人用」「有多少真实数据」「AI 是否被使用」，
+    平铺十几个数字反而难以阅读。
 
     ⚠️ `active7d` 的口径写清楚：近 7 天**产生过动作**（测评 / 情绪对话 /
     反馈）的去重用户数。它不等于「打开过页面」——
@@ -156,13 +156,13 @@ def stats(db: Session = Depends(get_db)):
     emo_max = max([int((r.result or {}).get("max") or 0) for r in phq_recent] or [0]) or 27
 
     # ---- 各量表各做过几次 ----
-    # 答辩会问「真的有人用完整版吗」，所以按量表分桶。
+    # 按量表分桶，可直接看出各量表的实际使用次数与结构。
     # ⚠️ result 是 JSON 列，按内部字段 group by 各家数据库写法不同；
     #    这个接口只有管理员会调、表也就几百行，直接遍历分桶最省事也可移植。
     SCALE_LABELS = [
         ("phq-full", "精简 16 题"),
         ("scl90", "完整 SCL-90"),
-        ("phq-lite", "旧版 8 题"),
+        ("phq-lite", "历史 8 题"),
     ]
     scale_counts: dict = {}
     for r in _only_users(db.query(Assessment), Assessment, admin_ids).all():

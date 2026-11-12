@@ -1,24 +1,20 @@
 /* 鉴权 token 传递的契约测试。
  *
  * ============================================================
- * 为什么单独立这条测试（它不是"锦上添花"，是出现过问题之后的防线）
+ * 为什么单独立这条测试
  * ============================================================
- * ：公网部署之后问题记录：「一直登录不了」，前端一直弹
- * 「登录状态已过期，请重新登录」。
- *
- * 排查结论：**托管平台的网关会改写 / 注入 `Authorization` 头**。
- * 证据（curl 打线上域名）：
+ * **托管平台的网关会改写 / 注入 `Authorization` 头**：
  *   · 客户端**什么都不发**          -> 后端却收到一个解不开的 token；
- *   · 客户端发 `Authorization: Basic abcdef` -> 后端照样按「解不开 token」处理，
- *     而按后端代码，Basic 开头本该落到「你还没有登录」。
- * 两件事都说明客户端发的那一版头根本没到。后果是所有需要登录的接口一律 401，
- * 前端清 token 跳登录页，重新登录也还是 401 —— 永远进不去。
+ *   · 客户端发 `Authorization: Basic abcdef` -> 后端按「解不开 token」处理，
+ *     而按后端代码，Basic 开头本该落到「尚未登录」。
+ * 两件事都说明客户端发出的头未到达后端。后果是所有需要登录的接口一律 401，
+ * 前端清 token 跳登录页，重新登录仍是 401。
  *
- * 修法：另起一个网关不会碰的头 `X-Campus-Token` 并优先读它，`Authorization`
- * 降级为回退（本机 / 局域网 / 第三方客户端照旧）。
+ * 设计：另起一个网关不会改写的头 `X-Campus-Token` 并优先读取，
+ * `Authorization` 降级为回退（本机 / 局域网 / 第三方客户端照旧）。
  *
- * 这条测试守的就是这个契约。★ 核心是那条「坏 Authorization + 好自定义头」——
- * 它精确复现了线上那个死循环场景，是本文件存在的理由。
+ * 这条测试守的就是该契约。★ 核心断言是「坏 Authorization + 好自定义头」——
+ * 即网关注入噪声时仍能认证。
  *
  * 分两半：
  *   A. 源码守卫（不需要服务）：改了实现没同步改测试就会失败的静态断言；
@@ -30,9 +26,9 @@
  *
  * ⚠️ B 段要打**直连的后端**，**不要**拿公网域名跑。原因是那道网关本身就是被测
  *    环境的一部分：它会改写 Authorization，所以「Authorization 仍能认证」那几条
- *    在网关后面必然失败 —— 那是环境特性，不是被测代码坏了。一个"注定失败"的
- *    测试比没有测试更坏（它会让人对真实失败脱敏）。公网那一侧由
- *    gtest/e2e_live_auth.mjs 负责，它只断言"用自定义头能通"。
+ *    在网关后面必然失败 —— 那是环境特性，不是被测代码的问题。一个"注定失败"的
+ *    测试比没有测试更坏（它会让人对真实失败脱敏）。公网那一侧需单独核对，
+ *    只断言"用自定义头能通"。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -137,9 +133,9 @@ if (!alive) {
   const c = await me({ 'X-Campus-Token': token, Authorization: 'Bearer ' + token });
   check('两个头都带时能认证（前端实际行为）', c.status === 200, `HTTP ${c.status}`);
 
-  /* ★★★ 本文件的核心断言：精确复现线上死循环的场景 —— */
+  /* ★★★ 本文件的核心断言：网关注入坏 Authorization 时仍能认证 —— */
   const d = await me({ 'X-Campus-Token': token, Authorization: 'Bearer GATEWAY-INJECTED-GARBAGE' });
-  check('★ 坏 Authorization + 好 X-Campus-Token 仍然认证通过（线上死循环的复现与防线）',
+  check('★ 坏 Authorization + 好 X-Campus-Token 仍然认证通过（网关改写场景）',
     d.status === 200 && d.username === uname, `HTTP ${d.status} ${d.detail}`);
 
   const e = await me({ Authorization: 'Bearer GATEWAY-INJECTED-GARBAGE' });

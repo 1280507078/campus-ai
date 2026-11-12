@@ -234,7 +234,7 @@ console.log('\n--- ⑤·二 兜底文案带上问题类型（便于远程排查�
   await ctx.close();
 }
 
-/* ---------------- ⑤·三 后端要自报版本（用户判断新旧版的唯一依据）----------------
+/* ---------------- ⑤·三 后端要自报版本（判断新旧版本的唯一依据）----------------
  *
  * 交付方式是「发压缩包、用户解压覆盖」，用户很难确认自己是否真的换成了新版。
  * /api/ping 自报 build + features 后，登录页会显示「后端构建 …」，
@@ -245,7 +245,7 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   const res = await fetch(`${API}/api/ping`);
   const j = await res.json().catch(() => ({}));
   res.ok ? ok('/api/ping 可访问') : bad(`/api/ping 状态 ${res.status}`);
-  j.build ? ok(`后端自报构建标记  ${j.build}`) : bad('后端没自报 build（用户无法判断新旧版）');
+  j.build ? ok(`后端自报构建标记  ${j.build}`) : bad('后端未自报 build（无法判断版本）');
   Array.isArray(j.features) && j.features.includes('weeks')
     ? ok('后端自报支持周次（weeks）')
     : bad(`后端 features 缺 weeks: ${JSON.stringify(j.features)}`);
@@ -271,9 +271,9 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   onDisk
     ? ok(`backend/build.txt 存在：${onDisk}`)
     : bad('读不到 backend/build.txt（构建号失去了唯一来源）');
-  /^\d{4}-\d{2}-\d{2}-[a-z]$/.test(j.build || '')
-    ? ok('构建号格式正确（YYYY-MM-DD-x）')
-    : bad(`构建号格式异常：${JSON.stringify(j.build)}，期望形如 2026-10-22-c`);
+  /^\d{4}-\d{2}-\d{2}-[a-z][a-z0-9]?$/.test(j.build || '')
+    ? ok('构建号格式正确（YYYY-MM-DD-x，可带序号）')
+    : bad(`构建号格式异常：${JSON.stringify(j.build)}，期望形如 2026-10-22-c 或 2026-10-22-c2`);
   j.build === onDisk
     ? ok('接口自报构建号与 build.txt 完全一致')
     : bad(`接口自报 ${JSON.stringify(j.build)} 与 build.txt ${JSON.stringify(onDisk)} 不一致 —— 说明存在第二个来源`);
@@ -521,7 +521,7 @@ if (!XLS) {
       : bad(`计算机网络 周次不对：${JSON.stringify(r.items.filter(x => x.name === '计算机网络').map(x => x.weeks))}`);
 
   /* ⑦-4 落库时 weeks 不能被 confirmImport 的白名单漏掉 ——
-     这是最容易踩的问题：漏了不报错、不提示，但导入的课全变「每周都上」。 */
+     漏了不报错、不提示，但导入的课全变「每周都上」。 */
   const btn = await p.$('#review-body button:has-text("确认导入")');
   if (!btn) { bad('找不到「确认导入」按钮'); }
   else {
@@ -572,13 +572,13 @@ if (!XLS) {
 
 /* ---------------- ⑧ 没有 pandas 也要能用（降级路径）----------------
  *
- * 真实事故：requirements.txt 漏写 pandas、启动脚本也没探测它，
- * 结果用户机器上永远装不上，一导入表格就 ModuleNotFoundError，
- * 还被兜底文案说成「文件损坏」。而用户重装多少次都没用 ——
- * 因为探测语句没通过就不会触发安装。
+ * 失败形态：requirements.txt 漏写 pandas、启动脚本也未探测它，
+ * 于是依赖永远装不上，一导入表格就 ModuleNotFoundError，
+ * 还被兜底文案说成「文件损坏」；反复重装也无效 ——
+ * 探测语句未通过就不会触发安装。
  *
- * 治本做法：pandas 在这个功能里只是「打开工作簿、遍历单元格」的包装，
- * 真正的引擎是 xlrd / openpyxl。所以现在有 pandas 就用、没有就自己读，
+ * 治本做法：pandas 在该功能中只是「打开工作簿、遍历单元格」的包装，
+ * 真正的引擎是 xlrd / openpyxl。因此有 pandas 就用、没有就自行读取，
  * 两条路产出必须**完全一致**。
  *
  * 这一节在**屏蔽 pandas 的子进程**里跑，验证：
@@ -678,7 +678,7 @@ print('JSON>>>' + json.dumps({'files': out, 'bad': bad_res}, ensure_ascii=False)
       : bad(`缺 pandas 时空文件提示异常: ${b.empty}`);
   }
 
-  /* 两条路（有/无 pandas）必须逐字段一致 —— 这是本次改造的核心不变量。
+  /* 两条路（有/无 pandas）必须逐字段一致 —— 这是解析器的核心不变量。
      不一致就意味着「修好了一个用户的环境、弄坏了另一个」。
      同样依赖样例 .xls，没有就跳过。 */
   const cmp = sampleList.length ? `

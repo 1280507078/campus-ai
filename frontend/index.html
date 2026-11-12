@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="校园 AI 助手：学业规划、情绪陪伴、天气地图导航，一站式服务大学生活。" />
   <title>校园 AI 助手 · 主页</title>
-  <link rel="icon" href="favicon.ico?v=20261112z" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261112z" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261112z" />
+  <link rel="icon" href="favicon.ico?v=20261113a4" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261113a4" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261113a4" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261112z" />
+  <link rel="stylesheet" href="css/style.css?v=20261113a4" />
 </head>
 <body>
   <!-- 左下角的校园：学校山坡红砖楼群的实景线稿，压到水印浓度。
@@ -107,10 +107,10 @@
     </section>
   </div>
 
-  <script src="js/config.js?v=20261112z"></script>
-  <script src="js/campus.js?v=20261112z"></script>
-  <script src="js/icons.js?v=20261112z"></script>
-  <script src="js/common.js?v=20261112z"></script>
+  <script src="js/config.js?v=20261113a4"></script>
+  <script src="js/campus.js?v=20261113a4"></script>
+  <script src="js/icons.js?v=20261113a4"></script>
+  <script src="js/common.js?v=20261113a4"></script>
   <script>
     renderTopbar("home");
     hydrateIcons();
@@ -220,8 +220,8 @@
         /* 两个数分开：
              stat-buildings = 教学楼数（BUILDINGS，课表里会出现的，共 10）
              stat-places    = 地图上**实际展示**的点位数（CAMPUS_PLACES 去掉关掉的类型）
-           早期这两者是一个数，加了生活类点位后必须拆开，
-           否则「教学楼 45」会让人以为学校有 45 栋教学楼。
+           两者必须分开统计：合并后会显示「教学楼 45」，
+           被读成学校有 45 栋教学楼。
            ⚠️ 这里必须和 nav.html 用同一套过滤口径（PLACE_TYPES 里 `off: true` 的
            院系场馆/停车场/校区/附属学校不上图），否则主页写着 45、
            地图页只数得出 24，用户会以为地图漏点了。 */

@@ -67,34 +67,33 @@ check("★ 标题是「我的时间表」", html[PAGE_TIMETABLE].includes("我�
 check("★ 按钮是「导入时间表」", html[PAGE_TIMETABLE].includes("导入时间表"));
 check("★ 按钮是「保存时间表」", html[PAGE_TIMETABLE].includes("保存时间表"));
 check("★ 导入按钮的 title 提示也同步了", html[PAGE_TIMETABLE].includes("支持时间表截图"));
-check("★ 识别进度弹窗标题已同步", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
-check("★ 日程提醒页加载文案已同步", html[PAGE_REMINDER].includes("正在读取你的时间表"));
-check("★ 学业规划页副标题已同步", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
+check("★ 识别进度弹窗标题为统一文案", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
+check("★ 日程提醒页加载文案为统一口径", html[PAGE_REMINDER].includes("正在读取你的时间表"));
+check("★ 学业规划页副标题为统一口径", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
 
 console.log("\n--- ④ JS 里给人看的文案 ---");
-check("planner-core 三条 toast 已改",
+check("planner-core 三条 toast 为统一口径",
   js[JS_CORE].includes('"已从账号读取你的时间表"')
   && js[JS_CORE].includes('"已读取本地时间表（未连接后端）"')
   && js[JS_CORE].includes('"时间表已保存到你的账号"'));
-// ：删掉「沿用上周」后先降到 4 处（改/新增/删/导入），
-// 同一天又补了第 5 处：同格已有「本周不上的课」时，问一句要不要让它本周也上。
-// ⚠️ 断言跟着功能一起改，不是为了凑数：5 处必须一个不少。
+// 「保存时间表」在本文件共 5 处：改 / 新增 / 删 / 导入 / 让老课本周也上。
+// ⚠️ 断言跟着功能走，不是为了凑数：5 处必须一个不少。
 check("★ 「保存时间表」在 planner-timetable 里出现 5 次（改/新增/删/导入/让老课本周也上）",
   countIn(js[JS_TIMETABLE], "「保存时间表」") === 5,
   `实际 ${countIn(js[JS_TIMETABLE], "「保存时间表」")} 次`);
-check("planner-reminder 空态文案已改",
+check("planner-reminder 空态文案为统一口径",
   js[JS_REMINDER].includes('"还没有时间表数据"')
   && js[JS_REMINDER].includes("先去「时间表」页导入或手动添加课程")
   && js[JS_REMINDER].includes('"去添加时间表"')
   && js[JS_REMINDER].includes("你的时间表里还没有安排"));
-check("plan 页 Agent 工具名（给人看的说法）已改",
+check("plan 页 Agent 工具名（给人看的说法）为统一口径",
   js[JS_PLAN].includes('get_timetable: "读取我的时间表"'));
-check("plan 页开场白 / 页脚提示已改",
+check("plan 页开场白 / 页脚提示为统一口径",
   js[JS_PLAN].includes("我会先读你的时间表、算出这期间的空档")
   && js[JS_PLAN].includes("条时间表安排")
   && js[JS_PLAN].includes("当前时间表为空也没关系")
   && js[JS_PLAN].includes("先回时间表页导入"));
-check("plan 页三条等待语已改",
+check("plan 页三条等待语为统一口径",
   js[JS_PLAN].includes('"我在查你的时间表和空闲时段，先看清楚再动笔。"')
   && js[JS_PLAN].includes('"正在翻你这几天的时间表，看看哪些时段是空的。"')
   && js[JS_PLAN].includes('"先把你的时间表和你说的目标对一遍，马上开始排。"'));
@@ -155,18 +154,18 @@ check("★ Excel 解析里识别工作表名的关键词未改（要匹配真实
   backendExcel.includes('for kw in ("模版", "模板", "课表", "课程表")'));
 
 console.log("\n--- ⑦ 后端展示给用户的文案 ---");
-check("★ 沿用上周的失败提示已改",
+check("★ 沿用上周的失败提示为统一口径",
   backendPlanner.includes("如果上周时间表还没点过「保存时间表」"));
 check("★ 兜底计划的说明已改",
   // 这条守卫的是术语：一律叫「时间表」，不叫「课表 / 日程表」。
-  // 具体措辞会调整（这轮把「AI 未配置」改成「这次没等到结果」），
-  // 断言的落点是**术语**与"课表为空"这个分支，不是整句话。
+  // 具体措辞可能调整，断言的落点是**术语**与"课表为空"这个分支，
+  // 不是整句话。
   backendPlanner.includes("按你的时间表空档排一份框架")
   && backendPlanner.includes("你的时间表还是空的"));
-check("★ 表格导入的失败提示已改",
+check("★ 表格导入的失败提示为统一口径",
   backendExcel.includes("没在这张表里找到「星期一~日」的时间表格子")
   && backendExcel.includes("如果时间表在别的工作表里"));
-check("★ 截图导入的失败提示已改",
+check("★ 截图导入的失败提示为统一口径",
   backendPlanner.includes("请换一张更清晰的时间表截图重试"));
 check("★ Agent 提示词里的用词已改（模型会照着措辞写正文）",
   backendAgent.includes("基于这名学生的**真实时间表**")

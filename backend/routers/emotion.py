@@ -23,7 +23,7 @@ EMBED_DIM = 2048
 @router.post("/chat", response_model=ChatOut)
 async def chat(data: ChatIn, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
-    # 每轮要算两次向量 + 一次对话，脚本重放会成倍烧额度。
+    # 每轮要算两次向量 + 一次对话，脚本重放会成倍消耗额度。
     # 情绪对话本来就该慢慢说，限得比学习问答松一点，但仍有上限。
     if not _rate_allow(f"emotion:{user.id}", limit=30, window_sec=60):
         raise HTTPException(
@@ -105,8 +105,8 @@ async def memory_stats(user: User = Depends(get_current_user)):
     return memory.stats()
 
 
-# 量表 -> 题量。**只这两个**：竞赛包的测评中心只放精简与完整，
-# 趣味测评（MBTI/DISC/大五）不在这棵树里，所以也没有「只记一条做过」的分支。
+# 量表 -> 题量。**只这两个**：测评中心只放精简与完整，
+# 不提供趣味测评（MBTI/DISC/大五），因此也没有「同一量表只记一条」的分支。
 # SCL-90 的十个因子，按题序分段（前端 `SCL_ITEMS` 就是按因子成段排的）。
 # ⚠️ 段边界必须与前端一致：`tools/test_admin_stats.py` 会解析 scale-scl90.js
 #    逐题核对，两边漂移就红。改题序时两处一起改。
@@ -124,7 +124,7 @@ SCL_FACTORS = [
 ]
 
 SCALE_LEN = {
-    "phq-lite": 8,      # 早期 8 题版：历史结果仍要能提交/回看
+    "phq-lite": 8,      # 历史 8 题版：既有结果仍需能提交/回看
     "phq-full": 16,     # 精简：PHQ-9 全 9 题 + GAD-7 全 7 题
     "scl90": 90,        # 完整：SCL-90
 }

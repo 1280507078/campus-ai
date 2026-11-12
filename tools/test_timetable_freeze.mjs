@@ -1,40 +1,39 @@
 /* 课表「表头 + 节次列冻结」验收测试。
  *
- * 需求（第 6 轮）：
- *   · PC：「网页版星期这行就算我往下拉也能看到，滑到最底下也能知道是周几的课」
- *   · 手机：「星期和时间无论拉到最低还是最右都能看到是几点到几分的课程或者星期几的课」
+ * 验收要求：
+ *   · PC：向下滚动时星期表头保持可见
+ *   · 手机：横向与纵向滚动时都能看到星期与节次
  *
- * 所以断言两件事在两个视口下都成立：
+ * 因此断言两件事在两个视口下都成立：
  *   1) 表头行（周几）纵向冻结 —— 上下滚动时位置不变
  *   2) 节次列（第几节）横向冻结 —— 左右滚动时位置不变
  *
- * ⚠️⚠️ 这里出现过两个 CSS 问题，写测试前必须知道，否则会以为"测过了没问题"：
+ * ⚠️⚠️ 以下两处 CSS 行为会使冻结失效，测试必须覆盖：
 
- * 【问题 1】`overflow-x: auto` 会把另一轴的 `overflow-y: visible` **强制算成 auto**
+ * 【约束 1】`overflow-x: auto` 会把另一轴的 `overflow-y: visible` **强制算成 auto**
  *   （规范如此），于是容器同时成了纵向滚动容器，表头 sticky 就锚在它身上、
  *   跟着页面一起滚走 —— 看起来「完全没固定」。
  *   项目里的解法是分两条分支：PC 用 `overflow-x: clip`（裁切、不建滚动容器），
  *   手机保留 `overflow: auto` + `max-height`。
 
- * 【问题 2】sticky 的 `top` 是相对**滚动祖先的顶边**算的，不是相对视口。
+ * 【约束 2】sticky 的 `top` 是相对**滚动祖先的顶边**算的，不是相对视口。
  *   手机端滚动发生在 .tt-wrap 内部，而 .tt-wrap 自己位于文档第 460px 处，
- *   所以表头钉住的位置 = 容器顶 + top。第一版写 `top: 0`，表头钉在 110px
- *   附近，而顶栏底下沿 89.44px —— 只差 20px，很容易被顶栏压住；
- *   第二版写 `top: calc(var(--topbar-h) + 8px)` = 100px，**反而更糟**：
- *   100px 是相对容器顶算的，表头飘到屏幕中间，把表格上半部分盖住了
- *   （截图里「第一节/第二节」跑到表头上面，像表格被打乱）。
+ *   所以表头钉住的位置 = 容器顶 + top。若写 `top: 0`，表头钉在 110px
+ *   附近，而顶栏下沿 89.44px —— 只差 20px，很容易被顶栏压住；
+ *   若写 `top: calc(var(--topbar-h) + 8px)` = 100px，100px 相对容器顶计算，
+ *   表头会飘到屏幕中间，把表格上半部分盖住。
  *   正解是让**容器自己** sticky 到顶栏下沿（`.tt-wrap { position: sticky;
  *   top: var(--topbar-h) }`），容器内部再写 `top: 0`。
  *   所以本测试对手机端同时断言：
  *     a) 横向仍可滚（没被 clip 裁掉）      b) 表头纵向冻结不动
  *     c) 节次列横向冻结不动               d) **表头始终在顶栏下方、不被遮住**
  *     e) 表头下方紧接着的是表格内容（不是被表头盖住的空白/错行）
- *   d/e 就是这次问题：「星期被顶部导航栏挡住」的回归防线。
+ *   d/e 即「星期被顶部导航栏挡住」的回归防线。
 
- * 另外还守一条：`--topbar-h` 必须 >= 顶栏****高度。
+ * 另外守一条：`--topbar-h` 必须 >= 顶栏实际高度。
  * 顶栏在窄屏会换行变高（641/361px 两个换行点，89.44 / 126.88px），
- * 变量当初写死 64px 就是被这种情况到的。以后谁改了顶栏的 padding/字号/
- * 导航项数量，这条断言会立刻亮红。
+ * 变量若取较小值，窄屏下表头会被顶栏压住。
+ * 修改顶栏的 padding / 字号 / 导航项数量后，这条断言会立即失败。
  *
  * 跑法：先起后端（8000）和前端静态服务（5500），再
  *   node tools/test_timetable_freeze.mjs
@@ -168,7 +167,7 @@ console.log('\n--- 1. PC 1440×900：滚到页面最底，周几那行还在吗 
   }));
   pcVar.varH >= pcVar.topbarH
     ? ok(`PC 端 --topbar-h(${pcVar.varH}px) >= 顶栏实际高度(${pcVar.topbarH}px)`)
-    : bad(`PC 端 --topbar-h(${pcVar.varH}px) < 顶栏实测高度(${pcVar.topbarH}px)`);
+    : bad(`PC 端 --topbar-h(${pcVar.varH}px) < 顶栏量测高度(${pcVar.topbarH}px)`);
   gap >= 0
     ? ok('PC 端表头落在顶栏**下沿之下**（不是压在上面）')
     : bad(`PC 端表头压到顶栏上了：表头 y=${scrollTest.atBottom} < 顶栏底=${scrollTest.topbarBottom}`);
@@ -228,8 +227,8 @@ console.log('\n--- 2. 手机 390×780：拉到最下 + 拉到最右 ---');
   /* 变量必须 >= 顶栏高度。这是「星期被顶栏挡住」的根因防线：
      顶栏窄屏换行会变高（89.44 / 126.88），变量写小就直接被遮。 */
   info.varH >= info.topbarH
-    ? ok(`--topbar-h(${info.varH}px) >= 顶栏实测高度(${info.topbarH}px)，表头不会钻进顶栏`)
-    : bad(`--topbar-h(${info.varH}px) < 顶栏实测高度(${info.topbarH}px)，表头会被顶栏压住`);
+    ? ok(`--topbar-h(${info.varH}px) >= 顶栏量测高度(${info.topbarH}px)，表头不会钻进顶栏`)
+    : bad(`--topbar-h(${info.varH}px) < 顶栏量测高度(${info.topbarH}px)，表头会被顶栏压住`);
 
   /* 手机端正解：容器自己 sticky 到顶栏下沿，表头锚在容器内 top:0。
      这里断言容器确实是 sticky（不是靠给表头写一个大 top 硬凑）。 */
@@ -259,7 +258,7 @@ console.log('\n--- 2. 手机 390×780：拉到最下 + 拉到最右 ---');
       },
       scrollTop: Math.round(wrap.scrollTop),
       scrollLeft: Math.round(wrap.scrollLeft),
-      // 节次列文字有没有被裁（此前的真实 bug：62px 宽时"南 10:55-11:45"被截）
+      // 节次列文字是否被裁（62px 宽时「南 10:55-11:45」会被截断）
       clipped: [...document.querySelectorAll('.slot-col b, .slot-col span')]
         .filter(e => e.scrollWidth > e.clientWidth + 1).length,
     };
@@ -445,14 +444,14 @@ console.log('\n--- 4. 顶栏账号入口：三态 + 窄屏不折成 3 行 ---');
       ? ok(`${w}px 导航 ${r.rows} 行（没被多出来的入口撑破）`)
       : bad(`${w}px 导航折成 ${r.rows} 行，顶栏高 ${r.tbH}px —— 入口把导航挤破了`);
     r.varH >= r.tbH
-      ? ok(`${w}px --topbar-h(${r.varH}) >= 顶栏实测(${r.tbH})`)
-      : bad(`${w}px --topbar-h(${r.varH}) < 顶栏实测(${r.tbH})，表头会被顶栏压住`);
+      ? ok(`${w}px --topbar-h(${r.varH}) >= 顶栏量测(${r.tbH})`)
+      : bad(`${w}px --topbar-h(${r.varH}) < 顶栏量测(${r.tbH})，表头会被顶栏压住`);
     r.bars === 1 ? ok(`${w}px 顶栏只有一条（幂等没被破坏）`) : bad(`${w}px 顶栏有 ${r.bars} 条`);
 
-    /* 需求：「移动端账号设置放退出旁边」。
+    /* 移动端账号设置须与「退出」相邻。
        ⚠️ 这条专门守 `margin-left:auto` 加在**哪个**元素上。
-       老写法把 auto 加在 #logout 上，结果只有「退出」被推到最右、
-       「我的」被留在导航项后面，两者之间裂开一段**随屏宽变大**的空白：
+       若把 auto 加在 #logout 上，只有「退出」被推到最右、
+       「我的」留在导航项之后，两者之间会裂开一段**随屏宽变大**的空白：
            390px -> 11px    412px -> 33px    430px -> 51px
        屏幕上就是两个不相干的控件，用户找不到账号设置在哪。
        正解：auto 加在**靠前的** .user 上，让「我的 + 退出」整组一起靠右，
@@ -495,15 +494,15 @@ for (const w of [320, 390, 1440]) {
       nick: !!document.getElementById('acc-nickname'),
       oldp: !!document.getElementById('acc-old-pwd'),
       del: !!document.getElementById('btn-delete'),
-      /* 危险区文案不该再出现"右上角" —— 手机上「退出」在第二行右侧，
-         方位说法是错的（本轮改掉）。 */
+      /* 危险区文案不该出现"右上角" —— 手机上「退出」在第二行右侧，
+         方位说法不成立。 */
       dangerMentionsTopRight: /右上角/.test(document.querySelector('.card.danger-zone')?.innerText || ''),
     };
   });
 
-  /* ★ 账号页从 3 张变成 4 张（2026-10-21 加了「意见反馈」卡；管理员还会看到「切换视图」，
-     那张对普通用户是 hidden，所以上面只数可见的）。
-     这里守的是「该有的卡都在、没被无关卡片撑开」，不是「永远 3 张」。 */
+  /* ★ 账号页含四张卡片（个人 / 安全 / 意见反馈 / 注销；管理员另见「切换视图」，
+     该项对普通用户为 hidden，因此只计可见卡片）。
+     这里守的是「该有的卡都在、未被无关卡片撑开」，不是固定张数。 */
   r.cards === 4 ? ok(`${w}px 账号页四张卡片齐全`)
                 : bad(`${w}px 可见卡片数 ${r.cards}，应为 4`);
   !r.overflowX ? ok(`${w}px 无横向溢出`) : bad(`${w}px 出现横向溢出`);

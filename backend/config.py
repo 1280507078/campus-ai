@@ -11,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     # ===== 智谱 GLM（学业计划 / 情绪陪伴对话）=====
-    GLM_API_KEY: str = ""                       # TODO: 填入智谱 API Key
+    GLM_API_KEY: str = ""                       # 必填：智谱 API Key
     GLM_MODEL: str = "glm-4-flash"
     GLM_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4/"
     # 排学习计划单独使用的模型。**留空表示与 GLM_MODEL 一致（免费档）**。
@@ -28,13 +28,13 @@ class Settings(BaseSettings):
     GLM_VISION_MODEL: str = "glm-4v-flash"
 
     # ===== Qdrant Cloud（情绪陪伴长期记忆检索）=====
-    QDRANT_URL: str = ""                        # TODO: 填入 Qdrant Cloud 地址
-    QDRANT_API_KEY: str = ""                    # TODO: 填入 Qdrant Cloud Key
+    QDRANT_URL: str = ""                        # 选填：Qdrant Cloud 地址（缺省时记忆功能降级）
+    QDRANT_API_KEY: str = ""                    # 选填：Qdrant Cloud Key
 
     # ===== 高德（天气用 Web 服务 Key，地图用 JS API Key）=====
-    AMAP_WEB_KEY: str = ""                      # TODO: 高德 Web 服务 Key（后端天气/地理编码）
-    AMAP_JS_KEY: str = ""                       # TODO: 高德 JS API Key（前端地图，写在前端 config.js）
-    AMAP_SECURITY_CODE: str = ""                # TODO: 高德 JS API 安全密钥（前端用）
+    AMAP_WEB_KEY: str = ""                      # 天气/地理编码：高德 Web 服务 Key
+    AMAP_JS_KEY: str = ""                       # 前端地图：高德 JS API Key（写在 frontend/js/config.js）
+    AMAP_SECURITY_CODE: str = ""                # 前端地图：高德 JS API 安全密钥
 
     # ===== 数据库 =====
     # 默认 SQLite：零配置，解压即可运行。数据库文件固定放在 backend/ 目录下
@@ -64,9 +64,9 @@ class Settings(BaseSettings):
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD: str = "zrc666"
 
-    # ---- 评审演示账号（seed.py 的 seed_demo 在启动时建号 + 写一份示例课表）----
-    # 为什么单独建一个学生账号：评审现场注册的新账号课表是空的，
-    # 「今天有课吗」「排一份复习计划」「导航去教学楼」这些演示就无从谈起。
+    # ---- 演示账号（seed.py 的 seed_demo 在启动时建号 + 写一份示例课表）----
+    # 为什么单独建一个学生账号：新注册账号的课表是空的，
+    # 「今天有课吗」「排一份复习计划」「导航去教学楼」都无从答起。
     # 配空任意一个 = 不建演示账号（不留空口令账号）。
     # 可在 .env 中覆盖为自定义值：
     #       DEMO_USERNAME=demo

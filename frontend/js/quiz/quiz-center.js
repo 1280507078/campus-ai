@@ -13,7 +13,7 @@ requireAuth();
 renderTopbar("emotion");
 hydrateIcons();
 
-/** 本树只有一个分组（竞赛包只有常规筛查量表）。
+/** 只有一个分组（仅常规筛查量表）。
  *  只有一个分组时，「常规测评」这个分组标题和页头说的是同一件事，
  *  每张卡右上角的「常规」徽章也变成一排重复字 —— 都不渲染。 */
 const MULTI_GROUP = QUIZ_GROUPS.length > 1;

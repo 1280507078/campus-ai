@@ -23,30 +23,17 @@ title Campus AI Assistant
 
 rem ---- 0. Locate project root ----
 rem
-rem !! WHY THIS IS A "NEAREST FIRST" SEARCH - read before touching !!
+rem Root selection rules (order matters):
+rem   1) If this script's own folder qualifies, use it and never walk up.
+rem      This is the normal case: the bat sits in the unzipped package.
+rem   2) Otherwise walk up at most 4 levels and report the chosen path loudly,
+rem      so a wrong pick is visible at a glance.
+rem   3) Always read backend\build.txt from the chosen tree and print the tag.
+rem      The tag identifies which copy is actually running.
 rem
-rem Real incident: the user kept seeing the SAME backend error traceback
-rem (line numbers 147 / 1749) no matter how many times we shipped a fixed
-rem package. The code was right; the WRONG TREE was running.
-rem
-rem The old logic walked UP from %~dp0 for up to 4 levels and took the first
-rem folder that contained backend\main.py + frontend\index.html. On a PC
-rem that already had an older copy of this project (extremely common: users
-rem unzip the new package INSIDE the old folder, or keep the old one next
-rem to the new one), the walk could bind to the stale parent tree -- so the
-rem freshly unzipped code was never the one that started. Nothing warned
-rem about it: the launcher happily printed a root and launched old code.
-rem
-rem Rules now:
-rem   1) If THIS script's own folder already qualifies, use it. Never walk.
-rem      (The common case: double-clicking the bat in the unzipped folder.)
-rem   2) Only if it does not qualify do we walk up -- and then we SAY SO
-rem      loudly, so a wrong pick is visible at a glance.
-rem   3) We always read the build tag of the tree we picked and print it.
-rem      If the user compares that tag with the one in the package manifest
-rem      (the plain-text file listing every file in the zip, whose name is
-rem      Chinese and therefore CANNOT be echoed from an ASCII-only .bat),
-rem      and the two differ, they immediately know a stale folder was used.
+rem Nearest-first matters: a parent folder may also look like a valid project
+rem root (a new package unzipped inside or next to an older copy). Walking up
+rem first can bind to a stale tree while the new files are never used.
 rem
 set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
@@ -79,12 +66,10 @@ goto :search
 
 :found
 
-rem ---- Read the build tag of the tree we selected ----
-rem Why: the single most useful piece of information when "my fix did not
-rem take effect" is WHICH BUILD am I actually running. We read it from the
-rem file the package ships (backend\build.txt) instead of guessing,
-rem and we print it right next to the root path so they can be compared
-rem against the build named in the package manifest / the zip name.
+rem ---- Read the build tag of the selected tree ----
+rem backend\build.txt is written by the packaging script and is the single
+rem source for the running build. Printing it next to the root path makes a
+rem stale-folder selection visible at a glance.
 set "BUILD="
 if defined FOUND (
   if exist "!FOUND!\backend\build.txt" (
@@ -104,10 +89,9 @@ if defined FOUND (
 if defined BUILD echo   Package build: !BUILD!
 echo.
 
-rem ---- Loud warning when we had to walk up to a parent folder ----
-rem This is exactly the situation that burned us: the user runs the new
-rem bat, but a PARENT folder also happens to be a valid project copy, and
-rem that older copy is what gets started. Make it impossible to miss.
+rem ---- Warning when the launcher had to walk up ----
+rem A parent folder that also qualifies means the selected tree may be an older
+rem copy. Print the choice and the recovery steps so it cannot be missed.
 if defined WALKED (
   echo ************************************************************
   echo   [WARN] This script's own folder is NOT a project root.
@@ -170,15 +154,10 @@ for /f "delims=" %%v in ('%PY% --version 2^>^&1') do echo   Python      : %%v
 
 rem ---- 2. Check / install backend dependencies ----
 echo   Dependencies: checking...
-rem  IMPORTANT: this probe list must cover EVERY package the app imports at
-rem  runtime, not just the "core" web stack. It used to check only
-rem  fastapi/uvicorn/sqlalchemy/jwt/pydantic_settings, so a machine that had
-rem  those but was missing pandas was judged "all good" and the installer was
-rem  skipped entirely -- the user then hit
-rem    ModuleNotFoundError: No module named 'pandas'
-rem  on Excel import, and re-running this script never fixed it because the
-rem  probe kept passing. Adding pandas here is what actually unblocks them.
-rem  When you add a dependency to backend\requirements.txt, add it here too.
+rem  The probe list must cover every package imported at runtime, not only the
+rem  web stack. A missing import that is absent from this list makes the check
+rem  pass, so the installer is skipped and the error only appears later (for
+rem  example on Excel import). Keep this list in sync with requirements.txt.
 !PY! -c "import fastapi, uvicorn, sqlalchemy, jwt, pydantic_settings, xlrd, openpyxl, httpx" >nul 2>&1
 if errorlevel 1 (
   echo.
@@ -254,10 +233,9 @@ set "FRONTEND_RUN=!ROOT!\frontend\_run_frontend.bat"
 >>"!BACKEND_RUN!" echo echo  Keep this window OPEN. Close it to stop the server.
 >>"!BACKEND_RUN!" echo echo.
 >>"!BACKEND_RUN!" echo set CAMPUS_API_PORT=!APIPORT!
-rem --reload: auto-restart the backend when a .py file is saved, so you do not
-rem have to close and reopen the window. Why it matters: without --reload, edits
-rem to routers/planner.py silently keep running the OLD logic (vision parsing and
-rem period parsing appear "broken" while it is really just a stale process).
+rem --reload: restart the backend when a .py file is saved, so edits take effect
+rem without closing the window. Without it, a long-running process keeps serving
+rem the previous code and the UI appears unchanged.
 >>"!BACKEND_RUN!" echo !PY! -m uvicorn main:app --host 0.0.0.0 --port !APIPORT! --reload
 
 > "!FRONTEND_RUN!" echo @echo off
@@ -267,31 +245,17 @@ rem period parsing appear "broken" while it is really just a stale process).
 >>"!FRONTEND_RUN!" echo echo  Frontend starting on port !WEBPORT! ...
 >>"!FRONTEND_RUN!" echo echo  Keep this window OPEN. Close it to stop the server.
 >>"!FRONTEND_RUN!" echo echo.
-rem Use our own static server instead of `python -m http.server`.
-rem WHY: plain http.server sends no Cache-Control at all, so the browser is free
-rem to keep using a cached login.html / *.js. That produced a very confusing
-rem symptom: the user replaced the package, deleted the old files AND closed the
-rem old windows, yet the login page still showed an OLDER build tag -- it looked
-rem like the update had failed, when actually the browser never asked the
-rem server for the new page. (The ?v= cache-busting in the HTML cannot help,
-rem because if the HTML itself is cached, the new ?v= is never read.)
-rem serve_nocache.py sends no-store for .html/.js/.css and also refuses to
-rem serve source files like .py/.env.
+rem Use the bundled static server instead of `python -m http.server`.
+rem http.server sends no Cache-Control, so the browser may keep a cached
+rem login.html / *.js and show an older build tag even after the package was
+rem replaced. (The ?v= suffix cannot help when the HTML itself is cached.)
+rem serve_nocache.py sends no-store for .html/.js/.css and refuses to serve
+rem source files such as .py/.env.
 rem
-rem !! DO NOT pass --dir "%%~dp0" here. Read this before "fixing" it !!
-rem %%~dp0 expands to a path that ALREADY ENDS WITH A BACKSLASH, e.g.
-rem     C:\Users\me\my-web\frontend\
-rem so building  --dir "%%~dp0"  yields the literal text
-rem     --dir "C:\Users\me\my-web\frontend\"
-rem cmd treats backslash-quote as an ESCAPED quote, so the closing quote is
-rem swallowed and the argument literally includes a trailing quote character.
-rem Python then reports:
-rem     "[ERROR] directory does not exist: C:\Users\me\my-web\frontend\""
-rem (that stray quote at the end is the tell). The page never started.
-rem We simply do not pass --dir at all: the line just above already does
-rem     cd /d "%%~dp0"
-rem and serve_nocache.py defaults to --dir "." (current directory), which is
-rem exactly this folder. Fewer moving parts, no quoting trap.
+rem Do not pass --dir "%%~dp0" here: %%~dp0 already ends with a backslash, and
+rem cmd treats backslash-quote as an escaped quote, so the argument keeps a
+rem literal quote character. The cd /d "%%~dp0" above already puts the process
+rem in this folder, and serve_nocache.py defaults to --dir ".".
 if exist "!ROOT!\frontend\serve_nocache.py" (
   >>"!FRONTEND_RUN!" echo !PY! serve_nocache.py !WEBPORT! --bind 0.0.0.0
 ) else (
@@ -325,82 +289,57 @@ timeout /t 3 /nobreak >nul
 
 rem ---- 6. Detect LAN IP for phone access ----
 rem
-rem !! WHY THIS IS SO CONVOLUTED - read before touching !!
+rem Requirements for this block:
+rem   - A virtual adapter's IPv4 (VMware / VirtualBox / WSL / Hyper-V) is
+rem     reachable only from this PC, so it must never be offered to the phone.
+rem   - Wi-Fi is preferred over Ethernet: on campus/hotspot setups the phone is
+rem     almost always on Wi-Fi, while an Ethernet cable may be unplugged or on
+rem     another network.
+rem   - The file must stay pure ASCII.
 rem
-rem V1 just did `ipconfig | findstr "IPv4"` and took the FIRST match. On a machine
-rem with VMware / VirtualBox / WSL / Hyper-V installed, a virtual adapter's IPv4
-rem often comes first, so the script cheerfully printed something like 192.168.56.1
-rem (VMware's host-only subnet). That address is only reachable from this PC --
-rem the phone can never open it. The user sees "this page cannot reach the server"
-rem on a phone that IS on the same hotspot, then goes off blaming the firewall
-rem or the code. It was just the wrong NIC all along.
-rem
-rem FIX: classify each IPv4 by its adapter heading, then prefer Wi-Fi over Ethernet.
+rem Method: classify each IPv4 by its adapter heading, then prefer WIFI over ETH.
 rem   1) Tag the IPv4 line that follows an adapter heading as WIFI or ETH.
-rem   2) Drop loopback (127.), APIPA (169.254.) and the subnets virtual NICs use
-rem      by default (192.168.56. / 192.168.99. / 172.16-172.3 = VMware/VBox/WSL).
-rem   Wi-Fi wins: on campus/hotspot setups the phone is almost always on Wi-Fi,
-rem   while an Ethernet cable is often unplugged or goes somewhere else entirely.
+rem   2) Drop loopback (127.), APIPA (169.254.) and the default subnets of
+rem      virtual NICs (192.168.56. / 192.168.99. / 172.16-172.3).
 rem
-rem NOTE: we deliberately do NOT match virtual adapters BY NAME. Those names vary
-rem wildly across locales and vendors ("VMware Network Adapter VMnet1",
-rem "vEthernet (WSL)", ...) and become an endless maintenance chore. Matching the
-rem subnet is far more stable.
+rem Virtual adapters are matched by subnet, not by name: names vary across
+rem locales and vendors ("VMware Network Adapter VMnet1", "vEthernet (WSL)"),
+rem while the subnet is stable.
 rem
-rem HOW WE STAY ASCII-ONLY (important, do not "fix" this):
-rem   Windows prints the heading in the system language, so on Chinese Windows it
-rem   reads "<localized> WLAN" instead of "Wireless LAN adapter Wi-Fi". Matching
-rem   that localized word would put non-ASCII bytes in this .bat and cmd would
-rem   garble them. So instead of matching "the adapter word", we match the Wi-Fi
-rem   markers "Wi-Fi" / "WLAN" / "Wireless" -- Windows prints those in Latin
-rem   script on EVERY locale. Anything else that carries an IPv4 is Ethernet.
-rem   Also set NIC_KIND's default to ETH so a heading we fail to recognize still
-rem   lands somewhere useful rather than being dropped.
+rem ASCII constraint: Windows prints adapter headings in the system language, so
+rem Chinese Windows shows "<localized> WLAN". Matching that localized word would
+rem put non-ASCII bytes in this .bat and cmd would garble them. The block matches
+rem the Wi-Fi markers "Wi-Fi" / "WLAN" / "Wireless" instead: Windows prints those
+rem in Latin script on every locale. Any other heading carrying an IPv4 is
+rem treated as Ethernet. NIC_KIND defaults to ETH so an unrecognized heading
+rem still yields a usable candidate.
 rem
-rem !! This block must stay in sync with the same block in "..\start.bat" (the copy
-rem !! under the launcher-tools folder).
+rem This logic must stay in sync with tools\test_lan_ip.py, which unit-tests it
+rem against simulated ipconfig output. Change one, change the other.
 rem
-rem !! AND IT MUST STAY IN SYNC WITH tools\test_lan_ip.py, which unit-tests this
-rem !! exact logic against simulated ipconfig output. Change one, change the other.
-rem
-rem TRAP 1: the findstr filter below decides which lines we ever see. If it only
-rem   lets through "adapter" and "IPv4", then on Chinese Windows -- where the Wi-Fi
-rem   heading reads "<cn> WLAN:" and contains NEITHER word -- the heading is dropped
-rem   before we can classify it, Wi-Fi is never tagged, and "Wi-Fi first" silently
-rem   stops working. So "WLAN" / "Wi-Fi" must be part of the filter too.
-rem TRAP 2: do NOT classify by "line ends with a colon". Property lines such as
+rem TRAP 1: the findstr filter decides which lines are visible. If it only lets
+rem   through "adapter" and "IPv4", the Chinese Wi-Fi heading ("<cn> WLAN:")
+rem   contains neither word and is dropped before classification, so Wi-Fi is
+rem   never tagged and "Wi-Fi first" silently stops working. "WLAN" / "Wi-Fi"
+rem   must therefore be part of the filter.
+rem TRAP 2: do not classify by "line ends with a colon". Property lines such as
 rem   "Connection-specific DNS Suffix  . :" also end with a colon and would
-rem   overwrite the Wi-Fi tag we just set, before the IPv4 line arrives. Only the
-rem   real heading sets NIC_KIND.
+rem   overwrite the Wi-Fi tag before the IPv4 line arrives. Only a real heading
+rem   sets NIC_KIND.
 rem
-rem TRAP 3 -- THE ONE THAT BIT US HARD (fixed, do not reintroduce):
-rem   The original code did:
-rem       for /f "tokens=1,* delims=:" %%a in (`ipconfig ^| findstr ...`) do (
-rem         set "LINE=%%a %%b"
-rem         ... then later ...
-rem         for /f "tokens=2 delims=:" %%c in ("!LINE!") do set "CAND=%%c"
-rem   The idea was: rebuild the line, then split it a second time to grab the IP.
-rem   But `for /f` with delims=: CONSUMES the delimiter -- %%a and %%b come back
-rem   WITHOUT the colon. So "LINE" was:
-rem       '   IPv4 <suffix>   192.168.1.5'      <- no colon left!
-rem   The second split then found no colon at all, %%c never got set, CAND stayed
-rem   empty, LANIP stayed empty, and the script cheerfully opened
-rem       http://:5500/login.html
-rem   which the browser turned into "%20=:5500/login.html" and reported as
-rem   NXDOMAIN. Net effect: NOTHING could be opened -- not on the PC, not on the
-rem   phone. It LOOKED like a network problem but was pure string mangling.
-rem
-rem   Fix: grab the IP inside the SAME for /f that reads the line, using a nested
-rem   for /f on the raw token stream (%%b still holds everything after the first
-rem   colon). Do NOT rebuild the line and re-split it.
+rem TRAP 3: for /f with delims=: consumes the delimiter. Rebuilding a line from
+rem   %%a and %%b and splitting it again therefore finds no colon, leaves the
+rem   candidate empty, and produces a URL such as http://:5500/login.html.
+rem   Read the IP inside the SAME for /f from %%b, which holds everything after
+rem   the first colon. Do not rebuild and re-split the line.
 set "LANIP="
 set "LANIP_WIFI="
 set "LANIP_ETH="
 set "NIC_KIND=ETH"
 for /f "usebackq tokens=1,* delims=:" %%a in (`ipconfig ^| findstr /i /c:"adapter" /c:"IPv4" /c:"WLAN" /c:"Wi-Fi"`) do (
-  rem !! %%b is everything AFTER the first colon. The colon itself is consumed by
-  rem !! for /f -- that is exactly why we must read the IP from %%b here instead of
-  rem !! rebuilding a string and splitting it again (see TRAP 3 above).
+  rem %%b holds everything AFTER the first colon; for /f consumes the colon
+  rem itself. Read the IP from %%b here instead of rebuilding a string and
+  rem splitting it again (see TRAP 3 above).
   set "LINE=%%a"
   rem --- Adapter heading? We only reach here for adapter headings, Wi-Fi markers
   rem     and IPv4 lines, so "not an IPv4 line" is a good enough test. ---
@@ -433,8 +372,8 @@ rem Wi-Fi first, Ethernet as fallback
 if defined LANIP_WIFI set "LANIP=!LANIP_WIFI!"
 if not defined LANIP if defined LANIP_ETH set "LANIP=!LANIP_ETH!"
 rem If both buckets came up empty (e.g. only virtual adapters exist), fall back to
-rem the old behaviour: grab any non-loopback IPv4. Printing something the user can
-rem recognise beats printing nothing and leaving them to guess.
+rem any non-loopback IPv4. Printing an address the user can recognise is better
+rem than printing nothing.
 if not defined LANIP (
   for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /i /c:"IPv4"') do (
     if not defined LANIP (
@@ -476,18 +415,17 @@ echo.
 
 rem ---- 7. LAN self-test ----
 rem
-rem Why this is worth the lines: when a phone cannot open the page, the user has
-rem no way to tell apart
+rem Purpose: when a phone cannot open the page, three causes look identical from
+rem the phone:
 rem   (a) the script picked the wrong NIC
 rem   (b) Windows Firewall is blocking inbound traffic
 rem   (c) the phone is not on the same network
-rem Fetching the LAN IP from this machine itself rules out (a) immediately:
-rem if the local machine can reach it, the NIC choice and the bind are both fine,
-rem so the remaining suspects are only the firewall or the phone.
+rem Fetching the LAN IP from this machine rules out (a) immediately: if the local
+rem machine can reach it, the NIC choice and the bind are both fine, so the
+rem remaining suspects are the firewall or the phone.
 rem
-rem !! MUST test with LANIP, never with 127.0.0.1. When a server binds 0.0.0.0,
-rem !! 127.0.0.1 always answers -- testing with it verifies nothing at all. That
-rem !! is the easiest way to fool yourself into thinking LAN access works.
+rem Test with LANIP, never with 127.0.0.1: when a server binds 0.0.0.0,
+rem 127.0.0.1 always answers, so testing with it verifies nothing.
 if defined LANIP (
   set "LANOK="
   for /f %%s in ('powershell -NoProfile -Command "try{(Invoke-WebRequest -Uri 'http://!LANIP!:!APIPORT!/api/ping' -UseBasicParsing -TimeoutSec 3).StatusCode}catch{exit 1}"') do set "LANOK=%%s"
@@ -499,7 +437,7 @@ if defined LANIP (
     echo        Option A ^(recommended^): run THIS in an ADMIN command prompt, once:
     echo            netsh advfirewall firewall add rule name="CampusAI API" dir=in action=allow protocol=TCP localport=!APIPORT!
     echo            netsh advfirewall firewall add rule name="CampusAI WEB" dir=in action=allow protocol=TCP localport=!WEBPORT!
-    echo          ^(we do NOT do this automatically: it needs admin rights and would
+    echo          ^(not done automatically: it needs admin rights and would
     echo           pop a UAC prompt, which is worse than a copy-paste^)
     echo.
     echo        Option B: run  check-lan.bat  to see all detected adapters and IPs.
@@ -528,32 +466,21 @@ if defined LANIP (
 echo.
 rem ---- Open the browser on 127.0.0.1, NOT the LAN address ----
 rem
-rem !! WHY 127.0.0.1 - read before "fixing" this back !!
-rem
 rem 127.0.0.1 always resolves on this machine and never depends on which NIC the
-rem LAN-IP helper happened to pick. If we opened http://LANIP:PORT and that helper
-rem had picked a virtual adapter (VMware / VirtualBox / WSL), the browser would
-rem sit on a page that never loads -- a confusing failure right at startup, and
-rem one that has nothing to do with the app itself.
+rem LAN-IP helper selected. Opening http://LANIP:PORT would fail to load when the
+rem helper picked a virtual adapter (VMware / VirtualBox / WSL).
 rem
-rem THE QR CODE DOES NOT DEPEND ON THIS CHOICE.
-rem   This used to be a real bug: the login page built its QR from location.origin,
-rem   so opening 127.0.0.1 produced a QR pointing at 127.0.0.1 -- a phone scanning
-rem   it dials ITSELF and can never load the page. That is fixed on the page now:
-rem   it asks the backend (/api/system/lan-ip) for this machine's LAN IP and
-rem   encodes THAT. If the LAN IP cannot be detected, the page falls back to the
-rem   page address and says so in the scan pane, instead of showing a silently
-rem   useless QR.
+rem The QR code does not depend on this choice: the login page asks the backend
+rem (/api/system/lan-ip) for this machine's LAN IP and encodes that. If the LAN IP
+rem cannot be detected, the page falls back to the page address and says so in the
+rem scan pane, instead of showing a silently useless QR.
 rem
-rem NOTE: if the phone reports "cannot open the page", that is a NETWORK problem
-rem   (firewall, or client isolation on the Wi-Fi), not something this URL choice
-rem   affects. See the LAN self-test banner above, which spells out the workaround.
+rem A phone that reports "cannot open the page" has a network problem (firewall,
+rem or client isolation on the Wi-Fi), not a URL problem. The LAN self-test banner
+rem above covers the workaround.
 rem
-rem The long "PHONE" banner below MUST keep printing the LAN address - that is what
+rem The "PHONE" banner below must keep printing the LAN address -- that is what
 rem users type on their phone. Keep the two consistent.
-rem
-rem !! This block must stay in sync with the same block in "..\start.bat" (the copy
-rem !! under the launcher-tools folder). tools\sync_launcher.py enforces that.
 echo Opening the browser at http://127.0.0.1:!WEBPORT!/login.html
 echo   ^(the phone link is printed above; the QR code carries the LAN IP^)
 start "" "http://127.0.0.1:!WEBPORT!/login.html"

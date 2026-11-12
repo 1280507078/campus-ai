@@ -1,10 +1,9 @@
 """重建「包内结构.txt」（Windows 记事本可读）。
 
-为什么要做成项目里的正式工具，而不是一次性脚本
---------------------------------------------
-该清单列出每个文件的大小、本包构建号，以及「代码改动未生效时的检查位置」，
-需随每次打包更新，否则会与实际包不一致。
-此前由临时脚本 + 手工清单维护，容易遗漏，因此改为项目内工具。
+清单内容
+--------
+列出每个文件的大小、本包构建号，以及「代码改动未生效时的检查位置」，
+随每次打包重建，保证与实际包一致。清单由本脚本按文件系统内容生成。
 
 用法：
     python tools/gen_structure.py            # 按文件系统实际内容重建清单
@@ -31,13 +30,12 @@ OUT = ROOT / "包内结构.txt"
 EXCLUDE_DIRS = {
     ".git", ".codebuddy", "node_modules", "__pycache__", "screenshots",
     ".pytest_cache", ".mypy_cache", ".venv", "venv", "dist", "build",
-    # 排除 backend/certs（自签证书，含私钥）：该 https / 定位链路已移除，
-    # 但本地可能残留历史生成的文件，不得进入交付包。
-    # ⚠️ 该排除项需与 gtest/pack_zip.py 保持一致。
+    # 排除 backend/certs：本地生成的自签证书（含私钥）不得进入交付包。
+    # ⚠️ 该排除项需与出包脚本（不在本包内）的排除规则保持一致。
     "certs",
     # 数据「输出」目录（services/data_export.py 写的 JSON）：里面是**真实用户数据**
     # （账号名、课表、情绪对话原文、向量统计）。打进交付包就是隐私事故。
-    # ⚠️ 必须和 gtest/pack_zip.py 的 EXCLUDE_DIRS 保持一致。
+    # ⚠️ 必须和出包脚本的 EXCLUDE_DIRS 保持一致。
     "data_export",
     # 评测报告：tools/eval_agent.py 每次跑批写一张带时间戳的 JSON，
     # 是本地产物，不是交付内容。
@@ -66,7 +64,7 @@ EXCLUDE_REL = {
 # ⚠️ 还需按**前缀**排除：换包时旧库另存为
 #    backend/campus_ai.db.bak-<旧标识>，带后缀，精确匹配无法覆盖。
 #    该文件为**用户数据**（账号 / 课表 / 情绪记录），不得进包或列入清单。
-#    前缀规则需与 gtest/pack_zip.py 的 EXCLUDE_REL_PREFIX 保持一致。
+#    前缀规则需与出包脚本的 EXCLUDE_REL_PREFIX 保持一致。
 EXCLUDE_REL_PREFIX = ("backend/campus_ai.db",)
 
 
@@ -87,7 +85,7 @@ def collect() -> list[tuple[str, int]]:
             continue
         if p.suffix == ".pyc":
             continue
-        # ⚠️ 所有 .zip 均不进清单，与 gtest/pack_zip.py 一致。交付包本身为 .zip，
+        # ⚠️ 所有 .zip 均不进清单，与出包脚本一致。交付包本身为 .zip，
         #    若项目目录中残留旧包，清单会将其误列为包内文件。
         if p.suffix == ".zip":
             continue
@@ -137,14 +135,12 @@ def main() -> int:
     L.append(f"包内说明（构建 {tag}）：")
     L.append("  ① 【技术文档】27 页 PDF，八章：项目概述、需求分析、系统架构、AI 技术方案、")
     L.append("     核心功能实现、测试与部署、总结与展望、创新点说明；含 6 张图与三级书签。")
-    L.append("  ② 【README】按大赛材料要求重写：项目介绍、功能一览、架构与选型、安装运行、")
-    L.append("     环境配置、测试说明、开发过程、团队信息。")
-    L.append("  ③ 【评审账号】启动时自动创建演示账号 demo（预置 7 条示例课程）与管理员账号；")
+    L.append("  ② 【README】按提交材料要求编写：项目介绍、功能一览、架构与选型、安装运行、")
+    L.append("     环境配置、测试说明、工程规范、团队信息。")
+    L.append("  ③ 【演示账号】启动时自动创建演示账号 demo（预置 7 条示例课程）与管理员账号；")
     L.append("     两者均为幂等创建，已存在则跳过，不重置密码、不覆盖已修改的课表。")
-    L.append("  ④ 【提交包】-ss 包顶层仅保留 README.md 与技术文档.pdf 两份说明；")
-    L.append("     逐文件清单与重复的启动说明不进入该包。")
-    L.append(f"  ⑤ 【构建号】{tag}：16 个页面的 ?v= 与登录页页脚同步。")
-    L.append("  ⑥ 【对话能力】学业规划页六个工具（查时间表 / 节次作息 / 空档 / 地点 /")
+    L.append(f"  ④ 【构建号】{tag}：16 个页面的 ?v= 与登录页页脚同步。")
+    L.append("  ⑤ 【对话能力】学业规划页六个工具（查时间表 / 节次作息 / 空档 / 地点 /")
     L.append("     天气 / 学校手册）每次调用都显示在回答上方，可展开看检索到的原文片段；")
     L.append("     支持多轮追问（「那要多久」「再细一点」），手册里没有的条目直接说没有；")
     L.append("     问「从知行楼到博文楼多远」按校内步行路网报真实米数与途经点，")
@@ -166,7 +162,7 @@ def main() -> int:
 
     L.append("-" * 56)
     L.append("")
-    L.append("换了新包之后，先确认「跑的是新包」（重要）：")
+    L.append("替换为新压缩包后，先确认「跑的是新包」（重要）：")
     L.append("  1) 启动时看横幅里的 Package build，应当等于本清单第 5 行的构建号。")
     L.append("     若不是（或弹出向上找目录的警告），说明启动脚本用的是旧文件夹：")
     L.append("     关掉所有窗口 -> 把旧文件夹整个删掉 -> 重新解压到全新的路径。")
@@ -200,15 +196,15 @@ def main() -> int:
     L.append("  tools/test_campus_graph.mjs           校园路网回归（81 项；核心是折线几何不得丢失）")
     L.append("  tools/qa_campus_graph.py              贴路质量指标（将路网投影到底图道路像素上量测距离）")
     L.append("  tools/refdata/campus_shot.png         上述脚本使用的标定底图（高德干净底图）")
-    L.append("  tools/test_scan_login_contract.py     扫码登录与起点兜底契约（27 项，含移除定位的负向守卫）")
-    L.append("  tools/test_auth_token.mjs             鉴权 token 契约与扫码文案口径（12 项，含网关改写 Authorization 的复现）")
+    L.append("  tools/test_scan_login_contract.py     扫码登录与起点兜底契约（26 项，含移除定位的负向守卫）")
+    L.append("  tools/test_auth_token.mjs             鉴权 token 契约与扫码文案口径（21 项，含网关改写 Authorization 的场景）")
     L.append("  tools/test_timetable_freeze.mjs       课表冻结 + 按周显示回归")
     L.append("  tools/test_xls_import.mjs             Excel 导入回归（第 8 节验证缺 pandas 时的降级路径）")
     L.append("  tools/test_campus_places.mjs          校园点位数据契约（27 项，纯 Node，无需浏览器）")
-    L.append("  tools/test_plan_chat.mjs             学业规划对话框契约（56 项：旧表单不得复现、天数从语句识别、发送须带课表）")
-    L.append("  tools/test_term_timetable.mjs        「时间表」术语契约（51 项：三页文案统一、旧词不得复现、内部名不得修改）")
+    L.append("  tools/test_plan_chat.mjs             学业规划对话框契约（104 项：已移除的表单不得重新出现、天数从语句识别、发送须带课表）")
+    L.append("  tools/test_term_timetable.mjs        「时间表」术语契约（51 项：三页文案统一、废弃命名不得重新出现、内部名不得修改）")
     L.append("  frontend/js/planner-plan.js          学业规划对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）")
-    L.append("  tools/test_study_agent.py             学业规划 Agent 契约（82 项：锚点日期、逐天星期清单、多轮 context、防幻觉兜底）")
+    L.append("  tools/test_study_agent.py             学业规划 Agent 契约（174 项：锚点日期、逐天星期清单、多轮 context、防幻觉兜底）")
     L.append("  tools/test_data_export.py            数据导出契约（22 项：换包与注销两条路径，输出须先于删除的顺序守卫）")
     L.append("")
 

@@ -157,7 +157,7 @@ function renderScl(r) {
 
   /* 三条档位，别只写「有/没有预警」：
      GSI 2.11 + 6 个因子 >2 的情况，如果只给一条绿色的「都没超参考线」，
-     和上面那张「6 个因子均分 >2」的卡直接打架（2026-10-23 截图发现）。 */
+     会与上面那张「6 个因子均分 >2」的卡互相矛盾。 */
   const helpBox = document.getElementById("result-help");
   if (sclNeedHelp(r)) {
     helpBox.innerHTML = `<div class="alert error">

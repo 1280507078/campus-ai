@@ -66,7 +66,7 @@ def _api_port() -> int:
         平台没开放的口子上，外部一律连不上，整站打不开 —— 而本机怎么试都
         是好的（本机永远命中第一条），最难排查的那种。
 
-      · API_PORT 是更早的历史名字，留着兼容。
+      · API_PORT 为兼容旧启动脚本保留。
     """
     for key in ("CAMPUS_API_PORT", "PORT", "API_PORT"):
         raw = os.environ.get(key, "").strip()
@@ -79,11 +79,10 @@ async def _warm_docs() -> None:
     """启动自检：学校文档语料没进向量库就补进去。
 
     ★★★ 为什么必须有这一步：
-      语料导入原本是个**手工**命令（`cd backend && python -m services.rag_docs`）。
-      于是换一台机器、或者换一个 Qdrant 实例部署时，集合是空的 ——
-      而系统**不会报任何错**：检索返回空 → 走「手册里没写」的拒答口径 →
-      学生看到「手册里没写」，运维看到「一切正常」。
-      这种错比直接崩掉难查一百倍（崩了至少知道要看日志），所以改成启动自检。
+      语料导入若只有手工命令（`cd backend && python -m services.rag_docs`），
+      新机器或新 Qdrant 实例部署时集合是空的，而系统**不报任何错**：
+      检索返回空 → 走「手册里没写」的拒答口径 → 学生看到「手册里没写」，
+      运维看到「一切正常」。启动自检因此不可省略。
 
     ★ 为什么放后台任务、不用 await：
       `ingest()` 要调 embedding，29 篇 91 块要十几秒。启动时 await 它，
@@ -151,7 +150,7 @@ async def lifespan(app: FastAPI):
 
     # ★ 文档库自检：后台跑，不 await（理由见 _warm_docs 的注释）
     _docs_task = asyncio.create_task(_warm_docs())
-    # 任务引用要留着，否则可能被 GC 回收；回调里把异常吃掉，避免
+    # 任务引用要留着，否则可能被 GC 回收；回调中捕获异常，避免
     # 「Task exception was never retrieved」刷满日志。
     _BG_TASKS.add(_docs_task)
     _docs_task.add_done_callback(_BG_TASKS.discard)
@@ -182,8 +181,8 @@ app.add_middleware(
 
 
 # 基础安全响应头。
-# 用 SAMEORIGIN 而不是 DENY：评审/演示平台可能把站点嵌在同源 iframe 里预览，
-# DENY 会让整站变成一块白板，而这种问题在本地永远复现不出来。
+# 用 SAMEORIGIN 而不是 DENY：部分预览环境会把站点嵌在同源 iframe 中，
+# DENY 会使页面无法显示。
 @app.middleware("http")
 async def _security_headers(request, call_next):
     resp = await call_next(request)
@@ -229,14 +228,13 @@ def _build_tag() -> str:
 
 @app.get("/", include_in_schema=False)
 def root():
-    """根路径：把人直接送到登录页，而不是甩一段 JSON。
+    """根路径：把访问者送到登录页，而不是返回一段 JSON。
 
-    本机双端口开发时，返回 `{"msg": ..., "web": ...}` 那种 JSON 是够用的
-    （本来就是给开发者看的）。但**公网部署之后，分享出去的链接就是域名根**，
-    队友 / 评委点开看到一坨 JSON，第一反应是「这站点坏了」。
+    根路径是分享链接的入口。返回 `{"msg": ..., "web": ...}` 这类 JSON 适合
+    本机调试，但公网访问者看到后容易误以为服务异常。
 
-    所以：只要前端目录在，就 302 到 /app/login.html；前端不存在时
-    （有人想只把后端当 API 跑）仍旧回落成 JSON，不给死链。
+    因此：只要前端目录存在，就 302 到 /app/login.html；前端不存在时
+    （仅把后端当 API 运行时）仍回落成 JSON，不给死链。
     """
     if (FRONTEND_DIR / "login.html").exists():
         return RedirectResponse("/app/login.html", status_code=302)
@@ -256,9 +254,8 @@ def ping():
     静态文件服务器不存在 /api/ping，仍可区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
-    新旧两版包从外面看**长得一模一样**，用户遇到「某个能力不生效」时，
-    无法判断自己跑的是哪一版。请求一次 /api/ping 就能看到后端是否支持
-    「宽容节次」「周次」这些特性，排查不必靠猜。
+    前端与运维可据此确认后端是否支持「宽容节次」「周次」等特性，
+    排查「某个能力不生效」时不必靠猜。
     """
     return {
         "ok": True,
@@ -266,7 +263,7 @@ def ping():
         "port": _api_port(),
         # 构建标记：与前端 login.html 页脚的「构建 20xx-xx-xx-x」对齐
         "build": _build_tag(),
-        # 后端具备的关键能力，用来区分新旧版本（老版本没有这些键）
+        # 后端具备的关键能力，供前端按特性分支（旧版后端没有这些键）
         "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks"],
     }
 
@@ -316,9 +313,8 @@ def system_lan_ip():
     ## 为什么需要这个接口
 
     电脑上的浏览器地址栏是 `http://127.0.0.1:端口`，但登录页的二维码**不能**
-    就是这个地址 —— 手机扫到之后连的是**手机自己**，必然打不开（这是线上真实
-    故障，见 tools/test_launcher_url.py 的说明）。所以电脑端在生成二维码时，
-    需要知道本机的**局域网 IP** 来替换掉 127.0.0.1。
+    就是这个地址 —— 手机扫到之后连的是**手机自己**，必然打不开。所以电脑端
+    在生成二维码时，需要知道本机的**局域网 IP** 来替换掉 127.0.0.1。
 
     前端在浏览器里没有别的途径知道这件事（WebRTC 那套既不可靠又要额外权限），
     而后端本来就跑在同一台机器上，直接问它最省事 —— 也就有了这个接口。
@@ -334,18 +330,14 @@ def system_lan_ip():
 # ---- 托管前端静态文件（放在所有 API 路由之后，避免抢占 /api 前缀）----
 # 这样后端一个端口就能提供完整网站，是「双击即用」的重要兜底。
 if FRONTEND_DIR.is_dir():
-    # ⚠️ 给静态文件加 no-cache，而不是让它缓存。
+    # ⚠️ 静态文件统一 no-cache，而不是让浏览器长期缓存。
     #
-    # 为什么：改完前端（campus.js / planner.js / style.css…）后，浏览器常常
-    # 还拿着旧的 js/css 跑，表现就是「代码已修改、页面未变化」——
-    # 排查半天最后发现只是缓存。这个项目前端资源都带 ?v= 版本号，本来可以
-    # 靠版本号破缓存，但**用户手动打开、或直接用 file:// 打开时版本号可能没走对**，
-    # 于是又回到缓存问题。
+    # 前端资源虽带 ?v= 版本号，但手动打开页面或经 file:// 打开时，版本参数
+    # 可能不参与请求；此时浏览器会继续使用旧的 js/css，表现为「代码已修改、
+    # 页面未变化」。
     #
-    # 开发/演示场景下（本项目就是这个场景）「每次都拿最新的」远比
-    # 「省那几 KB 流量」重要，所以统一 no-cache：
-    # 浏览器仍会缓存，但每次都会带 If-None-Match 回来问一句，
-    # 文件没变就 304（省流量），变了就立刻拿新的（不会跑旧代码）。
+    # 单机与演示部署下，「每次都拿最新的」比「省几 KB 流量」重要，因此统一
+    # no-cache：浏览器仍会缓存，但每次带 If-None-Match 回源，文件没变则 304。
     @app.middleware("http")
     async def _no_cache_static(request, call_next):
         resp = await call_next(request)

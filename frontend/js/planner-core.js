@@ -195,7 +195,7 @@ async function loadSlots() {
   slots.sort((a, b) => a.order_no - b.order_no);
   slots.forEach(s => {
     // 节次统一显示成「第一节」「第二节」。
-    // 老库里可能存的是「一节」，这里补齐「第」字，不用等后端迁移。
+    // 既有数据可能存为「一节」，前端补齐「第」字，不依赖后端迁移。
     if (s.label) {
       const t = String(s.label).trim();
       if (/节$/.test(t) && !/^第/.test(t)) s.label = "第" + t;
@@ -236,7 +236,7 @@ async function loadTimetable(silent) {
       ...c,
       _id: c.id ? String(c.id) : (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())),
       type: c.type || "course",
-      // 显式补 weeks：后端旧版本 / 离线 localStorage 的老数据可能没这个字段，
+      // 显式补 weeks：后端历史版本 / 离线 localStorage 的历史数据可能缺该字段，
       // 补成空串 = 「每周都上」，与「读不到就当每周都上」的兜底一致。
       weeks: c.weeks || "",
       _uncertain: [],        // 从库里读回来的都已确认过，不存在存疑标记
@@ -266,8 +266,8 @@ async function loadTimetable(silent) {
 function refreshAllViews() {
   callIfDefined("renderGrid");
   callIfDefined("renderReminders");
-  // 页面改为对话框后，原为 renderPlanHint（"AI 能看到几门课"这句提示），
-  // 现在同一个位置的提示叫 updatePlanTip。**这里必须跟着改名** ——
+  // 同一位置的提示函数为 updatePlanTip（"AI 能看到几门课"这句）。
+  // **这里必须与页面函数名一致** ——
   // callIfDefined 找不到函数是静默跳过的，写错了不会报错，只是那句提示永远不刷新。
   callIfDefined("updatePlanTip");
 }

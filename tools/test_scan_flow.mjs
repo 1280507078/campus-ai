@@ -76,7 +76,7 @@ check('电脑端提示是「让手机扫」', pcHint.includes('请用手机'), p
  * 公网部署下不成立：二维码中为公网域名，手机使用移动网络即可打开。
  * 过时的使用前提会导致用户放弃扫码入口。
  *
- * 此处校验**本机形态**（公网形态由 gtest/e2e_scan_public.mjs 校验），两者均需覆盖。
+ * 此处校验**本机形态**，公网形态需另行校验；两者均需覆盖。
  */
 const pcNote = await pc.evaluate(() => (document.getElementById('scan-note') || {}).textContent.replace(/\s+/g, ' ').trim());
 check('★ 本机形态：说明里明确「手机要和电脑连同一个网络」（局域网 IP 手机够不着）',
@@ -95,9 +95,8 @@ const pcSub = await pc.evaluate(() => (document.getElementById('auth-sub') || {}
 check('★ 本机形态：提示语只说浏览器', pcHint.includes('浏览器'), pcHint);
 check('★ 本机形态：顶部副标题也统一成浏览器', pcSub.includes('浏览器') && !pcSub.includes('微信'), pcSub);
 
-/* 底部 App 图标：按需求**只剩「浏览器」一个**。
-   （演化：六个 → 微信+百度 → 只剩浏览器。）
-   顺带断言整页不再出现「微信 / 相机 / QQ」字样 —— 图标删了文案还留着，比不删更糟。 */
+/* 底部 App 图标：只保留「浏览器」一个。
+   同时断言整页不出现「微信 / 相机 / QQ」字样 —— 图标不在时，文案也不应残留。 */
 const scanApps = await pc.evaluate(() =>
   [...document.querySelectorAll('.scan-app')].map(e => e.textContent.replace(/\s+/g, '').trim()));
 check('★ 扫码 App 图标只剩「浏览器」一个',

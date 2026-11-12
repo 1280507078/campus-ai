@@ -96,7 +96,7 @@ function kpiList(s) {
     // 活跃口径：近 7 天产生过动作（测评 / 情绪对话 / 反馈）的去重用户
     { label: "7 天活跃", value: n(s.users.active7d), sub: "测评 / 情绪对话 / 反馈" },
     { label: "有课表的人", value: n(s.users.withCourses), sub: "导入过时间表" },
-    // 「课程总数」独立成卡（此前仅作为「有课表的人」的副标题）：
+    // 「课程总数」独立成卡（原为「有课表的人」的副标题）：
     // KPI 共 8 张，4 列栅格两行对齐。
     { label: "课程总数", value: n(s.courses.total), sub: "全站时间表合计" },
     { label: "情绪测评", value: n(s.emotion.assessments), sub: `覆盖 ${n(s.emotion.users)} 人` },
@@ -355,14 +355,14 @@ function drawEmotion(e) {
 }
 
 /* ---- 4.6 各量表各做过几次（累计） ---- */
-// 为什么要有这张图：答辩会问「真的有人用完整版吗」。只有总数看不出结构，
-// 也看不出「完整版一次都没人做」这件事。
+// 为什么要有这张图：只有总数看不出结构，
+// 也看不出「某个量表一次都没人做」这件事。
 function drawScales(byScale) {
   const t = tokens();
   const ch = chartOf("ch-scales");
   if (!ch) return;
   const all = (byScale || []).filter((x) => x && x.label);
-  // 旧版 8 题只有老数据才有，一次都没做过就不画那一条（免得看板上出现一根 0）
+  // 历史 8 题版仅存于旧数据；无记录时不画该条，避免看板出现零值线
   const items = all.filter((x) => Number(x.count) > 0 || x.scale !== "phq-lite");
   if (!items.length || items.every((x) => !Number(x.count))) {
     ch.setOption(EMPTY("还没有测评记录"), true);

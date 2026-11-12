@@ -7,8 +7,8 @@
  *   页面仍可运行且不报错，但交互形态与设计不符。
  *
  *   因此固定以下三项：
- *     ① **旧表单不得复现**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
- *     ② **天数只能从语句中识别**（下拉框移除后，这是天数的唯一来源）；
+ *     ① 以下控件**不得出现**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
+ *     ② **天数只能从语句中识别**（界面不设天数控件，语句是唯一来源）；
  *     ③ 发送时**必须携带课表**，该不变量不得改动。
  *
  *   本文件无需浏览器，秒级完成，适用于每次改动的自检。
@@ -64,7 +64,7 @@ check("上限 30（与后端 max(1, min(30, days)) 对齐，别一边 30 一边 
 // ★ 暂时性死区（TDZ）防护：`let planDays = DAYS_DEFAULT;` 若排在
 //   `const DAYS_DEFAULT = 7;` **前面**，脚本顶层就抛 ReferenceError，
 //   后果是**整页全哑**（后面的函数都没定义、按钮点了没反应），
-//   而语法检查和小白读代码都看不出来 —— 这是真浏览器 e2e 抓到的第一版 bug。
+//   而语法检查难以发现，只有真实浏览器执行到该行才会暴露。
 const iDaysDefault = JS.indexOf("const DAYS_DEFAULT");
 const iPlanDays = JS.indexOf("let planDays");
 check("★ DAYS_DEFAULT 的声明排在用到它的 let planDays 之前（否则整页 TDZ 全哑）",
@@ -107,9 +107,9 @@ const has = (s) => HTML.includes(s);
 check("有对话区容器 #plan-chat", has('id="plan-chat"'));
 check("有输入框 #plan-msg", has('id="plan-msg"'));
 check("有发送按钮 #btn-plan-send", has('id="btn-plan-send"'));
-// 回车发送：2026-10-18 输入框从 <input> 换成 <textarea>（长目标要能换行、超出能滚），
-// 键位改由 onPlanInputKey() 统一处理 —— Enter 发送、Shift+Enter 换行、
-// 中文输入法选字时的回车**不**发送。断言跟着验这一对，别再去找旧的 inline 写法。
+// 回车发送：输入框为 <textarea>（长目标需要换行、超出可滚动），
+// 键位由 onPlanInputKey() 统一处理 —— Enter 发送、Shift+Enter 换行、
+// 中文输入法选字时的回车**不**发送。断言只认这一对，不认同行内联写法。
 check("回车即可发送（onkeydown → onPlanInputKey，最终调 sendPlan）",
   has('onkeydown="onPlanInputKey(event)"')
   && /function onPlanInputKey\(e\) \{[\s\S]{0,400}?e\.key !== "Enter"[\s\S]{0,300}?sendPlan\(\)/.test(JS));
@@ -119,8 +119,8 @@ check("发送按钮绑的是 sendPlan()", has('onclick="sendPlan()"'));
 check("有清空对话的入口", has('onclick="clearPlanChat()"'));
 check("页脚提示位 #plan-tip 在（天数怎么改全靠它说）", has('id="plan-tip"'));
 
-// ★ 断言已移除的控件不得复现。
-//   ⚠️ 必须先**剥离 HTML 注释**再断言：plan.html 的注释中会说明这些控件已移除，
+// ★ 断言这些控件不出现在页面。
+//   ⚠️ 必须先**剥离 HTML 注释**再断言：plan.html 的注释中会提到它们，
 //      直接匹配源码会把正确实现判为失败。
 //      凡断言"界面不含某词"，均需先剥离注释。
 const HTML_NO_COMMENT = HTML.replace(/<!--[\s\S]*?-->/g, "");
@@ -152,8 +152,8 @@ for (const fn of ["sendPlan", "clearPlanChat", "renderPlanChat", "pushPlanMsg",
   check(`定义了 ${fn}()`, new RegExp(`function ${fn}\\s*\\(`).test(JS));
 }
 
-// ★ 调用记录要挂在 **AI 自己那条消息**里。旧版是单独一块 div，飘在表单下面 ——
-//   那正是"看起来不像 Agent"的根源，所以这条要钉住。
+// ★ 调用记录必须挂在 **AI 那条消息**内部。单独成块会与回答脱节，
+//   使过程看起来不像一次 Agent 调用，因此这条要钉住。
 check("★ 工具调用记录由 traceHtml() 渲染，且挂在 AI 消息内部（不是独立区块）",
   /function planMsgHtml/.test(JS)
   && /traceHtml\(m\.trace\)/.test(JS)
@@ -180,7 +180,7 @@ check("★ 开场白带 greeting 类（e2e 靠它把开场白和真回答分开�
 check("★ planner-core 刷新时叫的是页面上真实存在的函数名（updatePlanTip）",
   /callIfDefined\("updatePlanTip"\)/.test(CORE) && !/callIfDefined\("renderPlanHint"\)/.test(CORE));
 
-// ★ 防回归：「AI 看到空课表」是出现过的真问题（用户刚导入还没保存时库里是空的）
+// ★ 防回归：刚导入尚未保存时库里为空，此时发送不得省略课表字段
 check("★ 发送时带上当前课表（不得退回只发 goal/days）",
   /courses:\s*\(typeof courses/.test(JS) && /\.map\(stripLocal\)/.test(JS));
 check("★ 发送时带上对话上下文 history（多轮追问才接得住）",
@@ -215,9 +215,9 @@ check("★ 点示例只填输入框、不直接发送",
 check("★ 回答后的追问建议按这一轮实际用的工具给",
   /function followupChips/.test(JS) && /search_campus_docs/.test(JS));
 
-// 等待体验：这三条是用户 2026-10-14 定的口径，学业规划页照搬
+// 等待体验：以下三条为既定口径，学业规划页同此
 const WAIT_BLOCK = JS.slice(JS.indexOf("const WAIT_LINES"), JS.indexOf("function pickOne"));
-check("★ 等待文案**不含省略号**（用户明确否掉的写法）",
+check("★ 等待文案**不含省略号**（已明确排除的写法）",
   !/[…]{1}|\.\.\.|。。。/.test(WAIT_BLOCK));
 check("★ 超出预估后不报负数秒数（改用安抚语）", /left > 1\s*\?/.test(JS));
 check("★ 等待气泡不进对话记录（只挂 DOM 节点）",
@@ -238,7 +238,7 @@ check("★ reduced-motion 下胶囊不做位移",
   /prefers-reduced-motion: reduce\) \{\s*\.plan-chip/.test(CSS));
 
 console.log("\n--- ⑤ 依据可见 / 失败可重试 ---");
-// ★ 只报「命中 2 篇」是一句无法证伪的话：学生核对不了，评审也看不出是不是真查了。
+// ★ 只报「命中 2 篇」是一句无法证伪的话：学生核对不了，也无法判断是否真查了。
 check("★ 调用记录能展开原文依据（snippetsHtml + details）",
   /function snippetsHtml/.test(JS) && /<details class="at-more">/.test(JS)
   && /snippetsHtml\(s\.snippets\)/.test(JS));

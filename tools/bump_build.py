@@ -1,26 +1,25 @@
 """打包前统一「构建号」：一处输入，全项目同步。
 
-为什么要写这个脚本
-------------------
-这个项目里「版本/构建号」出现在**很多**地方：
+构建号出现于多处：
 
     backend/build.txt            后端自报的构建号（/api/ping 直接读它）
     frontend/*.html              js/css 的 ?v= 查询参数（破浏览器缓存）
-    start-windows.bat 横幅以     读的也是 backend/build.txt，不用改
-    包内结构.txt                 说明区里写的「本次更新（构建 xxx）」
+    frontend/login.html          页脚「构建 …」
+    包内结构.txt                 说明区里的「本次更新（构建 …）」
 
-这些位置此前依赖手工修改，遗漏一处即出现「横幅、接口、前端资源版本不一致」。
+这些位置手工维护容易遗漏一处，导致「横幅、接口、前端资源版本不一致」。
 构建号用于判断实际运行的代码版本，自身不一致会使排查失去依据。
 
-因此构建号只在一处输入（本脚本的命令行参数），其余均由脚本改写。
+因此构建号只在命令行输入一次，其余均由脚本改写。
 
 用法
 ----
     python tools/bump_build.py 2026-10-22-c      # 改成指定的构建号
     python tools/bump_build.py --check           # 只检查各处是否一致
 
-构建号的写法约定：`YYYY-MM-DD-x`，x 是当天的小写字母序号（a/b/c...）。
-前端 ?v= 用去掉连字符的形式（20261022c），因为历史上一直这么用。
+构建号的写法约定：`YYYY-MM-DD-x`，x 是当天的小写字母序号（a/b/c…，
+同日多版可加数字，如 c2）。
+前端 ?v= 用去掉连字符的形式（20261022c）。
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD_FILE = ROOT / "backend" / "build.txt"
 
 # 构建号形如 2026-10-22-c
-BUILD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z]$")
+BUILD_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z][a-z0-9]?$")
 
 # 前端 ?v= 的值：把 2026-10-22-c 压成 20261022c
 # 前端页脚里那个静态的「构建 xxxx」参与同步。
@@ -47,7 +46,7 @@ V_RE = re.compile(r"\?v=[0-9a-zA-Z]+")
 
 
 def to_v(tag: str) -> str:
-    """2026-10-22-c -> 20261022c（前端缓存参数的历史写法）"""
+    """2026-10-22-c -> 20261022c（前端缓存参数去掉连字符）"""
     return tag.replace("-", "")
 
 
@@ -65,7 +64,7 @@ def check() -> int:
         return 1
     if not BUILD_RE.match(tag):
         print(f"[FAIL] {BUILD_FILE.relative_to(ROOT)} 里的构建号格式不对：{tag!r}")
-        print("       期望形如 2026-10-22-c")
+        print("       期望形如 2026-10-22-c；同日多版可加序号，如 2026-10-22-c2")
         return 1
 
     want_v = to_v(tag)
@@ -116,7 +115,7 @@ def check() -> int:
 
 def bump(tag: str) -> int:
     if not BUILD_RE.match(tag):
-        print(f"[FAIL] 构建号格式不对：{tag!r}，期望形如 2026-10-22-c")
+        print(f"[FAIL] 构建号格式不对：{tag!r}，期望形如 2026-10-22-c 或 2026-10-22-c2")
         return 1
 
     old = read_current()

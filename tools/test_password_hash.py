@@ -1,11 +1,11 @@
-"""口令存储：新账号必须存哈希，老库的明文账号要能登进来并自动升级。
+"""口令存储：新账号必须存哈希，既有数据库中的明文账号要能登录并自动升级。
 
 ## 为什么必须钉住
 
 改哈希最怕的不是「算错」，而是「把人锁在门外」：
 
   · 新注册写进去的是哈希，登录却还拿 `== 明文` 比 -> 全员登不上；
-  · 老库里已经是明文的账号，改动后直接拒绝 -> 线上老用户全丢；
+  · 既有数据库中已是明文的账号，改动后直接拒绝 -> 存量用户全部无法登录；
   · 改密码 / 注销还按明文比对 -> 用户改不了密码，也注销不掉。
 
 这三条都在下面的用例里。最后一条「哈希不等于明文」是底线：
@@ -83,12 +83,12 @@ with TestClient(app) as client:
     r = client.post("/api/auth/login", json={"username": "alice", "password": "wrong-pass"})
     check("错口令 401", r.status_code == 401, str(r.status_code))
 
-    # 直接塞一条「老版本留下的明文账号」
+    # 直接塞一条「历史遗留的明文账号」
     db = get_session_factory()()
     db.add(User(username="legacy", hashed_password="legacy-pass-9", nickname="老用户"))
     db.commit()
     db.close()
-    check("老库确实是明文", stored("legacy") == "legacy-pass-9", str(stored("legacy")))
+    check("既有数据确实为明文", stored("legacy") == "legacy-pass-9", str(stored("legacy")))
 
     r = client.post("/api/auth/login", json={"username": "legacy", "password": "legacy-pass-9"})
     check("老明文账号还能登进来", r.status_code == 200, str(r.status_code))

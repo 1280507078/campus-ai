@@ -89,7 +89,7 @@ with TestClient(app) as client:
     check("三种量表", set(by) == {"phq-full", "scl90", "phq-lite"}, str(list(by)))
     check("精简 16 题 1 次", by["phq-full"]["count"] == 1, str(by["phq-full"]))
     check("完整 SCL-90 1 次", by["scl90"]["count"] == 1, str(by["scl90"]))
-    check("旧版 8 题 0 次", by["phq-lite"]["count"] == 0, str(by["phq-lite"]))
+    check("历史 8 题 0 次", by["phq-lite"]["count"] == 0, str(by["phq-lite"]))
     check("没有趣味量表", not ({"mbti", "disc", "big5"} & set(by)), str(list(by)))
 
     print("\n== 4. 旧 8 题版混进来：max 取最大，不把 27 改回 12 ==")
@@ -100,7 +100,7 @@ with TestClient(app) as client:
     check("★ maxScore 取较大者 27", s["maxScore"] == 27, str(s["maxScore"]))
     check("均值 (18+12)/2 = 15.0", s["avgDepression30d"] == 15.0, str(s["avgDepression30d"]))
     by = {x["scale"]: x for x in s["byScale"]}
-    check("旧版 8 题计到 1 次", by["phq-lite"]["count"] == 1, str(by["phq-lite"]))
+    check("历史 8 题计到 1 次", by["phq-lite"]["count"] == 1, str(by["phq-lite"]))
 
     print("\n== 5. 非管理员拿不到这份数据 ==")
     r = client.get("/api/admin/stats", headers=h1)

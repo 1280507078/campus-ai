@@ -6,16 +6,16 @@
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
   <img alt="tests" src="https://img.shields.io/badge/tests-32%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--12--z-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--13--a4-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
 
 | 项目 | 内容 |
 |------|------|
-| 在线演示 | https://campus-ai-assistant-61569.app.workbuddy.host/ |
-| 评审账号（学生） | `demo` / `demo123456`（已预置 7 条示例课程，登录即可演示） |
-| 评审账号（管理员） | `admin` / `zrc666` |
+| 在线演示 | https://campus-ai-assistant-61569.app.workbuddy.host/app/login.html?sharecode=QBTGQZYLQX |
+| 演示账号（学生） | `demo` / `demo123456`（已预置 7 条示例课程，登录即可演示） |
+| 管理员账号 | `admin` / `zrc666` |
 | 构建号 | 见登录页页脚（唯一来源 `backend/build.txt`；`tools/bump_build.py` 一处输入，16 个页面的 `?v=` 与页脚同步） |
 | 运行形态 | 单端口 Web 应用；Windows 双击即用，也可 Docker |
 
@@ -29,9 +29,9 @@
 
 - **学业规划**——按周次渲染的时间表、Excel / CSV 课表导入（含解析预览）、可调用工具读取真实数据的 AI 排程；
 - **学校事务问答**——将学校各部门公开的 29 篇办事指南与校历（教务处 14、图书馆 11、后勤 3、信息化中心 1）构建为可检索知识库，作答时**标注原文出处**，未收录则明确说明；
-- **情绪陪伴**——低门槛对话入口（带长期记忆）+ 8 题自评量表（输出分值与分级建议）；
+- **情绪陪伴**——低门槛对话入口（带长期记忆）+ 两种筛查量表（精简 16 题 / 完整 SCL-90 90 题，输出分值与分级建议）；
 - **天气地图导航**——高德底图 + **自建校园步道路网**，给出校内实际步行路线与里程；
-- **管理端**——8 项指标（注册用户、7 天活跃、有课表的人、课程总数、情绪测评、情绪对话、反馈总数、待回复反馈）与 5 张图表，以及反馈处理列表。
+- **管理端**——8 项指标（注册用户、7 天活跃、有课表的人、课程总数、情绪测评、情绪对话、反馈总数、待回复反馈）与 6 张图表，以及反馈处理列表。
 
 **需求来源**：2026 年 10 月面向本校学生发放匿名问卷（不收集姓名与账号），回收有效样本 53 份——**94.3%** 出门前需确认上课时间与楼栋，**81.1%** 需估算通行时长，**71.7%** 需查看天气；**49.1%** 曾因换课时间估算错误而迟到或险些迟到。
 
@@ -56,7 +56,7 @@
 
 ### 界面预览
 
-下图为本地真实运行截图（`demo` 账号，浅色主题）：
+下图为本地运行截图（`demo` 账号，浅色主题）：
 
 | 首页：三张功能卡 + 今日一览 | 学业规划：先出调用记录，再给结论 |
 |---|---|
@@ -78,9 +78,9 @@
 | 层 | 组成 | 说明 |
 |----|------|------|
 | 表现层 | 16 个静态页面（原生 HTML/CSS/JS） | 零构建、零依赖；一套设计令牌支持浅色/黑夜/护眼三主题 |
-| 接口层 | FastAPI 7 组路由：`auth` `planner` `emotion` `map` `canteen` `feedback` `admin` | Pydantic 校验、JWT 鉴权 |
+| 接口层 | FastAPI 7 组路由：`auth` `planner` `emotion` `map_weather` `canteen` `feedback` `admin` | Pydantic 校验、JWT 鉴权 |
 | 服务层 | `study_agent`（6 只读工具 + 六类路由）、`rag_docs`、`vision`、`timetable_excel`、`glm`、`qdrant`、`amap`、`usage`、`data_export`、`scan_login` | 外部服务全部可缺，缺则降级 |
-| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 6 张表；两个向量集合：`campus_docs` / `emotion_memory` |
+| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 8 张表（账号、时间槽、课程、情绪对话、测评、反馈、食堂、档口）；两个向量集合：`campus_docs` / `emotion_memory` |
 
 ### 3.2 技术栈与选型理由
 
@@ -88,9 +88,9 @@
 |------|------|
 | FastAPI | 模型调用是长 IO，需要原生 async；`uvicorn` 单命令起服务 |
 | SQLite | 零安装、单文件可迁移；保留 `DATABASE_URL` 切 MySQL 的能力 |
-| 原生多页面 | 评审不需要装 Node.js、不需要 `npm install`；打开源码就能读懂 |
-| 智谱 GLM-4-flash | 官方承诺永久免费不限量（评审零成本复现）；OpenAI 兼容，换模型改一行 `.env` |
-| 手写 RAG（不引框架） | 流程只有四步，但检索后要插入三道自定义反幻觉闸；`rag_docs.py` 约 240 行，每行都能解释 |
+| 原生多页面 | 无需安装 Node.js 或执行 `npm install`；源码可直接阅读 |
+| 智谱 GLM-4-flash | 官方承诺永久免费不限量（零成本复现）；OpenAI 兼容，换模型改一行 `.env` |
+| 手写 RAG（不引框架） | 流程只有四步，但检索后要插入三道自定义反幻觉闸；`rag_docs.py` 约 300 行，每处判据均可单独说明 |
 | Qdrant | 托管有免费额度、可本机 Docker；payload 过滤方便；缺失只降级两个功能 |
 | 高德地图 | 校园矢量底图可截取（自建路网的几何来源）；步行规划可作对照基准 |
 
@@ -102,9 +102,9 @@
 │   ├── main.py               # 入口：路由注册 + 静态托管 + 启动初始化
 │   ├── config.py             # 全部配置（.env 优先）
 │   ├── database.py           # 引擎 / 建表 / 启动初始化（建账号、写时间槽）
-│   ├── seed.py               # 时间槽种子 + 管理员 + 评审演示账号
-│   ├── models/               # orm.py（6 张表）+ schemas.py（请求/响应模型）
-│   ├── routers/              # auth / planner / emotion / map_weather / feedback / admin
+│   ├── seed.py               # 时间槽种子 + 管理员 + 演示账号
+│   ├── models/               # orm.py（8 张表）+ schemas.py（请求/响应模型）
+│   ├── routers/              # auth / planner / emotion / map_weather / canteen / feedback / admin
 │   ├── services/             # study_agent / rag_docs / vision / timetable_excel /
 │   │                         #   glm / qdrant / amap / usage / data_export / scan_login
 │   └── data/campus_docs/     # 29 篇校内文档语料（每篇带原文链接与抓取日期）
@@ -117,10 +117,10 @@
 ├── tools/                    # 32 个 test_* 脚本（后端 19 / 前端 13）+ 构建/编码/路网工具
 ├── Dockerfile                # 非 root 运行 + HEALTHCHECK
 ├── start-windows.bat         # Windows 一键启动（装依赖 + 挑局域网 IP + 自测）
-└── docs/                     # 技术文档（md + pdf）与操作手册 PDF
+└── docs/                     # 技术文档（md + pdf）与配图
 ```
 
-> 上表为**仓库**结构。交付压缩包在此基础上增加 `技术文档.pdf`、`backend/.env` 与 `包内结构.txt`。
+> 上表为**仓库**结构。发布包另含 `backend/.env`（演示配置）与 `包内结构.txt`；技术文档见 `docs/技术文档.pdf`。
 
 ### 3.4 四个关键设计
 
@@ -133,7 +133,7 @@
 
 ## 四、快速开始
 
-### 方式一：Windows 一键（推荐给评审）
+### 方式一：Windows 一键（推荐）
 
 ```text
 解压 → 双击 start-windows.bat → 浏览器自动打开
@@ -169,8 +169,8 @@ cd frontend && python -m http.server 5500
 1. 建库（SQLite，`backend/campus_ai.db`）；
 2. 写 18 个时间槽（06:00–23:00，含南北区作息）；
 3. 创建管理员 `admin` / `zrc666`（`is_admin=1`，登录后直接进数据大屏）；
-4. 创建评审演示账号 `demo` / `demo123456`，并预置 **7 条示例课程**（周一到周五，任何一天打开都有课）；
-5. 语料不自动导入——需要使用手册问答时手动执行一次（见 5.4）；未导入时功能仍可用，检索为空并回答"手册未收录"。
+4. 创建演示账号 `demo` / `demo123456`，并预置 **7 条示例课程**（周一到周五，任何一天打开都有课）；
+5. 文档语料由启动自检自动入库：集合为空或语料指纹变化时，后台任务写入 29 篇语料（不阻塞启动与健康检查）；未配置 Qdrant 时该功能降级为"手册未收录"。手动命令仅用于强制重建（见 5.4）。
 
 两个账号均为**幂等创建**：已存在则跳过，不重置密码，不覆盖已修改的课表。将 `ADMIN_USERNAME` 或 `DEMO_USERNAME` 置空即不创建对应账号。
 
@@ -199,7 +199,7 @@ cp backend/.env.example backend/.env        # Linux / macOS
 | `WEB_PORT` | 否 | 仅「前端单独起静态服务器」时用（后端另起） | 用默认值 5500 |
 | `SECRET_KEY` | 建议 | 登录令牌签名 | 使用内置默认值（仅演示可接受） |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 否 | 管理员账号，默认 `admin` / `zrc666` | 配空 = 不建管理员 |
-| `DEMO_USERNAME` / `DEMO_PASSWORD` | 否 | 评审演示账号，默认 `demo` / `demo123456` | 配空 = 不建演示账号 |
+| `DEMO_USERNAME` / `DEMO_PASSWORD` | 否 | 演示账号，默认 `demo` / `demo123456` | 配空 = 不建演示账号 |
 
 前端另有 `frontend/js/config.js`：`AMAP_JS_KEY`（JS API Key）、`AMAP_SECURITY_CODE`（同一 Key 的安全密钥）、`CITY_ADCODE`（城市编码，不是 Key）。地图相关共三个 Key：**后端 `AMAP_WEB_KEY` 一个，前端两个**，两边各填各的，不要混填。
 
@@ -231,22 +231,26 @@ qdrant-client        # 可选，缺失只降级检索与记忆
 | 高德开放平台 | https://console.amap.com | 需要「Web 服务」Key（后端）与「JS API」Key（前端） |
 | Qdrant | https://cloud.qdrant.io | 有免费额度；也可本机 `docker run -p 6333:6333 qdrant/qdrant` |
 
-### 5.4 导入校园文档语料（只用文档问答才需要）
+### 5.4 校园文档语料（自动入库，可手动重建）
+
+语料位于 `backend/data/campus_docs/`（教务处 / 图书馆 / 后勤 / 信息化中心公开的办事指南与校历，共 29 篇），每篇开头标注原文链接与抓取日期。
+
+**入库由启动自检完成**：启动时检查集合是否为空、语料指纹是否变化，满足任一条件即后台写入 `campus_docs` 集合。该任务不阻塞启动，也不影响健康检查。未配置 Qdrant 时功能降级：检索为空，回答"手册未收录"，不生成流程内容。
+
+需要强制重建（例如更换 embedding 模型后维度变化）时：
 
 ```bash
 cd backend
 python -m services.rag_docs --dry-run   # 先看会切多少块，不写库
-python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
+python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 ```
-
-语料位于 `backend/data/campus_docs/`（教务处 / 图书馆 / 后勤 / 信息化中心公开的办事指南与校历，共 29 篇），每篇开头标注原文链接与抓取日期。**不导入不影响运行**：检索为空时回答"手册未收录"，不生成流程内容。
 
 ### 5.5 安全说明
 
 - `.env` 被 `.gitignore` 排除，**仓库里只有 `.env.example`（全部留空）**；
 - 数据库 `campus_ai.db`、数据导出目录 `data_export/`、`__pycache__` 均不进仓库、不进镜像；
 - 交付压缩包内的 `.env` 为演示配置，请勿转发到公开渠道。
-- **口令不落明文**：注册即写入 PBKDF2-HMAC-SHA256（每人随机盐、12 万轮）。老库里已有的明文记录在本人下次登录成功时自动升级，用户无感。
+- **口令不落明文**：注册即写入 PBKDF2-HMAC-SHA256（每人随机盐、12 万轮）。历史遗留的明文记录在本人下次登录成功时自动升级，不打断登录。
 - **烧额度的接口有闸**：规划 20 次/分、识图 8 次/分、情绪对话 30 次/分、登录 10 次/分（按用户/用户名计）。超限返回 429 和一句人话，前端照常提示。
 - **入口数据先清洗**：课表保存在写库前统一日期格式、截断超长字段、丢弃非法日期与越界节次，并把丢弃原因回传页面，避免写入成功却无法显示的无效记录。
 - 响应头带 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: no-referrer`；跨域不使用 Cookie，因此未开 `allow_credentials`。
@@ -274,7 +278,7 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 
 用 `admin` 登录后进入独立视角（顶栏只留「数据 | 反馈」）：
 
-- **数据**：注册用户、近 7 日活跃、有课表的人、情绪对话量、测评分布、反馈类型分布；
+- **数据**：8 张指标卡（注册用户、近 7 日活跃、有课表的人、课程总数、情绪测评、情绪对话、反馈总数、待回复反馈）+ 6 张图表（7 日走势、用户构成、反馈类型、反馈回复、情绪趋势、测评类型分布），每 10 秒轮询；
 - **反馈**：按状态筛选、查看与处理。
 
 ---
@@ -288,7 +292,7 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 | 口令与限流 | `python tools/test_password_hash.py` / `python tools/test_rate_limit.py` | 哈希形状、老明文升级、改密注销；四类接口的 429 与用户隔离 |
 | 入口清洗 | `python tools/test_timetable_dirty.py` | 非法日期/越界节次/超长字段不许进库，且不能撑大删除区间 |
 | 固定口径 | `python tools/test_fixed_answers.py` | 手册目录 29 篇、校历放假日期、"不知道就不排计划" |
-| 食堂与测评 | `python tools/test_canteen_quiz.py` | 63 个档口/照片齐全；测评只认 16 题与 90 题，趣味量表不进包 |
+| 食堂与测评 | `python tools/test_canteen_quiz.py` | 5 个食堂 63 个档口与照片齐全；测评只接受 16 题与 90 题两种量表 |
 | 看板口径 | `python tools/test_admin_stats.py` | SCL-90 不进情绪均值；满分跟着记录走；十项因子分段与前端题库逐项核对 |
 | 不许编 | `python tools/test_no_fabrication.py` | 空课表不排计划；编出来的「第 N 章 / N 道题」被删掉；用户自己点过的保留 |
 | 连点守卫 | `node tools/test_send_guard.mjs` | 真实浏览器连发两次，断言只走一轮（不烧双份额度） |
@@ -303,24 +307,24 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 
 ### 7.1 一个关键实现细节：课表按「周次」存，不按日期铺开
 
-课程只存**星期几 + 生效周次**，某天有没有课由「星期相同 **且** 该天周次落在区间内」实时判断。单双周、前后八周、临时调课都不需要改数据，换学期须同步前后端两处开学日常量，由守卫测试校验两侧一致。
+每条课程只存**一个代表日期（用于确定星期几）+ 生效周次**，某天有没有课由「星期相同 **且** 该天周次落在区间内」实时判断。单双周、前后八周、临时调课都不需要改数据，换学期须同步前后端两处开学日常量，由守卫测试校验两侧一致。
 
 代价是判断口径必须唯一：全站只允许一处「某天有没有这门课」的实现（`coursesOnDate`），任何页面都不得以日期直接比较——课表里的 `date` 只说明它是星期几，不说明它在哪一周。同一判据重复实现时，容易只改其中一处。
 
 ---
 
-## 八、开发过程
+## 八、工程规范
 
-- **提交历史**：仓库保留完整的开发提交记录，每次改动都对应一个可运行的构建号（`YYYY-MM-DD-x`）；
-- **构建号唯一来源**：`backend/build.txt`，由 `tools/bump_build.py` 一处输入、全站同步（含 16 个页面的 `?v=` 与登录页页脚），`--check` 可校验一致性；
-- **CI**：任何推送都会跑后端契约、前端守卫、e2e 与无障碍；被新提交取消的旧轮次标 cancelled，不算失败；
+- **构建号唯一来源**：`backend/build.txt`，由 `tools/bump_build.py` 一处输入、全站同步（含 16 个页面的 `?v=` 与登录页页脚），`--check` 可校验一致性；同日多版按 `YYYY-MM-DD-x2` 续号；
+- **提交粒度**：每次提交对应一个可运行的构建号，构建号与包内容一一对应；
+- **CI**：任何推送均执行后端契约、前端守卫、端到端与无障碍；被新提交取消的轮次标记为 cancelled，不计为失败；
 - **文档**：`docs/技术文档.pdf`（八章，含 AI 技术方案与创新点，共 27 页），源文件为同目录的 `技术文档.md`；启动与使用方式见本文第四节。
 
 ---
 
 ## 九、团队信息
 
-<!-- TEAM:BEGIN 公开仓库不展示成员个人信息；提交包由 gtest/fill_team.py 替换本段 -->
+<!-- TEAM:BEGIN 公开仓库不展示成员个人信息；发布时替换本段 -->
 | 项 | 内容 |
 |----|------|
 | 学校 / 学院 | 阳光学院 |
@@ -334,6 +338,6 @@ python -m services.rag_docs             # 写入 Qdrant 的 campus_docs 集合
 
 ## 十、说明
 
-- 本项目为竞赛参赛作品，**保留所有权利**：代码与文档仅用于大赛评审与学习交流，详见 [`LICENSE`](LICENSE)；
+- 本项目为团队作品，**保留所有权利**：代码与文档的使用范围见 [`LICENSE`](LICENSE)；
 - 校内点位坐标、路网几何来自公开地图数据的标定；文档语料来自学校教务处公开页面（每篇标注原文链接与抓取日期）；
 - 情绪测评是筛查工具，不构成医学诊断。

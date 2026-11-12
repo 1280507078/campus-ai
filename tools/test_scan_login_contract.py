@@ -3,7 +3,7 @@
 
 ## 为什么要单独立一个测试
 
-（一）扫码登录这条链是**四个文件一起**成立的，任何一个被改回旧写法都会悄悄退化：
+（一）扫码登录这条链是**四个文件一起**成立的，任何一个环节改动都可能悄悄退化：
 
     start-windows.bat                        电脑浏览器开 127.0.0.1
             ↓
@@ -16,11 +16,9 @@
 .bat 那一环由 tools/test_launcher_url.py 覆盖（只读文本，Linux/CI 上也能跑）。
 本文件覆盖**其余三环**，全部是纯文本断言，无需浏览器、无需联网。
 
-（二）★ 负向守卫：这一版把「我的位置」整个删掉了。
-    注意点就在这里 —— 删功能比加功能容易留残渣：删了面板忘了删样式、删了调用
-    忘了删函数、删了 JS 忘了删 HTML 里的按钮，最后页面看着正常、代码里躺着一堆
-    死代码。所以下面**逐个标识符断言「必须不存在」**，把这次删除钉住，
-    下次谁想加回来都会先看到这组失败。
+（二）★ 负向守卫：页面不使用「我的位置」。删功能比加功能更容易留残渣 ——
+    面板、样式、调用、函数、按钮可能删不干净，页面看着正常，代码里却留有
+    死代码。下面**逐个标识符断言「必须不存在」**，把该约束钉住。
 
 用法：
     python tools/test_scan_login_contract.py
@@ -103,8 +101,8 @@ check(
 )
 
 # ── ★ 负向守卫：「我的位置」必须彻底消失 ─────────────────────────
-# 这一版按需求把定位整个删了（定位不准，得不偿失）。下面逐个断言「不存在」。
-print("\n-- ★「我的位置」已删除（负向守卫）--")
+# 页面不使用浏览器定位（校园场景偏差常达数百米）。下面逐个断言相关标识不存在。
+print("\n-- ★「我的位置」不应存在（负向守卫）--")
 LOCATE_MARKERS = [
     # JS 层
     "GeoLocator", "navigator.geolocation", "getCurrentPosition", "watchPosition",
@@ -125,15 +123,15 @@ for f, text in (("nav.js", nav_js), ("nav.html", nav_html), ("common.js", read(C
     hits = [m for m in LOCATE_MARKERS if m in text]
     check(f"{f} 里没有定位残留", not hits, "、".join(hits))
 
-check("frontend/js/locate.js 已删除", not (BASE / "frontend" / "js" / "locate.js").exists())
-check("tools/make_cert.py 已删除", not (BASE / "tools" / "make_cert.py").exists())
-check("tools/test_locate.mjs 已删除", not (BASE / "tools" / "test_locate.mjs").exists())
+check("frontend/js/locate.js 不存在", not (BASE / "frontend" / "js" / "locate.js").exists())
+check("tools/make_cert.py 不存在", not (BASE / "tools" / "make_cert.py").exists())
+check("tools/test_locate.mjs 不存在", not (BASE / "tools" / "test_locate.mjs").exists())
 check(
     "高德只加载 Walking + Geocoder 两个插件",
     "&plugin=AMap.Walking,AMap.Geocoder`" in read(COMMON_JS),
 )
 check(
-    "nav.html 不再引入 locate.js",
+    "nav.html 不引入 locate.js",
     "locate.js" not in nav_html,
 )
 

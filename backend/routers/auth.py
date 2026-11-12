@@ -40,9 +40,9 @@ def hash_pwd(p: str) -> str:
 
 
 def verify_pwd(stored: str, p: str) -> bool:
-    """校验口令。兼容**老库里的明文**，登录成功后再由 `needs_rehash` 升级。
+    """校验口令。兼容**既有数据库中的明文记录**，登录成功后再由 `needs_rehash` 升级。
 
-    为什么必须兼容：线上已经有账号，直接换成只认哈希会让所有人登不进来。
+    线上已有账号：若只接受哈希格式，既有账号将无法登录。
     兼容分支只在「存的不是已知哈希格式」时走，升级一次后就不再命中。
     """
     stored = str(stored or "")
@@ -122,9 +122,9 @@ def get_admin_user(user: User = Depends(get_current_user)) -> User:
       admin.js 据此显示不同的提示；404 会让人误判为路径错误，耗费排查时间。
 
     ★ 为什么读 `is_admin` 时要 `bool(...)` 而不是直接 `if not user.is_admin`：
-      老库补列后，历史行的值可能是 NULL（`ALTER TABLE ADD COLUMN` 带 DEFAULT
+      补列后历史行的值可能是 NULL（`ALTER TABLE ADD COLUMN` 带 DEFAULT
       在 SQLite 上对已存在行生效，但 MySQL/PG 的语义不完全一样），
-      `None` 在布尔上下文里是假，行为正确，但显式写出来省得下次有人怀疑。
+      `None` 在布尔上下文中为假，行为正确；显式转换可使判断依据明确。
     """
     if not bool(getattr(user, "is_admin", False)):
         raise HTTPException(status_code=403, detail="这个页面需要管理员账号")
@@ -261,7 +261,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
 
     ⚠️ 第 2 条**不能省**：users.id 没有 AUTOINCREMENT，注销后 id 会被下一个
     注册的用户复用；向量记忆靠 payload.user_id 关联，不删就会让新用户
-    检索到前一个人的隐私记录。复现过（新用户 id=1 检索出旧用户含学号的记忆）。
+    检索到前一个人的隐私记录（如含学号的历史对话）。
     ⚠️ 取 user.id 必须在 db.delete(user) **之前** —— 删了就取不到了。
     """
     if not verify_pwd(user.hashed_password, data.password):
@@ -281,9 +281,8 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         # ⚠️ 必须在这里**自己导入** qdrant：本函数下面的「清向量」块里才写了
         #    `from services import qdrant as memory`，那是一个**函数内局部名**，
         #    在这段代码的位置上还不存在 —— 直接用 `memory` 会抛
-        #    `UnboundLocalError: cannot access local variable 'memory'`。
-        #    （遇到：被下面的 try 吞掉，表现为"注销成功但没有任何输出"，
-        #      也就是用户最不想要的那种静默失败。）
+        #    `UnboundLocalError: cannot access local variable 'memory'`；
+        #    该异常会被下面的 try 吞掉，表现为"注销成功但没有任何输出"。
         from services import qdrant as memory_svc
         vec_points = await memory_svc.count_user_memory(uid)
         data_export.audit_user(uid, username=user.username,
@@ -300,7 +299,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         logger.warning("注销时清空向量记忆失败（不影响账号注销）：%s: %s", type(e).__name__, e)
 
     # --- 2) 清 SQLite 关联数据 ---
-    # 显式删除，避免老库没有 ON DELETE CASCADE 时留下孤儿行
+    # 显式删除，避免既有数据库缺少 ON DELETE CASCADE 时留下孤儿行
     from models.orm import Course, ChatSession, Assessment
     for model in (Course, ChatSession, Assessment):
         db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)

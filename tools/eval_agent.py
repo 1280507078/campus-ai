@@ -33,7 +33,7 @@ import urllib.error
 from datetime import date, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                       # campus-ai-h/
+ROOT = os.path.dirname(HERE)                       # 项目根目录
 BACKEND = os.path.join(ROOT, "backend")
 CASES = os.path.join(BACKEND, "eval", "agent_cases.json")
 HOLDOUT = os.path.join(BACKEND, "eval", "agent_cases_holdout.json")

@@ -141,8 +141,8 @@ async function _probeBase(candidate) {
     // 为什么：这个请求的唯一职责就是**问后端「你是哪一版」**。
     // 如果它被浏览器 HTTP 缓存命中，拿到的就是**上次那个后端**的回答 ——
     // 于是「换了新包、页面却仍显示旧构建号」，而且不管重开多少次都一样，
-    // 因为缓存没失效。真实事故：用户换了包，页脚一直显示更早的构建号，
-    // 曾被误判为「未换包成功」，实际是该探测请求被缓存。
+    // 因为缓存未失效。换包后页脚可能一直显示更早的构建号，
+    // 被误判为「未换包成功」，实际是该探测请求被缓存。
     // 判断版本的东西绝不能走缓存 —— 宁可不缓存，也不要一个可能是错的答案。
     const res = await fetch(url + "?t=" + Date.now(), {
       signal: ctl.signal,
@@ -153,7 +153,7 @@ async function _probeBase(candidate) {
     // 再校验一下响应体，避免别的服务恰好也返回 200
     const data = await res.json().catch(() => null);
     if (!(data && data.service === "campus-ai")) return false;
-    // 记下后端自报的版本信息 —— 这是「旧版/新版」唯一可靠的判别依据。
+    // 记下后端自报的版本信息 —— 这是判断后端版本的可靠依据。
     // 老后端没有这些键，_apiInfo 里就是 undefined。
     _apiInfo = { build: data.build || "", features: data.features || [] };
     return true;
@@ -557,7 +557,7 @@ function renderTopbar(active) {
       localStorage.setItem("adminView", "admin");
     } else if (!/(?:^|\/)(?:account|login)\.html$/.test(path)) {
       // ⚠️ 个人页（account.html）**自己不写**这个标记：它两边共用同一个地址，
-      //   写一次就会把「从管理视角点进来」这件事抹掉，卡片永远翻不回去（出现过）。
+      //   写一次就会把「从管理视角点进来」这件事抹掉，卡片无法翻回。
       localStorage.setItem("adminView", "user");
     }
   } catch { /* 隐私模式写不了 localStorage，卡片会退回默认（admin），不影响功能 */ }

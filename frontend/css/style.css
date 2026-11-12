@@ -86,8 +86,8 @@
   /* ---------- 主题令牌（浅色为基准；护眼 / 黑夜在下方覆盖）----------
      选择器只引用令牌，主题只改令牌：新增一套主题即新增一个覆盖块，
      无需逐个修改颜色。
-     此前颜色直接写在各个选择器里（如 `background:#fff`），
-     维护三套主题需要修改上百处且容易遗漏。
+     颜色若写在各个选择器里（如 `background:#fff`），
+     三套主题的调整会分散在上百处，容易遗漏。
 
      ⚠️ 命名纪律：`--on-brand` 表示「彩色底上的文字」，各主题均为白色；
         `--card` / `--bg` 属于**表面**，随主题翻转。两者不可混用。 */
@@ -328,7 +328,7 @@ html {
   scroll-behavior: smooth;
   /* 防手机系统字体放大（Android「字体大小」/浏览器文字大小）
      把布局撑出横向滚动条 —— 一旦整页能横滑，用户滑到中间就会看到
-     「左边标题被切一半、右边标签跑出卡片」的样子（依据用户截图）。
+     「左边标题被切一半、右边标签跑出卡片」的形态。
      ⚠️ 只给 html，**不给 body**：body 一旦自己成了滚动容器，
      时间表的 position:sticky 表头会改相对 body 计算，冻结就废了
      （tools/test_timetable_freeze.mjs 守着这件事）。 */
@@ -753,7 +753,7 @@ a.topbar-user, .topbar a.user {
   margin: 0 0 10px; font-size: 31px; letter-spacing: .2px;
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
 }
-/* 压在实景图上时给字一点阴影，避免亮部背景吃掉笔画 */
+/* 压在实景图上时给字一点阴影，避免亮部背景盖住笔画 */
 .hero h1, .hero p { text-shadow: 0 2px 14px rgba(8, 12, 24, .42); }
 .hero .hero-ico {
   display: inline-flex; align-items: center; justify-content: center;
@@ -1017,7 +1017,7 @@ html[data-theme="dark"] .feature:focus-visible .feature-bg {
   text-align: center; margin: 6px 0 0;
   font-size: 11.5px; color: var(--ink-soft); letter-spacing: .01em;
 }
-/* 旧版后端：用暖色明确提示，因为它意味着用户该换包了 */
+/* 后端版本较旧：用暖色明确提示，该提示意味着需要更换安装包 */
 .backend-build.is-old {
   display: inline-block; width: 100%;
   color: #b45309; font-weight: 600;
@@ -1128,7 +1128,7 @@ html[data-theme="dark"] .feature:focus-visible .feature-bg {
       黑夜是「深蓝底 + 浅蓝码点」的反色码，这里不再用 filter 压亮度 —— 两套颜色
       是画在 SVG 里的，filter 只会把反色码又压成一团。
    ② 外框那层浅色投影在深底上本来也看不见，去掉。
-   ③ 提示条用的是 --card-2，暗色下跟卡片几乎同色、会糊成一片，改成一层很淡的白。 */
+   ③ 提示条若用 --card-2，暗色下与卡片几乎同色、会糊成一片，故用一层很淡的白。 */
 html[data-theme="dark"] .scan-box { box-shadow: none; }
 html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 
@@ -1416,8 +1416,8 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
      表头固定在「容器顶 + 0」≈110px，而顶栏下沿为 89.44px，
      两者仅差 20px，表头会被顶栏压住。
 
-     若改为 `top: calc(var(--topbar-h) + 8px)` = 100px：**结果更差**，
-     表头固定在 y≈197px。该 100px 相对容器顶计算，而容器顶已在 110px 附近，
+     若改为 `top: calc(var(--topbar-h) + 8px)` = 100px，
+     表头会固定在 y≈197px。该 100px 相对容器顶计算，而容器顶已在 110px 附近，
      相加后表头落在屏幕中部，**遮挡表格上半部分**。
 
      ## 正确做法：让滚动容器的顶边**贴在顶栏下沿**
@@ -1710,7 +1710,7 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 .at-sum::before { content: "·"; margin-right: 6px; color: var(--ink-faint); }
 
 /* ---- 学业规划：**对话框式** ----
-   页面仅保留一个对话框，不再使用「生成设置」表单 + 生成按钮 + 结果框。
+   页面仅保留一个对话框（不设生成设置表单、生成按钮或独立结果框）。
    以下三处与普通聊天不同，均针对计划正文较长的情况：
 
      1. `.plan-chat-box` 显式写回 `white-space: normal`。
@@ -1751,7 +1751,7 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 .msg.ai .bubble { background: var(--bubble-ai); color: var(--ink); border-bottom-left-radius: 5px; }
 
 /* ---- 「正在写」等待气泡（情绪陪伴页）----
-   需求：等待回复时**不使用省略号**、给出预计时长、措辞保持温度。
+   等待回复时**不使用省略号**、给出预计时长、措辞保持温度。
    正文那句"人话"由 emotion-chat.js 随机挑，这里只负责观感：
    下面一行小字是还在缩短的秒数，用极轻的呼吸动画表示"它真的在写"，
    而不是一个静止的占位块。 */
@@ -2043,10 +2043,10 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 
 
 /* ============================================================
-   测评：问卷页 / 测评中心 / 结果页（自开发包移植）
+   测评：问卷页 / 测评中心 / 结果页
    ------------------------------------------------------------
-   竞赛包只保留「精简（16 题）」与「完整（SCL-90）」两种量表，
-   趣味测评没有搬过来，所以这里也没有 .scale-badge.is-fun 之类的分支。
+   只提供「精简（16 题）」与「完整（SCL-90）」两种量表，
+   不提供趣味测评，因此这里也没有 .scale-badge.is-fun 之类的分支。
    ============================================================ */
 /* ============================================================
    测评问卷页
@@ -2070,7 +2070,7 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 .quiz-item { margin-bottom: 16px; }
 .quiz-item .quiz-label { gap: 12px; margin-bottom: 14px; }
 
-/* 答题分页（每 5 题一页，2026-10-23）
+/* 答题分页（每 5 题一页）
    ------------------------------------------------------------
    90 题的 SCL-90 一屏排下来要滚几百屏，答到一半就不知道还剩多少。
    翻页条放在题目与提交按钮之间：上一页 / 第 X / Y 页 / 下一页。 */
@@ -2126,7 +2126,7 @@ html[data-theme="dark"] .scan-note { background: rgba(255, 255, 255, .05); }
 .qm-chip:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* ============================================================
-   测评中心：量表卡片（2026-10-23 多量表改版）
+   测评中心：量表卡片（多量表）
    ------------------------------------------------------------
    五个量表按「常规 / 趣味」两组排；卡片用 auto-fill 网格，
    一列放不下就换行，不需要为每种屏幕单独写断点。
@@ -2396,7 +2396,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   .result-hero-row > .rh-score { flex: 0 0 auto; }
   /* 维度卡片：标题可收缩、标尺两端可换行。
      手机开了「大字体」时，26px 的分数和「0 分 / 12 分」会把卡片顶破，
-     表现出来就是右侧标签和刻度跑到卡片外面（用户截图里的样子）。 */
+     表现出来就是右侧标签和刻度跑到卡片外面。 */
   .dim-head > div { min-width: 0; }
   .dim-head .dim-title { overflow-wrap: anywhere; }
   .dim-card .spread { flex-wrap: wrap; }
@@ -2688,7 +2688,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 .review-foot-btns { display: flex; gap: 10px; }
 
 /* ============================================================
-   核对弹窗 · 手机端改为「一条课一张卡」
+   核对弹窗 · 手机端：一条课一张卡
    ------------------------------------------------------------
    原因：该表有 8 列（#/星期/节次/课程名/教学楼/教室/周次/教师），
    colgroup 中固定列宽合计 644px，而 390px 手机上弹窗仅约 350px 宽。
@@ -2960,7 +2960,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 
    ## 宽度预算（硬约束）
    顶栏 <=640px 时 flex-wrap，第二行 nav 可用宽 = 视口 - 28px padding。
-   6 个文字胶囊的最小需求：390px 档 338.08（余 23.92）/ 360px 档 338.08（差 6.08）
+   6 个文字胶囊的最小所需宽度：390px 档 338.08（余 23.92）/ 360px 档 338.08（差 6.08）
    → 360 放不下 6 个文字胶囊。再加一个 43px 的「我的」胶囊，390px 也折行：
        390 需 381.08 > 362 → 3 行
    回收宽度后（padding 6/7 + gap 2 + 图标态）：
@@ -3013,7 +3013,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 
 /* ---------- 意见反馈 / 管理后台----------
    颜色一律走令牌：三套主题靠「令牌覆盖」生效，这里写死任何一个色值，
-   切主题时这块就不会跟着换（项目遇到过这种情况，见 MEMORY.md「三类颜色永不令牌化」）。
+   切主题时这块就不会跟着换。
    ⚠️ 只有三类颜色允许写字面值：彩底上的 #fff、mask-image 的 #000、
       .hero-dot.is-active 的 #fff —— 这里一个都不涉及。 */
 
@@ -3109,7 +3109,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 /* ===========================================================================
    管理员「数据大屏」
    ---------------------------------------------------------------------------
-   需求：管理页只放「数据」和「反馈」，数据做成 ECharts 大屏。
+   管理页只有「数据」与「反馈」两个入口，数据页为 ECharts 大屏。
 
    写样式时守两条既有规矩：
      · **只用令牌**，不写死颜色 —— 三套主题靠令牌覆盖，写死的颜色在黑夜/护眼
@@ -3399,8 +3399,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    ------------------------------------------------------------
    浏览器对 `[hidden]` 只给了一条**默认样式** `display: none`，任何设了
    display 的类都能把它盖掉 —— `.btn` 就是 `display: inline-flex`，于是
-   `el.hidden = true` 完全没用（食堂页的「回到食堂列表」第一次就踩到了：
-   在「选食堂」那一屏也照样显示）。
+   `el.hidden = true` 不生效（食堂页的「回到食堂列表」即在「选食堂」那一屏
+   照样显示）。
    这里用 !important 兜住：**凡是写了 hidden，就必须真的看不见**。
    ============================================================ */
 [hidden] { display: none !important; }
@@ -3410,8 +3410,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    ------------------------------------------------------------
    两层结构：食堂 → 档口。楼层条仅在 floors > 1 的食堂出现
    （东区 7 层，其余 1 层）。颜色全部使用令牌，三套主题自动适配。
-   基础版式与「图墙」覆盖层分两段，顺序与开发包一致；
-   仅保留前一段会退回旧的小缩略图版式。
+   基础版式与「图墙」覆盖层分两段，顺序不可调换；
+   仅保留前一段会退回小缩略图版式。
    ============================================================ */
 
 /* ============================================================
@@ -3424,16 +3424,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 
 /* 第一态：食堂列表 —— 两套版式，用页头右上角的切换按钮选
    ------------------------------------------------------------
-   为什么要两套：5 个食堂排 2 列就是 2+2+1，最后一行右边空一块
-   （2026-10-27 试过，用户截图说「空」）；而一行一个在 1320 宽的版面上
-   又只剩四样小字，中间隔了半个屏幕。两套各有取舍，干脆都做出来让人自己挑：
+   两套版式的原因：5 个食堂排 2 列是 2+2+1，末行右侧留空；
+   一行一个在 1320 宽版面上文字过小、横向留白过半。两种取舍互有优劣，
+   因此都提供，由使用者选择：
      · row  一行一个 + 封面（默认，信息最密，永远排满）
      · wall 档口最多的做整行大卡，其余 2×2（最好看，5 个正好铺满）
    选择记在 localStorage.canteenView，下次进来还是上次那套。
 
-   ⚠️ **不要给它加 max-width 收窄**：2026-10-16 试过在 1080 容器里再收一道
-   760px（还对比过「左对齐 vs 居中」两种），用户看过之后说「还是没收窄的吧」，
-   于是回到全宽。**别再自作主张收一遍**。 */
+   ⚠️ **不要加 max-width 收窄**：在 1080 容器内再收窄至 760px
+   （左对齐与居中两种方式）均会使版面失衡，列表保持全宽。 */
 .canteen-list { display: flex; flex-direction: column; gap: 12px; }
 .canteen-card {
   display: flex; align-items: center; gap: 14px;
@@ -3636,9 +3635,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    食堂档口「图墙」版式
    ------------------------------------------------------------
    档口卡仅保留两项文字（门店名 + 主营品类），主要信息在照片中：
-   门头、价签、菜单。78px 圆角缩略图配两行文字的旧版式
+   门头、价签、菜单。78px 圆角缩略图配两行文字的版式
    大量留白，既难以辨认门店，也未利用 63 张档口照片。
-   因此整卡改为**上图下文**：照片铺满卡片宽度，名称与品类置于下方。
+   因此整卡采用**上图下文**：照片铺满卡片宽度，名称与品类置于下方。
 
    比例取 4:5（竖）而非 4:3：源照片为竖构图门头照，
    4:3 横切会裁掉招牌。
@@ -3676,7 +3675,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   .stall-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .stall-name { font-size: 14px; }
   .stall-body { padding: 10px 12px 12px; }
-  /* 6 个楼层页签在 390 宽下会折成两行、把档口整体往下顶一格：改成一行横滑 */
+  /* 6 个楼层页签在 390 宽下会折成两行、把档口整体往下顶一格：固定一行并横向滚动 */
   .floor-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .floor-tabs::-webkit-scrollbar { display: none; }
   .floor-tab { flex: none; }
@@ -3737,7 +3736,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 .stall-guide.is-plain .sg-s { color: var(--ink-faint); }
 
 @media (max-width: 560px) {
-  /* 7 个品类胶囊在 390 宽下折两行会把档口整体往下顶：改成一行横滑 */
+  /* 7 个品类胶囊在 390 宽下折两行会把档口整体往下顶：固定一行并横向滚动 */
   .cat-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
   .cat-chips::-webkit-scrollbar { display: none; }
   .cat-chip { flex: none; }
@@ -3772,7 +3771,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 }
 
 /* ============================================================
-   首页 / 登录页左下角的校园（2026-11-12）
+   首页 / 登录页左下角的校园
    ------------------------------------------------------------
    素材是学校山坡上红砖楼群的航拍实景，转成蓝灰铅笔线稿后压到水印浓度。
    只占左下角一小块、贴着页边，不像整页背景那样压内容，也不是贴一张方图 ——
@@ -3834,8 +3833,6 @@ html[data-theme="dark"] .topbar .logo .logo-svg {
 /* ---- 页头：左栏可收缩，右侧动作永远贴右 ---- */
 .page-head > div:first-child { flex: 1 1 520px; min-width: 0; }
 .page-head > .row, .page-head > .btn { flex: 0 0 auto; }
-
-/* ---- 登录页演示账号：已撤掉（评审账号写在 README 里，不在首屏暴露） ---- */
 
 /* ---- 提醒页：没登记教室的课，给一个灰态而不是直接消失 ---- */
 .rem-nav.is-off { color: var(--ink-faint); cursor: default; background: transparent; border-color: var(--line); }
@@ -3936,7 +3933,7 @@ html[data-theme="dark"] .topbar .logo .logo-svg {
 }
 
 /* 答题页：未答满时提交键为灰底（JS 答满后添加 .is-ready）。
-   此前按钮始终为全宽亮紫，0/16 时看似可提交，点击后才知道未完成。 */
+   未答满即显示亮紫会被读成「可以提交」，点击后才发现遗漏。 */
 #btn-submit:not(.is-ready) {
   background: var(--card-3); color: var(--ink-faint); box-shadow: none;
 }

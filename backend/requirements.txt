@@ -7,7 +7,7 @@
 # here causes: UnicodeDecodeError: 'gbk' codec can't decode byte...
 #
 # The launcher (start-windows.bat) installs these automatically when
-# any of them is missing, so end users do NOT need to run pip.
+# any of them is missing, so running pip manually is optional.
 
 # ---- Web framework (required) ----
 fastapi
@@ -39,16 +39,15 @@ httpx
 #               the workbook; when absent the code reads the file directly
 #               with xlrd / openpyxl and produces identical results.
 #
-# WHY pandas is optional (a real incident, do not "tidy" this away):
-#   pandas was once missing from this file while the code imported it
-#   unconditionally, and the launcher's readiness probe did not check it
-#   either -- so machines lacking pandas were judged "all dependencies
-#   present", the installer was skipped, and the user hit
-#   "ModuleNotFoundError: No module named 'pandas'" on every import
-#   attempt. Reinstalling never helped. The fix was to stop depending on
-#   pandas at all rather than merely listing it here.
-#   tools/test_xls_import.mjs section 8 locks this in: it runs the parser
-#   with pandas blocked and asserts byte-identical output.
+# pandas is optional because the import path must not depend on it:
+#   If the parser imported pandas unconditionally while this file omitted
+#   it, machines without pandas would pass the launcher's readiness probe,
+#   skip installation, and fail with
+#   "ModuleNotFoundError: No module named 'pandas'" on every import.
+#   The parser therefore does not require pandas at all, rather than
+#   merely listing it here. tools/test_xls_import.mjs section 8 locks
+#   this in: it runs the parser with pandas blocked and asserts
+#   byte-identical output.
 xlrd
 openpyxl
 # optional: pandas

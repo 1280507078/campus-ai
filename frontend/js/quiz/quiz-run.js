@@ -431,7 +431,7 @@ async function submit() {
 }
 
 /** DISC 的答案是对象，后端只收数字数组 → 转成「每题 chosen 数」没有意义，
- *  所以 DISC 干脆不上传（它本来也不进趋势曲线）。 */
+ *  因此 DISC 不上传（它本来也不进趋势曲线）。 */
 function normalizeAnswers() {
   if (SCALE.kind === "disc") return [];
   return answers.map((v) => Number(v) || 0);

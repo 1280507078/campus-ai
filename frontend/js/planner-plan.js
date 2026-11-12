@@ -30,7 +30,7 @@
 
 /** 对话记录存本地：换页回来还能看到上一次排的计划。 */
 const PLAN_CHAT_KEY = "plan_chat_history";
-/** 此前用的天数。用户不说天数时沿用 —— 下拉框已移除，改为依赖此键保存。 */
+/** 上次用的天数。用户不说天数时沿用；保存在 localStorage，换页不丢。 */
 const PLAN_DAYS_KEY = "plan_days";
 /** 本地最多留几条消息。计划正文很长，不设上限会把 localStorage 撑爆。 */
 const PLAN_CHAT_KEEP = 12;
@@ -48,9 +48,9 @@ const DAYS_MAX = 30;
 /**
  * 从输入里认「要排几天」。
  *
- * 为什么需要它：下拉框被撤掉了（需求："其他样式去掉"），
+ * 为什么需要它：天数下拉框已移除，
  * 但天数是个**真参数**（决定 Agent 排几天、也决定发给后端的天数），不能丢。
- * 于是改成从自然语言里认 —— 这本来也更符合"对话"这件事。
+ * 因此从自然语言里识别。
  *
  * 认的顺序是**从具体到笼统**，先数字后汉字：
  *   「3 天」/「三天」/「2周」/「两周」/「半个月」/「一个月」
@@ -126,8 +126,7 @@ const TOOL_LABELS = {
  * 「查看依据」折叠块：把这一步查到的原文片段摊开。
  *
  * ★ 为什么要有它：回答末尾那行 `来源：《休学手续办理流程》` 是**结论**，
- *   学生没有办法核对。评审查代码时会问「你怎么知道它没编」——
- *   能当场点开原文，这个问题就不用解释。
+ *   学生无法核对「它有没有编」——能当场点开原文，这个问题就不需要解释。
  *
  * 折叠而不是直接铺开：片段动辄一百多字，铺开会把回答挤到屏幕外，
  * 而绝大多数时候用户只想看答案。默认收起、点开看原文，是按需取证的顺序。
@@ -156,7 +155,7 @@ function snippetsHtml(list) {
  * 渲染 **Agent 的工具调用记录**（一条回答一份，贴在回答上方）。
  *
  * 这一块是「学业规划」和普通「AI 问答」最直观的区别：用户能看见它不是凭空生成，
- * 而是**先查了课表、又算了空档，才动笔**。对答辩/演示来说，这一屏比计划本身更有说服力
+ * 而是**先查了课表、又算了空档，才动笔**。这一屏比计划本身更能说明数据来源
  * —— 它把「function calling / tool use」这件本来藏在后端的事摊开了。
  *
  * @param {Array<{tool:string,args?:object,ok?:boolean,summary?:string}>|null} trace
@@ -262,7 +261,7 @@ function actHtml(a) {
      ② 一条回答之后 —— 给「接下来还能问什么」，多轮才接得下去。
 
    两处都只**填进输入框**、不自动发送：点一下就发，来不及改字，
-   演示时也容易连点出一串回答。
+   等待期间连续点击也会连发多轮。
    =========================================================================== */
 
 /** @param {string[]} items */
@@ -346,7 +345,7 @@ function followupChips(m) {
   if (/不知道你在上什么课/.test(String((m && m.content) || ""))) {
     return ["先按通用节奏排", "明天有几节课", "什么时候放寒假"];
   }
-  // ★ 排过计划（动了 find_free_slots）就围绕这份计划改，别再让人从课表问起
+  // ★ 排过计划（动了 find_free_slots）就围绕这份计划改，不再从课表问起
   if (tools.indexOf("find_free_slots") >= 0) {
     return ["帮我改成 3 天", "再细一点", "明天有几节课"];
   }
@@ -445,7 +444,7 @@ function pushPlanMsg(msg) {
 
 /**
  * 页脚那句提示：说清「AI 这次能看到几门课」，并提醒**天数可以直接说**。
- * 天数输入框撤掉之后，这句是用户唯一能知道"还能改天数"的地方。
+ * 天数仅从语句中识别，这句是用户知道"还能改天数"的唯一入口。
  */
 function updatePlanTip() {
   const tip = onEl("plan-tip");
@@ -719,7 +718,7 @@ async function sendPlan() {
         // 后端也只需要一个字符串，模型能从 goal 里读出来。这里保留字段是为了接口不变。
         grade: "",
         major: "",
-        // ★ 把课表带上 —— 这是「AI 看到空课表」那个 bug 的根治点。
+        // ★ 把课表带上 —— 模型只有看到真实课程，才不会按「大学常见课」补全。
         //   只传后端认的字段，_id/_uncertain 这些前端标记会被 stripLocal 剥掉。
         courses: (typeof courses !== "undefined" ? courses : [])
           .filter(c => c.name || c.building)
@@ -769,7 +768,7 @@ function clearPlanChat() {
   try {
     localStorage.removeItem(PLAN_CHAT_KEY);
     localStorage.removeItem(PLAN_DAYS_KEY);
-    // 三类估算全清（含旧版的单一键）
+    // 三类估算全清（含历史版本的单一键）
     localStorage.removeItem(ETA_KEY);
     ["plan", "docs", "quick"].forEach(k => localStorage.removeItem(etaKey(k)));
   } catch (e) { /* 忽略 */ }

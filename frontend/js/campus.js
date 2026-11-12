@@ -15,13 +15,12 @@
  *  - region="split"：两区不同，分别给出时间
  *
  *  ※※ 下面 split 行的南北区时间为【示例数据】，非真实校历。※※
- *  ※※ 请按学校实际作息核对修改（同时改 backend/seed.py 与    ※※
- *  ※※ vue-app/src/utils/campus.ts，三处保持一致）。            ※※
+ *  ※※ 修改作息须同步 backend/seed.py 的同名表，两处保持一致。※※
  *  @type {TimeSlot[]} */
 const TIME_SLOTS = [
   { order_no: 1,  label: "06:00",  start: "06:00", end: "07:00", period_type: "hour",  region: "both" },
   { order_no: 2,  label: "07:00",  start: "07:00", end: "08:00", period_type: "hour",  region: "both" },
-  // 上午：TODO 示例 —— 北区比南区早 10 分钟
+  // 上午：北区比南区早 10 分钟
   { order_no: 3,  label: "第一节",  start: "08:10", end: "08:55", period_type: "class", region: "split",
     start_south: "08:10", end_south: "08:55", start_north: "08:00", end_north: "08:45" },
   { order_no: 4,  label: "第二节",  start: "09:00", end: "09:45", period_type: "class", region: "split",
@@ -32,7 +31,7 @@ const TIME_SLOTS = [
     start_south: "10:55", end_south: "11:40", start_north: "10:45", end_north: "11:30" },
   { order_no: 7,  label: "12:00",  start: "12:00", end: "13:00", period_type: "hour",  region: "both" },
   { order_no: 8,  label: "13:00",  start: "13:00", end: "14:00", period_type: "hour",  region: "both" },
-  // 下午：TODO 示例 —— 北区比南区早 5 分钟
+  // 下午：北区比南区早 5 分钟
   { order_no: 9,  label: "第五节",  start: "14:00", end: "14:45", period_type: "class", region: "split",
     start_south: "14:00", end_south: "14:45", start_north: "13:55", end_north: "14:40" },
   { order_no: 10, label: "第六节",  start: "14:50", end: "15:35", period_type: "class", region: "split",
@@ -42,7 +41,7 @@ const TIME_SLOTS = [
   { order_no: 12, label: "第八节",  start: "16:45", end: "17:30", period_type: "class", region: "split",
     start_south: "16:45", end_south: "17:30", start_north: "16:40", end_north: "17:25" },
   { order_no: 13, label: "18:00",  start: "18:00", end: "19:00", period_type: "hour",  region: "both" },
-  // 晚上：TODO 示例 —— 北区比南区早 5 分钟
+  // 晚上：北区比南区早 5 分钟
   { order_no: 14, label: "第九节",  start: "18:30", end: "19:15", period_type: "class", region: "split",
     start_south: "18:30", end_south: "19:15", start_north: "18:25", end_north: "19:10" },
   { order_no: 15, label: "第十节",  start: "19:20", end: "20:05", period_type: "class", region: "split",
@@ -168,8 +167,8 @@ const CAMPUS_PLACES = [
   /* 五期宿舍：坐标取现在这个点，**不要用 119.453462,26.006816** ——
      那里落在「福建省举重中心」院内，与主校区隔一条路约 560 米（校区外）。
      ★ 独立佐证：高德的「阳光学院东区20号楼」在 119.451947,26.005616 ——
-       本点离它只有 **19 米**，且用户截图里那个坐标框正好在「20号楼」标签下方，
-       两处互相印证。这条用 `assistant/inputtips` 才查得到（`place/text` 返回 0 条）。 */
+       本点距其仅 **19 米**，且该点位于「20号楼」标签下方，
+       两处互相印证。此结果需用 `assistant/inputtips` 查询（`place/text` 返回 0 条）。 */
   { name: "五期宿舍",      type: "dorm", lng: 119.45204, lat: 26.005447 },
   /* 「六期宿舍」与东/西/五期口径一致，落点取楼群中心。
      ⚠️ 简称「六期」不命中：`findPlace` 走名称完全匹配。不要为此加前缀模糊匹配 ——

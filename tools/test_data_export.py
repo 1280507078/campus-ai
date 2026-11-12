@@ -11,9 +11,9 @@
      `db.delete(user)` 之后），逻辑仍可运行、日志正常，但导出内容为**空**，
      且不会报错。因此直接对源码断言调用顺序。
   2. **两处排除规则一致**：导出的 JSON 里是**真实用户数据**（账号、课表、
-     情绪对话原文），一旦进了交付包就是隐私事故。而排除规则在
-     `gtest/pack_zip.py` 与 `tools/gen_structure.py` **两个文件**各维护一份，
-     两处不同步会导致排除规则失效，因此两边都断言。
+     情绪对话原文），一旦进了交付包就是隐私泄露。而排除规则在打包脚本与
+     `tools/gen_structure.py` **两个文件**各维护一份，
+     两处不同步会导致排除规则失效，因此两边都断言（打包脚本不在包内时跳过）。
 
 ⚠️ 测试全程用**临时数据库 + 临时导出目录**，不碰 `backend/campus_ai.db`，
    也不往 `backend/data_export/` 里丢垃圾。
@@ -77,7 +77,7 @@ db.add_all([
 ])
 db.commit()
 # ⚠️ 先把要用的 id 取出来再关 session：关了之后再读 ORM 属性会触发懒加载刷新，
-#    直接抛 DetachedInstanceError（这个测试第一版就是这么挂的）。
+#    直接抛 DetachedInstanceError。
 ALICE_ID, BOB_ID = u1.id, u2.id
 db.close()
 
@@ -92,9 +92,9 @@ snap_all = DX.collect()
 check("scope = all", snap_all.get("scope") == "all", str(snap_all.get("scope")))
 sq = snap_all.get("sqlite") or {}
 # ★ 库里除了本测试插的 alice / bob，还有启动时 seed 的**默认管理员 admin**
-#   还有评审演示账号 demo（自带一份示例时间表）。导出是「如实列出库里有什么」，
+#   还有演示账号 demo（自带一份示例时间表）。导出是「如实列出库里有什么」，
 #   所以各类行数都不能写死 —— 以库里的实际行数为准，同时仍然要求 alice / bob 都在。
-#   写死行数的代价已经出现过一次：给 demo 加示例课程后，这条断言就误报失败了。
+#   行数不能写死：库内账号与示例课程会随初始化数据调整。
 _expected_users = len(sq.get("usernames") or [])
 _db = get_session_factory()()
 _expected = (_db.query(Course).count(), _db.query(ChatSession).count(),
@@ -179,14 +179,23 @@ i_unlink = db_src.rfind("db_file.unlink()")   # 同上：顶部注释里也提�
 check("★ 换包的「输出」在 unlink() **之前**（否则输出的是已经没了的库）",
       0 <= i_audit2 < i_unlink, f"audit@{i_audit2} unlink@{i_unlink}")
 
-pack_src = Path("C:/Users/z1280/WorkBuddy/2026-10-12-11-02-53/gtest/pack_zip.py")
-if pack_src.exists():
-    check("★ pack_zip.py 排除了 data_export（里面是真实用户数据）",
-          '"data_export"' in pack_src.read_text(encoding="utf-8"))
-    check("★ gen_structure.py 也排除了 data_export（两处必须一致）",
-          '"data_export"' in (ROOT / "tools" / "gen_structure.py").read_text(encoding="utf-8"))
-else:
-    print("  [SKIP] 没找到 gtest/pack_zip.py，跳过打包排除规则断言")
+# 排除规则在「出包脚本」与「tools/gen_structure.py」各维护一份。出包脚本不在
+# 交付包内，若提供了 PACK_ZIP_PATH 就一并核对；无论如何，包内这一份必须自洽。
+_gen_src = (ROOT / "tools" / "gen_structure.py").read_text(encoding="utf-8")
+check("★ gen_structure.py 排除了 data_export（里面是真实用户数据）",
+      '"data_export"' in _gen_src)
+check("★ gen_structure.py 的前缀排除覆盖 campus_ai.db 及其 .bak（换包后旧库）",
+      '"backend/campus_ai.db"' in _gen_src and "EXCLUDE_REL_PREFIX" in _gen_src)
+
+pack_env = os.environ.get("PACK_ZIP_PATH", "")
+if pack_env:
+    pack_src = Path(pack_env)
+    if pack_src.exists():
+        _pack = pack_src.read_text(encoding="utf-8")
+        check("★ 出包脚本同样排除了 data_export（两处必须一致）",
+              '"data_export"' in _pack)
+    else:
+        print(f"  [SKIP] PACK_ZIP_PATH 指向的文件不存在：{pack_env}")
 
 print("\n" + "=" * 60)
 print(f"  结论: {_passed} 通过 / {_failed} 失败")

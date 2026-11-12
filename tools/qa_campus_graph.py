@@ -35,7 +35,7 @@ import numpy as np
 from PIL import Image
 
 # 本脚本只做交付前的质量核验，不参与运行，所以这三个包不进 requirements.txt。
-# 缺依赖时给人话，而不是让评审面对一段 traceback。
+# 缺依赖时给出可读提示，而不是直接抛出 traceback。
 try:
     from scipy import ndimage as ndi
 except ModuleNotFoundError:

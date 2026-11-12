@@ -1,8 +1,8 @@
 // @ts-nocheck
-/* 两个"真跑一遍"的验证，防止只看代码以为没问题：
-   1) 轮播：把 index.html 里的 heroCarousel() 原样抽出来，套上首屏 DOM 跑，
-      写成一个临时页，交给无头浏览器分别在 t=1s / t=7s 截图 ——
-      两张图不一样就说明真的在自动切换。
+/* 两项需真跑一遍的验证：
+   1) 轮播：把 index.html 里的 heroCarousel() 原样抽出来，套上首屏 DOM，
+      生成一个测试页，交给无头浏览器分别在 t=1s / t=7s 截图 ——
+      两张图不同即说明确实在自动切换。
    2) 天气：把 nav.js 里的 Open-Meteo 兜底代码原样抽出来跑，
       确认不配任何 Key 也能拿到实况。
    用法：node tools/behavior_test.js frontend */

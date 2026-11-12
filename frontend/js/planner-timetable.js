@@ -425,10 +425,10 @@ function entryForm(c, isEdit) {
     </p>
 
     <div id="f-course-fields" ${isActivity ? "hidden" : ""}>
-      <!-- 字段顺序（按用户指定）：教学楼 → 教室 → 教师 → 周次。
-           教师原来排在最前面，比教学楼还靠上；而填的时候一定是先想「在哪上课」，
-           最后才想到「谁上」。教师和教室都不是必填（只有课程名带 *），
-           所以两个都标「（选填）」，免得用户以为不填就存不了。 -->
+      <!-- 字段顺序：教学楼 → 教室 → 教师 → 周次。
+           按填写时的自然顺序排：先确定在哪上课，再补教室与教师。
+           教师和教室都不是必填（只有课程名带 *），
+           因此两项均标「（选填）」，避免被理解为不填则无法保存。 -->
       <div class="field">
         <label>教学楼（下拉选择或直接输入）</label>
         <input id="f-building" list="building-list" value="${escapeHtml(c.building || "")}"

@@ -43,26 +43,26 @@ def get_db():
 
 
 def init_db():
-    """首次运行建表并写入 6:00-23:00 空白时间槽（开发期用；生产建议用 Alembic 迁移）。"""
+    """首次运行建表并写入 06:00-23:00 空白时间槽（幂等；结构变更由 `_ensure_columns` 补充）。"""
     import models.orm  # noqa: F401 确保模型被注册
-    _reset_if_stale_package()  # 换了一份新的压缩包 -> 丢掉上一份留下的老库
+    _reset_if_stale_package()  # 换了一份新的压缩包 -> 丢弃上一份留下的数据库
     was_empty = _is_fresh_sqlite()   # 建表前判断：是不是一个全新的空库
-    _ensure_columns()          # 老库补新列（SQLite 没有自动迁移）
+    _ensure_columns()          # 既有数据库补新列（SQLite 没有自动迁移）
     Base.metadata.create_all(bind=get_engine())
     from seed import (seed_time_slots, migrate_course_dates, polish_slot_labels,
                       seed_canteens, seed_admin, seed_demo)
     db = get_session_factory()()
     try:
         seed_time_slots(db)
-        polish_slot_labels(db)     # 老库节次名去掉「第」字
+        polish_slot_labels(db)     # 既有数据库的节次名去掉「第」字
         migrate_course_dates(db)   # 旧 day 数据补 date
         seed_canteens(db)          # 食堂 + 档口（参考数据，以 data/canteens.json 为准）
         # 管理员账号（用户名/密码见 config.ADMIN_USERNAME / ADMIN_PASSWORD）。
         # ★ 放在最后：它依赖 users 表已建好，且不该影响任何参考数据的写入。
         # ★ 它是**幂等**的：每次启动都跑，已存在就什么都不做（不重置密码）。
         seed_admin(db)
-        # 评审演示账号（含 7 条示例课程），同样幂等：已存在就跳过，
-        # 不覆盖评审改过的课表。仅供演示，配空 DEMO_USERNAME 即不创建。
+        # 演示账号（含 7 条示例课程），同样幂等：已存在就跳过，
+        # 不覆盖已修改的课表。仅供演示，配空 DEMO_USERNAME 即不创建。
         seed_demo(db)
     finally:
         db.close()
@@ -123,8 +123,7 @@ def _marker_path():
 def _audit_before_reset(old: str, cur: str) -> None:
     """换包前的「数据输出」：把**全部**库数据 + 向量库数据打印出来并落一份 JSON。
 
-    ⚠️ 这里**必须自己吞异常**：导出只是"观测手段"，绝不能因为导出失败
-       就把换包流程带崩（那是用新故障换掉旧手段）。
+    ⚠️ 这里**必须自己吞异常**：导出只是观测手段，导出失败不应影响换包流程。
     ⚠️ 用同步调用，**不要**在这里 `asyncio.run()` —— 本函数是在 FastAPI 的
        lifespan 里被调用的，那时事件循环已经在跑，会直接抛
        "cannot be called from a running event loop"。
@@ -168,7 +167,7 @@ def _reset_if_stale_package():
         old = ""
     cur = _package_id()
 
-    # 没换包（old == cur），或老版本包没留标记、无从判断（not old）—— 都不动。
+    # 未换包（old == cur），或历史版本包未留标记、无从判断（not old）—— 均不处理。
     if not old or old == cur:
         return
 
@@ -239,7 +238,7 @@ def _ensure_columns():
     """给已存在的旧库补上后加的列（SQLite 用 ALTER TABLE ADD COLUMN 即可）。
 
     只处理「加了新字段」的增量场景；如果列已经存在会抛错，忽略即可。
-    老库的 courses 表若已存在，create_all 不会改结构，所以这里必须显式补列。
+    既有数据库的 courses 表若已存在，create_all 不会改结构，因此必须显式补列。
     """
     engine = get_engine()
     # 表名 -> [(列名, 类型定义)]
@@ -251,7 +250,7 @@ def _ensure_columns():
                        ("end_south", "VARCHAR(8) DEFAULT ''"),
                        ("start_north", "VARCHAR(8) DEFAULT ''"),
                        ("end_north", "VARCHAR(8) DEFAULT ''")],
-        # 管理员标记：老库没有这一列，补上后已有行默认 0（普通用户）。
+        # 管理员标记：既有数据库没有这一列，补上后已有行默认 0（普通用户）。
         # 管理员本身由 seed_admin 在启动时创建/升级，不靠这个默认值。
         "users": [("is_admin", "BOOLEAN DEFAULT 0")],
     }

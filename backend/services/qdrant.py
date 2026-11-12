@@ -257,7 +257,7 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
 
         # 兼容不同版本的 qdrant-client：
         #   1.19+ 移除了 client.search()，改用 client.query_points()（返回 .points）。
-        #   在旧版本上则回退到 search()。两条路都试，避免版本差异导致检索静默失效。
+        #   在历史版本上则回退到 search()。两条路都试，避免版本差异导致检索静默失效。
         hits = None
         if hasattr(client, "query_points"):
             resp = client.query_points(
@@ -268,7 +268,7 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
                 query_filter=user_filter,
             )
             hits = getattr(resp, "points", resp)
-        else:  # pragma: no cover - 旧版本兼容
+        else:  # pragma: no cover - 历史版本兼容
             hits = client.search(
                 collection_name=COLLECTION,
                 query_vector=vecs[0],
@@ -291,13 +291,14 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
 async def delete_user_memory(user_id: int) -> bool:
     """删除某个用户的**全部**向量记忆（注销账号时必须调用）。
 
-    ⚠️⚠️ 为什么这个方法必须存在（注意点，别再删掉它）：
+    ⚠️⚠️ 为什么这个方法必须存在：
       SQLite 的 `users.id` 是自增主键，但**没有 AUTOINCREMENT**，删掉最大的一行后
       新插入会**复用同一个 id**。而 Qdrant 里所有向量靠 payload.user_id 关联用户，
       如果注销时只删 SQLite、不删 Qdrant：
           张三(id=1) 注销 -> 李四注册又拿到 id=1 -> 检索到张三的全部情绪记忆
-      新用户直接「继承」了前一个人的隐私记录。已复现（残留 3 条含学号的记忆）。
-      **"AI 没说出来" ≠ "数据不在"** —— 提示词约束只能挡住嘴，挡不住库，必须在存储层真删。
+      新用户会继承前一位用户的隐私记录。
+      **"AI 没说出来" ≠ "数据不在"** —— 提示词约束只能限制输出，挡不住库，
+      必须在存储层真删。
 
     Returns:
         True 表示确实执行了删除（可能 0 条命中也算成功）；False 表示不可用/失败。
@@ -532,7 +533,7 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
                 score_threshold=min_score,
             )
             hits = getattr(resp, "points", resp)
-        else:  # pragma: no cover - 旧版本兼容
+        else:  # pragma: no cover - 历史版本兼容
             hits = client.search(
                 collection_name=DOCS_COLLECTION,
                 query_vector=vecs[0],
