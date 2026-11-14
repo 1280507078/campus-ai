@@ -111,11 +111,11 @@ def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
 
     ⚠️⚠️ 本函数必须**逐行等价**于 start-windows.bat 第 6 节那个 for /f 循环。
        最容易脱节的地方是「怎么从一行里取 IP」——
-       历史上正是这里出的错（见下方 TRAP 3）。
+       这里最容易与 .bat 脱节（见下方 TRAP 3）。
 
     ## TRAP 3：.bat 里 `for /f delims=:` 会**吃掉冒号**
 
-    旧 .bat 干过这件事：
+    .bat 里若写成下面这样就踩中这个陷阱：
         for /f "tokens=1,* delims=:" %%a in (...) do (
           set "LINE=%%a %%b"                                  ← 冒号没了
           for /f "tokens=2 delims=:" %%c in ("!LINE!") do ...  ← 再切一次，找不到冒号

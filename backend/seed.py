@@ -181,7 +181,7 @@ def seed_demo(db):
     @returns {int} 1 = 新建（含课表）；0 = 已存在 / 配置为空
     """
     from config import settings
-    from datetime import date as ddate, timedelta
+    from datetime import date as ddate, datetime, timedelta
     from models.orm import User, Course
     from routers.auth import hash_pwd      # 懒导入：避免循环引用
 
@@ -193,7 +193,10 @@ def seed_demo(db):
     if db.query(User).filter(User.username == name).first():
         return 0
 
-    u = User(username=name, hashed_password=hash_pwd(pwd), nickname="演示同学")
+    # 演示账号自带一份课表，不是「第一次进来」的新用户 —— 直接标记为看过，
+    # 否则演示时一登录就盖一层引导，正事没法讲。
+    u = User(username=name, hashed_password=hash_pwd(pwd), nickname="演示同学",
+             guide_seen_at=datetime.utcnow())
     db.add(u)
     db.flush()                              # 先拿到 u.id，课程要挂上去
 

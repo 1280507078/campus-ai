@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import logging
 import os
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_
@@ -110,7 +111,15 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise HTTPException(status_code=401, detail="登录状态已过期，请退出后重新登录")
     user = db.query(User).get(uid)
     if not user:
-        raise HTTPException(status_code=401, detail="账号不存在或已被删除，请重新注册")
+        # ★ 账号被注销（或整个库被重置）时，token 本身没过期，但人已经不在了。
+        #   必须与「token 过期」区分开：前端要明确告诉用户「账号已注销，数据已删除」，
+        #   而不是笼统的「登录已过期」—— 后者会让人反复重登，以为系统坏了。
+        #   用响应头带一个机器可读的原因，前端据它决定文案（common.js::api）。
+        raise HTTPException(
+            status_code=401,
+            detail="账号已注销或不存在，请重新登录或注册",
+            headers={"X-Auth-Reason": "account_deleted"},
+        )
     return user
 
 
@@ -170,11 +179,40 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
         username=data.username,
         hashed_password=hash_pwd(data.password),
         nickname=nickname,
+        # ★ 随机隔离键：向量记忆按它检索/删除，不再依赖会被复用的 users.id。
+        memory_scope=uuid.uuid4().hex,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    # ★ 防御性清理：users.id 没有 AUTOINCREMENT，新注册可能**复用**已注销用户的 id。
+    #   若上一位持有者注销时云端清理失败（网络抖动等），这里不补一刀，
+    #   新账号第一次情绪对话就会检索到别人的隐私记忆。
+    #   本账号此刻还没有写过任何向量；memory_scope 是新的，所以清理
+    #   只会命中的是「历史残留」，不会误删本账号的数据。
+    try:
+        from services import qdrant as memory
+        if memory.is_configured():
+            memory.delete_user_memory_sync(int(user.id), scope=user.memory_scope)
+    except Exception as e:                       # noqa: BLE001
+        logger.warning("注册时防御性清理旧向量失败（不影响注册）：%s: %s", type(e).__name__, e)
+
     return Token(access_token=create_token(user.id))
+
+
+def _ensure_memory_scope(user: User, db: Session) -> str:
+    """确保账号有随机记忆隔离键，并返回它。
+
+    老库补列后 `memory_scope` 是空串；空键会让情绪记忆 fail-closed（查不到、
+    也写不进），所以登录时补一次。正常账号直接返回，不写库。
+    """
+    scope = (getattr(user, "memory_scope", "") or "").strip()
+    if scope:
+        return scope
+    user.memory_scope = uuid.uuid4().hex
+    db.commit()
+    return user.memory_scope
 
 
 @router.post("/login", response_model=Token)
@@ -201,6 +239,8 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
     if needs_rehash(user.hashed_password):
         user.hashed_password = hash_pwd(data.password)
         db.commit()
+    # 老账号可能还没有隔离键（补列后为空）—— 登录时补上，否则情绪记忆查不到。
+    _ensure_memory_scope(user, db)
     return Token(access_token=create_token(user.id))
 
 
@@ -209,8 +249,26 @@ def me(user: User = Depends(get_current_user)):
     # is_admin 一定要带上：前端「我的」页据此决定要不要显示「管理后台」入口。
     # 这只是**显示开关**，真正的权限在后端 get_admin_user —— 前端改 localStorage
     # 顶多让按钮出现，进 admin.html 后请求 /api/admin/* 仍然是 403。
+    #
+    # guide_seen：这个账号是否看过首次引导。只看 localStorage 的话，
+    # 换手机 / 清缓存后同一个账号会被当成新用户再弹一遍 —— 以服务端为准。
     return {"id": user.id, "username": user.username, "nickname": user.nickname,
-            "is_admin": bool(getattr(user, "is_admin", False))}
+            "is_admin": bool(getattr(user, "is_admin", False)),
+            "guide_seen": getattr(user, "guide_seen_at", None) is not None}
+
+
+@router.post("/guide-seen")
+def mark_guide_seen(user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """记下「这个账号看过首次引导」—— 跨设备只弹一次的权威口径。
+
+    前端在引导关闭（完成 / 跳过 / Esc）时调用。重复调用幂等：
+    已经有时间戳就不再改，避免每次重看都把时间刷新。
+    """
+    if getattr(user, "guide_seen_at", None) is None:
+        user.guide_seen_at = datetime.utcnow()
+        db.commit()
+    return {"ok": True, "guide_seen": True}
 
 
 # ---------------- 账号设置：改昵称 / 改密码 / 注销 ----------------
@@ -256,18 +314,39 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     """注销账号：输入密码确认后，删除账号及其**全部**数据，不可恢复。
 
     要清的东西（漏一个都会出隐私事故）：
-      1. SQLite：课表 Course / 对话 ChatSession / 测评 Assessment / 用户 User
-      2. Qdrant：该用户的全部向量记忆（情绪陪伴的长期记忆）
+      1. SQLite：**所有**带 user_id 的表（课表 / 对话 / 测评 / 反馈 / 以后新增的），
+         以及 users 行本身 —— 清单由 `services/user_purge` 按 ORM 自动发现；
+      2. Qdrant：该用户的全部向量记忆（按 memory_scope + user_id 两把过滤器删）。
 
     ⚠️ 第 2 条**不能省**：users.id 没有 AUTOINCREMENT，注销后 id 会被下一个
-    注册的用户复用；向量记忆靠 payload.user_id 关联，不删就会让新用户
+    注册的用户复用；向量记忆靠 payload.memory_scope 关联，不删就会让新用户
     检索到前一个人的隐私记录（如含学号的历史对话）。
-    ⚠️ 取 user.id 必须在 db.delete(user) **之前** —— 删了就取不到了。
+    ⚠️ 取 user.id / memory_scope 必须在清除**之前** —— 删了就取不到了。
+    ⚠️ 清除失败（向量删不掉 / 某表仍有残留）直接 503 中止，SQLite 一行不动。
     """
     if not verify_pwd(user.hashed_password, data.password):
         raise HTTPException(status_code=400, detail="密码不正确，无法注销账号")
 
+    # ★ 管理员不能注销（最后一个管理员时）。
+    #   两个原因，任一都足够：
+    #     ① 管理员是数据大屏与反馈处理的**唯一入口**，删掉就没人能管后台；
+    #     ② 启动时 seed_admin 会按配置里的 ADMIN_USERNAME / ADMIN_PASSWORD
+    #        把不存在的管理员**重新建出来** —— 所谓注销只是暂时消失，
+    #        重启后又回来（还带着配置里的口令）。让用户以为删干净了，比拒绝更糟。
+    #   将来真有多名管理员时，允许「还有别的管理员」的情况下注销自己。
+    if bool(getattr(user, "is_admin", False)):
+        others = db.query(User).filter(User.is_admin.is_(True),
+                                       User.id != user.id).count()
+        if others == 0:
+            raise HTTPException(
+                status_code=403,
+                detail="管理员账号不能注销：它是数据大屏和反馈处理的唯一入口。"
+                       "要退出请用「退出登录」；确需更换管理员，"
+                       "请改 .env 里的 ADMIN_USERNAME 并用新账号重启。",
+            )
+
     uid = int(user.id)          # 先留存，后面 db.delete 之后就取不到了
+    mem_scope = (user.memory_scope or "").strip()   # 隔离键同理，先留存
 
     # --- 0) ★ 先把这个人的数据**输出**出来，再动手删---
     #    范围 = 「个人」：SQLite 的课表 / 情绪对话原文 / 测评 + 向量库条数，
@@ -276,6 +355,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     #    ⚠️ 向量条数先 await 出来再交给同步的导出模块：data_export **不开事件循环**
     #       （它同时被 lifespan 里的换包流程调用，那里已经在循环里了，见其文件头）。
     #    ⚠️ 整体 try 住：导出失败不能让用户注销不掉。
+    vec_points = None          # 向量条数（拿不到就按 0 报；下面的报告要用）
     try:
         from services import data_export
         # ⚠️ 必须在这里**自己导入** qdrant：本函数下面的「清向量」块里才写了
@@ -284,28 +364,42 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         #    `UnboundLocalError: cannot access local variable 'memory'`；
         #    该异常会被下面的 try 吞掉，表现为"注销成功但没有任何输出"。
         from services import qdrant as memory_svc
-        vec_points = await memory_svc.count_user_memory(uid)
+        vec_points = await memory_svc.count_user_memory(uid, scope=mem_scope)
         data_export.audit_user(uid, username=user.username,
                                vector_user_points=vec_points,
                                reason="用户主动注销账号")
     except Exception as e:                       # noqa: BLE001
         logger.warning("注销前的数据输出失败（不影响注销）：%s: %s", type(e).__name__, e)
 
-    # --- 1) 清 Qdrant 向量记忆（云端，可能超时/不可用，失败不阻塞注销）---
-    try:
-        from services import qdrant as memory
-        await memory.delete_user_memory(uid)
-    except Exception as e:
-        logger.warning("注销时清空向量记忆失败（不影响账号注销）：%s: %s", type(e).__name__, e)
+    # --- 1) 全量清除：向量记忆 + 所有带 user_id 的表 + users 行 ---
+    # ★ 表清单由 services/user_purge 按 ORM 自动发现（新增表不用改这里），
+    #   删完逐表复核；任何一张表还有残留就整体回滚，绝不留「孤儿数据」。
+    # ★ 向量删不掉同样中止：此时 SQLite 一行没动，账号还在，用户稍后可重试。
+    #   反过来先删 SQLite 就糟了 —— users.id 会被下一个人复用，而向量还挂着它。
+    from services import qdrant as memory
+    from services.user_purge import PurgeIncomplete, purge_account
 
-    # --- 2) 清 SQLite 关联数据 ---
-    # 显式删除，避免既有数据库缺少 ON DELETE CASCADE 时留下孤儿行
-    from models.orm import Course, ChatSession, Assessment
-    for model in (Course, ChatSession, Assessment):
-        db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
-    db.delete(user)
-    db.commit()
-    return {"ok": True}
+    vector_purge = None
+    if memory.is_configured():
+        def vector_purge(uid_, scope_):
+            return memory.delete_user_memory_sync(uid_, scope=scope_)
+
+    try:
+        report = purge_account(db, user, vector_purge=vector_purge)
+    except PurgeIncomplete as e:
+        logger.warning("注销中止：uid=%s 仍有残留 %s", uid, e.left)
+        raise HTTPException(
+            status_code=503,
+            detail="账号数据清理未完成，账号暂时没有注销。请稍后重试；多次失败请联系管理员处理。",
+        )
+    logger.info("注销完成：uid=%s 各表删除 %s", uid, report["deleted"])
+    # ★ 把「到底删了什么」一并回给前端：结果页要逐条打勾，而不是先画四个 ✓ 再说。
+    #   条数是删除前统计的真实行数（0 就如实报 0，UI 显示「无数据」）。
+    return {
+        "ok": True,
+        "deleted": report["deleted"],
+        "vectors": int(vec_points or 0),
+    }
 
 
 # ---------------- 扫码登录（演示级：链路完整，见 services/scan_login.py） ----------------

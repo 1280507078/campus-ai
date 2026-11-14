@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>时间表 · 学业规划 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261113a4" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261113a4" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261113a4" />
+  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261113a4" />
+  <link rel="stylesheet" href="css/style.css?v=20261115o" />
 </head>
 <body>
   <div class="container">
@@ -32,7 +32,7 @@
         <p class="muted">导入或手动填写每周时间表，点课程可直接跳到教学楼导航。排课占用会自动同步到「学业规划」。</p>
       </div>
       <div class="row">
-        <button class="btn ghost" onclick="importTimetable(event)" title="支持时间表截图 / Excel 时间表（.xls .xlsx）/ JSON / CSV">
+        <button class="btn ghost" data-guide="timetable-import" onclick="importTimetable(event)" title="支持时间表截图 / Excel 时间表（.xls .xlsx）/ JSON / CSV">
           <span class="h-ico" data-icon="upload" data-icon-size="16"></span>导入时间表
         </button>
         <button class="btn" onclick="saveTimetable()">保存时间表</button>
@@ -123,12 +123,12 @@
   <!-- 教学楼候选（表单里用 <input list> 引用，可下拉选也可自由输入） -->
   <datalist id="building-list"><!-- JS 填充 --></datalist>
 
-  <script src="js/config.js?v=20261113a4"></script>
-  <script src="js/campus.js?v=20261113a4"></script>
-  <script src="js/icons.js?v=20261113a4"></script>
-  <script src="js/common.js?v=20261113a4"></script>
+  <script src="js/config.js?v=20261115o"></script>
+  <script src="js/campus.js?v=20261115o"></script>
+  <script src="js/icons.js?v=20261115o"></script>
+  <script src="js/common.js?v=20261115o"></script>
   <!-- 注意顺序：core 必须在页脚本之前，页脚本依赖 core 里的 onEl / bootPlanner -->
-  <script src="js/planner-core.js?v=20261113a4"></script>
-  <script src="js/planner-timetable.js?v=20261113a4"></script>
+  <script src="js/planner-core.js?v=20261115o"></script>
+  <script src="js/planner-timetable.js?v=20261115o"></script>
 </body>
 </html>

@@ -5,7 +5,6 @@
     backend/build.txt            后端自报的构建号（/api/ping 直接读它）
     frontend/*.html              js/css 的 ?v= 查询参数（破浏览器缓存）
     frontend/login.html          页脚「构建 …」
-    包内结构.txt                 说明区里的「本次更新（构建 …）」
 
 这些位置手工维护容易遗漏一处，导致「横幅、接口、前端资源版本不一致」。
 构建号用于判断实际运行的代码版本，自身不一致会使排查失去依据。
@@ -146,7 +145,7 @@ def bump(tag: str) -> int:
     print("    还需人工确认（脚本不自动改，避免改坏文案）：")
     print("      - README.md / docs 里的文档举例用到的构建号")
     print()
-    print("    然后用 tools/gen_structure.py 重新生成包内结构.txt。")
+    print("    交付包不带逐文件清单；需要核对时再跑 tools/gen_structure.py。")
     return 0
 
 

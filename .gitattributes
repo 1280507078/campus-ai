@@ -1,6 +1,6 @@
 # 编码与换行策略 —— 本项目在中文 Windows 上演示，
 # cmd / pip / Navicat 等工具按「系统 ANSI 代码页(cp936/GBK)」读取文件，
-# 与 UTF-8 不匹配就会乱码或直接抛 UnicodeDecodeError。已踩过两次坑。
+# 与 UTF-8 不匹配就会乱码或直接抛 UnicodeDecodeError。
 
 # 【1】由系统编码读取的文件：关闭换行转换，保持 CRLF。
 #      -text 让 git 不做 CRLF<->LF 转换，避免检出后换行被改写。

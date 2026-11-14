@@ -32,7 +32,8 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
         )
 
     # 1) 检索这个用户此前说过的相关片段，让 AI「记得」他
-    past = await memory.search_memory(user.id, data.message, dim=EMBED_DIM)
+    past = await memory.search_memory(user.id, data.message, dim=EMBED_DIM,
+                                     scope=user.memory_scope)
 
     system = (
         "你是温柔、耐心的情绪陪伴助手。请认真倾听用户，共情他们的感受，"
@@ -66,6 +67,18 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
               "\n4. 不要说「根据我的记忆」「你之前提到过」这类话。"
         )
 
+    else:
+        # ★ 没有检索到任何记忆时，必须**明确告诉模型**「你什么都不知道」。
+        #   否则模型面对「我们之前聊过什么」这种引导式提问，会顺着编出
+        #   「我记得你提到过……」—— 用户会以为注销没删干净、数据在串号。
+        #   实际只是模型在讨好性补全。宁可承认没记录，也不要伪造记忆。
+        system += (
+            "\n\n⚠️ 本轮**没有**检索到任何历史记忆，你不知道这位同学过去说过什么。"
+            "\n· 他问「我们之前聊过什么」「你还记得我说过…吗」时，如实说明这边没有留下相关记录，"
+            "并邀请他重新讲讲；**绝不编造**曾经聊过的内容或细节。"
+            "\n· 不要使用「我记得你提到过」「根据我的记忆」这类句子。"
+        )
+
     messages = [
         {"role": "system", "content": system},
         *data.history[-10:],
@@ -90,9 +103,11 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
 
     # 3) 把此处对话写回长期记忆（失败不影响返回结果）
     try:
-        await memory.add_memory(user.id, data.message, role="user", dim=EMBED_DIM)
+        await memory.add_memory(user.id, data.message, role="user", dim=EMBED_DIM,
+                                    scope=user.memory_scope)
         if reply:
-            await memory.add_memory(user.id, reply, role="assistant", dim=EMBED_DIM)
+            await memory.add_memory(user.id, reply, role="assistant", dim=EMBED_DIM,
+                                    scope=user.memory_scope)
     except Exception as e:
         logger.warning("写入情绪记忆失败（不影响本次对话）：%s: %s", type(e).__name__, e)
 

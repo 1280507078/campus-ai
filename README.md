@@ -4,9 +4,9 @@
 
 <p>
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
-  <img alt="tests" src="https://img.shields.io/badge/tests-32%20suites-2EA043">
+  <img alt="tests" src="https://img.shields.io/badge/tests-36%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--13--a4-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--15--o-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -49,6 +49,7 @@
 | 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示 | `nav.html` |
 | 食堂档口 | 5 个食堂 / 63 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
 | 账号 | 注册 / 登录 / 扫码登录、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `scan-confirm.html` |
+| 首次引导 | 新用户登录后 5 步聚光灯导览：指页面里真实的控件、可跳过、返回后不再打扰；看过时间记在服务端，换设备不重弹，账号页可重看。管理员登录同样走一遍，换成管理端的 5 步（数据 / 趋势 / 反馈 / 主题 / 账号） | 全局（`js/common.js`） |
 | 反馈 | 学生提交反馈、查看自己的历史 | `feedback.html` |
 | 管理端 | 数据看板（ECharts）、反馈处理 | `admin.html` `admin-feedback.html` |
 
@@ -114,13 +115,13 @@
 │   ├── js/                   # 页面逻辑 + 公共模块
 │   │                         #   campus-graph.js：校园步道路网 + Dijkstra（导航页）
 │   └── vendor/               # 本地第三方（ECharts 等），不依赖 CDN
-├── tools/                    # 32 个 test_* 脚本（后端 19 / 前端 13）+ 构建/编码/路网工具
+├── tools/                    # 36 个 test_* 脚本（后端 23 / 前端 13）+ 构建/编码/路网工具
 ├── Dockerfile                # 非 root 运行 + HEALTHCHECK
 ├── start-windows.bat         # Windows 一键启动（装依赖 + 挑局域网 IP + 自测）
-└── docs/                     # 技术文档（md + pdf）与配图
+└── docs/                     # 技术文档与 README（md + pdf），以及配图
 ```
 
-> 上表为**仓库**结构。发布包另含 `backend/.env`（演示配置）与 `包内结构.txt`；技术文档见 `docs/技术文档.pdf`。
+> 上表为**仓库**结构。发布包另含 `backend/.env`（演示配置）；技术文档的可打印版见 `docs/技术文档.pdf`，而 `docs/技术文档.md` 与 `docs/README.pdf` 这两份可读版随提交包提供。
 
 ### 3.4 四个关键设计
 
@@ -287,7 +288,7 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 
 | 想做 | 命令 | 说明 |
 |------|------|------|
-| 后端契约 | `python tools/test_rag_docs.py`（另有 `test_study_agent.py` / `test_scan_login_contract.py` / `test_data_export.py` 等后端脚本，共 19 个） | 脚本式，自带「结论: N 通过 / M 失败」与退出码 |
+| 后端契约 | `python tools/test_rag_docs.py`（另有 `test_study_agent.py` / `test_scan_login_contract.py` / `test_data_export.py` 等后端脚本，共 23 个） | 脚本式，自带「结论: N 通过 / M 失败」与退出码 |
 | 故障注入 | `python tools/test_llm_fault.py` | 本地假模型返回 429 / 500 / 坏 JSON / 空 choices，断言接口仍 200 且有降级文案 |
 | 口令与限流 | `python tools/test_password_hash.py` / `python tools/test_rate_limit.py` | 哈希形状、老明文升级、改密注销；四类接口的 429 与用户隔离 |
 | 入口清洗 | `python tools/test_timetable_dirty.py` | 非法日期/越界节次/超长字段不许进库，且不能撑大删除区间 |
@@ -303,7 +304,7 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 | Agent 路由评测 | `python tools/eval_agent.py` | 离线，只跑路由函数，秒级不花钱 |
 | Agent 端到端 | `python tools/eval_agent.py --live` | 真跑接口，单条不超过 50 秒（受总预算约束） |
 
-共 32 个 `test_*` 脚本（后端 19、前端 13）。CI 配置在 `.github/workflows/ci.yml`：后端契约 + 覆盖率、前端静态守卫、e2e + 无障碍、镜像构建。
+共 36 个 `test_*` 脚本（后端 23、前端 13）。CI 配置在 `.github/workflows/ci.yml`：后端契约 + 覆盖率、前端静态守卫、e2e + 无障碍、镜像构建。
 
 ### 7.1 一个关键实现细节：课表按「周次」存，不按日期铺开
 

@@ -53,12 +53,14 @@ backend/*.db.bak-*
 .package_marker
 backend/.package_marker
 
-# 交付压缩包本身（避免「包里有包」，上一轮就是这样把 502KB 的旧包打进新包）
+# 交付压缩包本身（避免「包里有包」）
 campus-ai.zip
 *.zip
 
 # 过程截图 / 调试用图（只用于开发时肉眼比对，不是交付物）
 screenshots/
+# qa_campus_graph.py 生成的比对图：可随时重跑生成，不进仓库
+tools/qa_campus_graph.png
 
 # 本地测试依赖的软链（指向 /tmp/node_modules，不该进仓库）
 node_modules
@@ -68,6 +70,5 @@ reports/agent_eval_*.json
 reports/coverage.txt
 reports/*.report.html
 
-# 逐文件清单：由 tools/gen_structure.py 扫描目录生成，只服务于完整交付包，
-# 不是源码。改任何文件都会让它过期，留在仓库里只会每次都要重生成一遍。
+# 逐文件清单：tools/gen_structure.py 生成的本地核对物，不进仓库也不进交付包。
 包内结构.txt

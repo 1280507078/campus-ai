@@ -8,11 +8,13 @@
 设计要点：
   1. **全程降级**：没装 qdrant-client、没填 URL/Key、网络不通、检索超时……
      任何一环出问题都只是「拿不到记忆」，绝不影响正常对话。
-  2. **按用户隔离**：所有向量都带 payload.user_id，检索时强制过滤，
-     保证 A 同学的情绪记录绝不会被 B 同学检索到。
-     ⚠️ 注销账号时**必须**调 `delete_user_memory()` 把该用户的向量一并删掉：
-     因为 users.id 没有 AUTOINCREMENT，id 会被新注册的用户复用，
-     不清就会导致「新用户继承旧用户的隐私记忆」。详见该函数的注释。
+  2. **按用户隔离**：所有向量都带 payload.memory_scope（注册时生成的随机串），
+     检索时强制按它过滤，保证 A 同学的情绪记录绝不会被 B 同学检索到。
+     ⚠️ **不要退回按 users.id 隔离**：id 没有 AUTOINCREMENT，注销后会被新用户
+     复用；一旦云端删除失败，新用户就会检索到前一个人的隐私数据。
+     随机 scope 由数据库持久化，注销后不会再次出现，天然免疫 id 复用。
+     ⚠️ 注销账号时**必须**调 `delete_user_memory()`：scope 不重复只能保证
+     「不串号」，删不掉的数据仍然留在库里，属于没有履行的删除承诺。
   3. **集合按需创建**：首次写入时自动建集合。维度由实际用的 embedding
      模型决定（embedding-3 = 2048 维，embedding-2 = 1024 维），
      建好后若维度不符会重建（开发期常见，避免卡住）。
@@ -172,30 +174,39 @@ def clear_all_memory() -> dict:
 
 
 def _ensure_user_index(client, collection: str = COLLECTION) -> None:
-    """给 payload.user_id 建整数索引。
+    """给 payload.user_id / memory_scope 建索引。
 
     Qdrant Cloud 有一条硬性要求：**只要检索时带 filter，被过滤的字段就必须先建索引**，
     否则查询直接返回 400（Index required but not found）。
-    按 user_id 过滤做用户隔离，所以这个索引是必需的。
+    用户隔离按 memory_scope 过滤、注销清理还要按 user_id 兜底，两个索引都必需。
     """
-    try:
-        from qdrant_client.models import PayloadSchemaType
+    from qdrant_client.models import PayloadSchemaType
 
-        client.create_payload_index(
-            collection_name=collection,
-            field_name="user_id",
-            field_schema=PayloadSchemaType.INTEGER,
-        )
-        logger.info("Qdrant payload 索引 user_id 已就绪（%s）。", collection)
-    except Exception as e:
-        # 索引已存在时会抛错，这属于正常情况，不必升级为警告噪音
-        logger.debug("创建 user_id 索引时返回：%s: %s", type(e).__name__, e)
+    for field, schema in (("user_id", PayloadSchemaType.INTEGER),
+                          ("memory_scope", PayloadSchemaType.KEYWORD)):
+        try:
+            client.create_payload_index(
+                collection_name=collection,
+                field_name=field,
+                field_schema=schema,
+            )
+            logger.info("Qdrant payload 索引 %s 已就绪（%s）。", field, collection)
+        except Exception as e:
+            # 索引已存在时会抛错，这属于正常情况，不必升级为警告噪音
+            logger.debug("创建 %s 索引时返回：%s: %s", field, type(e).__name__, e)
 
 
-async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 2048) -> bool:
-    """把一条对话写入长期记忆。失败返回 False（不抛异常）。"""
+async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 2048,
+                     scope: str = "") -> bool:
+    """把一条对话写入长期记忆。失败返回 False（不抛异常）。
+
+    ★ `scope` 是账号的随机记忆隔离键（users.memory_scope），必须由调用方传入。
+      没有 scope 就**不写**：写进去也检索不到（检索端 fail-closed），
+      不如直接跳过，省一次向量化调用。
+    """
     text = (text or "").strip()
-    if not text or not is_configured():
+    scope = (scope or "").strip()
+    if not text or not scope or not is_configured():
         return False
     client = get_qdrant()
     if client is None or not _ensure_collection(dim):
@@ -215,7 +226,8 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
                 id=str(uuid.uuid4()),
                 vector=vecs[0],
                 payload={
-                    "user_id": int(user_id),
+                    "user_id": int(user_id),        # 仅用于审计/导出，不作为隔离依据
+                    "memory_scope": scope,          # ★ 隔离键：随机、永不复用
                     "text": text[:500],
                     "role": role,
                     "ts": int(time.time()),
@@ -229,14 +241,20 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
 
 
 async def search_memory(user_id: int, query: str, top_k: int = 3,
-                        min_score: float = 0.35, dim: int = 2048) -> list:
+                        min_score: float = 0.35, dim: int = 2048,
+                        scope: str = "") -> list:
     """按语义检索该用户的历史记忆。
+
+    ★★ **fail-closed**：没有 `scope` 就返回空，绝不退回按 `user_id` 查。
+       `users.id` 会被复用（没有 AUTOINCREMENT），按 id 检索正是
+       「新账号继承旧记忆」的路径；宁可这次没有记忆，也不能串号。
 
     Returns:
         相关片段文本列表（0~top_k 条）。任何异常都返回 []，不影响对话。
     """
     query = (query or "").strip()
-    if not query or not is_configured():
+    scope = (scope or "").strip()
+    if not query or not scope or not is_configured():
         return []
     client = get_qdrant()
     if client is None or not _ensure_collection(dim):
@@ -252,7 +270,7 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
         from qdrant_client.models import Filter, FieldCondition, MatchValue
 
         user_filter = Filter(must=[
-            FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
+            FieldCondition(key="memory_scope", match=MatchValue(value=scope))
         ])
 
         # 兼容不同版本的 qdrant-client：
@@ -288,21 +306,34 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
         return []
 
 
-async def delete_user_memory(user_id: int) -> bool:
-    """删除某个用户的**全部**向量记忆（注销账号时必须调用）。
+def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> bool:
+    """删除某个用户的**全部**向量记忆（同步核心，可重试、删完验证）。
 
     ⚠️⚠️ 为什么这个方法必须存在：
       SQLite 的 `users.id` 是自增主键，但**没有 AUTOINCREMENT**，删掉最大的一行后
-      新插入会**复用同一个 id**。而 Qdrant 里所有向量靠 payload.user_id 关联用户，
+      新插入会**复用同一个 id**。而 Qdrant 里所有向量靠 payload 关联用户，
       如果注销时只删 SQLite、不删 Qdrant：
           张三(id=1) 注销 -> 李四注册又拿到 id=1 -> 检索到张三的全部情绪记忆
       新用户会继承前一位用户的隐私记录。
       **"AI 没说出来" ≠ "数据不在"** —— 提示词约束只能限制输出，挡不住库，
       必须在存储层真删。
 
+    ★ 两把过滤器都删（`memory_scope` + `user_id`）：
+      · memory_scope 是当前隔离键，正常账号的向量都在它名下；
+      · user_id 兜底早期（还没有 scope 字段时）写入的老向量。
+      两把都删完、都 count 到 0 才算成功；只删一把会留下另一把的残留。
+
+    ★ 语义（调用方**必须**区分两种 False）：
+      · 集合不存在 / 删后确认 0 条  -> True（清干净了）
+      · 未配置 Qdrant / 连不上     -> False（调用方结合 is_configured() 判断）
+      · 删了但**验证仍有残留**      -> False（绝不能当作成功）
+
+    ★ 为什么删完还要 count 一遍：Qdrant 的 delete 返回 acknowledged，
+      只代表「收到了指令」，不代表「删完了」。只看 acknowledged 就当成清干净，
+      网络半途失败时向量仍留在库里 —— 不验证就会把失败当成功。
+
     Returns:
-        True 表示确实执行了删除（可能 0 条命中也算成功）；False 表示不可用/失败。
-        失败不抛异常 —— 账号该注销还是要注销，不能因为云服务抽风就卡住用户。
+        True 表示确认清干净（可能本来 0 条也算成功）；False 表示未配置/失败。
     """
     if not is_configured():
         return False
@@ -310,31 +341,73 @@ async def delete_user_memory(user_id: int) -> bool:
     if client is None:
         return False
 
+    from qdrant_client.models import Filter, FieldCondition, MatchValue, FilterSelector
+
+    # 集合不存在 = 本来就干净，直接成功（否则下面的 count 会把「没集合」误判成失败）
     try:
-        from qdrant_client.models import Filter, FieldCondition, MatchValue, FilterSelector
-
-        client.delete(
-            collection_name=COLLECTION,
-            points_selector=FilterSelector(filter=Filter(must=[
-                FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
-            ])),
-        )
-        logger.info("已清空 user_id=%s 的全部向量记忆。", user_id)
+        client.get_collection(COLLECTION)
+    except Exception:
         return True
-    except Exception as e:
-        # 集合不存在也算「清干净了」
-        logger.warning("清空 user_id=%s 的向量记忆失败：%s: %s", user_id, type(e).__name__, e)
-        return False
+
+    scope = (scope or "").strip()
+    filters = []
+    if scope:
+        filters.append(("memory_scope=%s" % scope[:8], Filter(must=[
+            FieldCondition(key="memory_scope", match=MatchValue(value=scope))
+        ])))
+    filters.append(("user_id=%s" % user_id, Filter(must=[
+        FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
+    ])))
+
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            for _label, flt in filters:
+                client.delete(
+                    collection_name=COLLECTION,
+                    points_selector=FilterSelector(filter=flt),
+                )
+        except Exception as e:
+            last_err = e
+            logger.warning("删除 user_id=%s 的向量失败（第 %s 次）：%s: %s",
+                           user_id, attempt + 1, type(e).__name__, e)
+            continue
+        try:
+            remaining = 0
+            for _label, flt in filters:
+                res = client.count(collection_name=COLLECTION, count_filter=flt, exact=True)
+                remaining += int(getattr(res, "count", 0) or 0)
+            if remaining == 0:
+                if attempt:
+                    logger.info("user_id=%s 的向量已确认清空（第 %s 次尝试）。",
+                                user_id, attempt + 1)
+                return True
+            last_err = RuntimeError("删除后仍有 %s 条残留" % remaining)
+            logger.warning("user_id=%s 删除后仍有 %s 条残留（第 %s 次尝试）。",
+                           user_id, remaining, attempt + 1)
+        except Exception as e:
+            last_err = e
+            logger.warning("验证 user_id=%s 残留数失败（第 %s 次）：%s: %s",
+                           user_id, attempt + 1, type(e).__name__, e)
+    logger.warning("user_id=%s 的向量清理未确认：%s", user_id, last_err)
+    return False
 
 
-async def count_user_memory(user_id: int) -> int | None:
+async def delete_user_memory(user_id: int, scope: str = "") -> bool:
+    """异步包装：注销接口（async def）里调用，实际删除走同步核心。"""
+    import asyncio
+    return await asyncio.to_thread(delete_user_memory_sync, user_id, 2, scope)
+
+
+async def count_user_memory(user_id: int, scope: str = "") -> int | None:
     """数一下某个用户在向量库里还有多少条记忆（拿不到就返回 None）。
 
     给 `services/data_export.py` 用：注销账号前要把这个人的数据**输出**出来，
     只报 SQLite 那几张表是不够的，向量库存了什么同样是用户数据的一部分。
 
-    与 `delete_user_memory` 用**同一个过滤字段**（payload.user_id）——
-    字段名必须一致，写错会得到一个恒为 0 的"看起来很正常"的答案。
+    ★ 与 `delete_user_memory` 用**同一批过滤字段**（memory_scope + user_id）：
+      只数 user_id 会把「还没有 scope 时代写的老向量」算进去，
+      只数 scope 又会漏掉老向量 —— 两把相加才是这个人的全部。
     """
     if not is_configured():
         return None
@@ -344,14 +417,23 @@ async def count_user_memory(user_id: int) -> int | None:
     try:
         from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-        res = client.count(
-            collection_name=COLLECTION,
-            count_filter=Filter(must=[
-                FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
-            ]),
-            exact=True,
-        )
-        return int(getattr(res, "count", 0) or 0)
+        flts = [Filter(must=[
+            FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
+        ])]
+        scope = (scope or "").strip()
+        if scope:
+            flts.append(Filter(must=[
+                FieldCondition(key="memory_scope", match=MatchValue(value=scope))
+            ]))
+        total = 0
+        for flt in flts:
+            res = client.count(
+                collection_name=COLLECTION,
+                count_filter=flt,
+                exact=True,
+            )
+            total += int(getattr(res, "count", 0) or 0)
+        return total
     except Exception as e:
         logger.warning("统计 user_id=%s 的向量条数失败：%s: %s", user_id, type(e).__name__, e)
         return None

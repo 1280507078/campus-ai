@@ -160,12 +160,14 @@ DX.EXPORT_DIR = _bak
 print("\n--- ④ 静态守卫：顺序与排除规则 ---")
 auth_src = (BACKEND / "routers" / "auth.py").read_text(encoding="utf-8")
 i_audit = auth_src.find("data_export.audit_user")
-# ⚠️ 用 rfind 而不是 find：**文档字符串里也提到了 `db.delete(user)`**
-#    （"取 user.id 必须在 db.delete(user) 之前"），用 find 会匹配到那句注释，
-#    导致这条守卫恒失败 —— 断言写错方向比不写更糟。
-i_delete = auth_src.rfind("db.delete(user)")
-check("★ auth.py 里「输出」必须出现在 db.delete(user) **之前**",
-      0 <= i_audit < i_delete, f"audit@{i_audit} delete@{i_delete}")
+# 删除动作在 services/user_purge.purge_account（全表自动清除），
+# 所以这里的位置守卫是「输出必须先于 purge_account 调用」；
+# 真正的 db.delete(user) 在 user_purge.py 里，另行断言存在。
+i_purge = auth_src.find("purge_account(db, user")
+check("★ auth.py 里「输出」必须出现在清除 **之前**",
+      0 <= i_audit < i_purge, f"audit@{i_audit} purge@{i_purge}")
+purge_src = (BACKEND / "services" / "user_purge.py").read_text(encoding="utf-8")
+check("★ 删除动作（db.delete(user)）在 purge 服务里", "db.delete(user)" in purge_src)
 check("auth.py 注销时取了该用户的向量条数（count_user_memory）",
       "count_user_memory" in auth_src)
 

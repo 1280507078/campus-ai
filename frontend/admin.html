@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>数据大屏 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261113a4" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261113a4" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261113a4" />
+  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
   <script>
     (function () {
       try {
@@ -19,7 +19,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261113a4" />
+  <link rel="stylesheet" href="css/style.css?v=20261115o" />
 </head>
 <body>
   <!--
@@ -47,12 +47,26 @@
     </header>
 
     <!-- 非管理员 / 未登录时只显示这一块，数据与反馈区一律不渲染 -->
+    <!-- 会话失效横幅：账号被注销 / token 过期时压在数据上面，
+         不把已经看到的数字一把抹掉（用户往往正想看「删完之后还剩什么」）。 -->
+    <div class="adm-auth-lost" id="ad-auth-lost" role="status" hidden>
+      <span class="aal-ico" aria-hidden="true">!</span>
+      <span class="aal-body">
+        <b class="aal-title">登录已失效</b>
+        <span class="aal-text">请重新登录后再看数据。</span>
+      </span>
+      <a class="btn sm" href="login.html">重新登录</a>
+    </div>
+
     <div class="card acc-card" id="ad-denied" hidden>
-      <h3 class="acc-title">没有访问权限</h3>
+      <h3 class="acc-title" id="ad-denied-title">没有访问权限</h3>
       <p class="muted acc-note-top" id="ad-denied-msg">
         这个页面只有管理员账号可以打开。
       </p>
-      <a class="btn ghost sm" href="account.html">回到我的</a>
+      <div class="row" style="gap:10px; flex-wrap:wrap;">
+        <a class="btn ghost sm" href="account.html" id="ad-denied-back">回到我的</a>
+        <a class="btn sm" href="login.html" id="ad-denied-login" hidden>重新登录</a>
+      </div>
     </div>
 
     <div id="ad-body" hidden>
@@ -65,7 +79,8 @@
         <div class="adm-kpis" id="ad-kpis"></div>
 
         <div class="adm-grid">
-          <figure class="adm-card adm-span2">
+          <!-- data-guide：首次引导「趋势与分布」那一步要框住整张卡（不只是画布） -->
+          <figure class="adm-card adm-span2" data-guide="admin-trend">
             <figcaption class="adm-cap">近 7 天走势</figcaption>
             <div class="adm-chart" id="ch-daily"></div>
           </figure>
@@ -111,11 +126,11 @@
     </div>
   </main>
 
-  <script src="js/config.js?v=20261113a4"></script>
-  <script src="js/icons.js?v=20261113a4"></script>
-  <script src="js/common.js?v=20261113a4"></script>
+  <script src="js/config.js?v=20261115o"></script>
+  <script src="js/icons.js?v=20261115o"></script>
+  <script src="js/common.js?v=20261115o"></script>
   <!-- ★ ECharts 用**本地文件**，不走 CDN：部署环境常常无外网，走 CDN 会白屏 -->
-  <script src="js/vendor/echarts.min.js?v=20261113a4"></script>
-  <script src="js/admin.js?v=20261113a4"></script>
+  <script src="js/vendor/echarts.min.js?v=20261115o"></script>
+  <script src="js/admin.js?v=20261115o"></script>
 </body>
 </html>

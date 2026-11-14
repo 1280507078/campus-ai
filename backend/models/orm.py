@@ -17,6 +17,17 @@ class User(Base):
     # 页面上也没有任何「把自己变成管理员」的入口，只能由 seed_admin 在
     # 启动时按配置创建（否则谁都能提权）。
     is_admin = Column(Boolean, default=False, nullable=False, server_default="0")
+    # 向量记忆的隔离键：注册时生成一次随机串，此后不变。
+    # ★ 不用 users.id 当隔离键 —— id 没有 AUTOINCREMENT，注销后会被下一个注册
+    #   的人复用；一旦云端删除失败，新账号就会检索到前一个人的隐私数据。
+    #   随机 scope 不复用，删除失败最多留一份「查不到」的孤儿数据，不会串号。
+    # 空串 = 老库刚补列还没回填，启动时由 database._backfill_memory_scope() 补。
+    memory_scope = Column(String(64), default="", server_default="")
+    # 首次引导看过的时间。NULL = 还没看过。
+    # ★ 放服务端而不是只靠 localStorage：同一个账号换手机 / 清浏览器缓存后
+    #   仍然是「看过」，不会把新手指引再放一遍。老库补列时把「已经有数据」
+    #   的账号回填成看过（见 database._backfill_guide_seen）。
+    guide_seen_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     courses = relationship("Course", back_populates="owner", cascade="all, delete-orphan")

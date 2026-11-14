@@ -3788,9 +3788,11 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   opacity: .95;
 }
 /* 内容压在上面：不加这条，fixed 层会盖住卡片的圆角与阴影。
-   两张页面共用同一层：首页是 .container，登录页是 .auth-page。 */
-.campus-deco + .container,
-.campus-deco + .auth-page { position: relative; z-index: 1; }
+   全站共用同一层：正文容器是 .container，登录页是 .auth-page。
+   用 `~` 而非 `+`：这一层由 common.js 插到 body 最前面，顶栏随后也会 prepend
+   到它前面，紧邻关系不成立。 */
+.campus-deco ~ .container,
+.campus-deco ~ .auth-page { position: relative; z-index: 1; }
 @media (max-width: 640px) {
   .campus-deco { width: 78vw; }
 }
@@ -3979,3 +3981,274 @@ html[data-theme="dark"] .topbar .logo .logo-svg {
   animation-duration: .75s;
   animation-timing-function: cubic-bezier(.4, 0, .2, 1);
 }
+
+/* ---------- 登录页的状态说明条 ----------
+   两种来源：① token 过期被踢回来；② 账号已注销（后端 X-Auth-Reason: account_deleted）。
+   注销那一类必须**说清楚数据已删除**：否则用户会以为是登录坏了，反复重试。
+   颜色全走令牌，三套主题（含护眼 / 暗色）都不需要单独覆盖。 */
+.auth-notice {
+  display: flex; gap: 10px; align-items: flex-start;
+  margin: -6px 0 18px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--chip-neutral-bg, var(--card));
+  font-size: 13px; line-height: 1.65; color: var(--ink-soft);
+}
+.auth-notice[hidden] { display: none; }
+.auth-notice .an-ico {
+  flex: 0 0 18px; width: 18px; height: 18px; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 12px; font-weight: 700; color: #fff;
+  background: var(--ink-faint);
+}
+.auth-notice .an-body { min-width: 0; }
+.auth-notice b { display: block; margin-bottom: 2px; font-size: 13.5px; color: var(--ink); }
+.auth-notice.is-deleted { background: var(--danger-bg); border-color: var(--danger-line); }
+.auth-notice.is-deleted .an-ico { background: var(--danger-ink); }
+.auth-notice.is-expired { background: var(--warn-bg); border-color: var(--warn-line); }
+.auth-notice.is-expired .an-ico { background: var(--warn-ink); }
+
+/* ---------- 数据大屏的「会话失效」横幅 ----------
+   账号被注销后，这一页的轮询会一直 401。只写一句「取数失败，一会儿自动重试」，
+   用户完全不知道账号已经不存在了，只会以为看板坏了。 */
+.adm-auth-lost {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 16px; padding: 10px 14px;
+  border: 1px solid var(--danger-line); border-radius: var(--r-md);
+  background: var(--danger-bg); color: var(--danger-ink);
+  font-size: 13px; line-height: 1.6;
+}
+.adm-auth-lost[hidden] { display: none; }
+.adm-auth-lost .aal-ico {
+  flex: 0 0 18px; width: 18px; height: 18px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--danger-ink); color: #fff;
+  font-size: 12px; font-weight: 700;
+}
+.adm-auth-lost .aal-body { min-width: 0; display: flex; flex-direction: column; }
+.adm-auth-lost .aal-title { font-size: 13.5px; color: var(--ink); }
+.adm-auth-lost .aal-text { color: var(--ink-soft); }
+.adm-auth-lost .btn { margin-left: auto; }
+
+/* ---------- 注销完成结果页 ---------- */
+.acc-done {
+  position: fixed; inset: 0; z-index: 95;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(10, 14, 24, .58);
+  backdrop-filter: blur(2px);
+}
+.acc-done-card {
+  width: min(440px, 100%); max-height: calc(100vh - 40px); overflow: auto;
+  padding: 24px 22px 18px; text-align: center;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--shadow-lg);
+}
+.acc-done-ico {
+  width: 46px; height: 46px; margin: 0 auto 12px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 22px; font-weight: 700;
+  color: var(--ok-ink); background: var(--ok-soft);
+}
+.acc-done-card h2 { margin: 0 0 6px; font-size: 19px; color: var(--ink); }
+.acc-done-sub { margin: 0 0 14px; font-size: 13.5px; line-height: 1.7; color: var(--ink-soft); }
+.acc-done-list {
+  margin: 0 0 14px; padding: 12px 14px; list-style: none; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--chip-neutral-bg, var(--card));
+  font-size: 13px; line-height: 1.9; color: var(--ink-soft);
+}
+.acc-done-list li { display: flex; gap: 8px; }
+.acc-done-list li::before { content: "✓"; color: var(--ok-ink); font-weight: 700; }
+.acc-done-note { margin: 0 0 16px; font-size: 12.5px; line-height: 1.7; color: var(--ink-faint); }
+.acc-done-auto { margin: 10px 0 0; font-size: 12px; }
+
+/* ============================================================
+   首次引导（聚光灯 + 气泡）
+   ------------------------------------------------------------
+   「挖洞」是用**超大 box-shadow** 做的，不是 SVG 遮罩：一条 9999px 的阴影
+   把四周全压暗，只有目标元素那块是亮的。好处是不用算路径、不用管窗口变大变小。
+   气泡与按钮全部走令牌上色，三套主题（白天 / 护眼 / 黑夜）都成立；
+   只有「下一步」的白字是彩底上的文字，任何主题都不翻转。
+   ============================================================ */
+.guide-mask { position: fixed; inset: 0; z-index: 90; }
+
+.guide-spot {
+  position: fixed; z-index: 91; pointer-events: none;
+  border-radius: 14px;
+  /* 顺序很重要：光环写在 9999px 挖洞阴影**前面**，才会压在暗罩之上、贴着目标发光；
+     写后面会被那圈超大阴影盖掉，看着还是一条没描边的黑洞。 */
+  box-shadow:
+    0 0 0 3px rgba(99, 102, 241, .55),
+    0 0 26px 6px rgba(99, 102, 241, .35),
+    0 0 0 9999px rgba(10, 14, 24, .62);
+  transition: left .22s var(--ease), top .22s var(--ease),
+              width .22s var(--ease), height .22s var(--ease);
+}
+html[data-theme="dark"] .guide-spot {
+  box-shadow:
+    0 0 0 3px rgba(165, 180, 252, .55),
+    0 0 26px 6px rgba(99, 102, 241, .45),
+    0 0 0 9999px rgba(4, 7, 16, .70);
+}
+
+.guide-pop {
+  position: fixed; z-index: 92; width: min(324px, calc(100vw - 24px));
+  padding: 15px 17px 13px;
+  background: var(--card);
+  border: 1px solid transparent;
+  border-radius: 22px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;                 /* 顶部那条进度条要跟着圆角裁 */
+  animation: guide-in .42s var(--ease) both;
+}
+@keyframes guide-in {
+  from { opacity: 0; transform: translateY(8px) scale(.96); }
+  to   { opacity: 1; transform: none; }
+}
+/* 顶部渐变进度条：比「2 / 5」更快读懂"还剩几步"（宽度由 JS 写进 --p） */
+.guide-pop::before {
+  content: ""; position: absolute; left: 0; top: 0; height: 3px;
+  width: var(--p, 0%);
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(90deg, var(--brand), var(--brand-2));
+  transition: width .38s var(--ease);
+}
+/* 每一步切换时内容轻轻淡上来（render 会重建 DOM，动画自然重播） */
+.guide-head, .guide-text, .guide-foot { animation: guide-fade .3s var(--ease) both; }
+.guide-text { animation-delay: .04s; }
+.guide-foot { animation-delay: .08s; }
+@keyframes guide-fade {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.guide-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.guide-count {
+  font-size: 11.5px; font-weight: 700; letter-spacing: .3px;
+  color: var(--brand-text); background: var(--brand-soft);
+  padding: 2px 8px; border-radius: 999px;
+}
+.guide-head strong { font-size: 15.5px; letter-spacing: -.01em; color: var(--ink); }
+.guide-x {
+  margin-left: auto; border: none; background: transparent; cursor: pointer;
+  color: var(--ink-faint); font-size: 14px; line-height: 1;
+  padding: 4px 2px; border-radius: var(--r-sm);
+}
+.guide-x:hover { color: var(--ink); }
+
+.guide-text { margin: 0 0 12px; font-size: 13.5px; line-height: 1.7; color: var(--ink-soft); }
+
+.guide-foot { display: flex; align-items: center; gap: 8px; }
+.guide-skip {
+  border: none; background: transparent; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--ink-faint); padding: 4px 2px;
+}
+.guide-skip:hover { color: var(--ink-soft); }
+
+.guide-dots { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.guide-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--line); }
+.guide-dots i.on { width: 14px; border-radius: 999px; background: var(--brand); }
+
+.guide-prev, .guide-next {
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  padding: 6px 12px; border-radius: 999px; border: 1px solid transparent;
+}
+.guide-prev { color: var(--ink-soft); background: transparent; border-color: var(--line); }
+.guide-prev:hover:not(:disabled) { color: var(--brand); border-color: var(--brand); }
+.guide-prev:disabled { opacity: .4; cursor: default; }
+.guide-next {
+  color: #fff;
+  background-image: linear-gradient(115deg, var(--brand) 0%, var(--brand-2) 100%);
+  box-shadow: 0 6px 16px rgba(99, 102, 241, .3);
+  transition: transform .3s var(--ease);
+}
+.guide-next:active { transform: scale(.955); }
+/* 键盘聚焦要看得见：这一层是模态，焦点只在气泡里转（JS 有焦点陷阱） */
+.guide-prev:focus-visible, .guide-next:focus-visible,
+.guide-x:focus-visible, .guide-skip:focus-visible {
+  outline: none; box-shadow: var(--ring);
+}
+
+@media (max-width: 640px) {
+  /* 手机上气泡贴底更顺手（拇指够得着按钮），圆角只留上面两个 */
+  .guide-pop { border-radius: 20px 20px 16px 16px; padding: 14px 15px 12px; }
+  /* 窄屏优先保证按钮不被挤：进度点让位给「2 / 5」 */
+  .guide-dots { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guide-pop, .guide-head, .guide-text, .guide-foot { animation: none; }
+  .guide-pop::before { transition: none; }
+  .guide-spot { transition: none; }
+  .guide-next:active { transform: none; }
+}
+
+/* ---------- 注销结果页的倒计时 ----------
+   静态文案「3 秒后自动返回…」在三秒内毫无变化，看着像卡住；因此做成会走的
+   数字胶囊（3 -> 2 -> 1），配一次放大动画；「先不返回」可停表。 */
+.acc-done-auto {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  flex-wrap: wrap; margin: 12px 0 0;
+  font-size: 12.5px; color: var(--ink-faint);
+}
+.acc-done-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 7px;
+  border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand-text);
+  font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.acc-done-count.is-tick { animation: acc-tick .45s var(--ease); }
+@keyframes acc-tick {
+  0%   { transform: scale(1.32); }
+  100% { transform: scale(1); }
+}
+.acc-done-hold {
+  border: none; background: transparent; cursor: pointer; padding: 2px 4px;
+  font: inherit; font-size: 12.5px; color: var(--ink-faint);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.acc-done-hold:hover { color: var(--ink-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .acc-done-count.is-tick { animation: none; }
+}
+
+/* ---------- 注销结果页：逐条打勾 ----------
+   每行 = 标记 + 名称 + 真实条数；服务端报告回来之前是「…」，回来后逐条变 ✓。
+   旧的 li::before 勾已经去掉（它会把每一行都先画上勾，等于在说假话）。 */
+.acc-done-list li { display: flex; align-items: baseline; gap: 8px; line-height: 1.85; }
+.acc-done-list li::before { content: none; }
+.acc-done-mark { flex: 0 0 14px; width: 14px; text-align: center; font-weight: 700; color: var(--ok-ink); }
+.acc-done-label { flex: 1 1 auto; min-width: 0; }
+.acc-done-num { flex: 0 0 auto; font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+/* 未完成的行给一个小转圈，比灰点更容易看出「还在进行」 */
+.acc-done-list li.is-pending .acc-done-mark::after {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--brand);
+  animation: acc-spin .8s linear infinite;
+}
+.acc-done-list li.is-done .acc-done-num { color: var(--ink-soft); }
+@keyframes acc-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+/* 清理中：图标换成转圈 */
+.acc-done.is-busy .acc-done-ico { background: var(--brand-soft); color: var(--brand-text); }
+.acc-spin {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 2px solid rgba(99, 102, 241, .25); border-top-color: var(--brand);
+  animation: acc-spin .8s linear infinite;
+}
+@keyframes acc-spin { to { transform: rotate(360deg); } }
+
+/* 清理没成功：说清「账号还在」，不要留下成功的样子 */
+.acc-done.is-failed .acc-done-ico { background: var(--danger-bg); color: var(--danger-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .acc-spin, .acc-done-list li.is-pending .acc-done-mark::after { animation: none; }
+}
+
+/* 「正在清理」的已用时长：向量库删除 + 校验要几秒，数字每秒 +1 才看得出没卡住 */
+.acc-done-elapsed {
+  margin: -6px 0 12px; text-align: center;
+  font-size: 12px; color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+.acc-done-elapsed[hidden] { display: none; }

@@ -24,7 +24,7 @@
      · DOM id/class   `#tt` / `#tt-body` / `.timetable` / `#file-import` …
      · 后端接口与字段 `/planner/timetable`、工具名 `get_timetable`、表名 `courses`
    → 一句话：**「时间表」只活在给人看的文案里，代码里继续叫 timetable/courses。**
-     源码注释里出现的「课表」是在讲历史与内部机制，不是界面文案，别去批量替换
+     源码注释里的「课表」是内部叫法，不是界面文案，别去批量替换
      （`tools/test_term_timetable.mjs` 会在剥掉注释后校验界面文案）。
    ================================================================== */
 requireAuth();

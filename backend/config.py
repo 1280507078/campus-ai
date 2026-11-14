@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     DEMO_USERNAME: str = "demo"
     DEMO_PASSWORD: str = "demo123456"
 
+    # 注销/换包前导出的审计文件保留天数（0 = 永不清理）。
+    # 导出 JSON 里含完整对话原文，属于短期审计材料，不宜无限期留存在服务器上。
+    EXPORT_RETENTION_DAYS: int = 30
+
     class Config:
         env_file = str(BASE_DIR / ".env")
         extra = "ignore"

@@ -135,7 +135,7 @@ if (!XLS) {
       ? ok(`${day} 第${slot}节 = ${name} @ ${loc}`)
       : bad(`${day} 第${slot}节 期望「${name} @ ${loc}」，实际「${hit.name} @ ${hit.location}」`);
   }
-  /* 教室串不能被截断（历史 bug：楼名被从中间切走，只剩 "306)"） */
+  /* 教室串不能被截断（截断会只剩 "306)" 这类残值） */
   const truncated = res.items.filter(x => /^[0-9]+[)）]?$/.test(String(x.location).trim()));
   truncated.length === 0
     ? ok('教室字段没有被截断（无 "306)" 这类残值）')
@@ -432,7 +432,7 @@ wb.save(sys.argv[3])
       : bad(`「第5节」映射错误: ${JSON.stringify(os)}`);
     db && db.weekday === 1 ? ok('「星期一」-> weekday 1')
       : bad(`「星期一」映射错误: ${JSON.stringify(db)}`);
-    /* 教室必须还在（历史上节次解析失败时教室会整片丢失） */
+    /* 教室必须还在（节次解析失败时教室容易整片丢失） */
     db && db.location === '启智楼306' ? ok('教室没丢  启智楼306')
       : bad(`教室丢了: ${JSON.stringify(db && db.location)}`);
   }
@@ -541,7 +541,7 @@ if (!XLS) {
     /* ⚠️ 别拿「计算机网络」抽查落库 —— 它在源表格里有两条同格冲突
        （周三第1节既是「计算机组成原理[实践学时]」又是「计算机网络」），
        confirmImport 只保留一条，所以它的 1周 版本可能根本不在落库结果里。
-       改成断言「这些周次串都完整保留、没被截断」更稳。 */
+       断言「这些周次串都完整保留、没被截断」更稳。 */
     const netWeeks = list.filter(c => c.name === '计算机网络').map(c => c.weeks);
     netWeeks.length && netWeeks.every(w => /周/.test(w || ''))
       ? ok(`落库的 计算机网络 周次完整  ${JSON.stringify(netWeeks)}`)

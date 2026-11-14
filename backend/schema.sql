@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS users (
   username        VARCHAR(64)  NOT NULL,
   hashed_password VARCHAR(128) NOT NULL,
   nickname        VARCHAR(64)  DEFAULT '',
+  is_admin        TINYINT(1)   NOT NULL DEFAULT 0,
+  memory_scope    VARCHAR(64)  DEFAULT '',
+  guide_seen_at   DATETIME     DEFAULT NULL,
   created_at      DATETIME     DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='”√ªß’À∫≈';

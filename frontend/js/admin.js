@@ -44,9 +44,50 @@ function hms(d) {
 }
 
 /* ============ 1. 权限闸门 ============ */
+/**
+ * 会话已经不可用（账号被注销 / token 过期）时的统一出口。
+ *
+ * ★ 为什么要单独处理：这一页每 10 秒轮询一次 /admin/stats，账号被注销之后
+ *   每次都是 401。直接跳登录页没有任何解释；留在页面上又只有「取数失败，
+ *   一会儿自动重试」—— 用户以为看板坏了，其实账号已经不存在了。
+ *
+ * @param {boolean} deleted true=账号已注销；false=token 过期
+ * @returns {void}
+ */
+function showAuthLost(deleted) {
+  stopRealtime();                        // 别再空转出 401
+  const title = deleted ? "账号已注销" : "登录已失效";
+  const text = deleted
+    ? "这个账号的数据已全部删除，统计里不再包含它。"
+    : "登录状态已过期，请重新登录后再看数据。";
+
+  const banner = el("ad-auth-lost");
+  if (banner) {
+    const t = banner.querySelector(".aal-title");
+    const d = banner.querySelector(".aal-text");
+    if (t) t.textContent = title;
+    if (d) d.textContent = text;
+    banner.hidden = false;
+  }
+
+  // 一进来就失效（还没画过任何数字）：走「没有访问权限」那张卡，别留一片空白。
+  if (!el("ad-body") || el("ad-body").hidden) {
+    const tt = el("ad-denied-title");
+    if (tt) tt.textContent = title;
+    el("ad-denied-msg").textContent = text;
+    const back = el("ad-denied-back");
+    const login = el("ad-denied-login");
+    if (back) back.hidden = true;        // 「回到我的」也进不去（同样 401）
+    if (login) login.hidden = false;
+    el("ad-denied").hidden = false;
+  }
+  setLive("err", title);
+}
+
 async function gate() {
   try {
-    const me = await api("/auth/me");
+    // soft401：让本页自己说明「账号已注销」，而不是被 api() 静默踹走
+    const me = await api("/auth/me", { soft401: true });
     setUser(me);                        // 顺便把 is_admin 写回本地，供「我的」页用
     if (!me || !me.is_admin) {
       el("ad-denied-msg").textContent = `当前登录的是「${(me && (me.nickname || me.username)) || "未知账号"}」，不是管理员账号。`;
@@ -56,6 +97,11 @@ async function gate() {
     el("ad-body").hidden = false;
     return true;
   } catch (e) {
+    const err = /** @type {any} */ (e);
+    if (err && err.status === 401) {
+      showAuthLost(err.reason === "deleted");
+      return false;
+    }
     el("ad-denied-msg").textContent = "取不到登录状态：" +
       (/** @type {Error} */ (e).message || "请重新登录后再试");
     el("ad-denied").hidden = false;
@@ -96,7 +142,7 @@ function kpiList(s) {
     // 活跃口径：近 7 天产生过动作（测评 / 情绪对话 / 反馈）的去重用户
     { label: "7 天活跃", value: n(s.users.active7d), sub: "测评 / 情绪对话 / 反馈" },
     { label: "有课表的人", value: n(s.users.withCourses), sub: "导入过时间表" },
-    // 「课程总数」独立成卡（原为「有课表的人」的副标题）：
+    // 「课程总数」独立成卡：
     // KPI 共 8 张，4 列栅格两行对齐。
     { label: "课程总数", value: n(s.courses.total), sub: "全站时间表合计" },
     { label: "情绪测评", value: n(s.emotion.assessments), sub: `覆盖 ${n(s.emotion.users)} 人` },
@@ -467,12 +513,25 @@ function setLive(state, text) {
 
 async function loadStats() {
   try {
-    const s = await api("/admin/stats");
+    const s = await api("/admin/stats", { soft401: true });
     lastStats = s;
+    const lost = el("ad-auth-lost");
+    if (lost) lost.hidden = true;        // 重新登录回来了就收起横幅
     renderKpis(s);
     drawAll(s);
     setLive("ok", `实时 · 最后一次 ${hms(new Date())}`);
   } catch (e) {
+    const err = /** @type {any} */ (e);
+    // 账号被注销 / token 过期：这一页再也不会成功，停止轮询并给出明确结论
+    if (err && err.status === 401) { showAuthLost(err.reason === "deleted"); return; }
+    // 被降权（不再是管理员）：同样别继续刷
+    if (err && err.status === 403) {
+      stopRealtime();
+      el("ad-denied").hidden = false;
+      el("ad-denied-msg").textContent = "当前账号已不是管理员，看不到这些数据。";
+      setLive("err", "没有权限");
+      return;
+    }
     setLive("err", "取数失败，一会儿自动重试");
     if (!lastStats) {
       el("ad-kpis").innerHTML = `<p class="muted" style="margin:0;">统计取不到：${

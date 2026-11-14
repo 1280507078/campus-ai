@@ -47,7 +47,7 @@ def init_db():
     import models.orm  # noqa: F401 确保模型被注册
     _reset_if_stale_package()  # 换了一份新的压缩包 -> 丢弃上一份留下的数据库
     was_empty = _is_fresh_sqlite()   # 建表前判断：是不是一个全新的空库
-    _ensure_columns()          # 既有数据库补新列（SQLite 没有自动迁移）
+    added_cols = _ensure_columns()   # 既有数据库补新列（SQLite 没有自动迁移）
     Base.metadata.create_all(bind=get_engine())
     from seed import (seed_time_slots, migrate_course_dates, polish_slot_labels,
                       seed_canteens, seed_admin, seed_demo)
@@ -64,6 +64,14 @@ def init_db():
         # 演示账号（含 7 条示例课程），同样幂等：已存在就跳过，
         # 不覆盖已修改的课表。仅供演示，配空 DEMO_USERNAME 即不创建。
         seed_demo(db)
+        # 老库补列后 memory_scope 是空串 —— 必须回填随机隔离键，
+        # 否则这些账号的情绪记忆既写不进也查不到（检索端 fail-closed）。
+        _backfill_memory_scope(db)
+        # 首次引导这一列是后加的：只在**这一次补列**时给老账号补「看过」。
+        # 有数据的账号上线后突然被新手指引拦住会以为系统坏了；没有数据的账号
+        # 本质上还是新用户，应该看到引导。
+        if "users.guide_seen_at" in added_cols:
+            _backfill_guide_seen(db)
     finally:
         db.close()
     _write_package_marker()
@@ -179,6 +187,15 @@ def _reset_if_stale_package():
     if _env_truthy("CAMPUS_RESET_DB"):
         try:
             db_file.unlink()
+            # ★ 删完必须**丢弃连接池**：审计（_audit_before_reset）已经在旧文件上
+            #   开过连接，文件被删后池里仍是折断的句柄；紧接着 _ensure_columns 用
+            #   inspector 读表就会抛异常，启动流程直接中断。
+            #   WAL 模式还会留下 -wal / -shm 旁文件，一并清掉。
+            for suffix in ("-wal", "-shm"):
+                side = db_file.with_name(db_file.name + suffix)
+                if side.exists():
+                    side.unlink()
+            get_engine().dispose()
             print("\n" + "=" * 58)
             print("[提示] 你设了 CAMPUS_RESET_DB=1，已按你的要求清空本地数据库。", flush=True)
             print("       现在是一套全新环境，重新注册账号即可开始使用。", flush=True)
@@ -234,11 +251,71 @@ def _is_fresh_sqlite() -> bool:
         return False
 
 
+def _backfill_memory_scope(db) -> int:
+    """给还没有隔离键的账号补一个随机 memory_scope（幂等）。
+
+    `users.id` 会被复用，不能当向量记忆的隔离键；scope 在注册时生成、
+    终身不变、跨账号不重复。老库补列后该字段是空串，这里一次性补齐。
+    返回补了几个，方便启动日志核对。
+    """
+    import uuid
+
+    from models.orm import User
+
+    rows = db.query(User).filter(
+        (User.memory_scope == None) | (User.memory_scope == "")  # noqa: E711
+    ).all()
+    for u in rows:
+        u.memory_scope = uuid.uuid4().hex
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def _backfill_guide_seen(db) -> int:
+    """老库第一次补上 guide_seen_at 时，把**已经有数据**的账号标记为「看过」。
+
+    为什么按数据判断而不是一律标成看过：
+      · 有课表 / 对话 / 测评的老账号，早就过了「第一次进来」的阶段，
+        上线后突然弹一层新手指引只会让人以为系统坏了；
+      · 注册了但一条数据都没有的账号，本质上还是新用户，应该看到引导。
+
+    只在补列那一次调用（见 init_db）；每次启动都跑会把新用户误标成看过。
+    返回标记了几个，方便启动日志核对。
+    """
+    from datetime import datetime
+
+    from models.orm import Assessment, ChatSession, Course, Feedback, User
+
+    used = set()
+    for model in (Course, ChatSession, Assessment, Feedback):
+        for (uid,) in db.query(model.user_id).distinct().all():
+            if uid is not None:
+                used.add(int(uid))
+    if not used:
+        return 0
+    # 分块更新：IN (...) 的参数个数在部分数据库上有上限，一次塞进去会在
+    # 用户量大的库上直接报错 —— 这条路径只在补列时跑一次，宁可多几条语句。
+    total = 0
+    ids = sorted(used)
+    for i in range(0, len(ids), 500):
+        total += db.query(User).filter(
+            User.id.in_(ids[i:i + 500]),
+            User.guide_seen_at.is_(None),
+        ).update({User.guide_seen_at: datetime.utcnow()}, synchronize_session=False) or 0
+    if total:
+        db.commit()
+    return int(total)
+
+
 def _ensure_columns():
     """给已存在的旧库补上后加的列（SQLite 用 ALTER TABLE ADD COLUMN 即可）。
 
     只处理「加了新字段」的增量场景；如果列已经存在会抛错，忽略即可。
     既有数据库的 courses 表若已存在，create_all 不会改结构，因此必须显式补列。
+
+    @returns {set[str]} 这次真正补上的列（`表名.列名`）。调用方据此决定要不要
+        做一次性回填 —— 不能每次启动都跑回填，否则新用户会被误标成「看过」。
     """
     engine = get_engine()
     # 表名 -> [(列名, 类型定义)]
@@ -252,11 +329,18 @@ def _ensure_columns():
                        ("end_north", "VARCHAR(8) DEFAULT ''")],
         # 管理员标记：既有数据库没有这一列，补上后已有行默认 0（普通用户）。
         # 管理员本身由 seed_admin 在启动时创建/升级，不靠这个默认值。
-        "users": [("is_admin", "BOOLEAN DEFAULT 0")],
+        # memory_scope：向量记忆隔离键（见 models/orm.py 注释）；老账号补列后为空，
+        # 由 _backfill_memory_scope 生成随机值。
+        # guide_seen_at：首次引导看过的时间。老库补列后全是 NULL，
+        # 由 _backfill_guide_seen 给「已经有数据」的账号补上。
+        "users": [("is_admin", "BOOLEAN DEFAULT 0"),
+                  ("memory_scope", "VARCHAR(64) DEFAULT ''"),
+                  ("guide_seen_at", "DATETIME")],
     }
     from sqlalchemy import text, inspect
     insp = inspect(engine)
     existing_tables = set(insp.get_table_names())
+    added = set()
     with engine.begin() as conn:
         for table, cols in wanted.items():
             if table not in existing_tables:
@@ -265,3 +349,5 @@ def _ensure_columns():
             for name, ddl in cols:
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    added.add(f"{table}.{name}")
+    return added

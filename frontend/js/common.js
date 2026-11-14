@@ -36,11 +36,15 @@ function clearUserScopedData() {
   ].forEach(k => {
     try { localStorage.removeItem(k); } catch { /* 忽略 */ }
   });
-  // 兜底：把同前缀的其它键也一并清掉，避免以后新增的键忘了加到这里
+  // 兜底：把同前缀的其它键也一并清掉，避免以后新增的键忘了加到这里。
+  // ⚠️ `plan_` 必须在列：学业规划的对话 / 天数 / 耗时估算（plan_chat_history 等）
+  //    都是这个前缀 —— 漏了它，注销后换新账号（名字不同）仍会看到
+  //    上一个账号的规划对话。
   try {
     Object.keys(localStorage)
       .filter(k => k.startsWith("emotion_") || k.startsWith("quiz_") ||
-                   k.startsWith("timetable_") || k.startsWith("campus_u"))
+                   k.startsWith("timetable_") || k.startsWith("campus_u") ||
+                   k.startsWith("plan_"))
       .forEach(k => localStorage.removeItem(k));
   } catch { /* 忽略 */ }
 }
@@ -224,7 +228,10 @@ async function resolveApiBase() {
  * 统一接口调用：自动带 token，返回 JSON；网络失败抛出便于页面兜底。
  * 后端返回的 detail 已在服务端转为中文，这里只做兜底保证不会漏出英文。
  * @param {string} path                相对 CONFIG.API_BASE 的路径
- * @param {{method?: string, headers?: Record<string,string>, body?: any}} [opts]
+ * @param {{method?: string, headers?: Record<string,string>, body?: any,
+ *          soft401?: boolean}} [opts]
+ *   `soft401`：登录失效时**不要**直接跳登录页，而是抛出带 `.status/.reason`
+ *   的错误，由页面自己呈现结果（数据大屏要说明「账号已注销」而不是白屏跳走）。
  * @returns {Promise<any>}
  */
 async function api(path, opts = {}) {
@@ -265,10 +272,32 @@ async function api(path, opts = {}) {
   // 登录接口本身也会返回 401（密码错误），那种情况必须把后端的中文原因透出来，
   // 否则用户会看到「登录已过期」这种莫名其妙的提示。
   if (res.status === 401 && token) {
+    // ★ 后端用响应头 X-Auth-Reason: account_deleted 区分两种 401：
+    //     · 账号被注销 -> 数据已删干净，重新注册即可（反复重登没有意义）
+    //     · token 过期 -> 重新登录就能接上
+    //   若一律提示「登录状态已过期」，用户注销完再打开页面会以为系统坏了；
+    //   数据大屏更是只看到一句「取数失败」，不知道账号已经不存在。
+    const detail = String((data && data.detail) || "");
+    const deleted = res.headers.get("X-Auth-Reason") === "account_deleted" ||
+                    /注销|已被删除|不存在/.test(detail);
+    const reason = deleted ? "deleted" : "expired";
     clearToken();
-    sessionStorage.setItem("login_msg", "登录状态已过期，请重新登录");
+    try {
+      sessionStorage.setItem("login_msg", deleted
+        ? "账号已注销，该账号的数据已全部删除"
+        : (detail || "登录状态已过期，请重新登录"));
+      sessionStorage.setItem("login_kind", reason);
+    } catch { /* 隐私模式写不进去，登录页退回默认文案 */ }
+
+    // soft401：页面自己有能力呈现结果（数据大屏），不要直接跳走
+    if (opts.soft401) {
+      const err = new Error(deleted ? "账号已注销" : "登录状态已失效，请重新登录");
+      /** @type {any} */ (err).status = 401;
+      /** @type {any} */ (err).reason = reason;
+      throw err;
+    }
     location.href = "login.html";
-    throw new Error("登录状态已过期，请重新登录");
+    throw new Error(deleted ? "账号已注销" : "登录状态已失效，请重新登录");
   }
 
   if (!res.ok) {
@@ -546,6 +575,480 @@ function mountThemeSwitch() {
  * @param {"home"|"timetable"|"reminder"|"plan"|"planner"|"emotion"|"map"} active
  * @returns {void}
  */
+/* ============================================================
+   首次引导（新用户第一次进来时的一次分步提示）
+   ------------------------------------------------------------
+   设计取舍：
+     · **不是**一上来铺一屏说明书，而是**指着真实控件**一步步走 ——
+       看完就知道东西在哪，而不是记住一段文字。
+     · 按「每个账号一次」记（键里带 uid）：换个账号注册会再看一遍，
+       同一个账号只弹一次；看过之后可以从「账号设置」重看。
+     · 只在「刚登录 / 注册后的那一屏」弹（FRESH_LOGIN_KEY）：
+       带着书签直开某页、或自动化测试直接带 token 进来时不会被遮罩挡住。
+     · 管理员走另一套步骤 —— 他的顶栏是「数据 / 反馈」，首页那三张功能卡
+       在管理端并不存在，用户导览会跳过一多半。管理端指：数据总览 → 趋势 →
+       反馈 → 主题 → 账号。两边都按账号记「看过」。
+
+   ## 目标识别（为什么不是一句 querySelector）
+
+     · **同一个功能在不同页面是不同的控件**：首页是功能卡，课表页是「导入时间表」，
+       情绪页是输入框，地图页是目的地输入框。指错地方比不指更糟 ——
+       用户会以为被指着的那个按钮就是「学业规划」。
+       所以按「当前页锚点 → 功能卡 → 顶栏入口」三级查找（见 GUIDE_ANCHORS）。
+     · 只认**真的看得见**的元素：`display:none`、`hidden`、宽高为 0 的一律跳过。
+       否则光圈会缩成一个 0×0 的点，看起来像没框住。
+     · 同一步不指两个相同的位置（去重）；缺目标的整步跳过，步骤总数按
+       「实际能指到的」算，不写死 5。
+     · 「刚登录」标记要等引导**真的画出来**才消费：这一屏还在加载、一个目标都没有时，
+       标记留给下一页，否则新用户会永远错过引导。
+   ============================================================ */
+
+const GUIDE_KEY = "guide_seen";
+
+/**
+ * 「这次会话刚刚登录 / 注册过」的一次性标记（存 sessionStorage）。
+ * 没有它就会变成「没看过就每页都弹」，用户每次刷新都被拦一层。
+ */
+const FRESH_LOGIN_KEY = "campus_fresh_login";
+
+/**
+ * 「刚登录」的有效期。登录成功却在这一屏耽搁很久（切去别的标签页、回来时
+ * 页面还开着），翻到某页才突然被引导拦住，会让人莫名其妙；超过这个时间就不再补弹。
+ */
+const GUIDE_FRESH_MS = 3 * 60 * 1000;
+
+/**
+ * 「这一屏有没有东西可指」的复查时刻（毫秒）。
+ * 越往后越稀疏：前几次接住入场动画，后两次接住慢接口
+ * （地图点位、数据大屏的 KPI 都要等请求回来）。
+ */
+const GUIDE_TRIES = [320, 900, 1800, 3200, 5000];
+
+/**
+ * 管理端这种「主体要等接口」的页面，多等一会儿。
+ * 在 `#ad-body` 取消 hidden 之前弹，五步会退化成「数据（指顶栏）+ 反馈 + 主题 + 账号」——
+ * 趋势那一步指不到（元素 0×0），而「数据」也指不到 KPI 行。宁可晚几秒，也别弹半套。
+ */
+const GUIDE_READY_TRIES = [320, 900, 1800, 3200, 5000, 8000, 12000, 16000];
+
+/** 登录 / 注册成功后调一次，允许下一屏弹引导。@returns {void} */
+function markFreshLogin() {
+  try { sessionStorage.setItem(FRESH_LOGIN_KEY, String(Date.now())); } catch { /* 隐私模式忽略 */ }
+}
+
+/**
+ * 引导是否已看过。键里带 uid，所以是「每个账号一次」。
+ * 没有 id 时退到用户名 —— 两者都取不到才用 anon，避免所有账号共用一个标记。
+ */
+function guideSeenKey() {
+  const u = getUser();
+  const who = u && (u.id != null ? u.id : u.username);
+  return GUIDE_KEY + "_" + String(who || "anon");
+}
+
+/**
+ * @returns {boolean} 服务端有明确答案（true/false）就用它；拿不到字段时才看本机标记。
+ *   隐私模式下 localStorage 写不进，用 sessionStorage 兜底 ——
+ *   宁可本会话只看一次，也不要新用户一次都看不到。
+ */
+function guideDone() {
+  const u = getUser();
+  /* 服务端能回答时**以服务端为准**（true/false 都算）：
+     users.id 没有 AUTOINCREMENT，注销后可能被下一个注册的人复用；
+     如果这里优先读本机 guide_seen_<旧 id>，新账号会被误判成「看过」。
+     只有拿不到这个字段（旧缓存 / 老版本接口）才退回本机标记。 */
+  if (u && typeof u.guide_seen === "boolean") return u.guide_seen;
+  try { return !!localStorage.getItem(guideSeenKey()); }
+  catch {
+    try { return !!sessionStorage.getItem(guideSeenKey()); } catch { return true; }
+  }
+}
+
+/** @returns {void} 本机两份存储都写：localStorage 管长期，sessionStorage 兜隐私模式。 */
+function markGuideDone() {
+  try { localStorage.setItem(guideSeenKey(), "1"); } catch { /* 存不下 */ }
+  try { sessionStorage.setItem(guideSeenKey(), "1"); } catch { /* 忽略 */ }
+  // 本机缓存的用户对象也同步一下：清掉 localStorage 标记后再刷新顶栏，
+  // guideDone() 仍能从 user.guide_seen 读到「看过」。
+  try {
+    const u = getUser();
+    if (u && !u.guide_seen) {
+      u.guide_seen = true;
+      localStorage.setItem("user", JSON.stringify(u));
+    }
+  } catch { /* 隐私模式忽略 */ }
+}
+
+/**
+ * 引导步骤。
+ *
+ * 两套：普通用户看「学业规划 → 情绪陪伴 → 天气与地图 → 主题 → 账号」；
+ * 管理员看「数据总览 → 趋势 → 反馈 → 主题 → 账号」。管理员顶栏只有
+ * 「数据 / 反馈」，用户那套的功能卡一个都不存在，混用会让整步被跳过。
+ *
+ * `key` 用来查当前页的页内锚点（GUIDE_ANCHORS）；`sel` 是**功能卡**（首页块大好指）；
+ * `alt` 是**顶栏入口**（任何页面都有）。三级都找不到就整步跳过。
+ * @returns {{key:string,sel:string,alt?:string,title:string,text:string}[]}
+ */
+function guideSteps() {
+  const u = getUser();
+  if (u && u.is_admin) {
+    return [
+      { key: "admin-data", sel: "#ad-kpis", alt: 'nav a[href="admin.html"]',
+        title: "数据总览",
+        text: "注册用户、7 天活跃、课程、测评、对话、反馈八个数都在这儿，每 10 秒自动刷新；口径不含管理员账号。" },
+      { key: "admin-trend", sel: '[data-guide="admin-trend"]', alt: 'nav a[href="admin.html"]',
+        title: "趋势与分布",
+        text: "近 7 天走势看使用节奏，右边几张图分别是反馈类型、用户构成、待办完成率和情绪均值。" },
+      { key: "feedback", sel: 'nav a[href="admin-feedback.html"]',
+        title: "反馈管理",
+        text: "用户提交的意见都在「反馈」页：按待回复 / 已回复筛选，回复后对方在「我的反馈」里能看到。" },
+      { key: "theme", sel: "#theme-switch .theme-btn",
+        title: "主题",
+        text: "白天 / 护眼 / 黑夜三套配色，随手可换，选择会一直记住。" },
+      { key: "account", sel: "nav a.user",
+        title: "账号",
+        text: "改昵称、改密码、切换回用户视角、退出登录 —— 都在这里。" },
+    ];
+  }
+  return [
+    { key: "planner", sel: ".feature.planner", alt: 'nav a[href="planner.html"]',
+      title: "学业规划",
+      text: "导入时间表、让 AI 排出可执行的学习计划、开课程提醒；点一门课能直接跳到教学楼导航。" },
+    { key: "emotion", sel: ".feature.emotion", alt: 'nav a[href="emotion-chat.html"]',
+      title: "情绪陪伴",
+      text: "想说的时候先聊两句；想看清自己的状态，就做一份情绪测评。" },
+    { key: "map", sel: ".feature.map", alt: 'nav a[href="nav.html"]',
+      title: "天气与地图",
+      text: "今天要不要带伞看这里；教学楼、宿舍、食堂、图书馆都能一键步行导航。" },
+    { key: "theme", sel: "#theme-switch .theme-btn",
+      title: "主题",
+      text: "白天 / 护眼 / 黑夜三套配色，随手可换，选择会一直记住。" },
+    { key: "account", sel: "nav a.user",
+      title: "账号",
+      text: "改昵称、改密码、提交反馈、重看这份引导，或者退出登录 —— 都在这里。" },
+  ];
+}
+
+/**
+ * 文件名 → 页面标识。静态托管可能把首页放在目录根（pathname 以 `/` 结尾），
+ * 用空串兜住。没列出的页面（登录 / 扫码）不参与引导。
+ */
+const GUIDE_PAGES = {
+  "": "home",
+  "index.html": "home",
+  "planner.html": "timetable",
+  "plan.html": "plan",
+  "reminder.html": "reminder",
+  "emotion-chat.html": "emotion-chat",
+  "emotion-quiz.html": "emotion-quiz",
+  "emotion-quiz-run.html": "emotion-quiz",
+  "emotion-result.html": "emotion-quiz",
+  "nav.html": "nav",
+  "canteen.html": "canteen",
+  "account.html": "account",
+  "feedback.html": "feedback",
+  "admin.html": "admin",
+  "admin-feedback.html": "admin-feedback",
+};
+
+/**
+ * 每个页面自己的「主操作」：先指这里，指不到才退到功能卡 / 顶栏。
+ * 选择器必须对应页面上真实存在的控件（`data-guide` 是为引导显式标出来的）。
+ */
+const GUIDE_ANCHORS = {
+  timetable: { planner: ['[data-guide="timetable-import"]'] },
+  reminder: { planner: ["#reminder-card"] },
+  plan: { planner: ["#plan-msg"] },
+  "emotion-chat": { emotion: ["#msg"] },
+  "emotion-quiz": { emotion: ["#scale-groups"] },
+  nav: { map: ["#dest"] },
+  canteen: { map: ["#canteen-view"] },
+  // 管理端：反馈页先指筛选条（列表本身可能很长，框住一屏反而看不清指了哪儿）
+  "admin-feedback": { feedback: ["#ad-filters"] },
+};
+
+/**
+ * 「主体渲染完了没有」——只对由接口驱动的页面声明。
+ * 返回 false 时先不弹，等下一次复查；这些页面的目标在数据回来之前根本不存在。
+ */
+const GUIDE_READY = {
+  admin: () => {
+    const n = document.querySelector("#ad-kpis");
+    return !!n && guideVisible(n);
+  },
+  "admin-feedback": () => {
+    const n = document.querySelector("#ad-feedback");
+    return !!n && guideVisible(n) && !!n.querySelector(".fb-item, .empty, .adm-empty");
+  },
+};
+
+/**
+ * 当前页标识。
+ * @param {string} [active] renderTopbar 传进来的页名（重看引导时没有）
+ * @returns {string}
+ */
+function guidePageKey(active) {
+  let file = "";
+  try { file = (location.pathname.split("/").pop() || "").toLowerCase(); } catch { file = ""; }
+  if (GUIDE_PAGES[file]) return GUIDE_PAGES[file];
+  return String(active || file.replace(/\.html$/, ""));
+}
+
+/**
+ * 这个元素现在**真的看得见**吗。
+ *
+ * 只量尺寸、不看 opacity：首页卡片有入场动画，opacity 从 0 起跳，
+ * 按透明度判会把正在淡入的卡片误判成隐藏。
+ * @param {Element|null} node
+ * @returns {boolean}
+ */
+function guideVisible(node) {
+  if (!node || !node.isConnected) return false;
+  if (node.closest("[hidden]")) return false;
+  let st = null;
+  try { st = getComputedStyle(node); } catch { st = null; }
+  if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+  const r = node.getBoundingClientRect();
+  return r.width > 2 && r.height > 2;
+}
+
+/**
+ * 把步骤解析成「页面上真实存在、且互不重复」的元素，缺目标的整步跳过。
+ * @param {string} page 页面标识（见 GUIDE_PAGES）
+ * @returns {{key:string,title:string,text:string,node:Element}[]}
+ */
+function resolveGuideSteps(page) {
+  const own = GUIDE_ANCHORS[page] || {};
+  const used = new Set();
+  return guideSteps().map((s) => {
+    const sels = [];
+    (own[s.key] || []).forEach((x) => sels.push(x));
+    if (s.sel) sels.push(s.sel);
+    if (s.alt) sels.push(s.alt);
+    const node = sels
+      .map((sel) => { try { return document.querySelector(sel); } catch { return null; } })
+      .find((n) => n && guideVisible(n) && !used.has(n));
+    if (!node) return null;
+    used.add(node);
+    return { key: s.key, title: s.title, text: s.text, node };
+  }).filter(Boolean);
+}
+
+/**
+ * 首次引导的 DOM 与交互（聚光灯 + 气泡）。
+ * @param {string} [active] 当前页标识；重看时省略，按路径识别
+ * @returns {boolean} 是否真的画出来了（没目标返回 false，调用方据此决定要不要保留触发标记）
+ */
+function showGuide(active) {
+  // 防重入：改完昵称会再调一次 renderTopbar，不挡住会在引导层上面再叠一层
+  if (document.querySelector(".guide-pop")) return true;
+
+  // 先把步骤解析成当前页真实存在、且互不重复的元素，缺的整步跳过
+  const steps = resolveGuideSteps(guidePageKey(active));
+  if (!steps.length) return false;
+
+  const PAD = 6;    // 高亮框比目标大一圈
+  const GAP = 12;   // 气泡与高亮框的间距
+  let idx = 0;
+  const lastFocus = document.activeElement;
+
+  const mask = document.createElement("div");
+  mask.className = "guide-mask";
+  const spot = document.createElement("div");
+  spot.className = "guide-spot";
+  const pop = document.createElement("div");
+  pop.className = "guide-pop";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-modal", "true");
+  pop.setAttribute("aria-label", "首次使用引导");
+  document.body.append(mask, spot, pop);
+
+  /* 遮罩后面的内容设为 inert：键盘 Tab 不会跳到"看不见的"按钮上。
+     （不支持 inert 的老浏览器只是少这层保护，引导本身仍可用。） */
+  const behind = Array.from(document.body.children)
+    .filter((n) => n !== mask && n !== spot && n !== pop);
+  behind.forEach((n) => { try { /** @type {any} */ (n).inert = true; } catch { /* 忽略 */ } });
+
+  /** 只量尺寸、摆位置（不在这里滚动，滚动会打断逐帧跟随）。 */
+  function measure() {
+    const r = steps[idx].node.getBoundingClientRect();
+
+    spot.style.left = (r.left - PAD) + "px";
+    spot.style.top = (r.top - PAD) + "px";
+    spot.style.width = (r.width + PAD * 2) + "px";
+    spot.style.height = (r.height + PAD * 2) + "px";
+
+    // 先量气泡尺寸（此时不可见），再决定放上方还是下方
+    pop.style.visibility = "hidden";
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let top = r.bottom + PAD + GAP;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - PAD - GAP - ph);
+    let left = r.left + r.width / 2 - pw / 2;
+    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - pw - 8));
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+    pop.style.visibility = "";
+  }
+
+  /** 目标不在视口内就先滚进来（长页面上的「账号」常常在屏幕外）。 */
+  function reveal() {
+    const r = steps[idx].node.getBoundingClientRect();
+    if (r.top < 8 || r.bottom > window.innerHeight - 8) {
+      try { steps[idx].node.scrollIntoView({ block: "center", inline: "nearest" }); }
+      catch { /* 老浏览器不支持参数对象，忽略 */ }
+    }
+    measure();
+  }
+
+  function finish() {
+    markGuideDone();
+    /* 服务端也记一笔：换手机 / 清浏览器缓存后不会再把新手指引弹一遍。
+       失败不影响关闭 —— 本机标记已经写了；soft401 避免 token 过期时
+       因为一次「关引导」把用户踢回登录页。 */
+    api("/auth/guide-seen", { method: "POST", soft401: true }).catch(() => { /* 忽略 */ });
+    cancelAnimationFrame(followRaf);
+    clearInterval(settleTimer);
+    if (ro) { try { ro.disconnect(); } catch { /* 忽略 */ } }
+    window.removeEventListener("resize", measure);
+    window.removeEventListener("scroll", measure, true);
+    document.removeEventListener("keydown", onKey);
+    behind.forEach((n) => { try { /** @type {any} */ (n).inert = false; } catch { /* 忽略 */ } });
+    mask.remove(); spot.remove(); pop.remove();
+    // 关掉之后把焦点还给打开它的地方（重看入口是账号页的按钮）
+    const back = /** @type {HTMLElement|null} */ (lastFocus);
+    if (back && back.isConnected && typeof back.focus === "function") back.focus();
+  }
+
+  /** @param {KeyboardEvent} e */
+  function onKey(e) {
+    if (e.key === "Escape") { finish(); return; }
+    if (e.key === "Tab") {
+      // 焦点陷阱：Tab 只在气泡里的按钮之间转
+      const f = Array.from(pop.querySelectorAll("button:not(:disabled)"))
+        .filter((b) => /** @type {HTMLElement} */ (b).offsetParent !== null);
+      if (!f.length) return;
+      const first = /** @type {HTMLElement} */ (f[0]);
+      const last = /** @type {HTMLElement} */ (f[f.length - 1]);
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      return;
+    }
+    if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); next(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); prev(); }
+  }
+
+  /* ⚠️ 引导弹在「刚登录的那一屏」，而这一屏的元素正在跑入场动画（rise-in），
+     目标位置每帧都在变。只量一次的话，光圈会停在按钮"原来该在"的位置，
+     看起来就是没框住。所以前 0.9 秒逐帧跟一遍，之后交给 resize / scroll。
+     另外用 ResizeObserver 兜住「图片 / 列表晚一步撑开」的尺寸变化 ——
+     位置没变、尺寸变了时 rAF 已经停了，只靠 resize / scroll 不会重排。 */
+  let followRaf = 0;
+  let ro = null;
+  try { ro = new ResizeObserver(() => measure()); } catch { ro = null; }
+  /* 首页的「今日卡 / 天气」比功能卡晚一步撑开，会把卡片整体推上去；
+     那一刻既没有 resize、也没有 scroll，只有 DOM 变了。低频补量一次，
+     比一直跑 rAF 便宜，又能保证光圈跟着元素走。 */
+  const settleTimer = setInterval(measure, 200);
+  function placeAndFollow() {
+    cancelAnimationFrame(followRaf);
+    const t0 = performance.now();
+    (function tick() {
+      measure();
+      if (performance.now() - t0 < 900) followRaf = requestAnimationFrame(tick);
+    })();
+  }
+
+  function next() { if (idx === steps.length - 1) finish(); else { idx++; render(); } }
+  function prev() { if (idx > 0) { idx--; render(); } }
+
+  function render() {
+    const s = steps[idx];
+    // 当前指到哪一类目标（排查 / 契约测试用，不参与样式）
+    spot.dataset.step = s.key;
+    pop.dataset.step = s.key;
+    if (ro) { try { ro.disconnect(); ro.observe(s.node); } catch { /* 忽略 */ } }
+    pop.innerHTML =
+      `<div class="guide-head">
+         <span class="guide-count" aria-live="polite">${idx + 1} / ${steps.length}</span>
+         <strong>${escapeHtml(s.title)}</strong>
+         <button type="button" class="guide-x" aria-label="关闭引导">✕</button>
+       </div>
+       <p class="guide-text">${escapeHtml(s.text)}</p>
+       <div class="guide-foot">
+         <button type="button" class="guide-skip">跳过</button>
+         <span class="guide-dots" aria-hidden="true">${steps.map((_, i) =>
+            `<i class="${i === idx ? "on" : ""}"></i>`).join("")}</span>
+         <button type="button" class="guide-prev"${idx === 0 ? " disabled" : ""}>上一步</button>
+         <button type="button" class="guide-next">${idx === steps.length - 1 ? "完成" : "下一步"}</button>
+       </div>`;
+    pop.querySelector(".guide-x").addEventListener("click", finish);
+    pop.querySelector(".guide-skip").addEventListener("click", finish);
+    pop.querySelector(".guide-prev").addEventListener("click", prev);
+    pop.querySelector(".guide-next").addEventListener("click", next);
+    // 顶部渐变进度条（样式在 .guide-pop::before）
+    pop.style.setProperty("--p", Math.round(((idx + 1) / steps.length) * 100) + "%");
+    reveal();
+    placeAndFollow();
+    // 焦点落在主按钮上：键盘用户一进来就能回车往下走
+    const nextBtn = /** @type {HTMLElement|null} */ (pop.querySelector(".guide-next"));
+    if (nextBtn) nextBtn.focus();
+  }
+
+  window.addEventListener("resize", measure);
+  window.addEventListener("scroll", measure, true);
+  document.addEventListener("keydown", onKey);
+  render();
+  return true;
+}
+
+/* 引导的延迟尝试队列：同一个页面可能被 renderTopbar 调用两次
+   （账号页改昵称后会重刷顶栏），旧定时器必须先清掉。 */
+let guideTimers = [];
+function clearGuideTimers() {
+  guideTimers.forEach((t) => clearTimeout(t));
+  guideTimers = [];
+}
+
+/**
+ * 该弹首次引导就弹。由 renderTopbar 在顶栏插入后调用。
+ * @param {string} [active] 当前页标识
+ * @returns {void}
+ */
+function maybeShowGuide(active) {
+  if (!getToken()) return;                                  // 未登录不引导
+  if (active === "login" || active === "scan") return;
+  if (guideDone()) return;                                  // 这个账号已经看过
+
+  // 只拦「刚登录 / 注册后的那一屏」。带 token 直开页面（书签 / 自动化测试 /
+  // 从别处跳进来）不弹 —— 否则一层遮罩会把首次点击全挡住。
+  // 存的是时间戳而不是 "1"：登录后过了很久才翻到有内容的页面，不该再弹出。
+  let stamp = 0;
+  try { stamp = Number(sessionStorage.getItem(FRESH_LOGIN_KEY) || 0); } catch { stamp = 0; }
+  const age = Date.now() - stamp;
+  if (!(stamp > 0 && age >= 0 && age < GUIDE_FRESH_MS)) return;
+
+  /* 目标可能比顶栏晚出现（地图、测评清单、列表都由接口或脚本渲染）。
+     多试几次；全都指不到就把标记留着 —— 这一屏确实没东西可指
+     （空白页 / 还在加载），下一页再走一遍，别让新用户永远错过。
+     管理端尤其慢：`#ad-body` 要等 /api/admin/stats 回来才取消 hidden。
+     ⚠️ 只有 showGuide() 真的画出来才消费标记。 */
+  clearGuideTimers();
+  const page = guidePageKey(active);
+  const ready = GUIDE_READY[page];
+  const tries = ready ? GUIDE_READY_TRIES : GUIDE_TRIES;
+  tries.forEach((delay, i) => {
+    guideTimers.push(setTimeout(() => {
+      if (document.querySelector(".guide-pop")) { clearGuideTimers(); return; }
+      const last = i === tries.length - 1;
+      if (ready && !ready()) { if (last) clearGuideTimers(); return; }
+      if (!showGuide(active)) { if (last) clearGuideTimers(); return; }
+      clearGuideTimers();
+      try { sessionStorage.removeItem(FRESH_LOGIN_KEY); } catch { /* 忽略 */ }
+    }, delay));
+  });
+}
+
 function renderTopbar(active) {
   const user = getUser();
   // ★ 记下「当前在哪个视角」：管理页记 admin，其它页面记 user。
@@ -620,9 +1123,30 @@ function renderTopbar(active) {
   // 主题开关的交互必须在这里挂 —— 顶栏刚被插进 DOM，元素才存在
   mountThemeSwitch();
 
+  // 首次引导要指着顶栏里的真实元素，所以放在顶栏之后
+  maybeShowGuide(active);
+
   /* 每个页面顶部补一个「← 返回主页」。
      ⚠️ 必须在**写完 adminView 之后**调用，否则读到的是上一页的视角。 */
   injectBackHome();
+  injectCampusDeco();
+}
+
+/* ★ 左下角的校园底图：全站共用一层，样式见 `.campus-deco`。
+ *
+ * index / login 的 HTML 里直接写了这一层，其余页面由这里补上 ——
+ * 否则页面之间跳转时，背景一半有一半没有，看起来像两个站点。
+ *
+ * ⚠️ 幂等：登录页与首页本来就有，重复插入会让水印叠成两倍浓度。
+ * ⚠️ 层叠：这一层是 fixed + z-index 0，正文容器要靠
+ *    `.campus-deco ~ .container` 提到 z-index 1，见 style.css。
+ */
+function injectCampusDeco() {
+  if (document.querySelector(".campus-deco")) return;
+  const deco = document.createElement("div");
+  deco.className = "campus-deco";
+  deco.setAttribute("aria-hidden", "true");
+  document.body.prepend(deco);
 }
 
 /* ★ 每个页面都提供「← 返回主页」。
@@ -688,11 +1212,15 @@ function injectBackHome() {
   host.insertBefore(a, host.firstChild);
 }
 
-// 少数页面（二维码落点、没有顶栏的页）也要有返回入口
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", injectBackHome);
-} else {
+// 少数页面（二维码落点、没有顶栏的页）也要有返回入口与底图
+function afterCommonReady() {
   injectBackHome();
+  injectCampusDeco();
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", afterCommonReady);
+} else {
+  afterCommonReady();
 }
 
 /**

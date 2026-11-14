@@ -122,6 +122,14 @@ async def lifespan(app: FastAPI):
     from config import settings
     from database import init_db
 
+    # 启动时顺手清理过期的审计导出（注销/换包前的 JSON 含用户原文）。
+    try:
+        from services import data_export
+        data_export.purge_expired()
+    except Exception as e:                       # noqa: BLE001
+        print(f"[提示] 清理过期导出文件失败（不影响启动）：{type(e).__name__}: {e}",
+              file=sys.stderr)
+
     try:
         init_db()
     except Exception as e:
@@ -263,7 +271,7 @@ def ping():
         "port": _api_port(),
         # 构建标记：与前端 login.html 页脚的「构建 20xx-xx-xx-x」对齐
         "build": _build_tag(),
-        # 后端具备的关键能力，供前端按特性分支（旧版后端没有这些键）
+        # 后端具备的关键能力，供前端按特性分支（缺键即视为不具备该能力）
         "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks"],
     }
 

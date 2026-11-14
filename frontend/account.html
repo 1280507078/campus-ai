@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>账号设置 · 校园 AI 助手</title>
   <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261113a4" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261113a4" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261113a4" />
+  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,14 +22,14 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261113a4" />
+  <link rel="stylesheet" href="css/style.css?v=20261115o" />
 </head>
 <body>
   <div class="container">
     <div class="page-head">
       <div>
         <h1><span class="h-ico" data-icon="user" data-icon-size="22"></span>账号设置</h1>
-        <p class="muted">在这里修改昵称、密码，或注销账号。</p>
+        <p class="muted" id="acc-sub">在这里修改昵称、密码，或注销账号。</p>
       </div>
       <!-- 「返回主页」由 common.js 的 injectBackHome() 统一注入：
            写死 href="index.html" 的话，管理员在用户视图点它会丢掉 ?view=user，
@@ -79,7 +79,19 @@
       <button class="btn" id="btn-save-pwd">修改密码</button>
     </div>
 
-    <!-- 3. 意见反馈：给普通用户；管理员是「收」反馈的那一方，整张不显示（account.js 控制） -->
+    <!-- 3. 使用引导（管理端也有自己的一套，见 common.js 的 guideSteps） -->
+    <div class="card acc-card" id="card-guide">
+      <h3 class="acc-title">使用引导</h3>
+      <p class="muted acc-note-top">
+        第一次登录时走过一遍的分步提示，可以随时重看 —— 它会指着页面上真实的位置走，
+        不是一屏说明书。
+      </p>
+      <button class="btn ghost sm" id="btn-replay-guide">
+        <span class="h-ico" data-icon="compass" data-icon-size="16"></span> 重新观看引导
+      </button>
+    </div>
+
+    <!-- 4. 意见反馈：给普通用户；管理员是「收」反馈的那一方，整张不显示（account.js 控制） -->
     <div class="card acc-card" id="card-feedback">
       <h3 class="acc-title">意见反馈</h3>
       <p class="muted acc-note-top">
@@ -91,7 +103,7 @@
       </a>
     </div>
 
-    <!-- 4. 视角切换：只有管理员账号看得到（默认 hidden，由 account.js 按 is_admin 打开）。
+    <!-- 5. 视角切换：只有管理员账号看得到（默认 hidden，由 account.js 按 is_admin 打开）。
          ★ 这张卡不是固定的「进入后台」，而是**跟着当前视角反过来**：
            在管理视角 -> 进入用户视图；在用户视角 -> 进入管理员视图。
          ⚠️ 这只是显示开关，权限仍在后端 /api/admin/* 的 get_admin_user。 -->
@@ -106,12 +118,17 @@
       </a>
     </div>
 
-    <!-- 5. 注销账号 -->
+    <!-- 6. 注销账号（管理员看不到注销按钮，整段换成「不能注销」的说明，见 account.js） -->
     <div class="card acc-card danger-zone">
-      <h3 class="acc-title">注销账号</h3>
-      <p class="muted acc-note-top">
-        注销会<b>永久删除</b>你的账号，以及账号下的全部课表、情绪记录和测评结果，无法恢复。
+      <h3 class="acc-title" id="danger-title">注销账号</h3>
+      <p class="muted acc-note-top" id="danger-note">
+        注销会<b>永久删除</b>你的账号，以及账号下的全部数据（课表、对话、测评、反馈等），无法恢复。
         如果只是想换个账号登录，用下面的「退出登录」即可，不需要注销。
+      </p>
+      <p class="muted acc-note-top" id="danger-admin-note" hidden>
+        管理员账号<b>不能注销</b>：它是数据大屏与反馈处理的唯一入口，删掉就没人能管后台
+        （而且启动时会按配置重新建出来，等于没删）。要退出请用下面的「退出登录」；
+        确需更换管理员，请改 <code>.env</code> 里的 <code>ADMIN_USERNAME</code> 并用新账号重启。
       </p>
       <div class="row" style="gap:10px; flex-wrap:wrap;">
         <button class="btn ghost" id="btn-logout"
@@ -130,9 +147,9 @@
     </div>
   </div>
 
-  <script src="js/config.js?v=20261113a4"></script>
-  <script src="js/icons.js?v=20261113a4"></script>
-  <script src="js/common.js?v=20261113a4"></script>
-  <script src="js/account.js?v=20261113a4"></script>
+  <script src="js/config.js?v=20261115o"></script>
+  <script src="js/icons.js?v=20261115o"></script>
+  <script src="js/common.js?v=20261115o"></script>
+  <script src="js/account.js?v=20261115o"></script>
 </body>
 </html>

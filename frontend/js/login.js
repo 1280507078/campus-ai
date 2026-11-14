@@ -72,10 +72,35 @@ document.getElementById("auth-logo").innerHTML = logoMark(34);
   toast("已打开登录页，请登录或注册", "ok");
 })();
 
-// 被 api() 因登录过期踢回来时，展示一句中文原因
+// 被 api() 踢回来时，展示一条**常驻**说明（登录过期 / 账号已注销）。
+// toast 一闪而过，用户还没读完就没了，也不知道「注销」意味着数据已经删了。
 (function showKickedMsg() {
-  const msg = sessionStorage.getItem("login_msg");
-  if (msg) { sessionStorage.removeItem("login_msg"); setTimeout(() => toast(msg, "error"), 250); }
+  let msg = "", kind = "";
+  try {
+    msg = sessionStorage.getItem("login_msg") || "";
+    kind = sessionStorage.getItem("login_kind") || "";
+    sessionStorage.removeItem("login_msg");
+    sessionStorage.removeItem("login_kind");
+  } catch { /* 隐私模式读不到，按无提示处理 */ }
+  if (!msg) return;
+
+  const box = document.getElementById("auth-notice");
+  if (!box) { setTimeout(() => toast(msg, kind === "deleted" ? "error" : "info"), 250); return; }
+
+  const deleted = kind === "deleted";
+  box.className = "auth-notice " + (deleted ? "is-deleted" : "is-expired");
+  box.innerHTML =
+    `<span class="an-ico" aria-hidden="true">${deleted ? "!" : "i"}</span>
+     <span class="an-body"><b>${deleted ? "账号已注销" : "登录已失效"}</b>
+     <span>${escapeHtml(msg)}</span></span>`;
+  box.hidden = false;
+
+  // 注销后账号已经不存在：清空残留的用户名，别让人对着一个不存在的账号反复试密码。
+  // （**不**自动切到注册页签 —— 想换号登录的人会被带偏。）
+  if (deleted) {
+    const u = /** @type {HTMLInputElement|null} */ (document.getElementById("login-username"));
+    if (u) u.value = "";
+  }
 })();
 
 /* ============================================================
@@ -142,6 +167,7 @@ async function doLogin(e) {
     const switched = setUser(me);
     // 扫码进入时核销票据（同步电脑端）；失败不影响本地已登录状态
     await consumeTicketAfterMobileLogin();
+    markFreshLogin();   // 允许下一屏弹首次引导（只在"刚登录后的那一屏"）
     toast(switched ? "已切换到新账号，正在进入…" : "登录成功，正在进入…", "ok");
     setTimeout(() => (location.href = homeTargetFor(me)), 600);
   } catch (err) {
@@ -170,6 +196,7 @@ async function doRegister(e) {
     setUser(me);
     // 扫码进入时，注册成功同样核销票据
     await consumeTicketAfterMobileLogin();
+    markFreshLogin();   // 新用户注册完正好落在首页，是弹引导最合适的时机
     toast("注册成功，正在进入…", "ok");
     setTimeout(() => (location.href = "index.html"), 600);
   } catch (err) {
@@ -599,6 +626,7 @@ async function consumeAndEnter() {
     setToken(data.access_token);
     const me = await api("/auth/me");
     const switched = setUser(me);
+    markFreshLogin();   // 扫码登录也算「刚登录」
     toast(switched ? "已通过手机扫码登录，正在进入…" : "扫码登录成功，正在进入…", "ok");
     setTimeout(() => (location.href = homeTargetFor(me)), 500);
   } catch (err) {

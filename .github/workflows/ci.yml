@@ -76,7 +76,7 @@ jobs:
           #   在 run 页面上直接可见，不用点进日志翻。
           set -uo pipefail
           fail=0
-          for t in test_rag_docs test_study_agent test_scan_login_contract test_data_export; do
+          for t in test_rag_docs test_study_agent test_scan_login_contract test_data_export test_memory_scope test_account_purge_fuzz test_deleted_account_ux test_guide_seen; do
             echo "--- $t"
             if ! out=$(python -m coverage run -a --source=backend "tools/$t.py" 2>&1); then
               fail=1

@@ -205,7 +205,7 @@ for (const [a, b] of cases) {
   const straight = hav(from, to);
   // 「没有折返」：路线上任何一点离**终点**的距离，都不该远超过起点离终点的距离。
   // 绕山、绕楼会鼓出去一点，所以给 30% + 120m 余量；再多就说明它真往反方向
-  // 跑了一趟又折回来（历史上「先南下博文楼再折返」就是这么坏的）。
+  // 跑了一趟又折回来（例如先南下博文楼再折返）。
   const maxToDest = Math.max(...r.points.map(p => hav(p, to)));
   const okFold = maxToDest <= straight * 1.3 + 120;
   const base = AMAP_WALK_BASE[`${a}→${b}`];   // 表里的 key 不带空格，别写成 `${a} → ${b}`

@@ -1100,7 +1100,7 @@ function reviewRow(c, i) {
     : "";
 
   // 每个 <td> 都带 data-label：手机上没有表头（一行 8 列根本摆不下），
-  // 改成「一条课一张卡」之后，靠 ::before{content:attr(data-label)} 当字段名。
+  // 卡片式布局（一条课一张卡）下，靠 ::before{content:attr(data-label)} 当字段名。
   // 桌面端这些属性完全没用到，不影响表格。
   //
   // data-idx 是**从 0 开始**的数组下标（bindReviewInputs 用它取 pendingImport[idx]），

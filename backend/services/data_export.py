@@ -243,3 +243,37 @@ def audit_user(snapshot_user_id: int, username: str | None = None,
     """个人输出（**注销账号**路径用）。"""
     return emit(collect(user_id=snapshot_user_id, username=username,
                         vector_user_points=vector_user_points), reason)
+
+
+def purge_expired(days: int | None = None) -> int:
+    """删掉过期的导出文件（默认保留 30 天），返回删除个数。
+
+    为什么需要：注销前导出的 JSON 里是**这个人的完整对话与课表**。它的用途是
+    事后核对「删之前有什么」，属于短期审计材料；无限期堆在服务器上，等于
+    换个文件名继续留着已注销用户的隐私。保留窗口由 `EXPORT_RETENTION_DAYS`
+    控制（0 = 不清理），启动时跑一次，失败只记日志。
+    """
+    import time
+    from config import settings
+
+    keep = int(getattr(settings, "EXPORT_RETENTION_DAYS", 30) or 0)
+    if days is not None:
+        keep = int(days)
+    if keep <= 0:
+        return 0
+    cutoff = time.time() - keep * 86400
+    removed = 0
+    try:
+        for f in EXPORT_DIR.glob("*.json"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+                    removed += 1
+            except OSError:
+                continue
+    except Exception as e:                       # noqa: BLE001
+        logger.warning("清理过期导出文件失败：%s: %s", type(e).__name__, e)
+        return 0
+    if removed:
+        logger.info("已清理 %s 个过期导出文件（保留 %s 天）。", removed, keep)
+    return removed
