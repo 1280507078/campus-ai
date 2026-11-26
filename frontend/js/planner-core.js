@@ -10,23 +10,24 @@
 
    三个页脚本都依赖本文件，所以每个 HTML 里都要**先引 core，再引自己的页脚本**。
 
-   ⚠️ 关于跨文件共享：本项目没有构建工具，全是顶层 <script>，
+   关于跨文件共享：本项目没有构建工具，全是顶层 <script>，
    所以顶层 `function foo(){}` / `let x` 天然共享同一个全局词法环境，
    跨文件直接调用即可，不需要 export，也不要挂到 window 上。
    唯一要小心的是**同名 const/let 重复声明会 SyntaxError** ——
-   所以每个文件里的顶层变量名都保持唯一，别在两边都写 `let courses`。
+   所以每个文件里的顶层变量名都保持唯一，不要在两边都写 `let courses`。
 
-   ★★ 术语约束：**界面上这个功能一律叫「时间表」，不叫「课表」**。
+   术语：**界面上这个功能一律叫「时间表」，不叫「课表」**。
    三个子页的胶囊标签 / 标题 / 按钮 / 提示文案 / Agent 工具名 全部已改。
-   但下列**内部名称一律未改动，且不得改动**（修改会引发连锁断链）：
+   但下面这些**内部名字一律没动，也不许动**（改了会连锁断链）：
      · 变量/函数名    courses / loadTimetable / saveTimetable / renderGrid …
      · localStorage   `timetable_local`
      · DOM id/class   `#tt` / `#tt-body` / `.timetable` / `#file-import` …
      · 后端接口与字段 `/planner/timetable`、工具名 `get_timetable`、表名 `courses`
    → 一句话：**「时间表」只活在给人看的文案里，代码里继续叫 timetable/courses。**
-     源码注释里的「课表」是内部叫法，不是界面文案，别去批量替换
+     源码注释里出现的「课表」是在讲历史与内部机制，不是界面文案，别去批量替换
      （`tools/test_term_timetable.mjs` 会在剥掉注释后校验界面文案）。
-   ================================================================== */
+   ==================================================================
+*/
 requireAuth();
 
 const DAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -80,23 +81,26 @@ function callIfDefined(name) {
 
 
 /* 学期周次范围。
-   周次条覆盖整学期，可翻至学期末查看结课周，也可翻回第 1 周查看开学安排。
+   原为「本周 -1 ~ +1」三个按钮，只能看三周；但课表类应用用户真正需要的是
+   「开学第几周」这个概念 —— 要能翻到学期末看结课周、翻回第 1 周看开学安排。
+   所以改成横向滚动的周次条，覆盖整学期。
 
-   ⚠️ 学期锚点 = 开学第 1 周的周一，定义在 **common.js** 的 SEMESTER_START。
-   锚点不能取"本周"：以当前周为原点时，「第 1 周」不对应固定日期，
-   同一份课表在不同时间打开会得到不同的第 1 周起始日。
-   课表上的「第几周」是绝对概念（教务系统、教材进度、考试周次均以其为准），
-   存在漂移即不可用。
-   因此以真实开学日为准，weekOffset 表示「相对第 1 周的偏移」：
+   学期锚点 = 开学第 1 周的周一，写死在 SEMESTER_START。
+   早期这里把「本周」当锚点（weekOffset=0 = 本周），代价是**「第 1 周」根本不是
+   一个固定日期** —— 同一份课表，今天打开显示「第 1 周 = 8 月 25 号」，下周打开
+   就变成「第 1 周 = 9 月 1 号」，一直在漂。课表上的「第几周」是学校给的绝对概念
+   （教务系统、教材进度、考试周次都按它说），会漂就没法用了。
+   所以改成以真实开学日为准，weekOffset 表示「相对第 1 周的偏移」：
      weekOffset = 0        -> 第 1 周（开学那周）
      weekOffset = 5        -> 第 6 周
-   当前周在学期中的位置由 mondayOfThisWeek() 实时计算，不作为原点。
+   本周落在学期里哪一周，由 mondayOfThisWeek() 现算，不再用作原点。
 
-   ★ SEMESTER_START / SEM_WEEKS_BEFORE / SEM_WEEKS_AFTER 与
-     parseWeeks / weekNumberByDate / courseShownInWeek / isoOf / todayIso /
-     weekdayOf / formatWeeksLabel 均定义在 common.js——首页「今日课程」卡
-     与日程提醒页同样需要按「星期 + 周次」判断，而它们不引用本文件。
-     此处**不得重复定义**（顶层 const 重复声明会抛出 SyntaxError）。 */
+   三个学期常量（SEMESTER_START / SEM_WEEKS_BEFORE / SEM_WEEKS_AFTER）与
+   「某天有哪些课」的口径（coursesOnDate / courseOnDate / parseWeeks /
+   weekNumberByDate / courseShownInWeek）**都搬去了 common.js** ——
+   首页今日卡片也要按周次判断，而首页只引 common.js 不引 core。
+   本文件只留「按浏览周摆格子」用的 weekOffset / weekDates / weekRange。
+*/
 /** 当前浏览的周偏移：0 = 第 1 周；负数往过去，正数往未来 */
 let weekOffset = 0;
 /** 时间槽：来自 /api/planner/slots 或本地兜底。 @type {TimeSlot[]} */
@@ -105,41 +109,140 @@ let slots = [];
 let courses = [];
 
 /**
- * 「已保存」基线快照：上一次从账号读取或成功保存时的 courses 序列化结果。
+ * 「已保存」基线快照：上一次从账号读取或成功保存时的**指纹**（见 courseFingerprint）。
  * 与当前 courses 比对即可判断有没有未保存的改动，不用在每个修改点手工打标志。
  * @type {string}
  */
-let savedSnapshot = "";
+let savedSnapshot = "[]";      // 空数组的指纹：还没读到数据时也算「干净」
+
+/* 把 courses 归一成可比对的一串。
+
+ 为什么不直接 `JSON.stringify(courses)`（需求原文：
+   「我想要的是时间表有变动才提示注意保存，现在我只查看或者点其他子页也会弹提示」）：
+   `_id` / `_uncertain` / `_renderDate` 这些是**纯前端标记**，渲染和「核对」流程
+   会往里写；对象的键顺序也会随「重建对象」而变。只要碰上一次，基线就和当前
+   对不上，`isDirty()` 永久为真 —— 实际只翻了个周次、点了门课看详情，离开时也弹。
+
+   这里只比**会写进后端**的字段（`_` 开头的一律不看），并按「日期 + 节次 + 课名」
+   排序：数组顺序变了、键顺序变了都不算改动，改了一个字才算。
+ @returns {string}
+*/
+function courseFingerprint() {
+  const rows = courses.map(c => {
+    const o = /** @type {Record<string, any>} */ ({});
+    Object.keys(c).sort().forEach(k => { if (!k.startsWith("_")) o[k] = c[k]; });
+    return o;
+  });
+  rows.sort((a, b) => String(a.date + "#" + a.slot_order + "#" + (a.name || ""))
+    .localeCompare(String(b.date + "#" + b.slot_order + "#" + (b.name || ""))));
+  return JSON.stringify(rows);
+}
 
 /** 把当前 courses 记为「已保存」基线。 */
-function markClean() { savedSnapshot = JSON.stringify(courses); }
-
-/**
- * 上一次时间表是从哪儿读来的：`"server"` / `"local"`（离线兜底）。
- *
- * 为什么要记这个：`loadTimetable(silent)` 在请求失败时会**静默**退到
- * localStorage，界面看起来完全一样。提醒页的「刷新」如果闭着眼报
- * 「已刷新」，用户就会以为看到的是账号里的最新数据 —— 所以刷新按钮
- * 要按这里说真话（「没连上服务器，显示的是本地缓存」）。
- * @type {"server"|"local"|"unknown"}
- */
-let lastLoadSource = "unknown";
+function markClean() { savedSnapshot = courseFingerprint(); }
 
 /** 是否有未保存的改动。 */
-function isDirty() { return JSON.stringify(courses) !== savedSnapshot; }
+function isDirty() { return courseFingerprint() !== savedSnapshot; }
 
 /* 有未保存改动时离开页面 → 弹浏览器原生确认框。
-   覆盖关标签页、刷新、站内链接跳转等所有离开方式。 */
+   这条只管「关标签页 / 刷新 / 地址栏跳走」：站内跳转由下面的点击拦截接管，
+     那边能给出「保存并离开」，浏览器原生框给不了。
+*/
 window.addEventListener("beforeunload", e => {
-  if (!isDirty()) return;
+  if (leaveByChoice || !isDirty()) return;
   e.preventDefault();
   e.returnValue = "";   // 触发浏览器默认的「离开此网站？」确认
 });
 
-/* ---------- 日期工具 ----------
-   isoOf / todayIso / weekdayOf / semesterStart 都在 common.js（那边也定义了），
-   本文件直接用，不再重复声明。 */
+/* ---------- 站内跳转：有改动才拦，并且能当场保存 ---------- */
 
+/* 用户在对话框里选了「不保存，直接走」时置真：这一跳是本人确认过的，
+   beforeunload 不该再拦一次（否则浏览器又弹一句「更改的内容可能不会保存」）。 */
+let leaveByChoice = false;
+
+/** 只拦「同一站点里的 .html 页面」，且排除当前页自身（锚点、参数刷新不算离开）。 */
+function isAppPageLink(url) {
+  try {
+    const u = new URL(url, location.href);
+    if (u.origin !== location.origin) return false;
+    if (!/\.html?$/.test(u.pathname)) return false;
+    return !(u.pathname === location.pathname && u.search === location.search);
+  } catch { return false; }
+}
+
+/* 问一句「先保存吗」，三个选择都摆出来：保存并离开 / 不保存直接走 / 留下。
+ 返回前不跳转 —— 保存失败就留在原地，不要让用户以为已经存上了。
+*/
+function askLeaveThenGo(href) {
+  const backTo = document.activeElement;
+  const mask = document.createElement("div");
+  mask.className = "leave-mask";
+  mask.innerHTML = `
+    <div class="leave-box" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+      <h2 id="leave-title">时间表还有改动没保存</h2>
+      <p>现在离开，这次的修改就没了。要先把它们存进账号吗？</p>
+      <div class="leave-actions">
+        <button type="button" class="btn" data-act="save">保存并离开</button>
+        <button type="button" class="btn ghost" data-act="drop">不保存，直接走</button>
+        <button type="button" class="btn ghost" data-act="stay">留下</button>
+      </div>
+    </div>`;
+  document.body.appendChild(mask);
+
+  const onKey = e => {
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key !== "Tab") return;
+    // Tab 圈在对话框里：三个按钮之外没有别的可聚焦元素，
+    // 不圈的话焦点会跑到背后的表格上，读屏用户就找不到这三颗按钮了。
+    const btns = Array.from(mask.querySelectorAll("button"));
+    if (!btns.length) return;
+    const firstBtn = btns[0], lastBtn = btns[btns.length - 1];
+    if (e.shiftKey && document.activeElement === firstBtn) { e.preventDefault(); lastBtn.focus(); }
+    else if (!e.shiftKey && document.activeElement === lastBtn) { e.preventDefault(); firstBtn.focus(); }
+  };
+  function close() {
+    document.removeEventListener("keydown", onKey, true);
+    mask.remove();
+    if (backTo && typeof (/** @type {any} */ (backTo)).focus === "function") {
+      /** @type {any} */ (backTo).focus();
+    }
+  }
+  document.addEventListener("keydown", onKey, true);
+  /** @type {HTMLButtonElement|null} */
+  const first = mask.querySelector("[data-act='save']");
+  if (first) first.focus();
+
+  mask.addEventListener("click", async e => {
+    if (e.target === mask) { close(); return; }
+    const btn = e.target instanceof Element ? e.target.closest("[data-act]") : null;
+    if (!btn) return;
+    const act = btn.getAttribute("data-act");
+    if (act === "stay") { close(); return; }
+    if (act === "drop") { leaveByChoice = true; close(); location.href = href; return; }
+    if (act !== "save") return;
+    /** @type {HTMLButtonElement} */ (btn).disabled = true;
+    btn.textContent = "保存中…";
+    const ok = await saveTimetable({ quiet: true });
+    if (ok) { leaveByChoice = true; close(); location.href = href; return; }
+    /** @type {HTMLButtonElement} */ (btn).disabled = false;
+    btn.textContent = "保存并离开";
+    toast("没保存成功，先留在这页再试一次", "error");
+  });
+}
+
+document.addEventListener("click", e => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!isDirty()) return;                    // 没有改动就正常跳，不打扰
+  const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+  if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+  const href = a.getAttribute("href") || "";
+  if (!href || href.startsWith("#") || href.startsWith("javascript:")) return;
+  if (!isAppPageLink(href)) return;
+  e.preventDefault();
+  askLeaveThenGo(/** @type {HTMLAnchorElement} */ (a).href);
+});
+
+/* ---------- 日期工具 （isoOf / todayIso / weekdayOf / semesterStart 在 common.js） ---------- */
 /** 本周周一（00:00） */
 function mondayOfThisWeek() {
   const d = new Date();
@@ -181,8 +284,52 @@ function weekRange(offset) {
   return { start: isoOf(mon), end: isoOf(sun) };
 }
 
-/* 周次解析（parseWeeks / weekNumberByDate / courseShownInWeek / formatWeeksLabel）
-   与 todayIso / weekdayOf 一起在 common.js —— 见那边「学期日历」一节。 */
+/* 周次解析（parseWeeks / weekNumberByDate / courseShownInWeek）与「某天有哪些课」
+   （coursesOnDate / courseOnDate）已搬到 common.js —— 首页今日卡片也要用。 */
+
+/**
+ * 把某一周并进周次串（"1-5周" + 6 -> "1-6周"）。
+ *
+ * 用途：加课时发现同一个格子里已经有一条课，但它本周被按周次藏起来了
+ * （看着是空格、还带「＋」）。这时**不该新建一条**（会撞后端的
+ * uq_user_date_slot 唯一约束），而是把当前周并进它的 weeks。
+ *
+ * @param {*} raw 原周次串（"1-5周" / "2-3,6-8周(全部)" / 空）
+ * @param {number} wk 要并进去的周次（1 起算）
+ * @returns {string} 新周次串；原串表示「每周都上」时原样返回
+ */
+function weeksWith(raw, wk) {
+  const r = parseWeeks(raw);
+  if (r.all) return String(raw == null ? "" : raw);   // 已经每周都上，不用改
+  const set = new Set(r.weeks);
+  set.add(Number(wk));
+  return formatWeeksLabel([...set]);
+}
+
+/**
+ * 把周次数组压成给用户看的紧凑串（卡片角标、详情页用）。
+ *   [1]          -> "1周"
+ *   [14,15]      -> "14-15周"
+ *   [2,3,6,7,8,19] -> "2-3,6-8,19周"
+ *
+ * 直接显示原始串太长（最长那条 60 字符），所以用解析结果重新生成。
+ */
+function formatWeeksLabel(weeks) {
+  if (!weeks || !weeks.length) return "";
+  const sorted = [...weeks].sort((a, b) => a - b);
+  const parts = [];
+  let start = sorted[0], prev = sorted[0];
+  // 循环到 `i <= sorted.length`（刻意越界一格）：i 越界时 sorted[i] 是
+  //    undefined，`undefined === prev + 1` 为 false，正好触发最后一次 flush。
+  //    这是哨兵写法，不是 bug，别"顺手修正"成 i < length（那样最后一段会丢）。
+  for (let i = 1; i <= sorted.length; i++) {
+    const cur = sorted[i];
+    if (cur === prev + 1) { prev = cur; continue; }
+    parts.push(start === prev ? String(start) : `${start}-${prev}`);
+    start = prev = cur;
+  }
+  return parts.join(",") + "周";
+}
 
 /* ---------- 时间槽加载 ---------- */
 async function loadSlots() {
@@ -195,7 +342,7 @@ async function loadSlots() {
   slots.sort((a, b) => a.order_no - b.order_no);
   slots.forEach(s => {
     // 节次统一显示成「第一节」「第二节」。
-    // 既有数据可能存为「一节」，前端补齐「第」字，不依赖后端迁移。
+    // 老库里可能存的是「一节」，这里补齐「第」字，不用等后端迁移。
     if (s.label) {
       const t = String(s.label).trim();
       if (/节$/.test(t) && !/^第/.test(t)) s.label = "第" + t;
@@ -212,13 +359,15 @@ function slotByOrder(order) { return slots.find(s => s.order_no === order); }
 
 /* ---------- 加载 / 保存（按账号关联）---------- */
 
-/** 整学期（周次条覆盖的全部周）的起止日期。
- *
- *  ⚠️ 范围必须与「周次条」一致：只取「本周 ±1 周」的话，翻到第 10 周就没有数据，
- *  界面给了入口也拿不到那周的课。
- *
- *  一次拉整学期而不是「翻到哪周就拉哪周」：一个学期的课表也就几百条，
- *  体积比一张图还小；换来翻周**零延迟**，跨周统计也不必再请求。 */
+/*整学期（周次条覆盖的全部周）的起止日期。
+
+  这里是和「周次条」联动的关键：原先数据只取「本周 ±1 周」
+  所以翻不到第 10 周 —— 就算界面给了入口，也拿不到那周的课。
+  现在把范围放开到周次条同款区间，翻到哪周都有数据。
+
+  一次拉整学期而不是「翻到哪周就拉哪周」：一个学期的课表也就几百条，
+  体积比一张图还小；换来的是翻周**零延迟**，且「沿用上周」能跨任意周工作。
+*/
 function semRange() {
   const a = weekRange(-SEM_WEEKS_BEFORE);
   const b = weekRange(SEM_WEEKS_AFTER);
@@ -226,9 +375,12 @@ function semRange() {
 }
 
 /** 读取整学期的课程
- *  @param {boolean} [silent] 静默模式：不弹「已读取」提示（批量读取场景用）
+ *  @param {boolean} [silent] 静默模式：不弹「已读取」提示（给沿用上周等场景用）
  */
-async function loadTimetable(silent) {
+async function loadTimetable(silent, opts) {
+  // keepLocal=true：失败时**不要**退回 localStorage。给「保存后回读」用 ——
+  // localStorage 里存的是保存前的旧 _id，退回去等于把刚修好的问题又装回来。
+  const keepLocal = !!(opts && opts.keepLocal);
   const sem = semRange();
   try {
     const data = await api(`/planner/timetable?start=${sem.start}&end=${sem.end}`);
@@ -236,18 +388,17 @@ async function loadTimetable(silent) {
       ...c,
       _id: c.id ? String(c.id) : (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())),
       type: c.type || "course",
-      // 显式补 weeks：后端历史版本 / 离线 localStorage 的历史数据可能缺该字段，
+      // 显式补 weeks：后端旧版本 / 离线 localStorage 的老数据可能没这个字段，
       // 补成空串 = 「每周都上」，与「读不到就当每周都上」的兜底一致。
       weeks: c.weeks || "",
       _uncertain: [],        // 从库里读回来的都已确认过，不存在存疑标记
     }));
-    lastLoadSource = "server";
     markClean();          // 刚从账号读回来 = 没有未保存改动
     refreshAllViews();
     if (!silent) toast("已从账号读取你的时间表", "ok");
-  } catch {
+  } catch (e) {
+    if (keepLocal) throw e;      // 调用方自己决定怎么说，别悄悄替换成旧数据
     courses = JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]");
-    lastLoadSource = "local";
     markClean();
     refreshAllViews();
     if (!silent) toast("已读取本地时间表（未连接后端）", "ok");
@@ -266,49 +417,75 @@ async function loadTimetable(silent) {
 function refreshAllViews() {
   callIfDefined("renderGrid");
   callIfDefined("renderReminders");
-  // 同一位置的提示函数为 updatePlanTip（"AI 能看到几门课"这句）。
-  // **这里必须与页面函数名一致** ——
+  // 页面 改成对话框后，原为 renderPlanHint（"AI 能看到几门课"那句提示）
+  // 现在同一个位置的提示叫 updatePlanTip。**这里必须跟着改名** ——
   // callIfDefined 找不到函数是静默跳过的，写错了不会报错，只是那句提示永远不刷新。
   callIfDefined("updatePlanTip");
 }
 
-/**
- * 把内存里的时间表整份提交给后端。
- *
- * @param {{quiet?: boolean}} [opts] quiet = 成功时不弹「已保存」提示
- *   （删课会自己给一句更具体的提示，两句话叠着弹只会让后一句盖掉前一句）。
- * @returns {Promise<boolean>} 有没有真的落到账号上。false = 只写了本地。
- */
+/* 把当前时间表写回账号。
+
+ @param {{quiet?: boolean}} [opts] quiet=true 时不弹「已保存」提示（给删除等
+        自己有话要说的场景用，免得两条 toast 打架）
+ @returns {Promise<boolean>} 是否真的写到了账号
+
+ 返回值是给「删完立刻落库」用的：调用方必须能分清「真同步了」和
+   「只改本机」，失败时要说实话。
+*/
 async function saveTimetable(opts) {
   const quiet = !!(opts && opts.quiet);
+  // 整表提交 + 后端整段删了重插：连点两次会互相覆盖，慢网下最容易出错。
+  if (saveTimetable._busy) return false;
+  saveTimetable._busy = true;
+  const btn = document.querySelector("[data-save-timetable]");
+  const btnText = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
   // 只提交整学期区间内的数据，避免覆盖范围外的记录
   const sem = semRange();
   const mine = courses.filter(c => c.date >= sem.start && c.date <= sem.end);
   localStorage.setItem(LOCAL_KEY, JSON.stringify(courses));
   try {
-    const res = await api("/planner/timetable", {
+    await api("/planner/timetable", {
       // _ 开头的是纯前端标记（_id / _uncertain），后端不认识，统一剥掉
       method: "POST",
-      body: { courses: mine.map(stripLocal) },
+      // start/end 说出「这次保存覆盖哪一段」（= 本页读取的整个学期）。
+      //   服务端按它删；只按课程日期推区间的话，删掉某天最后一门课之后
+      //   提交里没有那天了，那一门删不掉，刷新又回来。
+      body: { courses: mine.map(stripLocal), start: sem.start, end: sem.end },
     });
-    markClean();                 // 已落库 = 不再有未保存改动
-    // 后端清洗掉的脏行（日期不是真实日期、节次越界…）要当面说清楚。
-    // 只说「已保存」会让人以为全存上了，回头发现少一门课，比报错更难查。
-    const skipped = Number(res && res.skipped) || 0;
-    if (skipped > 0) {
-      const why = ((res && res.skippedReasons) || [])[0] || "数据不完整";
-      const saved = Number(res && res.count) || 0;
-      // 一条都没存上时不能说「其余已存到账号」—— 那等于告诉用户保存成功了
-      toast(saved > 0
-        ? `有 ${skipped} 条没能保存（${why}），其余已存到账号`
-        : `有 ${skipped} 条没能保存（${why}）`, "error");
-    } else if (!quiet) {
-      toast("时间表已保存到你的账号", "ok");
+    // 保存 = 后端把这段日期整段删掉再插入，**主键全部重生**。
+    //   不回填的话内存里的 `_id` 还是旧主键：之后删一门课会 404（还被告知成
+    //   「没连上后端」），旧 id 恰好被新行复用时更糟 —— 会静默删掉另一门课。
+    //   所以保存成功后立刻静默重读一次，把 `_id` 换成新主键。
+    //
+    // 这次重读失败时**不能**退到 localStorage（那是保存前的旧 id），
+    //   也不能 markClean：得让用户知道"已保存、但主键没对齐，先别再删课"。
+    let reloaded = true;
+    try {
+      await loadTimetable(true, { keepLocal: true });
+    } catch {
+      reloaded = false;
     }
-    return true;
-  } catch {
-    toast("已保存到本地（未连接后端）", "error");
+    if (reloaded) markClean();   // 已落库 = 不再有未保存改动
+    if (!quiet) {
+      toast(reloaded
+        ? "时间表已保存到你的账号"
+        : "已保存到账号，但没刷新回主键：先别删课，重新进本页会自动对齐",
+        reloaded ? "ok" : "error");
+    }
+    return reloaded;
+  } catch (e) {
+    // 原先这里不接 `e`、一律说「未连接后端」。后端 400/422 的中文原因
+    //   （哪门课有问题）被吞掉，用户去重启后端，越修越远。
+    const msg = String((e && e.message) || "");
+    const offline = /无法连接服务器/.test(msg);
+    toast(offline
+      ? "已存到本机，但没连上服务器 —— 联网后再点一次保存"
+      : "保存失败：" + (msg || "请稍后重试"), "error");
     return false;
+  } finally {
+    saveTimetable._busy = false;
+    if (btn) { btn.disabled = false; btn.textContent = btnText || "保存时间表"; }
   }
 }
 
@@ -331,8 +508,24 @@ function toMin(hhmm) {
    但**事件绑定必须走 onElBind**：reminder.html / plan.html 里没有 #modal 和
    #review-mask，老式裸绑会在这里直接抛 TypeError，把后面所有代码（包括启动流程）
    一起中断 —— 白屏。 */
-function showModal() { const m = onEl("modal"); if (m) m.classList.add("show"); }
-function closeModal() { const m = onEl("modal"); if (m) m.classList.remove("show"); }
+function showModal() {
+  const m = onEl("modal");
+  if (m) m.classList.add("show");
+  // 无障碍：弹窗打开后把焦点移进弹窗（读屏 / 键盘用户不会「焦点还停在背后按钮上」）
+  _modalPrevFocus = document.activeElement;
+  const focusTarget = document.querySelector("#modal [autofocus], #modal button, #modal input, #modal [tabindex]");
+  if (focusTarget) focusTarget.focus();
+}
+function closeModal() {
+  const m = onEl("modal");
+  if (m) m.classList.remove("show");
+  // 关闭后把焦点还给打开它的那个按钮
+  if (_modalPrevFocus && typeof _modalPrevFocus.focus === "function") {
+    try { _modalPrevFocus.focus(); } catch (_) { /* 忽略 */ }
+  }
+  _modalPrevFocus = null;
+}
+let _modalPrevFocus = null;
 
 onElBind("modal", "click", e => {
   const t = /** @type {HTMLElement} */ (e.target);
@@ -357,10 +550,11 @@ document.addEventListener("keydown", e => {
      注入顶栏 -> 加载时间槽 -> 读课表数据 -> 刷新本页视图
    所以抽成 bootPlanner()，各页只传「自己是谁」+「自己的渲染函数」。
 
-   ⚠️ 刻意**不自动执行**：由各页脚本在文件末尾显式调用。
+   刻意**不自动执行**：由各页脚本在文件末尾显式调用。
    若放在 core 里自动跑，任何页面引入 core 都会启动一遍，
    而 core 并不知道当前页有哪些元素 —— 「缺元素就抛错」的老问题会立刻回来。
-   ============================================================ */
+   ============================================================
+*/
 /**
  * 各页统一入口。
  * @param {"timetable"|"reminder"|"plan"} active 当前页（用于点亮顶栏）

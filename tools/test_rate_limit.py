@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 from fastapi.testclient import TestClient          # noqa: E402
 from main import app                               # noqa: E402
-from services.rate_limit import allow, reset       # noqa: E402
+from services.rate_limit import allow, reset, refund, forget_user   # noqa: E402
 
 _pass = _fail = 0
 
@@ -76,7 +76,10 @@ with TestClient(app) as client:
     check("前 20 次都是 200", codes == [200] * 20, str(codes[-5:]))
     r = client.post("/api/planner/plan", json={"goal": "现在几点", "days": 1}, headers=A)
     check("第 21 次 429", r.status_code == 429, str(r.status_code))
-    check("429 说的是人话", "快" in r.text, r.text[:80])
+    # 只要是人能读的一句中文，不是 {"detail":"rate_limited"} 这类机器码。
+    # （两棵树的文案是「操作太频繁，请稍后再试」，不保证出现哪个字。）
+    check("429 说的是人话", ("频繁" in r.text or "快" in r.text) and "rate" not in r.text.lower(),
+          r.text[:80])
 
     # 错的时候：key 没带 user.id，A 用满之后 B 也进不来。
     r = client.post("/api/planner/plan", json={"goal": "现在几点", "days": 1}, headers=B)
@@ -113,6 +116,46 @@ with TestClient(app) as client:
     # 被锁的是这个用户名，不能连累别人
     r = client.post("/api/auth/login", json={"username": "rate_b", "password": "rate-pass-123"})
     check("另一个用户名还能登录", r.status_code == 200, str(r.status_code))
+
+print("\n== 6. refund：失败路径退回一格，不会退成负数 ==")
+# 找回密码发信失败（SMTP 没配 / 网络不通）时要把「每邮箱」那一格退回来，
+# 否则用户点两次就被告知「今天已经发了 10 条」，而实际一封都没发出去。
+reset()
+check("用掉两格", allow("rf", 2, 60) and allow("rf", 2, 60))
+check("第三格被拦（被拦时不计数）", not allow("rf", 2, 60))
+refund("rf")
+check("退回一格后又能放行", allow("rf", 2, 60))
+refund("rf")
+check("再退一格仍放行", allow("rf", 2, 60))
+refund("rf")
+refund("rf")
+check("退到底不为负，上限照旧", allow("rf", 2, 60) and allow("rf", 2, 60)
+      and not allow("rf", 2, 60))
+refund("no-such-key")
+check("退一个不存在的键不报错", True)
+
+print("\n== 7. 注销后清掉这个人的窗口（id 会被复用）==")
+# users.id 没有 AUTOINCREMENT：注销后 id 被下一个注册的人复用。
+# 限流键按 id 存，不清就会让新账号继承前一位的计数（验证「刚注册就说太频繁」）。
+reset()
+for _ in range(5):
+    allow("feedback:7", 5, 60)
+check("用满 5 格后第 6 次被拦", not allow("feedback:7", 5, 60))
+forget_user(7, "alice")
+check("注销清空后同一 id 重新放行", allow("feedback:7", 5, 60))
+# 冒号分隔：:7 不能误伤 :77 / :112
+reset()
+for _ in range(5):
+    allow("feedback:77", 5, 60)
+forget_user(7, "alice")
+check("清 :7 不影响 :77", not allow("feedback:77", 5, 60))
+# 同名重新注册不该继续背上一轮的登录失败次数
+reset()
+for _ in range(10):
+    allow("login:alice", 10, 60)
+check("同名登录已锁", not allow("login:alice", 10, 60))
+forget_user(99, "Alice")
+check("注销按用户名清登录键（大小写不敏感）", allow("login:alice", 10, 60))
 
 print(f"\n合计：{_pass} 通过，{_fail} 失败")
 sys.exit(1 if _fail else 0)

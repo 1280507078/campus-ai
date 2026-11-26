@@ -1,29 +1,31 @@
-/* 无障碍（a11y）审计：以 axe-core 扫描全站页面，按 WCAG 2.1 A/AA 规则判定。
+/* 无障碍（a11y）审计：用 axe-core 把全站页面扫一遍，按 WCAG 2.1 A/AA 规则判。
 
-   跑法（先启动后端，前端由后端挂载于 /app）：
+   跑法（先起后端，本树前端挂在 /app）：
      cd backend && PORT=8011 python main.py
-     node tools/audit_a11y.mjs                # 默认扫描 http://127.0.0.1:8011/app
+     node tools/audit_a11y.mjs                # 默认扫 http://127.0.0.1:8011/app
      CAMPUS_BASE=http://127.0.0.1:8000 node tools/audit_a11y.mjs
 
-   ## 独立于 test_site_smoke.mjs 的原因
+   ## 为什么单独做一个审计脚本，而不是塞进 test_site_smoke.mjs
 
-   smoke 校验「页面是否报错或白屏」，关注**可运行**；
-   axe 校验「内容是否可见、读屏是否可读」，关注**可用**。
-   两者失败后果不同：白屏可立即发现，而浅色文字对比度不足难以目视识别。
-   例如 `--ink-faint` 曾为 #8b94a8，对比度 3.04:1，低于 WCAG AA 正文要求的 4.5:1，
-   调整至 #646e85 后达标。此类问题需由工具逐项计算。
+   smoke 判的是「页面有没有报错/白屏」，是**能跑**；axe 判的是「看不看得见、
+   读屏读不读得出来」，是**能用**。两者失败的后果完全不同：
+   白屏一眼就发现，而「浅灰字放在白底上」这种事，视力正常的人在好显示器上
+   根本看不出来 —— 本项目就有复现：`--ink-faint` 原本是 #8b94a8，
+   对比度 3.04:1，低于 WCAG AA 正文要求的 4.5:1，修到 #646e85 才够。
+   这种问题靠人眼看着改是改不干净的，必须有机器逐条算。
 
    ## 两轮扫描：浅色 + 黑夜
 
-   主题通过**令牌覆盖**实现（同一类名替换 CSS 变量），浅色通过不代表黑夜通过：
-   深色底叠加低透明度文字会显著降低对比度。
-   黑夜仅扫描三页（登录 / 首页 / 学业规划），覆盖全站约 90% 的文字。
+   主题是**令牌覆盖**实现的（同一个类名换个 CSS 变量），所以浅色跑通不代表
+   黑夜也通 —— 深色底上再压一层 40% 透明的字，对比度很容易掉下去。
+   只挑三页跑黑夜：它们承载了全站 90% 的文字（登录 / 首页 / 学业规划）。
 
-   ## 结果判定
+   ## 结果怎么读
 
-   - `critical` / `serious`：必须修复，**脚本以非 0 退出**（CI 可拦截回归）。
-   - `moderate` / `minor`：输出但不判失败。典型为「表单缺少 autocomplete」，
-     修复更佳但不影响可用性；若一并判失败，脚本将长期失败并被忽略。
+   - `critical` / `serious`：必须修，**脚本会以非 0 退出**（CI 里能挡住回归）。
+   - `moderate` / `minor`：打印出来但不判失败。典型是「表单缺少 autocomplete」
+     这类，修了更好但不影响能不能用 —— 如果连它一起判死，这个脚本会长期飘红，
+     然后所有人开始无视它（比不跑更糟）。
 */
 import pw from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
@@ -35,19 +37,24 @@ const API = process.env.CAMPUS_BASE
 const BASE = API + '/app';
 
 /* 沙箱/离线机上的 Chromium 是预先下载的固定版本，playwright 包升过版会去找
-   另一个 build 号，报 "Executable doesn't exist" —— 表现为页面异常，实际是
-   环境对不上。所以显式指定，找不到再退回让 playwright 自己找。 */
+   另一个 build 号，报 "Executable doesn't exist" —— 看着像页面坏了，是
+   环境对不上。所以显式指定，找不到再退回让 playwright 自己找。
+*/
 const CHROME = process.env.CHROME_PATH || (() => {
   const p = `${process.env.LOCALAPPDATA || ''}\\ms-playwright\\chromium-1248\\chrome-win64\\chrome.exe`;
   return process.platform === 'win32' ? p : undefined;
 })();
 
+// 从竞赛树搬过来时改过：开发包多 3 页（待办 / 食堂档口 / 情绪趋势），
+//   必须一起扫，否则「17 页全清」这句话只对 14 页成立。
+//   nav.html（地图页）与竞赛树一样不扫：它整页是 canvas + 第三方地图控件，
+//   axe 对 canvas 内部的判定没有意义，扫出来全是噪音。
 const PAGES = [
   'index.html', 'plan.html', 'planner.html', 'reminder.html', 'account.html',
-  'emotion-chat.html', 'emotion-quiz.html', 'emotion-quiz-run.html?scale=phq-full',
-  'emotion-result.html', 'canteen.html',
-  'login.html', 'scan-confirm.html', 'feedback.html',
+  'emotion-chat.html', 'emotion-quiz.html', 'emotion-result.html',
+  'login.html', 'scan-confirm.html', 'feedback.html', 'forgot.html',
   'admin.html', 'admin-feedback.html',
+  'todo.html', 'canteen.html', 'emotion-trend.html',
 ];
 /* 黑夜主题只扫这三页（承载全站绝大部分文字）。其余页面的文字样式与它们共用令牌。 */
 const DARK_PAGES = ['login.html', 'index.html', 'planner.html'];
@@ -133,6 +140,87 @@ await darkCtx.addInitScript((t) => {
 }, token);
 await runGroup(darkCtx, DARK_PAGES, 'dark');
 
+/* ------------------------------------------------------------------ 键盘
+   axe 只判"静态结构"，判不了「按下去会发生什么」。这一节真的敲键盘：
+   纯键盘用户和读屏用户能不能进来、出去、知道自己在哪儿。
+
+   这些点在改版时**不会报错、也不会白屏**：焦点停在 body、Esc 收不起菜单、
+     焦点被留在已隐藏的元素里 —— 页面看着一切正常，只有不用鼠标的人才发现。
+   所以放进审计里一起跑，跟对比度一样当硬指标。
+*/
+const kb = [];
+const kchk = (title, cond, detail = '') => {
+  kb.push({ title, ok: !!cond, detail });
+  console.log(`  ${cond ? '[PASS]' : '[FAIL]'} ${title}${detail ? '  ' + detail : ''}`);
+};
+
+console.log('\n--- 键盘与焦点 ---');
+{
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}/index.html`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(400);
+
+  await page.keyboard.press('Tab');
+  const firstIsSkip = await page.evaluate(() =>
+    document.activeElement?.classList.contains('skip-link'));
+  kchk('第一次 Tab 落在「跳到主要内容」', firstIsSkip);
+
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(250);
+  const inMain = await page.evaluate(() =>
+    !!(document.activeElement && document.activeElement.closest('main')));
+  kchk('按 Enter 后焦点进了 main（不是只改 hash）', inMain);
+
+  const cur = await page.locator('body > .topbar nav [aria-current="page"]').count();
+  kchk('当前页在导航里有 aria-current', cur === 1, `${cur} 个`);
+
+  // 主题菜单：方向键能开、能在选项间走、Esc 收起并回焦
+  await page.locator('.theme-btn').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(150);
+  const opened = await page.evaluate(() => !document.querySelector('.theme-menu').hidden);
+  const onOption = await page.evaluate(() =>
+    !!document.activeElement?.closest('.theme-menu'));
+  kchk('主题菜单：方向键打开并把焦点送进选项', opened && onOption);
+
+  const before = await page.evaluate(() => document.activeElement?.dataset?.themeId || '');
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(100);
+  const after = await page.evaluate(() => document.activeElement?.dataset?.themeId || '');
+  kchk('主题菜单：再按方向键焦点移到下一项', !!after && after !== before, `${before} → ${after}`);
+
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  const closed = await page.evaluate(() => ({
+    hidden: document.querySelector('.theme-menu').hidden,
+    onBtn: document.activeElement?.classList.contains('theme-btn'),
+  }));
+  kchk('主题菜单：Esc 收起且焦点回到按钮', closed.hidden && closed.onBtn,
+    JSON.stringify(closed));
+  await page.close();
+}
+
+{
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}/nav.html`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(900);
+  await page.locator('#y-fab').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
+  const inPanel = await page.evaluate(() =>
+    !!document.activeElement?.closest('#y-panel'));
+  kchk('小Y：打开后焦点进面板（不是留在悬浮球上）', inPanel);
+
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const back = await page.evaluate(() => ({
+    hidden: document.querySelector('#y-panel').hidden,
+    onFab: document.activeElement?.id === 'y-fab',
+  }));
+  kchk('小Y：Esc 收起且焦点回到悬浮球', back.hidden && back.onFab, JSON.stringify(back));
+  await page.close();
+}
+
 await browser.close();
 
 // ------------------------------------------------------------------ 汇总
@@ -157,6 +245,10 @@ console.log('\n' + '='.repeat(64));
 console.log(bad.length
   ? `  结论: ${bad.length} 处 serious/critical 违规，必须修`
   : '  结论: 无 serious/critical 违规（moderate/minor 见上）');
+const kbFail = kb.filter(x => !x.ok);
+console.log(kbFail.length
+  ? `  键盘: ${kbFail.length} 项失败 —— ${kbFail.map(x => x.title).join('；')}`
+  : `  键盘: ${kb.length} 项全通过`);
 console.log('='.repeat(64) + '\n');
 
-process.exit(bad.length ? 1 : 0);
+process.exit(bad.length || kbFail.length ? 1 : 0);

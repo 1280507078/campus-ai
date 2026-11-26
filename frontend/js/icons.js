@@ -3,7 +3,7 @@
 
 /**
  * 生成一个 SVG 图标。
- * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"fog"|"wind"|"moon"|"leaf"|"contrast"} name
+ * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"snowflake"|"fog"|"wind"|"cap"|"user"|"check"|"alert"|"chat"|"plus"|"compass"|"sparkle"|"arrow"|"copy"|"logout"|"umbrella"|"moon"|"leaf"|"contrast"|"food"} name
  * @param {number} [size] 像素尺寸，默认 24
  * @returns {string} SVG 字符串
  */
@@ -33,13 +33,12 @@ function icon(name, size = 24) {
             <path d="M12 5.5v11.4"/>`,
     weather: `<path d="M7 17.5a4 4 0 0 1-.4-8A5.5 5.5 0 0 1 17.3 9a3.8 3.8 0 0 1 .2 8.5z"/>
               <path d="M9.5 20.5l-.8 1.5M14 20.5l-.8 1.5M18.5 20.5l-.8 1.5"/>`,
-    // 食堂档口：碗 + 筷子（与「地图导航」的定位针区分开）
-    food: `<path d="M3.6 12.3h16.8c0 4.7-3.8 8.2-8.4 8.2s-8.4-3.5-8.4-8.2z"/>
-           <path d="M6.4 20.5h11.2"/><path d="M15.15 3.2 10.5 11.9M18.2 3.8 12.9 12.05"/>`,
 
     /* ---------- 按天气切换的一组图标 ----------
-       按实况 weather 文案选择图标，晴/阴/雨/雪/雾各不相同。
-       几何统一在 24×24 视窗内，切换时视觉重量接近。 */
+       原先标题旁边永远挂着一个「云+雨点」，晴天看着很别扭。
+       现在按实况的 weather 文案选图标，晴/阴/雨/雪/雾各不相同。
+       几何统一在 24×24 视窗里，互相切换时视觉重量接近。
+*/
     // 晴：太阳（光芒八向）
     sun: `<circle cx="12" cy="12" r="4.6"/>
           <path d="M12 2.6v2.2M12 19.2v2.2M4.4 12H2.2M21.8 12h-2.2
@@ -60,6 +59,22 @@ function icon(name, size = 24) {
     // 雪：云 + 三片雪花（用小星号表示）
     snow: `<path d="M7 16.4a4 4 0 0 1-.4-8A5.5 5.5 0 0 1 17.3 7.9a3.8 3.8 0 0 1 .2 8.5z"/>
            <path d="M9.4 19.4v2.2M8.5 20.5h1.8M13.2 19.4v2.2M12.3 20.5h1.8M17 19.4v2.2M16.1 20.5h1.8"/>`,
+    // 纯雪花（六出）：三条直径 60° 交叉 + 每臂外侧一对小枝。
+    // 和上面的 `snow`（云+雪，天气实况用）**不是同一个图标**，别合并：
+    //   天气位需要"云在下雪"的语感，这里是「寒假」这类季节议题，
+    //   挂一朵云会让人以为在报天气。
+    //   只用 3 个 `<g>` 旋转 60°/120°，是因为每条路径本身就是一条**直径**（上下两臂），
+    //   三次旋转正好铺满六个方向 —— 写 6 段重复路径没必要，改一处还得改六处。
+    snowflake: `<path d="M12 2.6v18.8"/>
+      <path d="M12 7.4 9.9 5.3M12 7.4l2.1-2.1M12 16.6l-2.1 2.1M12 16.6l2.1 2.1"/>
+      <g transform="rotate(60 12 12)">
+        <path d="M12 2.6v18.8"/>
+        <path d="M12 7.4 9.9 5.3M12 7.4l2.1-2.1M12 16.6l-2.1 2.1M12 16.6l2.1 2.1"/>
+      </g>
+      <g transform="rotate(120 12 12)">
+        <path d="M12 2.6v18.8"/>
+        <path d="M12 7.4 9.9 5.3M12 7.4l2.1-2.1M12 16.6l-2.1 2.1M12 16.6l2.1 2.1"/>
+      </g>`,
     // 雾 / 霾：几条横线
     fog: `<path d="M6.2 13.4a3.4 3.4 0 0 1-.2-6.8 4.6 4.6 0 0 1 8.7 1.1 3.2 3.2 0 0 1 .2 5.7z"/>
           <path d="M4.6 16.6h13.2M7.4 19.6h11M3.6 20.4h5"/>`,
@@ -93,7 +108,7 @@ function icon(name, size = 24) {
               <path d="M18.8 3.6v3.2M20.4 5.2h-3.2"/>`,
     // 箭头（"去做什么"）
     arrow: `<path d="M4.5 12h14.2M13.4 6.6 18.8 12l-5.4 5.4"/>`,
-    // 复制
+    // 复制（沿用上周）
     copy: `<rect x="8.6" y="3.6" width="11.8" height="11.8" rx="2.2"/>
            <path d="M15.4 20.4H5.8a2.2 2.2 0 0 1-2.2-2.2V8.6"/>`,
     // 退出登录
@@ -103,8 +118,9 @@ function icon(name, size = 24) {
     umbrella: `<path d="M12 3.2a8.8 8.8 0 0 1 8.8 8.8H3.2A8.8 8.8 0 0 1 12 3.2z"/>
                <path d="M12 12v6.4a2.2 2.2 0 0 0 4.4 0"/>`,
     // 导入（导入课表：截图 / 文件）
-    // ⚠️ 箭头朝**下**（落进托盘），不是朝上。
-    // 该动作是把课表**导入**，箭头向下指向托盘；朝上会被理解为"上传/导出"。
+    // 箭头朝**下**（落进托盘），不是朝上。
+    // 问题：「导入图标箭头反一下」—— 原先画的是朝上，读起来像"上传/导出"
+    // 而这里的动作是把课表**导进来**，箭头应该往下扎进托盘才符合直觉。
     upload: `<path d="M12 4.4v11.2"/><path d="m7.8 11.4 4.2 4.2 4.2-4.2"/>
              <path d="M4.4 15.2v3a2 2 0 0 0 2 2h11.2a2 2 0 0 0 2-2v-3"/>`,
     // 魔法棒（AI 识别）
@@ -120,6 +136,8 @@ function icon(name, size = 24) {
            <path d="M3.4 20.6c2.2-5.6 5.6-9.5 10.4-12.2"/>`,
     // 跟随系统：左半空心、右半实心的「对比」圆 —— 一眼看出是「跟系统走」
     contrast: `<circle cx="12" cy="12" r="8.8"/><path d="M12 4.35a7.65 7.65 0 0 1 0 15.3z" fill="currentColor"/>`,
+    // 食堂档口：一只碗 + 一双筷子（比「刀叉」更贴中餐场景，也更省笔画）
+    food: `<path d="M3.6 12.3h16.8c0 4.7-3.8 8.2-8.4 8.2s-8.4-3.5-8.4-8.2z"/><path d="M6.4 20.5h11.2"/><path d="M15.15 3.2 10.5 11.9M18.2 3.8 12.9 12.05"/>`,
   };
   return `<svg ${S} aria-hidden="true">${PATHS[name] || ""}</svg>`;
 }
@@ -137,27 +155,29 @@ function hydrateIcons() {
   });
 }
 
-/**
- * 按「天气文案」挑图标 + 配色。
- *
- * 高德实况返回的 `weather` 是一段中文文案，取值很杂：
- *     晴 / 多云 / 阴 / 小雨 / 中雨 / 大雨 / 暴雨 / 阵雨 / 雷阵雨 /
- *     小雪 / 雨夹雪 / 雾 / 霾 / 大风 / 浮尘 / 未知 …
- * 直接做「精确等于」判断必然会漏，所以按**关键字**归类（顺序有讲究，见下）。
- *
- * ⚠️ 判定顺序不能乱：先看「雷」再看「雨」，先看「雪」再看「雨」——
- *    因为「雷阵雨」同时含「雷」和「雨」、「雨夹雪」同时含「雨」和「雪」，
- *    把更具体的现象放前面才不会归错类。
- *
- * @param {string} weather 高德给的天气文案（如「多云」「雷阵雨」）
- * @returns {{name: string, color: string, label: string}}
- *          name  —— 图标名（给 icon() 用）
- *          color —— 主题色令牌（晴天暖橙、雨天蓝、雪天青…），
- *                   必须是 `var(--wx-*)`：同一个值在黑夜主题下要换成
- *                   提亮过的一档，写死 hex 会让「阴/雾」压进深色底里。
- *          label —— 人话描述，给 title 提示用
- */
+/* 按「天气文案」挑图标 + 配色。
+
+ 高德实况返回的 `weather` 是一段中文文案，取值很杂：
+     晴 / 多云 / 阴 / 小雨 / 中雨 / 大雨 / 暴雨 / 阵雨 / 雷阵雨 /
+     小雪 / 雨夹雪 / 雾 / 霾 / 大风 / 浮尘 / 未知 …
+ 直接做「精确等于」判断必然会漏，所以按**关键字**归类（顺序有讲究，见下）。
+
+ 判定顺序不能乱：先看「雷」再看「雨」，先看「雪」再看「雨」——
+    因为「雷阵雨」同时含「雷」和「雨」、「雨夹雪」同时含「雨」和「雪」，
+    把更具体的现象放前面才不会归错类。
+
+ @param {string} weather 高德给的天气文案（如「多云」「雷阵雨」）
+ @returns {{name: string, color: string, label: string}}
+          name  —— 图标名（给 icon() 用）
+          color —— 图标主题色（晴天暖橙、雨天蓝、雪天青…）
+          label —— 人话描述，给 title 提示用
+*/
 function weatherVisual(weather) {
+  // 返回的 color 是 **CSS 令牌名**，不是色值：这些颜色会写进内联
+  //    style="color:..."，内联样式压不过主题覆盖，夜里就变成一团看不清的深灰
+  //    （阴天 #475569 压在深底 #1a2032 上只有 2.13:1）。改成 var(--wx-*)
+  //    之后由 style.css 按三套主题各给一档，内联里只留令牌引用。
+
   const w = String(weather || "").trim();
 
   // ① 雷（含「雷阵雨」「雷雨」）—— 必须在「雨」之前判
@@ -177,7 +197,7 @@ function weatherVisual(weather) {
   // ⑧ 阴天（纯云）
   if (w.includes("阴")) return { name: "overcast", color: "var(--wx-overcast)", label: "阴" };
 
-  // 无法识别：使用默认「云 + 雨点」图标，保持中性灰
+  // 认不出来：退回原先的「云+雨点」，保持中性灰
   return { name: "rain", color: "var(--wx-fog)", label: w || "天气" };
 }
 
@@ -213,4 +233,29 @@ function logoMark(size = 28) {
     <path d="M20 21.4V30.2" stroke="#fff" stroke-width="4.6"
       stroke-linecap="round"/>
   </svg>`;
+}
+
+/**
+ * 品牌字样「小Y同学」—— Y 单独画成**艺术字**，不用字体里的 Y。
+ *
+ * 为什么不用字体：中文站里 Y 走的是西文字体，字重、重心、笔画粗细都跟
+ * 旁边的汉字对不上（17px 时最明显，Y 看着像"借来的"）。系统里也没有
+ * 一款能保证在 Windows / macOS / CI 上都装了的艺术字体 —— 换字体就等于
+ * 换外观，不可控。所以把 Y 做成内联 SVG：颜色、粗细、倾斜全由定，
+ * 三套主题也能各自换色（见 style.css 的 .brand-y）。
+ *
+ * 造型语言刻意和 logoMark 里那颗 Y 一致：**圆头、等粗、略倾斜**，
+ * 只在尾笔加了一个向右上的小勾 —— 手写收笔的味道，是小尺寸下唯一
+ * 还能看出来的"艺术"细节（再花就糊成一团了）。
+ *
+ * 无障碍：整串字的读音靠外层 aria-label="小Y同学"，
+ * 里面三段（小 / Y / 同学）全部 aria-hidden，屏幕阅读器不会读成"小 同学"。
+ *
+ * @returns {string} 可直接插进 innerHTML 的品牌字样 HTML
+ */
+function brandName() {
+  const gid = "ybrand-" + Math.random().toString(36).slice(2, 8);
+  // 三段之间**不能有换行**：inline 元素之间的换行符会渲染成一个空格，
+  //    品牌字样里就会变成「小 Y 同学」—— 这是要修的毛病，不是排版留白。
+  return `<span class="brand-name" role="img" aria-label="小Y同学"><span aria-hidden="true">小</span><svg class="brand-y" viewBox="0 0 32 42" fill="none" aria-hidden="true" focusable="false"><defs><linearGradient id="${gid}" x1="4" y1="3" x2="28" y2="39" gradientUnits="userSpaceOnUse"><stop class="y-stop1" offset="0" stop-color="#4f46e5"/><stop class="y-stop2" offset=".52" stop-color="#7c3aed"/><stop class="y-stop3" offset="1" stop-color="#0d9488"/></linearGradient></defs><path d="M4.6 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M27.4 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M16 22.4c0 5.2-.5 9.4-.5 13.2.1 2.6 3.3 3 4.2.5" stroke="url(#${gid})" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span aria-hidden="true">同学</span></span>`;
 }

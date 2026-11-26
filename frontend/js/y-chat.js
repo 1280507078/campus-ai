@@ -1,0 +1,3094 @@
+/* 地图页 · 小Y 悬浮语音对话
+   ----------------------------------------------------------------------------
+   为什么单独一个文件、而不是复用 学业规划页那套：
+
+   `planner-plan.js` 里有 1000 多行是「计划编辑器」——周次、时段、课表同步、
+   计划卡片、追问胶囊。地图页只需要「问一句、答一句」，把那些搬过来会连带
+   初始化大量用不上的状态（还会和 nav.js 的 map 实例抢焦点）。
+
+   ────────────────────────────────────────────────────────────────────────────
+   语音走**浏览器原生**，不花一分钱：
+     · 听 = SpeechRecognition（Edge 走微软后端，国内可用；Chrome 走 Google，
+       到不了就报 network —— 这种情况自动退回打字，不假装在听）
+     · 说 = speechSynthesis（读系统装的语音包，完全本地，不联网）
+   为什么不用 GLM 的 ASR / TTS：按量计费，而且 TTS 在现有 Key 上直接 429。
+   这个项目的定位是学生自己能用得起，所以宁可音色普通也不挂收费接口。
+
+     SpeechRecognition 只在 https 或 localhost 下可用（浏览器安全上下文），
+        局域网 http://192.168.x.x 打开会没有麦克风按钮 —— 这是规范限制，不是 bug。
+   ────────────────────────────────────────────────────────────────────────────
+
+   对话**不落库**：不调 /planner/chat。学业规划那边的历史是用户自己攒的
+     学习记录，地图页顺便问一句「图书馆怎么走」不该混进去。
+
+   只读地图、只操作地图。能改的只有四样：起点终点两个输入框、可见点位、
+     当前路线、地图视野（缩放/居中）。不写用户数据、不调写接口、不改 localStorage。
+   ----------------------------------------------------------------------------
+*/
+(function () {
+  "use strict";
+
+  const fab = document.getElementById("y-fab");
+  const panel = document.getElementById("y-panel");
+  const body = document.getElementById("y-body");
+  const form = document.getElementById("y-form");
+  const input = document.getElementById("y-input");
+  const sendBtn = document.getElementById("y-send");
+  const closeBtn = document.getElementById("y-close");
+  const hello = document.getElementById("y-fab-hello");
+  const mic = document.getElementById("y-mic");
+  const tip = document.getElementById("y-voice-tip");
+  const tipText = document.getElementById("y-voice-text");
+  const badge = document.getElementById("y-badge");
+  const minBtn = document.getElementById("y-min");
+  if (!fab || !panel || !body || !form) return;   // 别的页面引到这份脚本不该报错
+
+  const HELLO_KEY = "yFabHelloSeen";
+  const VOICE_KEY = "yVoiceOn";
+  /* 说话方式由「我的 → 语音对话方式」决定，存本机（键名和 account.js 共用）。
+     默认「点一下」：多轮追问时不用一直按着手指。 */
+  const MODE = (function () {
+    let m = "tap";
+    try { m = localStorage.getItem("yVoiceMode") || "tap"; } catch (e) { m = "tap"; }
+    return m === "hold" ? "hold" : "tap";
+  })();
+
+  let busy = false;
+  let started = false;
+  /* 轮次只用来判断「第二个」指的是不是刚才那张清单：隔了两三轮还来接，
+     接到的就不是用户心里的那个了。 */
+  let turn = 0;
+  /* 上一次真正执行过的导航。存下来是为了「再画一次」——
+     人清掉路线、或者手滑说了别的，一句话就能回到刚才那条，不用重报起终点。 */
+  let lastNav = null;
+  /* 上一条回答的原文。「再说一遍 / 没听清」要能把它一字不差地重念一次 ——
+     路上戴耳机没听清是常态，让人重新组织一遍问题是最不体贴的做法。 */
+  let lastReply = "";
+  /* 说了「别念了」之后，这一条回复只上屏、不出声。
+     否则会变成：人嫌吵让它闭嘴，它先念一句「好，不念了」。
+*/
+  let muteNext = false;
+  /* 朗读语速。默认 1；「说慢点 / 说快点」直接改这个数，下一句就生效。 */
+  let voiceRate = 1;
+
+  /* ======================= 一、渲染 ======================= */
+
+  /* 极简 markdown：只认 `##` 标题、**粗体**、`代码`、行首短横线、换行。
+     不引第三方库 —— 离线包要能跑，而且本项目的回答本来就只有这几种。
+*/
+  function mdLite(raw) {
+    let s = escapeHtml(String(raw || "").replace(/\r\n/g, "\n").trim());
+    s = s.replace(/^#{2,4}\s*(.+)$/gm, "<b>$1</b>");
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+    s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    s = s.replace(/^[ \t]*[-*][ \t]+/gm, "· ");
+    return s.replace(/\n{3,}/g, "\n\n").replace(/\n/g, "<br>");
+  }
+
+  function push(role, html, extraClass) {
+    const msg = document.createElement("div");
+    msg.className = "y-msg " + role + (extraClass ? " " + extraClass : "");
+    const bubble = document.createElement("div");
+    bubble.className = "y-bubble";
+    bubble.innerHTML = html;
+    msg.appendChild(bubble);
+    body.appendChild(msg);
+    body.scrollTop = body.scrollHeight;
+    return msg;
+  }
+
+  /* 状态条一出现，正文区就矮一截（它是下面独立的一条）。如果这时正贴着底，
+     最后一行会被推到折线以下 —— 实测四颗候选胶囊只剩上半截。
+     ★ 只在「本来就在底部附近」时才跟，别把人正在看的历史消息拽走。 */
+  function keepBottom() {
+    if (!body) return;
+    if (body.scrollHeight - body.scrollTop - body.clientHeight < 100) {
+      body.scrollTop = body.scrollHeight;
+    }
+  }
+
+  function pushTyping() {
+    return push("ai", '<span class="y-typing"><i></i><i></i><i></i></span>', "pending");
+  }
+
+  /* 把「正在想」那三个点换成真正的回答：不新增气泡，避免一屏闪两下 */
+  function fillTyping(msg, html) {
+    const bubble = msg.querySelector(".y-bubble");
+    if (!bubble) return;
+    bubble.innerHTML = html;
+    msg.classList.remove("pending");
+    body.scrollTop = body.scrollHeight;
+  }
+
+  /* ======================= 二、语音（免费方案） ======================= */
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const canTTS = typeof window.speechSynthesis !== "undefined"
+    && typeof window.SpeechSynthesisUtterance !== "undefined";
+
+  /* 安全上下文：https / localhost / 127.0.0.1。局域网 IP 走 http 时浏览器
+     根本不给识别能力，按钮不该出现（点了也只会报错）。 */
+  function secureContext() {
+    const h = location.hostname;
+    return location.protocol === "https:" || h === "localhost" || h === "127.0.0.1";
+  }
+  const canSTT = !!SR && secureContext();
+
+  let listening = false;
+  let rec = null;
+  let listenTimer = 0;
+  let settleTimer = 0;       // 「已经听到内容、静了两秒」的收尾定时器
+  let timedOut = false;      // 这次是「等着等着没声音」自己收的，不是说完收的
+  let voiceOn = true;
+  try { voiceOn = localStorage.getItem(VOICE_KEY) !== "0"; } catch (e) { voiceOn = true; }
+
+  /* 选声音：同样免费，但「哪个中文声音好听」差别很大。
+     优先带 Natural / Online 的自然音（Edge 的晓晓、云希就在这一类），
+     其次是 Google 的普通话，最后随便挑一个中文的。
+     挑不到就不指定 —— 让浏览器用默认声音，也别硬塞一个英文的。 */
+  const VOICE_PREF = [
+    /Xiaoxiao|晓晓/i, /Xiaoyi|晓伊/i, /Yunxi|云希/i, /Yunyang|云扬/i,
+    /Natural/i, /Google.*(普通话|Chinese|Mandarin)/i,
+    /Tingting|婷婷/i, /Huihui|慧慧/i, /Yaoyao|瑶瑶/i
+  ];
+
+  let zhVoice = null;
+  let voiceLoaded = false;
+  function pickZhVoice() {
+    if (voiceLoaded) return zhVoice;
+    const list = (canTTS && speechSynthesis.getVoices()) || [];
+    if (!list.length) return null;            // 还没加载好，下次再说
+    voiceLoaded = true;
+
+    const zh = list.filter(v => /^zh/i.test(v.lang));
+    if (!zh.length) { zhVoice = null; return null; }
+
+    // 先按偏好名单挑（名单顺序 = 优先级），再退回「第一个 zh-CN」
+    for (let i = 0; i < VOICE_PREF.length; i++) {
+      const hit = zh.find(v => VOICE_PREF[i].test(v.name));
+      if (hit) { zhVoice = hit; return zhVoice; }
+    }
+    zhVoice = zh.find(v => /^zh[-_]?CN/i.test(v.lang)) || zh[0];
+    return zhVoice;
+  }
+  if (canTTS) {
+    pickZhVoice();
+    // Chrome 的 voices 是异步就绪的，第一次常常拿到空数组
+    if (typeof speechSynthesis.addEventListener === "function") {
+      speechSynthesis.addEventListener("voiceschanged", function () {
+        voiceLoaded = false;
+        pickZhVoice();
+      });
+    }
+  }
+
+  function showTip(text) {
+    if (!tip) return;
+    tip.hidden = false;
+    tipText.textContent = text;
+  }
+  function hideTip() {
+    if (!tip) return;
+    tip.hidden = true;
+  }
+
+  function setState(name, on) {
+    fab.classList.toggle(name, on);
+    panel.classList.toggle(name, on);
+  }
+
+  /* 话筒按钮的按下态跟识别状态走：识别可能被浏览器自己结束（静音超时），
+     这时按钮必须跟着弹回来，否则界面会一直显示「正在听」。 */
+  function setMicOn(on) {
+    if (mic) mic.classList.toggle("is-on", !!on);
+  }
+
+  /* 缩写 / 号码 / 英文名的口语读法 —— 「写一套、念一套」：
+     界面上仍是官方名（和地图标记对得上），念出来是大家平时嘴里说的那句。
+       · 7-ELEVEn    照字母念会一个字母一个字母往外蹦；
+                     「七幺幺便利店」又太正式，学生就说「七幺幺」
+       · 小Y         中文里字母 Y 读「歪」，「小Y」念成「小歪」才像同学
+       · 120/110/119 语音合成会念成「一百二十」，报警电话没人这么念
+     ★ 号码必须卡 \b：不然「1200 米」会被念成「幺二零0 米」。
+     以后遇到新的缩写，只往这里加一行。 */
+  function spokenForm(s) {
+    return String(s || "")
+      .replace(/7-ELEVEn|7-11|711/gi, "七幺幺")
+      .replace(/小\s*Y/gi, "小歪")
+      .replace(/\b120\b/g, "幺二零")
+      .replace(/\b110\b/g, "幺幺零")
+      .replace(/\b119\b/g, "幺幺九");
+  }
+
+  /* 把回答洗成「能念顺」的句子。
+     直接念原文会念出「·」「——」「℃」这些符号，或者把「（校内路线）」
+     这种备注也念进去，听感很机械。这里逐类换成人话：
+       · 符号 -> 句读停顿
+       · ℃ -> 摄氏度；% -> 百分之
+       · 去掉「校内路线」这种只给眼睛看的备注
+     缩写与号码的读法在 spokenForm 里，那一张表单独维护。 */
+  function speakable(raw) {
+    return spokenForm(String(raw || "")
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/^#{1,6}\s*/gm, "")
+      .replace(/\*\*|__|`/g, "")
+      .replace(/^[ \t]*[-*][ \t]+/gm, "")
+      /* 「」不是删掉，是换成停顿：直接删会念成「说从图书馆到东区餐厅我把路线…」，
+         一长串没有呼吸。换成逗号后「说，从图书馆到东区餐厅，我把路线…」才像人话。
+         连着的逗号下面会合并。 */
+      /* 但短名字要**去掉**引号而不是换成逗号：「从，图书馆，到，东区餐厅」
+         念起来一顿一顿的，人不会这么说话。只有长引文才留停顿。
+*/
+      .replace(/「([^「」]{1,10})」/g, "$1")
+      .replace(/[「」『』]/g, "，")
+      .replace(/→/g, "到")
+      .replace(/·/g, "，")
+      .replace(/[：:]/g, "，")
+      .replace(/——|—/g, "，")
+      .replace(/…+/g, "，")
+      .replace(/℃/g, "摄氏度")
+      /* 圈码①②③④：语音合成会念成「圈一」或者直接跳过。
+         换成「第一，」这种真能听懂的说法。
+*/
+      .replace(/[①-⑩]/g, function (m) {
+        return "第" + ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][m.charCodeAt(0) - 0x2460] + "，";
+      })
+      .replace(/±/g, "正负")
+      .replace(/%/g, "百分之")
+      .replace(/[（(]\s*校内路线\s*[)）]/g, "")
+      /* 括号里的插入语（「约 79 米」/「±100 米」）：语音引擎有的念「左括号」，
+         有的直接吞字 —— 换逗号，「七幺幺，约七十九米」就顺了。
+*/
+      .replace(/[（(]/g, "，")
+      .replace(/[）)]/g, "，")
+      .replace(/\s+/g, " ")
+      /* 「接不住 —— 我在…」把破折号换成逗号后会留下两侧空格，
+         念出来是「接不住 ， 我在」，听着像断了两下。统一贴着标点。 */
+      .replace(/\s*([，。！？；：、])\s*/g, "$1")
+      /* 括号换逗号之后会留下「约 79 米，、西区餐厅」这种叠标点，
+         念出来是「米，、西区」—— 连着的一律并成一个停顿。 */
+      .replace(/[，、]{2,}/g, "，")
+      .replace(/，([。！？；])/g, "$1")
+      .replace(/^[，、。；\s]+/, "")
+      .replace(/[，、；\s]+$/, "")
+      .trim());
+  }
+
+  /* 按句切成 ≤max 字的小段，一句一段地念。
+     为什么不整段丢进去：Chrome 对超长 utterance 会中途静音（已知问题），
+     而且整段一开口就停不下来 —— 切成段以后，用户点一下就能停在句号处。 */
+  function chunkText(text, max) {
+    const parts = text.split(/([。！？；])/);
+    const out = [];
+    let buf = "";
+    for (let i = 0; i < parts.length; i += 2) {
+      const sentence = (parts[i] || "") + (parts[i + 1] || "");
+      if (!sentence) continue;
+      if ((buf + sentence).length <= max) {
+        buf += sentence;
+      } else {
+        if (buf) out.push(buf);
+        buf = sentence;
+      }
+    }
+    if (buf) out.push(buf);
+    return out;
+  }
+
+  let speakToken = 0;
+  let speakQueue = [];
+
+  function speak(raw) {
+    if (!canTTS || !voiceOn) return;
+    const text = speakable(raw);
+    if (!text) return;
+
+    stopSpeak();
+    const token = ++speakToken;
+    speakQueue = chunkText(text, 72);
+    if (!speakQueue.length) return;
+
+    setState("is-speaking", true);
+    showTip("在说…（点一下停）");
+    keepBottom();          // 状态条占掉一行，最后的候选别被挤出去
+    if (tip) tip.classList.add("is-stop");
+
+    function finish() {
+      if (token !== speakToken) return;
+      setState("is-speaking", false);
+      if (tip) tip.classList.remove("is-stop");
+      hideTip();
+    }
+
+    function next() {
+      if (token !== speakToken) return;      // 被新的朗读或「停止」顶掉了
+      const piece = speakQueue.shift();
+      if (!piece) { finish(); return; }
+
+      const u = new SpeechSynthesisUtterance(piece);
+      u.lang = "zh-CN";
+      u.rate = voiceRate;  // 默认 1；「说慢点 / 说快点」改的是这个
+      u.pitch = 1.04;
+      const v = pickZhVoice();
+      if (v) { u.voice = v; u.lang = v.lang || "zh-CN"; }
+      u.onend = next;
+      u.onerror = finish;
+      try { speechSynthesis.speak(u); } catch (e) { finish(); }
+    }
+    next();
+  }
+
+  function stopSpeak() {
+    speakToken++;            // 让还在排队的句子一起作废
+    speakQueue = [];
+    if (!canTTS) return;
+    try { speechSynthesis.cancel(); } catch (e) { /* 没在说就什么都不做 */ }
+    setState("is-speaking", false);
+    if (tip) tip.classList.remove("is-stop");
+  }
+
+  /* 「再念一遍」：食堂门口、路上风大的时候第一遍本来就没听清。
+     只给最后一条回答挂按钮 —— 每条都挂会把气泡挤成一列图标，而且真正
+     想重听的永远是刚过去那句。按钮不打断正文，宽度也只占 24px。 */
+  let replayBtn = null;
+
+  function clearReplay() {
+    if (replayBtn) { replayBtn.remove(); replayBtn = null; }
+  }
+
+  function addReplay(msg, text) {
+    if (!canTTS || !voiceOn || !text) return;
+    clearReplay();
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "y-replay";
+    b.title = "再念一遍";
+    b.setAttribute("aria-label", "再念一遍这条回答");
+    b.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+      + '<path d="M4 8.5v5h5" stroke="currentColor" stroke-width="1.8"'
+      + ' stroke-linecap="round" stroke-linejoin="round"/>'
+      + '<path d="M5.5 13.2A7 7 0 1 1 7.2 17" stroke="currentColor" stroke-width="1.8"'
+      + ' stroke-linecap="round"/></svg>';
+    b.addEventListener("click", function (e) {
+      e.stopPropagation();
+      speak(text);
+    });
+    msg.appendChild(b);
+    replayBtn = b;
+  }
+
+  function startListen() {
+    if (!canSTT || listening) return;
+    /* 正在答上一条时按话筒：不能静默吞掉 —— 人以为自己按成功了，对着话筒
+       说完一句，界面一点反应都没有，会以为是麦克风坏了。 */
+    if (busy) {
+      showTip("等我说完这句，再听你说。");
+      setTimeout(hideTip, 1800);
+      return;
+    }
+    stopSpeak();
+
+    rec = new SR();
+    rec.lang = "zh-CN";
+    rec.interimResults = true;
+    /* continuous：允许人停一下再接着说。设成 false 时，停顿约一秒浏览器就
+       判「说完了」——「从图书馆……到东区餐厅怎么走」常被切成两半，只发前半句。
+       代价是它不再自己收尾，所以下面用「静了两秒就收」补上。 */
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+
+    let finalText = "";
+
+    /* 有识别结果、且静了 2 秒 → 主动收尾，让 onend 把这句话发出去。 */
+    function armSettle() {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(function () {
+        if (!listening) return;
+        if (String(finalText).trim()) stopListen();
+      }, 2000);
+    }
+
+    rec.onresult = function (ev) {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const t = r[0] && r[0].transcript ? r[0].transcript : "";
+        if (r.isFinal) finalText += t; else interim += t;
+      }
+      showTip("在听… " + (finalText || interim));
+      armSettle();
+    };
+
+    rec.onerror = function (ev) {
+      const code = (ev && ev.error) || "";
+      clearTimeout(listenTimer);
+      clearTimeout(settleTimer);
+      listening = false;
+      setState("is-listening", false);
+      setMicOn(false);
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        showTip("麦克风被拒绝了。地址栏左边可以重新允许，也可以直接打字。");
+      } else if (code === "network") {
+        /* Chrome 的识别要连 Google，国内基本到不了。这不是用户的错，
+           说清楚 + 不再让用户反复试，直接把话筒收起来。 */
+        showTip("这个浏览器的语音识别连不上服务，打字问一样的结果。");
+        disableMic();
+      } else if (code === "no-speech") {
+        showTip("没听到声音，再" + (MODE === "hold" ? "按住" : "点一下") + "话筒说一次。");
+      } else if (code !== "aborted") {
+        showTip("语音出了点问题（" + code + "），先用打字吧。");
+      }
+      setTimeout(hideTip, 4200);
+    };
+
+    rec.onend = function () {
+      const wasListening = listening;
+      clearTimeout(listenTimer);
+      clearTimeout(settleTimer);
+      listening = false;
+      setState("is-listening", false);
+      setMicOn(false);
+      const q = finalText.trim();
+      if (q) {
+        hideTip();
+        ask(q);
+      } else if (wasListening && !timedOut) {
+        /* 说完了但一个字都没识别出来（声音太小 / 环境太吵）。
+           按当前方式是「按住」还是「点一下」，把动作说对 —— 否则用户会去按一个
+           根本不需要按的按钮。 */
+        showTip(MODE === "hold"
+          ? "没听清，按住话筒再说一次；也可以直接把问题打出来。"
+          : "没听清，再点一下话筒说一次；也可以直接把问题打出来。");
+        setTimeout(hideTip, 3600);
+      }
+      timedOut = false;
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      return;                                  // 上一轮还没结束时会抛，忽略即可
+    }
+    listening = true;
+    setState("is-listening", true);
+    setMicOn(true);
+    showTip("在听…");
+
+    /* 兜底：一直没声音（麦克风没插、系统静音、或者识别服务连不上又不报错）
+       就自己收，不要让界面永远停在「在听」。12 秒够说完一句话了。
+       这里**不能猜一个答案**：没听到就是没听到，随便接一句比不答更糟。
+*/
+    timedOut = false;
+    clearTimeout(listenTimer);
+    listenTimer = setTimeout(function () {
+      if (!listening) return;
+      /* 已经听到内容了（continuous 下可能说了很久）：直接收尾去回答，
+         不能报「没听到声音」—— 那是在否认用户刚说的话。 */
+      if (String(finalText).trim()) { stopListen(); return; }
+      timedOut = true;
+      showTip("没听到声音，这次就不答了。再" + (MODE === "hold" ? "按住" : "点一下")
+        + "话筒，或者直接把问题打出来。");
+      stopListen();
+      setTimeout(hideTip, 5200);
+    }, 12000);
+  }
+
+  function stopListen() {
+    if (!listening || !rec) return;
+    clearTimeout(listenTimer);
+    clearTimeout(settleTimer);
+    try { rec.stop(); } catch (e) { /* 已经停了 */ }
+  }
+
+  /* 识别不可用：收起话筒并说明一次，不再反复打扰 */
+  function disableMic() {
+    if (!mic) return;
+    mic.hidden = true;
+    mic.dataset.off = "1";
+  }
+
+  /* ======================= 三、语气（让它像个人在说话） ======================= */
+
+  /* 地图页的对话很短，重复问「去图书馆」的概率很高。
+     同一句话反复用同一个开头，两轮就露馅了 —— 所以关键回应准备几个说法轮着来。
+     轮换是**按顺序**的，不用随机：随机在测试里不可复现，也容易连着抽同一个。
+*/
+  let pickAt = 0;
+  function pick(list) {
+    if (!list || !list.length) return "";
+    const s = list[pickAt % list.length];
+    pickAt += 1;
+    return s;
+  }
+
+  function hourNow() { return new Date().getHours(); }
+
+  /* 时段只影响寒暄和「天黑了」这类关心，不参与任何判断 */
+  function dayPart() {
+    const h = hourNow();
+    if (h < 5) return "night";
+    if (h < 9) return "morning";
+    if (h < 12) return "forenoon";
+    if (h < 14) return "noon";
+    if (h < 18) return "afternoon";
+    if (h < 23) return "evening";
+    return "night";
+  }
+  const GREET = {
+    morning: "早啊",
+    forenoon: "上午好",
+    noon: "中午好",
+    afternoon: "下午好",
+    evening: "晚上好",
+    night: "这么晚还没睡"
+  };
+
+  /* 路线的「一句人话」：先给结论，再给数字，最后一句关心。
+     只挑一句 —— 三句关心叠在一起就成了客服话术。 */
+  function routeTail(meters, mins) {
+    /* 距离没解析出来时什么都不要提：meters 是 0 会命中「就在旁边」
+       等于凭空说了一句「很近」。
+*/
+    if (!meters || !mins) return "";
+    /* 只看天气字段，不看整张卡：卡里的出行建议本来就会写「带伞防雨」，
+       拿整段匹配会把大晴天也说成下雨。
+*/
+    const w = weatherInfo();
+    if (w && /雨|雪|雷|冰雹/.test(w.weather || "")) return "外面有雨，伞带上。";
+    /* 当前天气是「阴」，但出行建议里写了「午后阵雨」——这种也要提醒，
+       否则卡片上说实际写了有雨，嘴上却一句不提。 */
+    if (w && /阵雨|雷雨|有雨|小雨|中雨/.test(w.tip || "")) return "预报说可能有雨，伞带上。";
+    const h = hourNow();
+    if (h >= 20 || h < 6) return "这会儿天黑了，走慢一点，注意脚下。";
+    if (meters >= 900) return "路不算近，留点时间。";
+    if (meters <= 220 || mins <= 2) return "就在旁边，拐个弯就到。";
+    return "";
+  }
+
+  /* ---------- 候选：记下来给「第二个」用，也渲染成能点的胶囊 ----------
+     say 是「点了之后真正要问的那句话」：起点候选必须说成「从 A 到 B」，
+     只传点位名会变成「去 A」，方向就反了。 */
+  let lastOpts = [];
+  let lastOptTurn = -9;
+  let pendingOptions = [];
+  let optBox = null;
+
+  function setOptions(opts) {
+    lastOpts = opts || [];
+    lastOptTurn = turn;
+    pendingOptions = lastOpts.slice();
+  }
+
+  function cnNum(s) {
+    const map = { "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+      "六": 6, "七": 7, "八": 8, "九": 9, "十": 10 };
+    const t = String(s || "");
+    if (/^\d+$/.test(t)) return Number(t);
+    if (t === "十") return 10;
+    if (t.length === 2 && t.charAt(0) === "十") return 10 + (map[t.charAt(1)] || 0);
+    return map[t] || 0;
+  }
+
+  /* 「第二个 / 最后一家 / 就它了」：指代上一轮列出来的候选。
+     只认两轮以内 —— 更早的清单已经从屏幕上滚走了，接它等于主观猜测。
+*/
+  function takeOrdinal(q) {
+    if (!lastOpts.length || turn - lastOptTurn > 2) return null;
+    const t = String(q || "").replace(/[\s。！!？?]/g, "");
+    let idx = -1;
+    if (/^(就)?(最后|末尾)(一)?(个|家|处|栋)?[吧呀啊]?$/.test(t)) {
+      idx = lastOpts.length - 1;
+    } else if (/^(就它了|就要它|就这个|这个吧|那个吧|就那个)$/.test(t)) {
+      if (lastOpts.length === 1) idx = 0;
+    } else {
+      const m = t.match(/^(?:就|要|选|那就)?第([一二三四五六七八九十两\d]{1,2})(?:个|家|处|栋|座)?[吧呀啊]?$/);
+      if (m) {
+        const n = cnNum(m[1]);
+        if (n >= 1 && n <= lastOpts.length) idx = n - 1;
+      }
+    }
+    if (idx < 0) return null;
+    const hit = lastOpts[idx];
+    lastOpts = [];            // 用过就作废，免得下一句又指到同一个
+    return hit;
+  }
+
+  function clearOptions() {
+    if (!optBox) return;
+    optBox.remove();
+    optBox = null;
+  }
+
+  function pushOptions(opts) {
+    if (!opts || !opts.length) return;
+    clearOptions();
+    const box = document.createElement("div");
+    box.className = "y-quick";
+    opts.slice(0, 6).forEach(function (o) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "y-q";
+      btn.textContent = o.label;
+      btn.addEventListener("click", function () {
+        clearOptions();
+        ask(o.say);
+      });
+      box.appendChild(btn);
+    });
+    body.appendChild(box);
+    optBox = box;
+    body.scrollTop = body.scrollHeight;
+  }
+
+  /* ======================= 四、地图技能（本地解析，白名单操作） ======================= */
+
+  /* 这一层解决「说一句话就能操作地图」，但**绝不让模型碰地图**：
+     解析、校验、执行全在前端本地跑完，能执行的只有这几个入口 ——
+       startNav() / clearRoute() / locateMe() / toggleType() / map.setZoomAndCenter()
+       / 读写起点终点两个输入框。
+     任何一步对不上就老实说「没听懂 / 没这个点」，绝不替用户猜一个目的地。
+
+     边界（用户明确要求「只能操作地图、只读地图页信息」）：
+       不写任何用户数据、不调任何写接口、不改 localStorage、不碰课表与情绪。
+*/
+
+  /* 语音识别经常把地名写成同音字：「图书馆」→「图使馆」、「游泳馆」→「游泳管」、
+     「餐厅」→「餐听」。这些字直接查表查不到，用户实际说了却回「没有这个地方」，
+     像没听懂 —— 所以解析前先纠一遍。
+     只纠**完整词**，不做单字替换：把所有的「管」换成「馆」会改坏正常句子。
+*/
+  const ASR_FIX = [
+    [/图使馆|图书管|图书官|图术馆|土书馆/g, "图书馆"],
+    [/游泳管|游泳官|游永馆|泳游馆/g, "游泳馆"],
+    [/餐听|参厅|餐庭|餐仃/g, "餐厅"],
+    [/宿社|素舍|塑舍|宿摄/g, "宿舍"],
+    [/操厂|草场|操常/g, "操场"],
+    [/食唐|食躺/g, "食堂"],
+    [/教学搂|教学校/g, "教学楼"],
+    [/执行楼|知兴楼|自行楼|知行搂/g, "知行楼"],
+    [/尚德楼|商得楼|上德楼/g, "商德楼"],
+    [/伯文楼|博文搂/g, "博文楼"],
+    [/政德楼|正得楼/g, "正德楼"],
+    [/在德楼|再德楼|载得楼/g, "载德楼"],
+    [/润之楼|润知搂/g, "润知楼"],
+    [/起智楼|启志楼|启智搂/g, "启智楼"],
+    [/志远楼|致远搂/g, "致远楼"],
+    [/雅松楼|雅诵楼/g, "雅颂楼"],
+    [/平远楼|平原楼|平远搂/g, "平远楼"],
+    /* 「创四小镇」不是常用词，识别最容易跑成「创世小镇」 */
+    [/创四小镇|创世小镇|创四小阵|创寺小镇/g, "创四小镇"],
+    [/学生公寓|学生公遇|学生公育/g, "学生公寓"],
+    [/五七餐厅|午期餐厅/g, "五期餐厅"],
+    [/六期餐厅|溜期餐厅/g, "六期餐厅"],
+    [/七幺幺|七一一|柒幺幺/g, "7-ELEVEn"]
+  ];
+
+  /* 输入里常夹着看不见或不该参与判断的字符：
+       · 零宽空格（复制粘贴、部分输入法）：`图\u200b书馆` 查不到，还会被当成「记错名字」
+       · emoji：「😀😀😀 带我去 🏫 图书馆」会被切成起点「😀😀😀带我」这种假地名
+     解析前先洗掉；气泡里显示的仍是需求原文。 */
+  const NOISE_RE = /[\u200b-\u200f\u2060\ufeff\u00ad\ufe0e\ufe0f]|[\u{1F000}-\u{1FAFF}]|[\u{2600}-\u{27BF}]/gu;
+
+  function cleanQuery(raw) {
+    return String(raw || "").replace(NOISE_RE, "");
+  }
+
+  function fixAsr(s) {
+    let t = String(s || "");
+    for (let i = 0; i < ASR_FIX.length; i++) t = t.replace(ASR_FIX[i][0], ASR_FIX[i][1]);
+    return t;
+  }
+
+  /* 口语 → 地图上**真实存在**的点位名。不硬造：这里出现的每个值，
+     campus.js 的 CAMPUS_PLACES 里都要有对应项。 */
+  const SPOT_ALIAS = {
+    "便利店": "7-ELEVEn", "小卖部": "7-ELEVEn", "超市": "7-ELEVEn",
+    "711": "7-ELEVEn", "7-11": "7-ELEVEn", "seven eleven": "7-ELEVEn",
+    "田径场": "操场", "运动场": "操场", "大操场": "操场", "踢球": "操场",
+    "自习室": "图书馆", "借书": "图书馆", "还书": "图书馆",
+    "游泳": "游泳馆", "泳池": "游泳馆"
+  };
+
+  /* 泛称 → 点位类型。这类词对应多个点，**必须反问**，不能替用户挑一个。 */
+  const TYPE_WORDS = {
+    "食堂": "food", "餐厅": "food", "饭堂": "food", "吃的": "food",
+    "吃饭": "food", "干饭": "food",
+    "宿舍": "dorm", "寝室": "dorm", "公寓": "dorm",
+    "教学楼": "teaching", "教室": "teaching", "上课的楼": "teaching",
+    /* 停车场与院系在 PLACE_TYPES 里是 off（不进 POIS、不上图），
+       所以这里不能收它们 —— 收了就会出现「说了显示、地图没反应」。 */
+    "其他": "other", "场馆": "other"
+  };
+
+  /* 校内没有、一听就是校外的词。命中就别假装认识 —— 硬答一条路线比拒答糟得多。 */
+  const OUTSIDE_WORDS = /火车站|动车站|高铁|机场|地铁|公交|汽车站|市区|大学城|万达|宝龙|东街口|三坊七巷|西湖|鼓楼|台江|仓山|晋安|长乐|闽侯|医院|银行|酒店|宾馆|影院|商场|广场|马尾区|站$/;
+
+  /* 地名常见尾字：用来区分「像个地方」和「压根不是地名」（火星 / 大一） */
+  const PLACE_HINT = /楼|馆|厅|场|舍|公寓|区|门|中心|学院|系|教室|餐厅|食堂|超市|驿站|停车场|操场/;
+
+  function spots() {
+    return (typeof POIS !== "undefined" && Array.isArray(POIS)) ? POIS : [];
+  }
+
+  /* findPlace 查的是 CAMPUS_PLACES（44 个），地图上画的却只有 POIS（24 个）：
+     停车场、院系这类在 PLACE_TYPES 里标了 off，不在图上。
+     直接信 findPlace 就会出现「说认识北门停车场、却画不出标记」——
+     所以认出来的点必须再核一次「图上有没有」。
+*/
+  function onMap(name) {
+    return spots().some(p => p.name === name);
+  }
+
+  /* 解析一个地点词。宁可回 none / many，也不要「大概是这个吧」。 */
+  function resolveSpot(raw) {
+    const q = String(raw || "").trim().replace(/[，。？！?,.!~～\s]+$/, "");
+    if (!q) return { kind: "empty" };
+
+    // ① campus.js 的 findPlace：连「知行楼B203」「图书馆 2 楼」这种尾缀都认
+    if (typeof findPlace === "function") {
+      const p = findPlace(q);
+      if (p) return onMap(p.name)
+        ? { kind: "one", spot: p }
+        : { kind: "offmap", name: p.name };
+    }
+    // ② 别名
+    const alias = SPOT_ALIAS[q] || SPOT_ALIAS[q.toLowerCase()];
+    if (alias && typeof findPlace === "function") {
+      const a = findPlace(alias);
+      if (a) return onMap(a.name)
+        ? { kind: "one", spot: a }
+        : { kind: "offmap", name: a.name };
+    }
+    // ③ 泛称：给同类清单让用户挑
+    const tk = TYPE_WORDS[q];
+    if (tk) {
+      const list = spots().filter(p => p.type === tk);
+      if (list.length === 1) return { kind: "one", spot: list[0] };
+      if (list.length > 1) return { kind: "many", list: list, word: q };
+    }
+    // ④ 包含匹配兜底（「东区餐」→「东区餐厅」）
+    const cands = spots().filter(p => p.name.includes(q) || q.includes(p.name));
+    if (cands.length === 1) return { kind: "one", spot: cands[0] };
+    if (cands.length > 1) return { kind: "many", list: cands, word: q };
+    return { kind: "none" };
+  }
+
+  function spotNames(list) {
+    return list.slice(0, 5).map(p => p.name).join("、")
+      + (list.length > 5 ? " 等 " + list.length + " 个" : "");
+  }
+
+  /* 认不出来时给两个「长得像」的候选。
+     为什么值得做：校内点位里有「东区宿舍 / 东区餐厅 / 东区停车场」这种同前缀的，
+     用户说「东区7号楼」时，直接甩一句「没有这个点」等于把活推回给用户。 */
+  function suggestSpots(word) {
+    const q = String(word || "").replace(/[号栋座期楼]/g, "");
+    if (q.length < 2) return [];
+    const chars = Array.from(new Set(q));
+    return spots().map(function (p) {
+      const common = chars.filter(ch => p.name.includes(ch)).length;
+      const head = p.name.slice(0, 2) === q.slice(0, 2) ? 1 : 0;
+      return { name: p.name, common: common, score: common / q.length + head * 0.2 };
+    })
+      .filter(x => x.common >= 2 && x.score >= 0.6)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2)
+      .map(x => x.name);
+  }
+
+  function poiCounts() {
+    const c = {};
+    spots().forEach(function (p) { c[p.type] = (c[p.type] || 0) + 1; });
+    return c;
+  }
+
+  /* 认不出来时说的话。三种情况分开：
+       ① 校外 —— 说清「算不了」+ 给一个校内能到的地方
+       ② 校内但可能记错 —— 给两个候选让用户挑
+       ③ 完全不着边 —— 报一下系统认识多少点，别装作有
+*/
+
+  /* 图上根本没收录、却一定会被问到的几类设施。
+     不能答「地图上没有这个地方」—— 人听着像「学校里没有厕所」。
+       更不能顺便编一个：厕所和快递点会搬，编错了比不答糟得多。
+*/
+  function notMappedAnswer(word) {
+    const w = String(word || "");
+    if (/厕所|洗手间|卫生间|茅房/.test(w)) {
+      return "图上没收录厕所点位，我说不准最近的是哪一间 —— 问一下楼里的保安，"
+        + "或者看楼层指引更靠谱。要去哪栋楼，我可以带你。";
+    }
+    if (/快递|菜鸟驿站|取件|快递柜/.test(w)) {
+      return "快递点会搬，图上没有画，这个我不敢乱指。取快递问一下同学；"
+        + "要去哪栋楼，我可以带你。";
+    }
+    if (/医务室|校医|诊所|药店/.test(w)) {
+      return "图里和手册里都没有医务室的位置，这个我不猜。真不舒服就直接打 120，"
+        + "或者找辅导员。";
+    }
+    if (/打印|复印|文印/.test(w)) {
+      return "图上没有打印店点位，这个我说不准。";
+    }
+    /* 校门：图上只有「北门停车场」，没有单独的门点位。
+       直接说「地图上没有北门」听着像学校没这个门。 */
+    if (/^(?:大|后|北|南|东|西|正|校)?门口?$/.test(w)) {
+      return "校门本身没画在图上（图上放的是校内点位）。"
+        + "要出校门得看校外的地图；校内去哪儿我都能带。";
+    }
+    return null;
+  }
+  /* 「驿站」也以「站」结尾，但它在校内 —— /站$/ 必须先放过这一类 */
+  function isOutsidePlace(w) {
+    if (/驿站$/.test(w)) return false;
+    if (/^(我的?家|家)$/.test(w)) return true;   // 「从家到学校」不是校内点位
+    return OUTSIDE_WORDS.test(w);
+  }
+
+  /* 认出来了，但图上没画这个点（停车场 / 院系这类被 off 掉的） */
+  function offMapAnswer(name) {
+    return "「" + name + "」没在导航图上 —— 图上只放常用的点位：教学楼、宿舍、"
+      + "食堂、图书馆、游泳馆、操场这些。换个点试试？";
+  }
+
+  function unknownPlaceAnswer(word) {
+    const w = String(word || "").trim();
+    if (!w) return "你想去哪儿？说个校内的点位名就行。";
+
+    /* 厕所 / 快递这类「图上没有但学校里肯定有」的，单独一套话术 */
+    const special = notMappedAnswer(w);
+    if (special) return special;
+
+    if (isOutsidePlace(w)) {
+      return "「" + w + "」在校外，我这张图只画了校内的路，校外的路线算不出来 —— "
+        + "出校门得靠地图软件。校内去哪儿我都能带，说个点位名就行。";
+    }
+
+    const near = suggestSpots(w);
+    const c = poiCounts();
+    const scale = "我只认校内的点：" + (c.teaching || 0) + " 栋教学楼、"
+      + (c.dorm || 0) + " 处宿舍、" + (c.food || 0) + " 个餐厅，"
+      + "加上图书馆、游泳馆、操场这些。";
+
+    if (near.length === 2) {
+      setOptions(near.map(function (n) { return { label: n, say: "去" + n }; }));
+      return "地图上没有「" + w + "」这个地方。你是想去「" + near[0] + "」还是「"
+        + near[1] + "」？";
+    }
+    if (near.length === 1) {
+      setOptions([{ label: near[0], say: "去" + near[0] }]);
+      return "地图上没有「" + w + "」。是想去「" + near[0] + "」吗？";
+    }
+    return "地图上没有「" + w + "」这个地方。" + scale;
+  }
+
+  function looksLikePlace(word) {
+    return PLACE_HINT.test(String(word || ""));
+  }
+
+  /* 读地图页自己的错误提示：startNav 失败只 toast，不抛异常 */
+  function navError() {
+    const t = document.querySelector(".toast");
+    return (t && t.classList.contains("toast-error") && t.classList.contains("show"))
+      ? t.textContent.replace(/^\s+|\s+$/g, "")
+      : "";
+  }
+
+  /* 「我的位置」不是一个点位，是起点留空时 startNav 自己写回框里的值。
+     这几种说法都当成「留空」。 */
+  function isHere(word) {
+    return /^(我的位置|当前位置|我|这里|这儿|这|我这儿|我现在这里)$/.test(String(word || "").trim());
+  }
+
+  /* 把地图移到某个点位。只改视野，不改任何数据 —— 也在「只读地图」的边界内。 */
+  function focusSpot(spot) {
+    if (!spot || typeof map === "undefined" || !map
+      || typeof map.setZoomAndCenter !== "function") return false;
+    try {
+      map.setZoomAndCenter(18, [spot.lng, spot.lat]);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 放大 / 缩小 / 退回全图：只改视野，同样在「只读地图」的边界内。
+     回读 getZoom 再算下一级 —— 手机上手捏过之后，内部状态和本项目记的不是一个数。
+*/
+  function zoomBy(dir) {
+    if (typeof map === "undefined" || !map || typeof map.getZoom !== "function") {
+      return "地图还没加载完，等它出来再说。";
+    }
+    const z0 = Number(map.getZoom()) || 16;
+    const z = Math.max(3, Math.min(20, z0 + dir));
+    if (z === z0) {
+      return dir > 0 ? "已经放到最大了。" : "已经缩到最小了。";
+    }
+    try {
+      if (typeof map.setZoom === "function") {
+        map.setZoom(z);
+      } else {
+        const c = map.getCenter();
+        map.setZoomAndCenter(z, [c.getLng(), c.getLat()]);
+      }
+    } catch (e) {
+      return "地图这会儿没响应，稍等一下再试。";
+    }
+    /* 不说「放大到 18.5 级」—— 级别是给开发看的，人只关心图变没变 */
+    return dir > 0 ? "放大了。还要再近就说「再放大」。" : "缩小了一点，视野更宽了。";
+  }
+
+  function zoomAll() {
+    if (typeof map === "undefined" || !map || typeof map.setZoomAndCenter !== "function") {
+      return "地图还没加载完，等它出来再说。";
+    }
+    const c = (typeof CAMPUS !== "undefined" && CAMPUS.center) || null;
+    let center = c;
+    if (!center && typeof map.getCenter === "function") {
+      try { const g = map.getCenter(); center = [g.getLng(), g.getLat()]; } catch (e) { center = null; }
+    }
+    if (!center) return "地图还没加载完，等它出来再说。";
+    try {
+      map.setZoomAndCenter(15, center);
+    } catch (e) {
+      return "地图这会儿没响应，稍等一下再试。";
+    }
+    return "退回全图了，校内的点都在这一屏里。";
+  }
+
+  /* 真正画路线。返回一句话，不带情绪词也行 —— 但要有用。
+     成败判定只看「路线摘要有没有画出来」，不看 toast（详见下面的注释）。 */
+  async function doNavigate(fromName, toName, opts) {
+    opts = opts || {};
+    const oEl = document.getElementById("origin");
+    const dEl = document.getElementById("dest");
+    const stepsEl = document.getElementById("route-steps");
+    if (!oEl || !dEl || !stepsEl || typeof startNav !== "function") {
+      return "地图页还没加载完，等我一下再说一次。";
+    }
+
+    /* 起点：显式给了就用；没给就沿用输入框里上一次的**具体点位**。
+       沿用是有意的 —— 「从图书馆到东区餐厅」之后接一句「去游泳馆」，
+       人想的就是接着从图书馆走。起点是「我的位置」时不沿用，重新定位。 */
+    let from = String(fromName || "").trim();
+    let inherited = "";
+    /* opts.fromHere = 用户明说「从这 / 从我的位置」出发。
+       这种情况绝不能再沿用上一轮的起点 —— 否则「从这到图书馆」会被解释成
+       「从图书馆到图书馆」。
+*/
+    if (!from && !opts.fromHere) {
+      const cur = String(oEl.value || "").trim();
+      /* 要去的正好就是上一轮的起点时不沿用：那会算出一条「图书馆 → 图书馆」，
+         看着像程序错误。
+*/
+      if (cur && !isHere(cur) && cur !== toName) { from = cur; inherited = cur; }
+    }
+
+    /* 记下这次请求（不是「成功的那次」）：失败了也能一句「再试一次」重跑，
+       不用重新报一遍起终点。 */
+    lastNav = { from: from, to: toName };
+
+    // 先把上一条提示收掉，否则会把上次的错误当成这次的结果
+    const old = document.querySelector(".toast");
+    if (old) old.classList.remove("show");
+
+    const before = stepsEl.innerHTML;
+    const beforeFrom = oEl.value;
+    const beforeDest = dEl.value;
+    stepsEl.innerHTML = "";          // 清空旧摘要，「这次到底画没画出来」才有确定答案
+
+    oEl.value = from || "";
+    dEl.value = toName;
+    [oEl, dEl].forEach(function (el) {
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    /* startNav 是 async，SDK 没加载完时它会 reject。不接住的话会一路冒到
+       ask 的 catch，统一变成「刚才没处理过来」—— 那句话对用户毫无信息量。 */
+    try {
+      await startNav();
+    } catch (e) {
+      stepsEl.innerHTML = before;
+      oEl.value = beforeFrom;
+      dEl.value = beforeDest;
+      return "地图这会儿没响应，可能是还没加载完。等两秒再说一次，或者刷新一下页面。";
+    }
+    /* 路线是异步画出来的，起点留空时 startNav 还要先定位 —— 验证在筛选/缩放
+       之后固定等 240ms 经常不够，会把一条已经画好的路线说成「没走通」。
+       改成轮询：摘要一出现立刻往下走，最多等 1.8 秒。
+*/
+    let meta = null;
+    for (let i = 0; i < 18; i++) {
+      await new Promise(function (r) { setTimeout(r, 100); });
+      meta = stepsEl.querySelector(".route-meta");
+      if (meta) break;
+    }
+    if (meta) {
+      const text = meta.textContent.replace(/\s+/g, " ").trim();
+      const m = text.match(/全程\s*(\d+)\s*米\s*·\s*约\s*(\d+)\s*分钟/);
+      const meters = m ? Number(m[1]) : 0;
+      const mins = m ? Number(m[2]) : 0;
+      const od = inherited
+        ? "接着从「" + inherited + "」出发，到「" + toName + "」"
+        : from
+          ? "从「" + from + "」到「" + toName + "」"
+          : "从现在的位置到「" + toName + "」";
+      const dist = m
+        ? "，" + meters + " 米，走 " + mins + " 分钟"
+        : "，" + text.replace(/[（(]校内路线[)）]/g, "").trim();
+      noteRoute(meters, mins);
+      return pick(["画好了", "路线画好了", "给你画好了"])
+        + "：" + od + dist + "。" + routeTail(meters, mins);
+    }
+
+    /* 走到这里 = 没有画出路线摘要。
+       成败只看摘要，不看 toast：startNav 末尾会进入实时行走，行走要定位；
+         起点填了具体楼时路线已经算好，却会因没定位权限弹一条 error toast。
+         按 toast 判会把一条画好的路线说成「没走通」。
+       没画出来时，摘要、起点、终点**一起**还原：只还原摘要会出现
+         「图上还是去餐厅的线，输入框却写着游泳馆」，现场一看就是错的。
+*/
+    stepsEl.innerHTML = before;
+    oEl.value = beforeFrom;
+    dEl.value = beforeDest;
+
+    const err = navError();
+    const hintFrom = (toName === "图书馆") ? "游泳馆" : "图书馆";
+    if (err) {
+      if (/定位|位置|location/i.test(err)) {
+        return "没拿到你的位置，所以这条路线起不来。"
+          + "可以点起点下面的「改用图书馆出发」，或者直接说「从" + hintFrom
+          + "到" + toName + "」。";
+      }
+      if (/未就绪|Key|密钥|刷新/.test(err)) {
+        return "地图服务这会儿没起来 —— 刷新一下页面再叫我。";
+      }
+      if (/起点/.test(err)) {
+        return "起点「" + from + "」我这儿没认出来，换个校内点位试试，"
+          + "比如「从图书馆到" + toName + "」。";
+      }
+      if (/终点/.test(err)) {
+        return "终点「" + toName + "」没认出来，换个说法再试一次。";
+      }
+      return "这条路线没算出来：" + err;
+    }
+
+    /* 起点留空 = 用「我的位置」，这条路径必须要定位。没定位权限时
+       startNav 不一定会弹 error toast（有时只是静默走不到），所以这里按
+       「起点空 + 没画出来」兜底判成定位问题，不要让用户猜。
+*/
+    if (!from) {
+      return "起点用的是「我的位置」，但这台设备没给我定位。"
+        + "可以点起点下面的「改用图书馆出发」，或者直接说「从" + hintFrom
+        + "到" + toName + "」。";
+    }
+
+    return "没算出到「" + toName + "」的路线，换个点位再试一次。";
+  }
+
+  /* 八方向。from 是参照点，to 是目标 —— 返回「目标在参照点的哪一边」。
+     参数顺序写反会得到正好相反的方向（「东南」念成「西北」），所以调用处
+       一律显式写成 bearingText([点位], 人)，念的是「你在点位的 X 边」。
+*/
+  function bearingText(from, to) {
+    const D = Math.PI / 180;
+    const dLng = (to[0] - from[0]) * Math.cos(((from[1] + to[1]) / 2) * D);
+    const dLat = to[1] - from[1];
+    const deg = (Math.atan2(dLng, dLat) / D + 360) % 360;
+    return ["北", "东北", "东", "东南", "南", "西南", "西", "西北"][Math.round(deg / 45) % 8];
+  }
+
+  function metersBetween(a, b) {
+    const R = 6378137, d = Math.PI / 180;
+    const dLat = (b[1] - a[1]) * d;
+    const dLng = (b[0] - a[0]) * d;
+    const h = Math.pow(Math.sin(dLat / 2), 2)
+      + Math.cos(a[1] * d) * Math.cos(b[1] * d) * Math.pow(Math.sin(dLng / 2), 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function fmtDist(m) {
+    /* 必须取整：实时剩余里程是浮点（268.16140938244143），
+       直接拼出来会念成一长串小数。
+*/
+    const v = Math.round(Number(m) || 0);
+    return v >= 1000 ? (v / 1000).toFixed(1) + " 公里" : v + " 米";
+  }
+  /* 两种说法分开：句子里用「直线约 139 米」，括号里用「约 139 米」。
+     极近的时候换成「就在旁边」—— 写「约 0 米」像在报错。 */
+  function distPhrase(m) { return m < 15 ? "就在旁边" : "直线约 " + fmtDist(m); }
+  function distShort(m) { return m < 15 ? "就在旁边" : "约 " + fmtDist(m); }
+
+  /* 一次浏览器定位（可吃 60 秒内的缓存）。只用于「你在哪」这类粗问答，
+     不参与路线起算 —— 起算那套要中位点，走的是 nav.js 的 locateOnce。 */
+  function quickPos(ms) {
+    return new Promise(function (resolve) {
+      if (!navigator.geolocation) return resolve(null);
+      let done = false;
+      const fin = function (v) { if (done) return; done = true; clearTimeout(to); resolve(v); };
+      const to = setTimeout(function () { fin(null); }, ms || 5000);
+      try {
+        navigator.geolocation.getCurrentPosition(function (p) {
+          fin({ pos: [p.coords.longitude, p.coords.latitude], acc: p.coords.accuracy || 0 });
+        }, function () { fin(null); },
+        { enableHighAccuracy: true, timeout: ms || 5000, maximumAge: 60000 });
+      } catch (e) { fin(null); }
+    });
+  }
+
+  /* 拿一个「够用」的当前位置：先吃浏览器缓存（快、几乎必成），
+     拿不到再让 nav.js 连采几帧（准，但页面刚起时经常空手）。
+     两个地方都要用：只写一份，免得「我在哪」修好了、「最近的食堂」还犯同样的错。
+*/
+  /* 最近一次拿到的坐标。定位偶尔会抽风 —— 尤其是路线那边还挂着 watchPosition
+     的时候，再开一个 getCurrentPosition 可能几秒都回不来。60 秒内拿不到新的
+     就用上一次的：人不会在 60 秒里走出校园，但「最近的食堂」不该因此整句答不出。 */
+  let lastFix = null;
+
+  /* 正在走导航（或刚走完）时，nav.js 的 watchPosition 一直在喂点。
+     直接借它，比本项目再开一个 getCurrentPosition 靠谱得多 —— 两个定位请求
+       同时挂着时，部分内核只喂一个，另一个就超时（验证「带我去吃早饭」栽在这）。
+       两分钟内的点还算数：人不会在两分钟里走出校园。
+*/
+  function liveFix() {
+    try {
+      if (typeof walkState === "undefined" || !walkState) return null;
+      const p = walkState.lastPos;
+      const at = Number(walkState.fixAt) || 0;
+      if (!p || !at || Date.now() - at > 120000) return null;
+      return { pos: [p[0], p[1]], acc: Number(walkState.lastAcc) || 0 };
+    } catch (e) { return null; }
+  }
+
+  async function myPos() {
+    const live = liveFix();
+    if (live) {
+      lastFix = { pos: live.pos, acc: live.acc, at: Date.now() };
+      return live;
+    }
+    const fast = await quickPos(5000);
+    if (fast) {
+      lastFix = { pos: fast.pos, acc: fast.acc, at: Date.now() };
+      return fast;
+    }
+    let slow = null;
+    try { slow = await locateOnce(5000); } catch (e) { slow = null; }
+    if (slow && slow.ok && slow.pos) {
+      lastFix = { pos: slow.pos, acc: slow.acc, at: Date.now() };
+      return { pos: slow.pos, acc: slow.acc };
+    }
+    if (lastFix && Date.now() - lastFix.at < 60000) {
+      return { pos: lastFix.pos, acc: lastFix.acc };
+    }
+    return null;
+  }
+
+  /* 「A 离 B 多远」：两点之间报直线距离，不画线。
+     不把直线距离换算成「走几分钟」—— 直线乘个系数就是在编步行时间。
+       要准的步行时间得画路线（那条会算绕路），所以这里给一颗「画路线」的胶囊。
+*/
+  async function apartAnswer(aWord, bWord) {
+    const a = isHere(aWord) ? { kind: "here" } : resolveSpot(aWord);
+    const b = isHere(bWord) ? { kind: "here" } : resolveSpot(bWord);
+
+    if (a.kind === "offmap") return offMapAnswer(a.name);
+    if (b.kind === "offmap") return offMapAnswer(b.name);
+    if (a.kind === "none" && b.kind === "none") return null;
+    if (a.kind === "none") return unknownPlaceAnswer(aWord);
+    if (b.kind === "none") return unknownPlaceAnswer(bWord);
+    if (a.kind === "many" || b.kind === "many") {
+      const m = a.kind === "many" ? a : b;
+      setOptions(m.list.map(function (p) { return { label: p.name, say: "去" + p.name }; }));
+      return "「" + m.word + "」有好几处：" + spotNames(m.list) + "。你说的是哪一处？";
+    }
+    if (a.kind === "here" && b.kind === "here") {
+      return "两头都是你站着的地方 —— 说个点位名，我给你算。";
+    }
+
+    /* 一头是「我」：这跟「最近的食堂」不是一回事，问的是多远，直接报数 */
+    if (a.kind === "here" || b.kind === "here") {
+      const spot = a.kind === "one" ? a.spot : b.spot;
+      const me = await myPos();
+      if (!me || !me.pos) {
+        return "没拿到你的位置，算不出你离「" + spot.name + "」多远。"
+          + "点一下「定位到我」再问一次。";
+      }
+      const m = Math.round(metersBetween(me.pos, [spot.lng, spot.lat]));
+      setOptions([{ label: "去" + spot.name, say: "去" + spot.name }]);
+      return "你离「" + spot.name + "」" + distPhrase(m) + "。"
+        + "要走过去就说一声，我把路线画出来。";
+    }
+
+    const n1 = a.spot.name, n2 = b.spot.name;
+    const m = Math.round(metersBetween([a.spot.lng, a.spot.lat], [b.spot.lng, b.spot.lat]));
+    setOptions([{ label: "画路线", say: "从" + n1 + "到" + n2 }]);
+    return "「" + n1 + "」到「" + n2 + "」" + distPhrase(m) + "。"
+      + "这是直线距离；要算上绕路的步行时间，我给你画条路线。";
+  }
+
+  /* 「东区餐厅和西区餐厅哪个近」：两个点的比较，不是「附近有什么」。
+     都从用户当前位置量直线。差 20 米以内就说差不多 —— 差三米说「A 更近」
+       没有意义，定位误差都比它大。
+*/
+  async function compareNear(aWord, bWord) {
+    const a = isHere(aWord) ? { kind: "here" } : resolveSpot(aWord);
+    const b = isHere(bWord) ? { kind: "here" } : resolveSpot(bWord);
+    if (a.kind === "offmap") return offMapAnswer(a.name);
+    if (b.kind === "offmap") return offMapAnswer(b.name);
+
+    const many = a.kind === "many" ? a : b.kind === "many" ? b : null;
+    if (many) {
+      const otherWord = many === a ? bWord : aWord;
+      setOptions(many.list.map(function (p) {
+        return { label: p.name, say: p.name + "和" + otherWord + "哪个近" };
+      }));
+      return "「" + many.word + "」有好几处：" + spotNames(many.list) + "。你要拿哪一处比？";
+    }
+    if (a.kind !== "one" || b.kind !== "one") return null;
+
+    const me = await myPos();
+    if (!me || !me.pos) {
+      return "比远近得先知道你在哪 —— 点一下「定位到我」，再问一次。";
+    }
+    const da = Math.round(metersBetween(me.pos, [a.spot.lng, a.spot.lat]));
+    const db = Math.round(metersBetween(me.pos, [b.spot.lng, b.spot.lat]));
+    const near = da <= db ? a.spot : b.spot;
+    const far = da <= db ? b.spot : a.spot;
+    const dn = Math.min(da, db), df = Math.max(da, db);
+    setOptions([{ label: "去" + near.name, say: "去" + near.name }]);
+
+    if (df - dn < 20) {
+      return "两个差不多远：「" + a.spot.name + "」" + distPhrase(da)
+        + "，「" + b.spot.name + "」" + distPhrase(db) + "。挑顺路的那个就行。";
+    }
+    return "「" + near.name + "」更近，" + distPhrase(dn)
+      + "；「" + far.name + "」" + distPhrase(df) + "。要过去就说「去" + near.name + "」。";
+  }
+
+  /* 「X 在 Y 的哪边」/「图书馆在哪边」/「我在操场的哪边」。
+     方位一定要连距离一起说：只说「在东边」，人还是不知道要走多远。
+     参数顺序照旧是 bearingText(参照点, 目标) —— 写反会得到正相反的方位。
+*/
+  async function sideAnswer(aWord, bWord) {
+    function spotOf(w) {
+      const t = stripDestTail(w || "");
+      if (!t || isHere(t)) return { kind: "here" };
+      return resolveSpot(t);
+    }
+    const a = spotOf(aWord), b = spotOf(bWord);
+    if (a.kind === "offmap") return offMapAnswer(a.name);
+    if (b.kind === "offmap") return offMapAnswer(b.name);
+    if (a.kind === "none") return unknownPlaceAnswer(stripDestTail(aWord || ""));
+    if (b.kind === "none") return unknownPlaceAnswer(stripDestTail(bWord || ""));
+    if (a.kind === "many" || b.kind === "many") {
+      const m = a.kind === "many" ? a : b;
+      setOptions(m.list.map(function (p) { return { label: p.name, say: p.name + "在哪边" }; }));
+      return "「" + m.word + "」有好几处：" + spotNames(m.list) + "。你说的是哪一处？";
+    }
+    if (a.kind === "here" && b.kind === "here") {
+      return "你就在这儿。说个点位名，我告诉你它在哪边。";
+    }
+
+    /* 参照点：优先 b（「X 在 Y 的哪边」）；b 是「我」时现定位。 */
+    let fromPos, fromName;
+    if (b.kind === "here") {
+      const me = await myPos();
+      if (!me || !me.pos) return "没拿到你的位置，说不清方位。点一下「定位到我」再问一次。";
+      fromPos = me.pos; fromName = "你";
+    } else {
+      fromPos = [b.spot.lng, b.spot.lat]; fromName = "「" + b.spot.name + "」";
+    }
+
+    let toPos;
+    if (a.kind === "here") {
+      const me = await myPos();
+      if (!me || !me.pos) return "没拿到你的位置，说不清方位。点一下「定位到我」再问一次。";
+      toPos = me.pos;
+    } else {
+      toPos = [a.spot.lng, a.spot.lat];
+    }
+
+    const dir = bearingText(fromPos, toPos);
+    const m = Math.round(metersBetween(fromPos, toPos));
+    /* 站在同一个点上还硬报「直线约 0 米」像在报错 */
+    if (m < 25) {
+      if (a.kind === "here") return "你就在" + fromName + "这儿。";
+      if (b.kind === "here") return "「" + a.spot.name + "」就在你站的地方。";
+      return "「" + a.spot.name + "」和" + fromName + "几乎在同一个地方。";
+    }
+    if (a.kind === "here") {
+      return "你在" + fromName + "的" + dir + "边，直线约 " + fmtDist(m) + "。";
+    }
+    if (b.kind === "here") {
+      setOptions([{ label: "画路线", say: "去" + a.spot.name }]);
+      return "「" + a.spot.name + "」在你的" + dir + "边，直线约 " + fmtDist(m) + "。";
+    }
+    setOptions([{ label: "画路线", say: "从" + b.spot.name + "到" + a.spot.name }]);
+    return "「" + a.spot.name + "」在" + fromName + "的" + dir + "边，直线约 " + fmtDist(m) + "。";
+  }
+
+  /* 「我往哪走能到 X」：站在路上不知道往哪拐时问的。
+     只给方向 + 直线距离，最后补一句「要按路走就画线」—— 直线穿楼是走不通的。 */
+  async function goAnswer(word) {
+    const w = stripDestTail(word || "");
+    const sp = resolveSpot(w);
+    if (sp.kind === "offmap") return offMapAnswer(sp.name);
+    if (sp.kind === "none") return unknownPlaceAnswer(w);
+    if (sp.kind === "many") {
+      setOptions(sp.list.map(function (p) { return { label: p.name, say: p.name + "怎么走" }; }));
+      return "「" + sp.word + "」有好几处：" + spotNames(sp.list) + "。你要去哪一个？";
+    }
+    const me = await myPos();
+    if (!me || !me.pos) {
+      return "没拿到你的位置，说不清往哪走。点一下「定位到我」；"
+        + "或者直接说「从图书馆到" + sp.spot.name + "」，我按那条路算。";
+    }
+    const dir = bearingText(me.pos, [sp.spot.lng, sp.spot.lat]);
+    const m = Math.round(metersBetween(me.pos, [sp.spot.lng, sp.spot.lat]));
+    if (m < 25) return "你就在「" + sp.spot.name + "」这儿，不用再走了。";
+    setOptions([{ label: "画路线", say: "去" + sp.spot.name }]);
+    return "朝" + dir + "走，直线约 " + fmtDist(m) + "到「" + sp.spot.name + "」。"
+      + "想按路走，我给你画条路线。";
+  }
+
+  /* 「我在哪 / 这是哪」。定位本身只给一个蓝点，说不出「你在哪」——
+     人问这句要的是「我在哪个楼旁边」，所以拿定位坐标去找最近的点位，
+     再补一个八方向：只说「图书馆附近」还不够，方向能让用户立刻转头看见。 */
+  async function whereAmI() {
+    if (typeof locateOnce !== "function") return "定位这块还没加载好，稍等一下再问。";
+    const me = await myPos();
+    if (!me || !me.pos) {
+      return "没拿到你的位置，所以说不清你在哪。点一下页面上的「定位到我」，"
+        + "或者在地址栏允许定位，我马上告诉你站在哪。";
+    }
+    const pos = me.pos;
+    const ranked = spots()
+      .map(function (p) { return { p: p, d: Math.round(metersBetween(pos, [p.lng, p.lat])) }; })
+      .sort(function (a, b) { return a.d - b.d; });
+    if (!ranked.length) return "定位拿到了，但点位还没铺上地图，等它出来再问一次。";
+
+    const n = ranked[0];
+    if (n.d > 3000) {
+      return "你现在不在校内（离「" + n.p.name + "」直线约 " + fmtDist(n.d) + "），"
+        + "校内的位置我判不了。回到学校再问我。";
+    }
+    if (n.d < 25) {
+      return "你就在「" + n.p.name + "」这儿。要我带你进去，或者去别处，说一声就行。";
+    }
+    /* 精度差的时候方向会飘：±100 米的定位，说「你在东南边」等于主观猜测。
+       所以只在精度够时给方向，不够就只报距离。
+*/
+    const acc = Number(me.acc) || 0;
+    const dir = bearingText([n.p.lng, n.p.lat], pos);
+    if (acc > 100) {
+      return "你在「" + n.p.name + "」附近，直线约 " + fmtDist(n.d)
+        + "（定位精度约 ±" + Math.round(acc) + " 米，方向就不猜了）。";
+    }
+    return "你在「" + n.p.name + "」的" + dir + "边，直线约 " + fmtDist(n.d) + "。"
+      + "要去别处，说个点位名就行。";
+  }
+
+  /* 「最近的食堂」「我附近有什么」「图书馆附近」。
+     算的是**直线距离**，不是步行距离，所以文案里写「直线」——
+       写成「走过去 180 米」就是在编一个没算过的数。
+     没说中心点就现定位一次（最多 7 秒）；拿不到定位就说拿不到，
+       不拿地图中心点冒充「你现在的位置」。
+*/
+  async function nearbyAnswer(q) {
+    if (!/最近|离我(最)?近|哪个近|离得近|附近|周边|周围|旁边|边上|跟前/.test(q)) return null;
+    if (/(?:从|由).+(?:到|去)/.test(q)) return null;   // 「从 A 到 B」交给路线
+
+    let tk = "", word = "";
+    for (const w in TYPE_WORDS) {
+      if (q.indexOf(w) >= 0) { tk = TYPE_WORDS[w]; word = w; break; }
+    }
+    /* 「最近怎么样」「最近好吗」不是在问距离。带「最近」但既没类目词、
+       也没「附近」、也没提到某个场馆时，不接 —— 否则会莫名其妙算起路来。
+*/
+    const nearWord = /附近|周边|周围|旁边|边上|跟前|离我(最)?近|哪个近|离得近/.test(q);
+
+    /* 「最近的操场 / 最近的便利店」说的是**某一个具体点**，不是在问「附近有什么」。
+       原先「最近的操场」会答「你附近最近的三处：图书馆、7-ELEVEn、西区餐厅」——
+       答的是另一个问题；「最近的便利店」更直接掉兜底（「店」不在场馆字里）。
+       只在**没点名类目**（食堂/宿舍…）也**不是 X 附近**时才这么解释。
+*/
+    const around = /附近|周边|周围|旁边|边上|跟前/.test(q);
+    let target = null;
+    let targetWord = "";
+    if (!word && !around) {
+      const t = q.replace(/[？?。！!，,、\s]+/g, "")
+        .replace(/^(?:离我)?最近的?/, "")
+        .replace(/(?:有|大概|大约)?(?:多远|多近|远不远|近不近)$/, "");
+      if (t && t !== q) {
+        const b = isHere(t) ? { kind: "here" } : resolveSpot(t);
+        if (b.kind === "one" || b.kind === "many" || b.kind === "offmap") {
+          target = b;
+          targetWord = t;
+        } else if (isOutsidePlace(t)) {
+          return unknownPlaceAnswer(t);      // 「最近的银行 / 医院」在校外
+        }
+      }
+    }
+    if (!nearWord && !word && !target && !/[楼馆厅场舍]/.test(q)) return null;
+
+    let center = null, centerName = "";
+    const mSpot = q.match(/^(.{2,14}?)(?:附近|周边|周围|旁边|边上|跟前)/);
+    if (mSpot) {
+      const b = resolveSpot(stripDestTail(mSpot[1]));
+      if (b.kind === "one") { center = [b.spot.lng, b.spot.lat]; centerName = b.spot.name; }
+      else if (b.kind === "many") {
+        setOptions(b.list.map(function (p) {
+          return { label: p.name, say: p.name + "附近" };
+        }));
+        return "「" + b.word + "」有好几处：" + spotNames(b.list) + "。你想看哪一处附近？";
+      }
+      else if (b.kind === "offmap") return offMapAnswer(b.name);
+    }
+
+    if (!center && target) {
+      if (target.kind === "offmap") return offMapAnswer(target.name);
+      if (target.kind === "many") {
+        setOptions(target.list.map(function (p) {
+          return { label: p.name, say: p.name + "离我多远" };
+        }));
+        return "「" + targetWord + "」有好几处：" + spotNames(target.list)
+          + "。你要问哪一处离你多远？";
+      }
+      const one = target.spot;
+      const me = await myPos();
+      if (!me || !me.pos) {
+        return "没拿到你的位置，算不出「" + one.name + "」离你多远。"
+          + "点一下「定位到我」再问一次。";
+      }
+      const d = Math.round(metersBetween(me.pos, [one.lng, one.lat]));
+      setOptions([{ label: "去" + one.name, say: "去" + one.name }]);
+      return "你离「" + one.name + "」" + distPhrase(d) + "。"
+        + "要过去就说「去" + one.name + "」，或者点下面那颗按钮。";
+    }
+
+    if (!center) {
+      /* 走 myPos（缓存优先），别直接用 locateOnce：那条路要连采 3 帧，
+         页面刚起或正在行走导航时经常空手 —— 「最近的食堂」验证栽在这上面。
+*/
+      const me = await myPos();
+      if (!me || !me.pos) {
+        return "没拿到你的位置，说不出哪个最近。点一下「定位到我」，或者允许定位后再问一次。";
+      }
+      center = me.pos;
+    }
+
+    const ranked = spots()
+      .filter(function (p) { return p.name !== centerName; })
+      .map(function (p) {
+        return { p: p, d: Math.round(metersBetween(center, [p.lng, p.lat])) };
+      })
+      .filter(function (x) { return !tk || x.p.type === tk; })
+      .sort(function (a, b) { return a.d - b.d; });
+    if (!ranked.length) return null;
+
+    /* 人不在校内时，最近的食堂可能是「43 公里」。这个数是真的，
+       但对「最近的食堂」这个问题毫无用处 —— 说清「你离得远」比报一个
+       吓人的数更像人话。3 公里按校园尺度已经超出得离谱了。
+*/
+    const nearest = ranked[0];
+    if (!centerName && nearest.d > 3000) {
+      return "你离学校有点远（最近的「" + nearest.p.name + "」直线约 " + fmtDist(nearest.d)
+        + "），校内的远近这会儿参考不了。回到学校再问我，"
+        + "或者直接说「从图书馆到东区餐厅」这样的。";
+    }
+
+    setOptions(ranked.slice(0, 3).map(function (x) {
+      return { label: x.p.name, say: "去" + x.p.name };
+    }));
+
+    const where = centerName ? "「" + centerName + "」附近" : "你附近";
+    const one = ranked[0];
+    if (word) {
+      const second = ranked[1];
+      /* 「带我去最近的食堂」是祈使句：问句报个名字就够，祈使句得真把线画出来，
+         否则人还得再补一句「那就去」。★ 起算点必须跟上面算最近时用的一致 ——
+         用定位算的最近，就从定位出发，不能悄悄换成输入框里上一条留下的起点。 */
+      if (/带我去|带我到|我要去|我这就去|直接去|现在就去|走一趟|怎么走|怎么去|咋走|^去|^到/.test(q)) {
+        return await doNavigate(centerName, one.p.name, { fromHere: !centerName });
+      }
+      return where + "最近的" + word + "是「" + one.p.name + "」，" + distPhrase(one.d)
+        + (second && second.d - one.d < 80 ? "，「" + second.p.name + "」也差不多近" : "")
+        + "。要去就说「去" + one.p.name + "」。";
+    }
+    return where + "最近的三处：" + ranked.slice(0, 3).map(function (x) {
+      return x.p.name + "（" + distShort(x.d) + "）";
+    }).join("、") + "。想去哪儿？";
+  }
+
+  /* 地图是否已经铺好点位：没铺好时 toggleType 会中途抛错，
+     不能假装「已经切好了」（chips 也不会跟着变）。 */
+  function mapReady() {
+    return typeof markersByType !== "undefined" && !!markersByType
+      && Object.keys(markersByType).length > 0;
+  }
+
+  /* mode：only（只看这一类）/ show（确保能看到）/ hide（收起来）
+     「只看」和「显示」不是一回事：全显示时说「显示食堂」，食堂本来就看得见，
+       什么也不用做；但说「只看食堂」是要把别的都收起来。这两种混成一个
+       布尔值，就会出现「说了只看、地图没变」。
+*/
+  function doFilter(word, mode) {
+    const tk = TYPE_WORDS[word];
+    if (!tk || typeof toggleType !== "function") return null;
+    if (!mapReady()) return "地图还在加载，点位还没铺上去，等它出来再说一次。";
+    /* 内部标签叫「食堂餐饮」，说出来别扭 —— 用户说「食堂」就用「食堂」。
+       只把多出来的后缀削掉，不另造名字。 */
+    const label = String(word).replace(/餐饮$/, "");
+
+    const isAll = (typeof visibleTypes === "undefined" || visibleTypes === null);
+    const onNow = isAll ? true : visibleTypes.has(tk);
+
+    if (mode === "only") {
+      /* toggleType 只有「切换」没有「设为」，所以「只看」得走两步：
+         先回全选，再切这一类（第二步在全选态下正好是「只看这一类」）。 */
+      const alreadyOnly = !isAll && visibleTypes.size === 1 && visibleTypes.has(tk);
+      if (!alreadyOnly) {
+        if (!isAll) toggleType("__all__");
+        toggleType(tk);
+      }
+    } else {
+      const want = mode === "show";
+      if (onNow !== want) toggleType(tk);
+    }
+
+    // 执行后回读：状态真变了才敢说「好了」
+    const afterAll = (typeof visibleTypes === "undefined" || visibleTypes === null);
+    const after = afterAll ? true : visibleTypes.has(tk);
+    if (mode === "hide" ? after : !after) {
+      return "筛选没生效，地图可能还没准备好，稍等一下再试。";
+    }
+
+    const n = spots().filter(p => p.type === tk).length;
+    if (mode === "only") {
+      return "好，现在只留" + label + "的 " + n + " 个点，其它先收起来了。"
+        + "要恢复就说「显示宿舍」这样的。";
+    }
+    return mode === "show"
+      ? label + "的 " + n + " 个点放出来了。"
+      : label + "的 " + n + " 个点收起来了，需要再喊我。";
+  }
+
+  /* 图上现在真的有一条路线吗。★ 看摘要而不是 lastNav：清掉之后 lastNav 还在
+     （「再画一次」要用它），这时候说「路上小心」「这条路怎么走」都是空话。 */
+  function routeOnMap() {
+    const stepsEl = document.getElementById("route-steps");
+    return !!(stepsEl && stepsEl.querySelector(".route-meta"));
+  }
+
+  function currentRoute() {
+    const o = (document.getElementById("origin") || {}).value || "";
+    const d = (document.getElementById("dest") || {}).value || "";
+    const stepsEl = document.getElementById("route-steps");
+    const meta = stepsEl ? stepsEl.querySelector(".route-meta") : null;
+    /* 以「图上的摘要」为准：输入框可能被手动填了终点但根本没画线，
+       只看 dest 有值就说「现在这条」是在编一条不存在的路线。
+*/
+    if (!d.trim() || !meta) {
+      return "现在还没画路线。说「从图书馆到东区餐厅」这样的，我就给你画。";
+    }
+    let s = "现在这条：从「" + (o.trim() || "我的位置") + "」到「" + d.trim() + "」";
+    if (meta) {
+      const m = meta.textContent.match(/全程\s*(\d+)\s*米\s*·\s*约\s*(\d+)\s*分钟/);
+      s += m ? "，" + m[1] + " 米，约 " + m[2] + " 分钟" : "";
+    }
+    return s + "。";
+  }
+
+  /* 正在走导航时，nav.js 的 walkState 里有真实进度（已走 / 剩余）。
+     不要拿「全程」当「还剩多少」—— 人走了三分之二再问「还有多久到」
+       答全程就是错的。这两个数就是页面上进度条每帧刷的那两个。
+*/
+  function walkProgress() {
+    try {
+      if (typeof walkState === "undefined" || !walkState) return null;
+      const total = Number(walkState.total) || 0;
+      if (!total) return null;
+      const walked = Math.min(total, Math.max(0, Number(walkState.walked) || 0));
+      const remain = Math.max(0, total - walked);
+      const mins = (typeof walkMinutes === "function") ? walkMinutes(remain) : null;
+      return { total: total, walked: walked, remain: remain, mins: mins };
+    } catch (e) { return null; }
+  }
+
+  /* 「还有多久到 / 快到了吗」：有进度就说剩余，没有就退回图上那条的全程。 */
+  function progressAnswer() {
+    if (!routeOnMap()) return "现在还没画路线。说个地方，我先给你画一条。";
+    const p = walkProgress();
+    const d = String((document.getElementById("dest") || {}).value || "").trim();
+    const to = d ? "「" + d + "」" : "终点";
+    if (!p) return currentRoute();
+    const arriveM = (typeof WALK_ARRIVE_M === "number") ? WALK_ARRIVE_M : 15;
+    if (p.remain <= arriveM) {
+      return "快到了 —— 剩下不到 " + arriveM + " 米，" + to + "就在前面。";
+    }
+    const mins = p.mins == null ? "" : "，大概还要 " + p.mins + " 分钟";
+    return "还剩 " + fmtDist(p.remain) + mins + "，到" + to + "。"
+      + (p.walked >= 5 ? "已经走了 " + fmtDist(p.walked) + "。" : "");
+  }
+
+  /* 「现在往哪走 / 下一步怎么走」：手上拎着东西、没空看屏幕时最常问的一句。
+     只念第一步 —— 整段留给「这条路怎么走」。 */
+  function nowStepAnswer() {
+    if (!routeOnMap()) return "还没画路线呢。说个去哪儿，我画好再告诉你往哪走。";
+    const stepsEl = document.getElementById("route-steps");
+    const li = stepsEl ? stepsEl.querySelector("li") : null;
+    if (!li) return currentRoute();
+    const from = String((document.getElementById("origin") || {}).value || "").trim();
+    const t = stepTextOf(li, from);
+    if (!t) return currentRoute();
+    const n = stepsEl.querySelectorAll("li").length;
+    return "沿着图上那条蓝线走。第一步：" + t + "。"
+      + (n > 1 ? "要看全程就说「这条路怎么走」。" : "一条道走到底，不用拐弯。");
+  }
+
+  /* 「走反了 / 走错了」：对脚下这条路的反馈，不是新目的地。
+     走反了 → 掉头（蓝线是从起点往终点的方向）；走岔了 → 回到蓝线上，或重算。 */
+  function wrongWayAnswer(q) {
+    const reverse = /反|掉头/.test(q);
+    if (!routeOnMap()) {
+      return reverse
+        ? "还没画路线呢，反不了。先说去哪儿，我给你画一条。"
+        : "还没画路线呢。先说去哪儿，我画好再带你走。";
+    }
+    if (reverse) {
+      setOptions([{ label: "这条路怎么走", say: "这条路怎么走" }]);
+      return "那就掉头 —— 图上那条蓝线是从起点往终点的方向，逆着它走就是反了。"
+        + "要我把分步指引再念一遍，点下面。";
+    }
+    setOptions([
+      { label: "再画一次", say: "再画一次" },
+      { label: "这条路怎么走", say: "这条路怎么走" }
+    ]);
+    return "走岔了不要紧 —— 先回到图上那条蓝线上，它会把你带到终点。"
+      + "要重新算一条就说「再画一次」。";
+  }
+
+  /* 「这条路怎么走 / 经过哪些地方」：读页面上那份分步指引（renderCampusSteps 填的），
+     把前 3 步念出来。★ 只念页面上真实存在的东西 —— 自己编「先左转再右转」是另一回事，
+     校内路线本来就没有转向指令。 */
+  const ORD_CN = ["一", "二", "三", "四", "五", "六"];
+
+  /* 把一条分步指引读成人话：去掉序号、给距离补个逗号、去掉和起点重复的「经 X 到」。
+     「这条路怎么走」和「现在往哪走」都要用，不再各写一份。
+*/
+  function stepTextOf(li, from) {
+    /* 直接 textContent 会粘成「…到东区餐厅268 米」（<em> 紧贴着 <strong>），
+       而且前面还带着序号。克隆一份、去掉序号、给距离补个逗号再取文本。 */
+    const c = li.cloneNode(true);
+    Array.prototype.slice.call(c.querySelectorAll("i")).forEach(function (n) { n.remove(); });
+    const em = c.querySelector("em");
+    if (em) em.textContent = "，" + em.textContent;
+    let t = c.textContent.replace(/\s+/g, " ").replace(/\s+([，。])/g, "$1").trim();
+    /* 分段指引本来就写成「经 <起点> 到 X」，起点等于出发地时念出来是
+       「从正德楼出发，沿步道经正德楼到…」—— 重复得像 bug。只在整段
+       完全等于起点时削掉，不做模糊替换。 */
+    if (from) t = t.replace("经 " + from + " 到", "到");
+    return t;
+  }
+
+  function routeDetail() {
+    const o = (document.getElementById("origin") || {}).value || "";
+    const d = (document.getElementById("dest") || {}).value || "";
+    if (!d.trim()) {
+      return "现在还没画路线。说「从图书馆到东区餐厅」这样的，我画好再一步一步讲给你听。";
+    }
+    const stepsEl = document.getElementById("route-steps");
+    const from = (o || "").trim();
+    const items = stepsEl
+      ? Array.prototype.slice.call(stepsEl.querySelectorAll("li"))
+        .map(function (li) { return stepTextOf(li, from); })
+        .filter(Boolean)
+      : [];
+
+    const head = "从「" + (o.trim() || "我的位置") + "」到「" + d.trim() + "」";
+    const meta = stepsEl ? stepsEl.querySelector(".route-meta") : null;
+    const mm = meta ? meta.textContent.match(/全程\s*(\d+)\s*米\s*·\s*约\s*(\d+)\s*分钟/) : null;
+    const total = mm ? "全程 " + mm[1] + " 米，约 " + mm[2] + " 分钟。" : "";
+
+    /* 只有一段 = 一条道走到底，说「一步一步」反而像在凑字数 */
+    if (items.length <= 1) {
+      return head + "：不用拐弯，跟着图上那条蓝线走就行。" + total;
+    }
+    const take = items.slice(0, 3);
+    let out = head + "，一共 " + items.length + " 步："
+      + take.map(function (t, i) { return "第" + ORD_CN[i] + "，" + t; }).join("；");
+    if (items.length > take.length) {
+      out += "；后面还有 " + (items.length - take.length) + " 步，图上都标着";
+    }
+    return out + "。" + total;
+  }
+
+  /* 两个端点怎么切出来。写法兼容到能听懂的程度，但不做语义猜测：
+       「从 A 到 B」「A 到 B 怎么走」「我在 A，要去 B」「从这到 B」 */
+  const PAIR_RES = [
+    /^从\s*(.+?)\s*(?:到|去|往|走到|回|过去)\s*(.+?)$/,
+    /^(?:我)?在\s*(.+?)\s*[，,]?\s*(?:要|想)?(?:去|到|往)\s*(.+?)$/,
+    /^(.{2,14}?)\s*(?:到|去)\s*(.{2,14}?)(?:\s*(?:怎么走|怎么去|怎样走|咋走|如何走|多远|要多久|多久|几分钟))?$/
+  ];
+
+  function stripDestTail(s) {
+    return String(s || "")
+      .replace(/[，,。？！?~\s]+$/, "")
+      .replace(/(怎么走|怎么去|怎样走|咋走|如何走|怎么过去|的路线|路线|有多远|多远|要多久|多长时间|多久|几分钟|吧|呀|啊)$/g, "")
+      /* 「到最近的食堂」：修饰词不是名字的一部分，剥掉才查得到 */
+      .replace(/^(离我)?最近的?/, "")
+      .trim();
+  }
+  function stripFromHead(s) {
+    return String(s || "")
+      .replace(/[，,。？！?~\s]+$/, "")
+      /* 只剥「我在…」「你从…」这种主语+介词：不能见「我」就剥，
+         「我的位置」剥完就变成「的位置」，isHere 也认不出来了。 */
+      .replace(/^[我你]\s*(?=在|从)/, "")
+      .replace(/^在\s*/, "")
+      /* 「我现在去食堂」被切成「我现在 / 食堂」时，前面这几个字不是起点 */
+      .replace(/^(现在|目前|先|马上|这就)\s*/, "")
+      /* 「从宿舍出发去东区餐厅」：「出发 / 动身」不是地名的一部分。
+         原先不剥，会答「地图上没有『宿舍出发』这个地方」。
+*/
+      .replace(/(?:出发|动身|起身|走)$/, "")
+      .replace(/[，,、\s]+$/, "")
+      .trim();
+  }
+
+  /* 返回一段话 = 已经就地办完；返回 null = 不是地图指令，交给下一层 */
+  async function runMapSkill(raw) {
+    const q = fixAsr(cleanQuery(raw)
+      /* 语音识别会把「从 图书馆 到 东区餐厅」逐词加空格，甚至一个字一个空格。
+         中文不需要词间空格，先全删，后面的正则才切得动。 */
+      .replace(/[\s\u3000]+/g, "")
+      /* 语音里「嗯…那个…」经常连着一串，只剥一次会剩半截：
+         「嗯嗯那个我想去图书馆」→「嗯那个我想去图书馆」，后面整句就对不上了。
+         所以这里要能连续剥（末尾 + 号）。 */
+      .replace(/^(?:(?:请问一下|请问|麻烦你?|帮我|帮忙|我想问一下|想问一下|问一下|我想问|一下|小y|诶|哎|那个|嗯|呃|唔)[，,、]*)+/i, "")
+      /* 「我想从 A 到 B」：只剥掉主谓，不碰后面的「从」——剥过头会把起点吃掉 */
+      .replace(/^(?:我想|我要|我打算)(?=从)/, "")
+      .replace(/[。？！?!，,、~～]+$/, ""));
+    if (!q) return null;
+
+    // ① 清除路线
+    if (/(清除|取消|清掉|删掉|关掉|收起|不要).{0,4}(路线|导航|线路)|不去了|不用导航了|别导航了/.test(q)) {
+      if (typeof clearRoute !== "function") return null;
+      clearRoute();
+      if (badge) badge.hidden = true;      // 路线都没了，角标不能还挂着「268 米」
+      /* clearRoute 只清线和摘要，两个输入框还留着上一次的起终点 ——
+         于是下一句「当前路线」会说「现在这条：…到游泳馆」，图上却什么都没有。
+         清就清干净；「再画一次」用的是 lastNav，不依赖输入框。 */
+      ["origin", "dest"].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = "";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return pick(["路线收起来了。要去别处随时说。", "清掉了。下一段路随时叫我。"]);
+    }
+
+    // ② 我在哪：要答「哪个楼旁边、哪个方向、多远」，不是只说「在定位了」
+    if (/^(我在哪(儿|呢|边)?|我这是哪(儿|边)?|这是哪(儿)?|我在什么地方|我的位置在哪(儿)?|我现在在哪(儿)?)$/.test(q)) {
+      return await whereAmI();
+    }
+
+    // ②.1 定位到我：只负责把蓝点放上地图
+    if (/^(定位|帮我定位|定位我|定位一下|重新定位)$/.test(q)) {
+      if (typeof locateMe !== "function") return null;
+      locateMe();
+      return "在定位了…图上那个蓝点就是你现在的位置。"
+        + "想知道自己在哪栋楼旁边，问我「我在哪」。";
+    }
+
+    /* ②.4 「A 和 B 哪个近」：两个点的比较。必须排在「附近」之前 ——
+       否则「图书馆和游泳馆哪个近」会被当成「附近有什么」，答大量无关的点。
+*/
+    const mCmp = q.match(/^(.{2,14}?)(?:和|跟|与|还是)(.{2,14}?)(?:哪个|哪一个|哪边|谁)(?:更|比较)?(?:近|远)/);
+    if (mCmp) {
+      const cmp = await compareNear(stripFromHead(mCmp[1]), stripDestTail(mCmp[2]));
+      if (cmp) return cmp;
+    }
+
+    // ②.5 最近的 X / 附近有什么
+    const near = await nearbyAnswer(q);
+    if (near) return near;
+
+    /* ②.6 「全部显示」：只看过食堂之后，人会说「都显示出来」。
+       原先这句直接掉兜底 —— 地图实际能一键恢复，嘴上却说不会。
+*/
+    if (/^(?:全部|全都|所有|都|全)(?:显示|打开|放出来|显出来|出来)$/.test(q)
+      || /^(?:显示|打开|恢复|取消筛选)(?:全部|所有|全部点位|所有点位)$/.test(q)) {
+      if (typeof toggleType !== "function") return null;
+      if (!mapReady()) return "地图还在加载，点位还没铺上去，等它出来再说一次。";
+      if (typeof visibleTypes !== "undefined" && visibleTypes !== null) toggleType("__all__");
+      return "都放出来了，校内的点全在图上。";
+    }
+
+
+    // ③ 只看 / 显示 / 隐藏 某一类点位
+    const mf = q.match(/^(只看|只显示|只留|只要看|只要|显示|打开|隐藏|关掉|别显示)\s*(.+?)(?:的点位|的点|点|标记)?$/);
+    if (mf && TYPE_WORDS[mf[2].trim()]) {
+      const mode = /^(只看|只显示|只留|只要看|只要)/.test(mf[1]) ? "only"
+        : /^(隐藏|关掉|别显示)/.test(mf[1]) ? "hide" : "show";
+      const r = doFilter(mf[2].trim(), mode);
+      if (r) return r;
+    }
+
+    /* ③.5 「这条路怎么走」：讲图上的分步指引，不重新算路线。
+       两个条件都要满足：必须**指着那条已有的路**（这条/那条/当前…），
+         再加上「怎么走/经过/几步」这类问法。只看「现在…怎么走」会误伤
+         「我现在去食堂怎么走」—— 那是在要一条新路线。
+*/
+    const aboutThisRoute = /(这条|那条|当前|刚才那条|现在的?)(的)?(路线|路)/.test(q);
+    if ((aboutThisRoute && /怎么走|怎么过去|经过|途经|几步|几段|详细|讲讲|说说/.test(q))
+      || /经过(哪些|哪几个|什么地方)|途经(哪里|哪些|哪儿)|分几步/.test(q)
+      || /^(这条路|这条路线)$/.test(q)) {
+      return routeDetail();
+    }
+    /* 「这条路多远」只要数字，把三步指引全念一遍反而盖住了答案 */
+    if (aboutThisRoute && /多远|多久|几分钟|多长|多长时间/.test(q)) return currentRoute();
+
+    // ③.6 再画一次：清掉过 / 说错了 / 想回到刚才那条
+    if (/^(再|重新|重)(画|走|算|来|试)(一次|一遍|一下|下)?[吧呀啊]?$/.test(q)
+      || /^(刚才|上一条|之前的?那)(条|个)?(路线?)?[，,]?(再|重)/.test(q)) {
+      if (!lastNav) return "还没画过路线。说个地方，我现在就给你画。";
+      return await doNavigate(lastNav.from, lastNav.to, { fromHere: !lastNav.from });
+    }
+
+    /* 「去刚才那个」：手上拎着东西、正在走的时候，人不愿意把地名再念一遍。
+       记着上一次的目的地，一句就给回去 —— 不再问用户「哪个」。
+*/
+    if (/^(?:我)?(?:想|要)?(?:去|到|回)?(?:刚才|刚刚|上一个|前面)(?:说|提)?(?:的)?(?:那个|那家)?(?:地方|点|儿|那里|那儿)?[吧呀啊]?$/.test(q)) {
+      if (!lastNav) return "还没说过要去哪儿。说个地方，我现在就给你画。";
+      return await doNavigate(lastNav.from, lastNav.to, { fromHere: !lastNav.from });
+    }
+
+    /* ③.65 反过来走：查完去程常要原路回去，把起终点对调即可。
+       「回去 / 往回走 / 怎么回去」是同一件事的三种口语说法 ——
+       原先这三种都会掉兜底（「我要回去」甚至被切成地名「去」）。
+       起算点是「我的位置」时反不了 —— 反过来终点就没了，得让用户说清去哪。
+*/
+    if (/^(?:我)?(?:现在|这就|马上)?(?:要|想|得|该)?(?:先|就)?(?:怎么|如何)?(?:反过来|反着|倒过来|回程|原路返回|回去(?:一趟)?|往回走|返回(?:去)?|带我回去)(?:走|来|画|一趟|一遍)?[吧呀啊]?$/.test(q)) {
+      if (!lastNav) return "还没画过路线，反过来也无从反起。说个地方先。";
+      if (!lastNav.from) {
+        return "刚才那条是从你现在的位置出发的，反过来得先知道终点 —— 说「从"
+          + lastNav.to + "到哪儿」这样的，我照办。";
+      }
+      return await doNavigate(lastNav.to, lastNav.from, {});
+    }
+
+    /* ③.66 「走反了 / 走错了」：这两句原先会被 ⑤ 当成地名 ——
+       复述成「地图上没有『反了』这个地方」。它们是**对脚下这条路的反馈**。
+*/
+    if (/^(?:我)?(?:好像|可能|感觉|是不是)?(?:走|拐)(?:反|错|岔)(?:方向|道|路)?(?:了|啦)?$|^(?:方向|路)(?:反|错)了$/.test(q)) {
+      return wrongWayAnswer(q);
+    }
+
+    /* ③.67 「有近道吗」：路线是 campus-graph 上 Dijkstra 的最短路，
+       如实说没有再近的，别装能抄近道。 */
+    if (/^(?:有|有没有|能走)?(?:更近的?|近道|近路|小路|抄近道?)(?:吗|么|嘛)?$/.test(q)
+      || /^(?:走)?哪(?:条|边)路?(?:更)?近$/.test(q)) {
+      if (!routeOnMap()) return "还没画路线呢。说个地方，我先给你算一条最近的。";
+      return "我给你画的就是校内步道里最短的一条 —— 没有更近的道了。"
+        + "想核对可以问「这条路怎么走」，我把经过的地方念一遍。";
+    }
+
+    /* ③.7 「A 离 B 多远」：只报直线距离，不画线。
+       放在「从 A 到 B」之前 —— 「离」和「到」是两种问法，混在一起会
+         实际只想问个距离，却被画出一条路线。
+*/
+    const mApart = q.match(/^(.*?)(?:离|距)(.{1,14}?)(?:有|大概|大约)?(?:多远|多近|远不远|近不近|几分钟|多久|多长时间)$/);
+    if (mApart) {
+      /* 前半截可以是空的：「距离图书馆多远」这种没主语的问法，默认就是「我」 */
+      const aWord = stripFromHead(mApart[1]) || "我";
+      const apart = await apartAnswer(aWord, stripDestTail(mApart[2]));
+      if (apart) return apart;
+    }
+
+    /* ③.75 「图书馆远不远 / 食堂近不近」：没有「离」字，但问的是距离。
+       原先这类会走到 ⑨：这几个字里没有问句词（几/什么/怎么/哪/吗）
+         被当成「只喊了地名」，于是把一句提问办成了一条路线。
+*/
+    const mFar = q.match(/^(.{2,14}?)(?:远不远|近不近|远吗|近吗)$/);
+    if (mFar) {
+      const w = stripDestTail(mFar[1]);
+      const b = resolveSpot(w);
+      if (b.kind === "one" || b.kind === "many" || b.kind === "offmap") {
+        const far = await apartAnswer("我", w);
+        if (far) return far;
+      }
+    }
+
+    /* ③.8 方位：「X 在 Y 的哪边」「图书馆在哪边」「我往哪走能到 X」。
+       纯几何，自己算得出来 —— 这种问法给方向和距离就够，不必画线。
+       必须排在「从 A 到 B」前面：PAIR_RES 里的「…去…」会把
+         「我往哪走能到游泳馆」切成起点「我往哪走能」+ 终点「游泳馆」。
+*/
+    const mSide = q.match(/^(.{1,14}?)在(.{1,14}?)的?(?:哪边|哪一面|哪一侧|哪个方向|什么方向|什么方位)$/)
+      || q.match(/^(.{2,14}?)(?:在)?(?:哪边|哪一面|哪一侧|哪个方向|什么方向|什么方位)$/);
+    if (mSide) return await sideAnswer(mSide[1], mSide[2] || "");
+
+    const mGo = q.match(/^(?:我)?(?:现在|该|应该)?(?:往|朝|向)(?:哪边|哪个方向|哪|什么方向)(?:走|拐|去)?(?:才)?(?:能|可以)?(?:到|去)(.{2,14})$/)
+      || q.match(/^(?:去)?(.{2,14}?)(?:该|应该)?(?:往|朝|向)(?:哪边|哪个方向|哪|什么方向)(?:走|拐|去)$/);
+    /* 第二条会把主语碎片当成地名：「现在往哪走」→「现在」、「我该往哪走」→「我该」。
+       剥掉这些再判，剩下空的就交给下面「现在往哪走」那一支（读第一步）。
+*/
+    if (mGo) {
+      const goWord = String(mGo[1]).replace(/^(?:那)?(?:我|我们)?(?:现在|目前|接下来|下一步|然后)?(?:该|应该)?/, "");
+      if (goWord) return await goAnswer(goWord);
+    }
+
+    /* 「现在往哪走 / 下一步怎么走」：没给目的地，问的是图上已有的那条。
+       必须排在「我往哪走能到 X」之后 —— 那句要算方位，这句只要第一步。
+*/
+    if (/^(?:那)?(?:(?:我|我们)?(?:现在|接下来|下一步)?)(?:该|应该)?(?:往|朝|向)(?:哪|哪儿|哪里)(?:走|拐|去)?$/.test(q)
+      || /^(?:下一步|接下来)(?:怎么走|往哪走|咋走)?$/.test(q)) {
+      return nowStepAnswer();
+    }
+
+    /* ④.0 「我要去上课」：没说哪栋楼 —— 问楼名，别推去别的页面。
+       必须排在「从 A 到 B」之前：「我要去上课」会被切成 起点「我要」+ 终点「上课」，
+         两边都不像地名，配对那条直接 return null，后面的分支就没机会了。
+*/
+    const cls = goingToClassAnswer(q);
+    if (cls) return cls;
+
+    // ④ 从 X 到 Y
+    for (let i = 0; i < PAIR_RES.length; i++) {
+      const m = q.match(PAIR_RES[i]);
+      if (!m) continue;
+
+      const fromWord = stripFromHead(m[1]);
+      const destWord = stripDestTail(m[2]);
+      if (!destWord) continue;
+
+      // 「从大一到大四」这种：两端都不像地名，别抢
+      if (!looksLikePlace(fromWord) && !looksLikePlace(destWord)
+        && resolveSpot(fromWord).kind === "none" && resolveSpot(destWord).kind === "none") {
+        return null;
+      }
+
+      const wantNearest = /最近|离.{0,3}近/.test(m[2]);
+      const a = isHere(fromWord) ? { kind: "here" } : resolveSpot(fromWord);
+      const b = resolveSpot(destWord);
+
+      /* 「我想去图书馆」也会命中「A 去 B」这条：切出来的起点是「我想」。
+         主语碎片不是地名，不要在这儿硬答「地图上没有我想」——
+         跳出去让单点分支按「我想去 Y」处理。
+*/
+      if (a.kind === "none" && /^(我|我们|你|你们|他|她|它|带我|帮我|领我|陪我|让我|我想|我要|我打算|我现在|我这就|我马上|我该|我该去|我们该|我应该|那我|那我该|现在|目前|先|马上)$/.test(fromWord)) {
+        break;
+      }
+
+      if (a.kind === "none" && b.kind === "none") return null;
+      if (a.kind === "offmap") return offMapAnswer(a.name);
+      if (b.kind === "offmap") return offMapAnswer(b.name);
+      /* 起终点是同一个点：真去算会得到一条 0 米的线，看着像 bug */
+      if (a.kind === "one" && b.kind === "one" && a.spot.name === b.spot.name) {
+        return "起点终点都是「" + b.spot.name + "」—— 这段不用走。要去别处说个名字。";
+      }
+      if (a.kind === "none") {
+        const base = unknownPlaceAnswer(fromWord);
+        if (isOutsidePlace(fromWord)) return base;
+        return base + (b.kind === "one"
+          ? "起点换个校内点位就行 —— 终点「" + b.spot.name + "」我认识。" : "");
+      }
+      if (b.kind === "none") {
+        // 先看是不是在问办事流程 / 课表 —— 那类问题该指向别的页面，不是「没有这个点」
+        const off = offTopicAnswer(q);
+        if (off) return off;
+        const food = await foodAnswer(q);
+        if (food) return food;
+        return unknownPlaceAnswer(destWord)
+          + (a.kind === "one" ? "起点「" + a.spot.name + "」我认识，换个终点就行。" : "");
+      }
+      if (a.kind === "many") {
+        /* 起点候选：点一下要问「从 X 到 Y」，不能只说 X —— 那会变成「去 X」 */
+        if (b.kind === "one") {
+          setOptions(a.list.map(function (p) {
+            return { label: p.name, say: "从" + p.name + "到" + b.spot.name };
+          }));
+        }
+        return "「" + a.word + "」有好几处：" + spotNames(a.list) + "。你要从哪一处出发？";
+      }
+      /* 「从图书馆到最近的食堂」：起点已知，直接按直线距离挑最近的，
+         别反问「你要去哪一处」—— 人家已经说了「最近的」。 */
+      if (b.kind === "many" && wantNearest && (a.kind === "one" || a.kind === "here")) {
+        /* 起点是「这」时也要按定位挑最近 —— 原先只认具体点位
+           「从这到最近的食堂」会被反问「你要去哪一处」，等于没听懂「最近的」。
+*/
+        let fromPos = a.kind === "one" ? [a.spot.lng, a.spot.lat] : null;
+        if (!fromPos) {
+          const me = await myPos();
+          if (!me || !me.pos) {
+            return "没拿到你的位置，挑不出最近的那个。点一下「定位到我」再问一次；"
+              + "或者说「从图书馆到最近的食堂」这样的。";
+          }
+          fromPos = me.pos;
+        }
+        const ranked = b.list.map(function (p) {
+          return { p: p, d: metersBetween(fromPos, [p.lng, p.lat]) };
+        }).sort(function (x, y) { return x.d - y.d; });
+        return await doNavigate(a.kind === "one" ? a.spot.name : "", ranked[0].p.name,
+          { fromHere: a.kind === "here" });
+      }
+      if (b.kind === "many") {
+        const fromName = a.kind === "one" ? a.spot.name : (a.kind === "here" ? "这" : "");
+        if (fromName) {
+          setOptions(b.list.map(function (p) {
+            return { label: p.name, say: "从" + fromName + "到" + p.name };
+          }));
+        }
+        return "「" + b.word + "」有好几处：" + spotNames(b.list) + "。你要去哪一处？";
+      }
+      return await doNavigate(a.kind === "one" ? a.spot.name : "", b.spot.name,
+        { fromHere: a.kind === "here" });
+    }
+
+    /* ④.5 「我在图书馆」单独一句：这不是要导航，是在报位置。
+       原先它会画一条「从现在的位置到图书馆」—— 人实际已经站在那儿了。
+       记成起点，下一句「去食堂」就能接着走，不用再报一次从哪儿出发。
+       放在「从 A 到 B」之后：带逗号的长句（系统在图书馆，要去食堂）先归配对那条。
+*/
+    const mHere = q.match(/^(?:我)?(?:现在|就)?在(.{2,12}?)(?:了|[啊呀哦呢吧])?$/);
+    /* 「我在图书馆借的书过期了」不是报位置：带「的 / 吗 / 怎么 / 几」的一律放过，
+       否则 findPlace 的包含匹配会把整句里的地名抠出来，答成「记下了，起点是…」。 */
+    if (mHere && !/(?:附近|周边|周围|旁边|边上|跟前|哪|的|吗|怎么|几|多少|什么)/.test(mHere[1])) {
+      const w = stripDestTail(mHere[1]);
+      if (w) {
+        let b = isHere(w) ? { kind: "here" } : resolveSpot(w);
+        /* 「我在食堂吃饭」「我在图书馆自习」：后半截是在干的事，不是地名 */
+        if (b.kind === "none") {
+          const w2 = w.replace(/(?:吃饭|上课|自习|等人|等你|排队|休息|看书|打球|洗澡|睡觉)$/, "");
+          if (w2 && w2 !== w) b = isHere(w2) ? { kind: "here" } : resolveSpot(w2);
+        }
+        if (b.kind === "offmap") return offMapAnswer(b.name);
+        if (b.kind === "one") {
+          const oEl = document.getElementById("origin");
+          const cur = String((oEl || {}).value || "").trim();
+          if (oEl) {
+            oEl.value = b.spot.name;
+            oEl.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          /* 图上那条线是从别处出发的：新起点一填，它就自相矛盾了（摘要还写着
+             「从东区餐厅到图书馆」）。收掉，并如实说是收掉了 ——
+             但起点本来就等于这个点时不收，那还是同一条路。 */
+          const stale = routeOnMap() && cur !== b.spot.name;
+          if (stale) {
+            if (typeof clearRoute === "function") clearRoute();
+            if (badge) badge.hidden = true;
+            const dEl = document.getElementById("dest");
+            if (dEl) {
+              dEl.value = "";
+              dEl.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          }
+          return "记下了，起点是「" + b.spot.name + "」。"
+            + (stale ? "刚才那条路线我收起来了，接下来去哪儿？" : "要去哪儿？说个名字就行。");
+        }
+        if (b.kind === "many") {
+          setOptions(b.list.map(function (p) { return { label: p.name, say: "我在" + p.name }; }));
+          return "「" + b.word + "」有好几处：" + spotNames(b.list)
+            + "。你在哪一处？点一下，我把它记成起点。";
+        }
+        if (b.kind === "here") return "好，你就在图上那个蓝点那儿。要去哪儿，说个名字。";
+        /* 「我在北门 / 我在校门口」：图上没这个点，但不要答成「没有这个地方」
+*/
+        if (b.kind === "none") {
+          const special = notMappedAnswer(w);
+          if (special) return special;
+        }
+      }
+    }
+
+    // ⑤ 单点：导航到 Y / 去 Y / Y 怎么走
+    const mt = q.match(/^(?:导航到|导航|带我去|带我到|领我去|帮我到|我要去|我要|我想去|我想|我去|去|到|回|走|走去|前往)\s*(.+?)$/)
+      || q.match(/^(.+?)\s*(?:怎么走|怎么去|怎样走|咋走|如何走|怎么过去|往哪走|往哪儿走|朝哪走)$/);
+    if (mt) {
+      let word = stripDestTail(mt[1]);
+      /* 「我现在去食堂怎么走」会走到这条：前面还挂着「我现在去」。
+         那串不是地名，剥掉再查 —— 否则会答「地图上没有「我现在去食堂」」。 */
+      word = word.replace(/^(?:那)?(?:我|我们)?(?:现在|这就|马上|该|应该)?(?:要|想|打算|准备)?(?:去|到|往|回)/, "");
+      if (word && !/^哪|什么/.test(word)) {
+        const b = isHere(word) ? { kind: "here" } : resolveSpot(word);
+        if (b.kind === "one") return await doNavigate("", b.spot.name);
+        if (b.kind === "offmap") return offMapAnswer(b.name);
+        if (b.kind === "many") {
+          setOptions(b.list.map(function (p) { return { label: p.name, say: p.name }; }));
+          return "「" + b.word + "」有好几处：" + spotNames(b.list) + "。你要去哪一处？";
+        }
+        if (b.kind === "here") return "你就在这儿。想去哪儿，说个点位名？";
+        if (b.kind === "none") {
+          const food = await foodAnswer(q);
+          if (food) return food;
+          const off = offTopicAnswer(q);
+          if (off) return off;
+          return unknownPlaceAnswer(word);
+        }
+      }
+    }
+
+    // ⑥ 「X 在哪」：只把地图移过去，不画路线
+    const mw = q.match(/^(.{2,14}?)\s*(?:在哪儿|在哪里|在什么地方|在哪个位置|位置在哪|在哪)$/);
+    if (mw) {
+      const word = stripDestTail(mw[1]);
+      const b = resolveSpot(word);
+      if (b.kind === "offmap") return offMapAnswer(b.name);
+      if (b.kind === "one") {
+        const moved = focusSpot(b.spot);
+        return "「" + b.spot.name + "」" + (moved ? "在这儿，地图已经移过去了。" : "在这儿，我指了指地图。")
+          + "要我带你走过去，就说「去" + b.spot.name + "」。";
+      }
+      if (b.kind === "many") {
+        setOptions(b.list.map(function (p) { return { label: p.name, say: p.name }; }));
+        return "「" + b.word + "」有好几处：" + spotNames(b.list) + "。你想找哪一处？";
+      }
+      if (b.kind === "none") return unknownPlaceAnswer(word);
+    }
+
+    /* ⑥.5 放大 / 缩小 / 全图：手上有东西、戴手套的时候，说一句比捏屏幕省事。
+       只认这几个整句 —— 「放大一点」和「去放大的食堂」必须分得开。 */
+    if (/^(?:再)?(?:放大|放大一点|放大一些|放大点儿)$/.test(q)) return zoomBy(1);
+    if (/^(?:再)?(?:缩小|缩小一点|缩小一些|缩小点儿)$/.test(q)) return zoomBy(-1);
+    if (/^(?:看|回到|显示|切到)?(?:全图|校园全图|整张图|整张地图)$/.test(q)) return zoomAll();
+
+    /* ⑦ 当前路线 / 走到哪了 / 还有多久到
+       「还有多久到」「快到了吗」这类要读**实时进度**（walkState.walked），
+         不能拿全程当剩余 —— 人走了一半再问，答「268 米」等于没答。
+       「还有多久下课」不是问路线：带课/考试的一律放过，交给拒答那条。
+*/
+    const askLeft = /走到哪(?:儿|里)?了|还有多远|还要走多久|还要多久|还剩多远|还有多久(?:才)?(?:能)?到|还要多久(?:才)?(?:能)?到|多久能到|快到了?(?:吗|没)|(?:我)?到(?:目的地|地方)?了?(?:吗|没)|到哪儿了/.test(q)
+      && !/上课|下课|放假|开学|考试|几点/.test(q);
+    if (askLeft) return progressAnswer();
+
+    /* 「当前路线」问的是**哪条路**（起终点 + 全程），不是还剩多少 ——
+       这两件事分开答，不要把「还剩 384 米」当成对「当前路线」的回答。
+*/
+    if (/(现在|当前).{0,2}(路线|起点|终点)|起点终点/.test(q)) return currentRoute();
+
+    // ⑧ 清单类：「食堂」「那食堂呢」「有几个食堂」「学校有什么」
+    const listed = listAnswer(q);
+    if (listed) return listed;
+
+    // ⑧.1 只报一个类名（「食堂」「宿舍」）：给清单，不画路线
+    if (TYPE_WORDS[q]) {
+      const r = typeListAnswer(q);
+      if (r) return r;
+    }
+
+    /* ⑧.2 「学校有游泳馆吗」：这是在问有没有，不是让画路线。
+       放在这里而不是前面：「有几个食堂」「学校有什么」得先被清单接住，
+         而且这一支不匹配时要能落到兜底，不能把后面的分支全吃掉。
+       这句原先会被 ⑨ 当成「去游泳馆」直接画一条线 —— 答非所问。
+*/
+    const mHave = q.match(/^(?:学校|校内)?(?:里面?)?(?:有没有|有木有|有)(?!几|多少|哪些|什么|啥|哪)(.{2,12}?)(?:吗|么|嘛)?$/);
+    if (mHave) {
+      const word = stripDestTail(mHave[1]);
+      const b = resolveSpot(word);
+      if (b.kind === "offmap") return offMapAnswer(b.name);
+      if (b.kind === "one") {
+        setOptions([{ label: "去" + b.spot.name, say: "去" + b.spot.name }]);
+        return "有，「" + b.spot.name + "」在图上这儿。要我带你过去就说一声。";
+      }
+      if (b.kind === "many") {
+        const r = typeListAnswer(b.word || word);
+        if (r) return r;
+      }
+      /* 既不是地名、也不像地名（「有区别吗」）：别硬接，交给兜底 */
+      if (looksLikePlace(word)) return unknownPlaceAnswer(word);
+      return null;
+    }
+
+    /* ⑨ 只喊了一个点位名（「图书馆」「东区餐厅」）：当成「我要去这儿」。
+       必须卡住问句词与长度：不然「图书馆几点关门」会被 findPlace 的包含匹配
+         抓成目的地，把一句提问变成一次导航（错得很难看出来）。
+*/
+    if (q.length <= 8 && !/[几什么怎么哪吗呢多少]/.test(q)) {
+      const bare = resolveSpot(q);
+      if (bare.kind === "offmap") return offMapAnswer(bare.name);
+      if (bare.kind === "one") return await doNavigate("", bare.spot.name);
+    }
+
+    return null;
+  }
+
+  /* ======================= 五、问答（全部本地，不调模型） ======================= */
+
+  /* 这个面板的边界就是「地图」两个字：路线、食堂、天气。
+     学习 / 课表 / 情绪 / 办事流程一律不接 —— 那些在别的页面有正经入口，
+     在这儿用一句「这个我答不了」打发，比让模型硬答一段更像样。
+
+     为什么直接不调模型：地图点位一共 40 多个，模型没见过这些名字，让它答
+       只会编（「东区7号楼」这种不存在的点它也能一本正经排一条路线）。本地
+       判断虽然朴素，但答得出就是真答得出，答不出就明确说答不出。
+*/
+
+  /* topic 是「这是哪一类问题」，page 是「该去哪个页面」——
+     两者分开写，否则会拼出「「学业规划」里的手册问答的问题」这种套娃。 */
+  const OFF_TOPIC = [
+    { re: /课表|几节课|上课|下课|课程|考试|复习|作业|学分|绩点|选课|成绩|论文|教材|老师/,
+      topic: "课表和学习", page: "学业规划" },
+    { re: /情绪|心情|焦虑|难过|压力|抑郁|测评|心理|失眠|烦躁/,
+      topic: "情绪", page: "情绪陪伴" },
+    { re: /手册|规定|流程|怎么办|办理|请假|休学|报销|奖学金|证明|盖章|申请|手续/,
+      topic: "学校规定和办事流程", page: "学业规划（手册问答）" },
+    /* 开放/营业时间这类，地图页没有这份数据（食堂时间也不采集），
+       不编一个数字，指到有手册的地方去。 */
+    { re: /几点(开门|关门|闭馆|打烊)|(开门|关门|开放|营业|闭馆)时间/,
+      topic: "开放和营业时间", page: "学业规划（手册问答）" }
+  ];
+
+  function offTopicAnswer(q) {
+    for (let i = 0; i < OFF_TOPIC.length; i++) {
+      if (OFF_TOPIC[i].re.test(q)) {
+        return "这个我答不了 —— 我在导航页只认路、食堂和天气。"
+          + OFF_TOPIC[i].topic + "这类，去「" + OFF_TOPIC[i].page + "」问更准。";
+      }
+    }
+    return null;
+  }
+
+  function rawWeather() {
+    const el = document.getElementById("weather-text");
+    return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+  }
+
+  /* 天气直接读页面上那张卡（同一个数据源，不重复请求）。
+     卡片格式是「福州市 阴 20℃ · 建议…」，直接念很像播报，
+     所以拆开重组成人话：地点 + 天气 + 度数 + 建议。
+
+     审计：原先用一条**整串必须完全匹配**的正则拆卡片
+       拆不下来时返回 `temp: null` 并继续往下走，于是小Y 会念出
+       「现在，null 度，没下雨」——页面上实际有温度，回答里却是 null。
+       现在改成：**找不到「数字 + ℃」就当没取到**（返回 null，让上层说
+       「天气这会儿没取到」），绝不带着 null 往下拼句子。
+       顺带放宽了拆分方式：天气词缺一个（「福州市 22℃」）也能读。
+*/
+  function weatherInfo() {
+    const raw = rawWeather();
+    if (!raw || /正在获取|正在取/.test(raw)) return null;
+    if (/暂时拿不到/.test(raw)) return null;
+    const t = raw.match(/(-?\d+)\s*℃/);
+    if (!t || t.index === undefined) return null;
+    const head = raw.slice(0, t.index).trim();                 // 「福州市 阴」
+    const tip = raw.slice(t.index + t[0].length).replace(/^[\s·]+/, "").trim();
+    const parts = head.split(/\s+/).filter(Boolean);
+    // 两段以上才敢认定第一段是城市；只有一段时当成天气词，不再主观猜测
+    const city = parts.length > 1 ? parts[0] : "";
+    const weather = parts.length > 1 ? parts.slice(1).join(" ") : (parts[0] || "");
+    const temp = Number(t[1]);
+    if (!isFinite(temp)) return null;
+    return { raw: raw, city: city, weather: weather, temp: temp, tip: tip };
+  }
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /* 明天 / 后天的预报：weather.js 取的本来就是 3 天，只是地图页只画了今天。
+     这里读它 5 分钟内的缓存（只读，不发请求）—— 取不到就说取不到，
+     绝不拿「今天」的数据冒充明天。 */
+  function forecastFor(offset) {
+    if (typeof wxCacheGet !== "function") return null;
+    const code = (typeof CONFIG !== "undefined" && CONFIG.CITY_ADCODE) || "350100";
+    let hit = null;
+    try { hit = wxCacheGet(code); } catch (e) { return null; }
+    const fc = (hit && hit.live && Array.isArray(hit.live.forecast)) ? hit.live.forecast : null;
+    if (!fc || !fc.length) return null;
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    const key = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    for (let i = 0; i < fc.length; i++) {
+      if (String(fc[i].date || "").slice(0, 10) === key) return fc[i];
+    }
+    return null;
+  }
+
+  function weatherAnswer(q) {
+    if (!/天气|下雨|带伞|气温|冷不冷|热不热|多少度|几度|晒不晒/.test(q)) return null;
+
+    /* 明天 / 后天走预报那条路：卡片上只有实况，硬拿今天的天气答明天，
+       是最容易被当场戳穿的一种错。 */
+    const off = /后天/.test(q) ? 2 : /明天|明日/.test(q) ? 1 : 0;
+    if (off) {
+      const label = off === 2 ? "后天" : "明天";
+      const f = forecastFor(off);
+      if (!f) {
+        const w = weatherInfo();
+        return (w ? "我这儿只有今天的实况：" + (w.city || "") + w.weather + "，" + w.temp + " 度。"
+          : "天气这会儿没取到。")
+          + label + "的预报我这会儿没拿到，页面上那条天气只放了今天。";
+      }
+      const sky = f.dayweather || "多云";
+      const lo = Math.round(Number(f.nighttemp));
+      const hi = Math.round(Number(f.daytemp));
+      const span = (isNaN(lo) || isNaN(hi)) ? ""
+        : "，" + Math.min(lo, hi) + " 到 " + Math.max(lo, hi) + " 度";
+      const wet = /雨|雪|雷|冰雹/.test(sky);
+      if (/带伞|雨伞|下雨|淋/.test(q)) {
+        return wet
+          ? "要带。" + label + sky + span + "。"
+          : label + sky + span + "，没雨，带不带都行。";
+      }
+      return label + sky + span + "。" + (wet ? "有雨，伞带上。" : "");
+    }
+
+    const w = weatherInfo();
+    if (!w) return "天气这会儿没取到。抬头看看窗外，比我准。";
+    const rain = /雨|雪|雷|冰雹/.test(w.weather);
+    const askUmbrella = /带伞|下雨|雨伞/.test(q);
+
+    if (askUmbrella) {
+      return rain
+        ? "要带。" + (w.city || "这会儿") + "正" + w.weather + "，" + w.temp + " 度，别淋着。"
+        : "现在" + w.weather + "，" + w.temp + " 度，没下雨，带不带都行。";
+    }
+    /* 卡片上的建议前半句会把「今天阴天，气温 22℃」再重复一遍，念出来像播报稿。
+       只留「建议」之后那半句 —— 事实部分本项目上面已经说过了。
+*/
+    const tip = String(w.tip || "").replace(/^[\s\S]*?建议/, "建议");
+    return (w.city ? w.city + "这会儿" : "这会儿") + w.weather + "，" + w.temp + " 度。"
+      + tip;
+  }
+
+  function foodSpots() {
+    return spots().filter(p => p.type === "food");
+  }
+
+  /* 「想吃什么」这种不给具体店名的问法：报出所有吃处，让用户挑一家。
+     「带我去吃早饭」是祈使句，不是让系统报菜名 —— 那种直接挑最近的画线；
+       只有「早饭有什么」这类真在问清单的，才列五家。
+*/
+  async function foodAnswer(q) {
+    const meal = /早饭|午饭|晚饭|夜宵|宵夜|早餐|午餐|晚餐|吃饭|干饭/.test(q);
+    if (!meal && !/(想|要)?吃(点|些)?(什么|啥|点啥|饭|东西|哪家)|饿了|去哪吃|哪有好吃的|好吃的|好吃/.test(q)) return null;
+    const list = foodSpots();
+    if (!list.length) return null;
+
+    if (meal && !/有什么|有哪些|啥|哪家|几个|几处/.test(q)) {
+      const me = await myPos();
+      if (me && me.pos) {
+        const best = list.map(function (p) {
+          return { p: p, d: metersBetween(me.pos, [p.lng, p.lat]) };
+        }).sort(function (a, b) { return a.d - b.d; })[0];
+        /* 走的是和「最近的食堂」同一条路：按定位挑，就从定位出发 */
+        return await doNavigate("", best.p.name, { fromHere: true });
+      }
+      /* 定位拿不到：不编一个「最近的」，往下走清单，让用户自己挑 */
+    }
+
+    rememberList("food", list.map(function (p) { return p.name; }));
+    setOptions(list.map(function (p) { return { label: p.name, say: "去" + p.name }; }));
+    const head = /好吃|哪家好/.test(q)
+      ? "口味我不敢替你做主，校内一共 " + list.length + " 处吃处："
+      : "校内一共 " + list.length + " 处吃处：";
+    return head + spotNames(list) + "。"
+      + "点一个，或者说「去" + list[0].name + "」这样的，我直接给你画路线。";
+  }
+
+  /* 「我要去上课」：没说楼名，但这句话在导航页能办一半 —— 问一句楼名，
+     比一句「去学业规划」把人推走有用；课表那边的课程卡片本来就能把终点带过来。 */
+  function goingToClassAnswer(q) {
+    if (!/^(?:我)?(?:现在|马上|这就|一会儿|等会儿|等下)?(?:要|该|得)?去上课(?:了|啦|啊)?$/.test(q)) return null;
+    return "上课的楼我能带你 —— 说楼名就行（「知行楼」「正德楼」我都认得）。"
+      + "也可以回课表点一下课程卡片，终点会直接带过来。";
+  }
+
+  /* 「食堂人多吗 / 要排队吗」：这份数据不采集，也不该编一句「现在人不多」。
+     说清楚没有数据；食堂再给一条不冒险的常识（饭点人多），别的场所就只说实话。 */
+  function queueAnswer(q) {
+    if (!/排队|人多|拥挤|挤不挤|等多久|满不满/.test(q)) return null;
+    const food = /食堂|餐厅|饭堂|打饭|吃饭/.test(q);
+    if (food) {
+      return "排队和人多人少，我这儿没有数据 —— 地图只看得到位置，看不到队有多长。"
+        + "饭点前后人最多，早去十几分钟通常松快些。";
+    }
+    return "人多不多、要不要排队，我这儿没有数据，不乱猜。";
+  }
+
+  /* 「太远了」：不是新指令，是对刚画那条路的反馈。
+     报出图上真实的里程，再给两条出路 —— 不要只回一句「哦」。
+*/
+  function tooFarAnswer(q) {
+    if (!/^(?:太|好|有点|挺|真|怪)?远(?:了|啦|啊|吧|的)?$/.test(q)) return null;
+    const meta = document.querySelector("#route-steps .route-meta");
+    const m = meta && meta.textContent.match(/全程\s*(\d+)\s*米\s*·\s*约\s*(\d+)\s*分钟/);
+    if (!m) {
+      setOptions([{ label: "最近的食堂", say: "最近的食堂" }]);
+      return "还没画路线呢。嫌远就说个类名，比如「最近的食堂」，我按你的位置挑个近的。";
+    }
+    setOptions([
+      { label: "最近的食堂", say: "最近的食堂" },
+      { label: "清除路线", say: "清除路线" }
+    ]);
+    return "这段 " + m[1] + " 米，走 " + m[2] + " 分钟 —— 是不算近。"
+      + "要换近一点的就问「最近的食堂」；不想去了说「清除路线」。";
+  }
+
+  /* 「随便 / 不知道去哪」：不是没说话，是把选择交给用户了。
+     回一句「这个我接不住」等于把球又踢回去 —— 挑一个最近的吃处，
+     给一颗「就去这儿」的胶囊，人点一下就上路。
+*/
+  async function undecidedAnswer(q) {
+    if (!/^(?:随便|都行|都可以|你定|你决定|你看着办|听你的|无所谓|不知道(?:去哪|去哪儿|去哪里))[吧呀啊]?$/.test(q)) return null;
+    const list = foodSpots();
+    if (!list.length) return null;
+    const me = await myPos();
+    if (!me || !me.pos) {
+      setOptions([
+        { label: "最近的食堂", say: "最近的食堂" },
+        { label: "去图书馆", say: "去图书馆" }
+      ]);
+      return "那我先问一句：是去吃饭，还是去自习？点一个，或者直接说个地方。";
+    }
+    const one = list.map(function (p) {
+      return { p: p, d: Math.round(metersBetween(me.pos, [p.lng, p.lat])) };
+    }).sort(function (a, b) { return a.d - b.d; })[0];
+    setOptions([{ label: "去" + one.p.name, say: "去" + one.p.name }]);
+    return "那我替你挑个近的：「" + one.p.name + "」，" + distPhrase(one.d)
+      + "。点一下就走；不想吃这个，就说「最近的食堂」。";
+  }
+
+  /* ---------- 清单类问法 ----------
+     「有几个食堂」「食堂都有哪些」「那宿舍呢」：答案本来就在 spots() 里，
+     不用模型也不用查手册。原先只认「食堂」两个字，多一个字就掉到兜底
+     答「这个我接不住」—— 而这恰恰是新生最常问的一句。
+*/
+
+  /* 上一轮报过的清单，用来接「换一家 / 还有别的吗」。
+     只留最近一份、两轮内有效：更早的清单已经从屏幕上滚走了，接它等于主观猜测。
+*/
+  let lastList = null;      // { type, names, idx, turn }
+  const TYPE_LABEL = { food: "食堂", dorm: "宿舍", teaching: "教学楼", other: "其他" };
+
+  function rememberList(type, names) {
+    const list = (names || []).filter(Boolean);
+    if (!list.length) return;
+    lastList = { type: type, names: list, idx: 0, turn: turn };
+  }
+
+  function nextOfList() {
+    if (!lastList || turn - lastList.turn > 2) {
+      return "我这儿没有可换的清单。先说「食堂有哪些」，我再一家一家报给你。";
+    }
+    if (lastList.names.length <= 1) {
+      return "「" + (TYPE_LABEL[lastList.type] || "这") + "」就这一处，没别的可换了。";
+    }
+    lastList.idx = (lastList.idx + 1) % lastList.names.length;
+    lastList.turn = turn;          // 续一轮，「再换一个」还能接着换
+    const name = lastList.names[lastList.idx];
+    setOptions([{ label: "去" + name, say: "去" + name }]);
+    return "那就换「" + name + "」—— 点一下我带你去。";
+  }
+
+  function typeListAnswer(word) {
+    const tk = TYPE_WORDS[word];
+    if (!tk) return null;
+    const list = spots().filter(function (p) { return p.type === tk; });
+    if (!list.length) return "「" + word + "」这类点图上没有。";
+    rememberList(tk, list.map(function (p) { return p.name; }));
+    setOptions(list.map(function (p) { return { label: p.name, say: "去" + p.name }; }));
+    /* 内部标签叫「食堂餐饮」，说出来别扭 —— 削掉多出来的后缀，不另造名字 */
+    return "「" + String(word).replace(/餐饮$/, "") + "」有 " + list.length + " 处："
+      + spotNames(list) + "。点一个，或者直接说名字，我带你走。";
+  }
+
+  /* 「学校有什么 / 都有哪些地方」：给一张图上总览。
+     数字全部现算 —— 换点位数据不用回来改文案。
+*/
+  function overviewAnswer() {
+    const total = spots().length;
+    if (!total) return "点位还没铺上地图，等它出来再问我。";
+    const c = poiCounts();
+    const parts = [];
+    if (c.teaching) parts.push(c.teaching + " 栋教学楼");
+    if (c.dorm) parts.push(c.dorm + " 处宿舍");
+    if (c.food) parts.push(c.food + " 个餐厅");
+    const other = spots().filter(function (p) { return p.type === "other"; })
+      .map(function (p) { return p.name; });
+    let s = "图上一共 " + total + " 个点：" + parts.join("、");
+    if (other.length) s += "，还有" + other.join("、");
+    return s + "。想看哪一类说「食堂有哪些」，想去哪儿直接说名字。";
+  }
+
+  /* 一类清单的几种真实问法。★ 必须整句锚定：
+     「食堂在哪」是问位置、「食堂怎么走」是要路线，都不能掉进清单里。 */
+  const LIST_RE = [
+    /* 那食堂呢 / 宿舍呢 —— 承接上一句换一类 */
+    /^(?:那|那么|还有|另外)?(食堂|餐厅|饭堂|吃的|宿舍|寝室|教学楼|教室)(?:呢|呐)$/,
+    /* 食堂有哪些 / 食堂都有什么 / 食堂有几处 / 食堂有什么吃的 */
+    /^(?:学校|校内)?(?:的)?(食堂|餐厅|饭堂|吃的|宿舍|寝室|教学楼|教室)(?:都有哪些|都有什么|有哪些|都有啥|有什么|有几处|有几个|一共有几个|有多少)(?:吃的|好吃的|饭菜)?$/,
+    /* 有几个食堂 / 有多少处宿舍 / 几栋教学楼 */
+    /^(?:学校|校内)?(?:一共|总共)?(?:有)?(几|多少)(?:个|处|栋|家|座)?(食堂|餐厅|饭堂|宿舍|寝室|教学楼|教室)$/,
+    /* 学校有什么 / 校内都有哪些地方 */
+    /^(?:学校|校内|咱们学校|我们学校)(?:里|内)?(?:都)?(?:有)?(?:什么|啥|哪些)(?:地方|设施)?$/
+  ];
+
+  function listAnswer(q) {
+    const t = String(q || "").replace(/[？?。！!，,、\s]+/g, "");
+    for (let i = 0; i < LIST_RE.length; i++) {
+      const m = t.match(LIST_RE[i]);
+      if (!m) continue;
+      if (i === 3) return overviewAnswer();
+      const word = (i === 2) ? m[2] : m[1];
+      const r = typeListAnswer(word);
+      if (r) return r;
+    }
+    return null;
+  }
+
+  /* 接上一轮的话。只处理三种**确实指向前一轮**的问法：
+       ① 路线已经在图上，问距离/时长
+       ② 换一家 / 还有别的吗
+       ③ 那食堂呢 / 那图书馆呢
+     判据要紧 —— 接错一句比不接更让人困惑。 */
+  function contextAnswer(q) {
+    const t = String(q || "").replace(/[？?。！!，,、\s]+/g, "").replace(/[呢呐]$/, "");
+
+    /* ① 「多远 / 多久」：读图上的摘要，不重画。没画过就说没画过。 */
+    if (/^(?:那|那么)?(?:一共|总共)?(?:有)?(?:多远了?|多远|多长|多久|多长时间|几分钟|远不远|近不近|要走多久|还要多久)$/.test(t)) {
+      return currentRoute();
+    }
+
+    // ② 换一家：接上一轮那份清单
+    if (/^(?:换一家|换一个|换一处|换家|再来一家|还有别的吗|还有其他的吗|别的呢|其他呢|还有吗)$/.test(t)) {
+      return nextOfList();
+    }
+
+    /* ③ 「那东区餐厅呢 / 那操场呢」：指一下那个点。类目（那食堂呢）在清单那层
+       就答掉了，走不到这儿。★ 原先这里只写了五个名字，「那东区餐厅呢」直接掉兜底。
+*/
+    const ms = t.match(/^(?:那|那么|还有|另外)(.{2,14})$/);
+    if (ms) {
+      const w = stripDestTail(ms[1]);
+      const one = resolveSpot(w);
+      if (one.kind === "offmap") return offMapAnswer(one.name);
+      if (one.kind === "one") {
+        setOptions([{ label: "去" + one.spot.name, say: "去" + one.spot.name }]);
+        return "「" + one.spot.name + "」在这儿。要我带你过去吗？";
+      }
+      if (one.kind === "many") {
+        setOptions(one.list.map(function (p) { return { label: p.name, say: "去" + p.name }; }));
+        return "「" + one.word + "」有好几处：" + spotNames(one.list) + "。你说的是哪一处？";
+      }
+    }
+    return null;
+  }
+
+  /* 寒暄。地图页的寒暄只回一句就够，别扯成闲聊 —— 人的主任务是把路走对。 */
+  /* 问「你能干什么」的回答。**单独一个函数**：这条文案被两条正则共用
+     （「你能干什么」和「有什么功能」），写在数组里就要维护两份，
+     改一处漏一处时，问候语和胶囊会对不上。 */
+  function capabilityAnswer() {
+    setOptions([
+      { label: "去东区餐厅", say: "去东区餐厅" },
+      { label: "我在哪", say: "我在哪" },
+      { label: "最近的食堂", say: "最近的食堂" },
+      { label: "今天天气", say: "今天天气怎么样" }
+    ]);
+    /* 用户：「如果问能干什么要你详细的说呢」。
+       原为「我会四件事」一句话带过 —— 听完还是不知道能怎么问。
+       现在按**用户想干的事**分类，每类给一句真能照着说的例子；
+       想再细一点，下一句说「详细点」还有一份更全的（见 SMALL_TALK 里那条）。
+       只列**真做得到**的：课表、成绩、心情这些在别的页面，这里得说清。
+*/
+    return "我在导航页能帮你这些："
+      + "① 带路 —— 「从图书馆到东区餐厅」「带我去吃早饭」，路线直接画在图上，还报多少米、几分钟；"
+      + "② 找地方 —— 「游泳馆在哪」「最近的操场」「图书馆和游泳馆哪个近」；"
+      + "③ 路上 —— 「还有多久到」「走反了」「现在往哪走」；"
+      + "④ 吃 —— 「食堂随便推荐一家」「食堂人多吗」；"
+      + "⑤ 天气和位置 —— 「今天天气怎么样」「我在哪」。"
+      + "想听更细的就说「详细点」；下面也可以直接点一个试试。";
+  }
+
+  const SMALL_TALK = [
+    { re: /^(你好|您好|hi|hello|嗨|哈喽|在吗|在不在)[!！。~～\s]*$/i,
+      r: () => GREET[dayPart()] + "。我在，要去哪儿？" },
+    { re: /谢谢|谢了|感谢|thx|thanks/i,
+      r: () => pick(["不客气，路上慢点。", "客气啦，找不到再喊我。", "不用谢，认路这事交给我。"]) },
+    /* 没听清就重念一遍，不让人把问题重新组织一次。原文照旧，别改写 ——
+       改写过的版本和刚才听的对不上，反而更让人怀疑。 */
+    { re: /^(再说一遍|再说一次吧?|再说一下吧?|再说下|再念一遍|再念一次|念一遍|念一下|你刚说什么|刚才说什么|你说什么|你说啥|说什么|没听清|听不清|没听见|重复一遍)$/,
+      r: () => {
+        /* 会问「没听清」的人是在听 —— 朗读被关掉时顺便打开
+           否则「重念一遍」只会在屏幕上再写一遍，用户还是听不见。
+*/
+        if (lastReply) voiceOn = true;
+        return lastReply || "我还没说什么呢。说个地方，我带你走。";
+      } },
+    /* 「算了 / 不用了」：人自己结束话题，别硬塞一个兜底问句 */
+    { re: /^(算了|算了算了|没事了|不用了|不问了)$/,
+      r: () => pick(["行，那就先这样。要带路随时叫我。", "好，我在这儿，想起来再问。"]) },
+    /* 「我走了 / 先回了」：收线，不再追问「要去哪儿」。
+       必须整句锚定 —— 「我走了多久了」是在问时长，不能答拜拜。
+*/
+    { re: /^(?:那)?(?:我)?(?:先|就)?(?:走了|走啦|回去(?:了|啦)|回宿舍了)[啊呀哦。！!~～\s]*$/,
+      r: () => pick(["好，路上小心。", "行，慢点走。有事再喊我。"]) },
+    /* 一句「好 / 嗯 / 知道了」是应一声，不是在提问。
+       原先这类会掉进兜底，回一句「这个我接不住 —— 我在导航页只认路…」
+       人实际只是点了个头，却像被拒了一次。有路线时顺便把「回去」教给用户。
+*/
+    { re: /^(?:(?:好|行|嗯|恩|哦|噢|可以|收到|知道了|明白了|懂|了解|ok|okay)(?:的|嘞|哒|吧|啊|呀|了)?[。！!~～\s]*)+$/i,
+      r: () => (routeOnMap()
+        ? pick(["好，路上小心。想回来就说「回去」，我按原路给你画。",
+          "嗯，慢点走。要回来喊我一声就行。"])
+        : pick(["嗯，我在。说个地方就带你走。", "好，我在这儿。想去哪儿？"])) },
+    /* 让人等一下：这时候不能追一句「要去哪儿」 */
+    { re: /^(?:等等|等一等|等一下|稍等一下|稍等|慢着|别急)[吧呀啊。！!~～\s]*$/,
+      r: () => "好，不急，我在这儿。" },
+    /* 嫌吵就让嘴闭上 —— 关掉本页朗读，这一句本身也不许念出来。
+       只关这一次会话，不写 localStorage：那是「我的 → 语音朗读」的开关，
+       一次口头命令不该把别的页面一起改掉。
+*/
+    { re: /^(?:你)?(?:先)?(?:别|不用|不要|甭)(?:念|读|说)(?:了|啦)?[。！!~～\s]*$/,
+      r: () => { voiceOn = false; muteNext = true; return "好，不念了。想听就说「念给我听」。"; } },
+    { re: /^(?:你)?(?:念给我听|读一下|读给我听|打开朗读|开始念|你念吧)[。！!~～\s]*$/,
+      r: () => { voiceOn = true; return "好，我接着念。"; } },
+    /* 语速：老人、风大的路上都嫌快。改的是下一句的 rate，不是这一句。 */
+    { re: /^(?:(?:你)?说慢(?:一)?(?:点|点儿|些)|慢(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
+      r: () => { voiceRate = 0.82; return "好，我说慢点。"; } },
+    { re: /^(?:(?:你)?说快(?:一)?(?:点|点儿|些)|快(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
+      r: () => { voiceRate = 1.15; return "好，我快一点。"; } },
+    { re: /晚安|睡了|先这样|再见|拜拜|bye/i,
+      r: () => pick(["晚安，早点休息。", "好，先这样。要带路随时叫我。", "拜拜，路上注意安全。"]) },
+    { re: /你最近|最近怎么样|最近好吗|过得怎么样|在忙什么/,
+      r: () => pick(["我挺好的，一直在这儿守着地图。你要去哪儿？",
+        "一直候着呢。说个地方，我带你走。"]) },
+    /* 「你会什么」：比自系统介绍有用 —— 顺便把四个入口做成胶囊
+       人不用想「能问什么」。
+*/
+    /* 这条正则原为一串**整句枚举**，于是最常说的「你能干什么」「你能帮我做什么」
+       一条都不认（枚举里只有「能干什么」「你会什么」），直接掉兜底：
+       「这个我接不住 —— 我在导航页只认路、食堂和今天的天气」。
+       问能力却收到"接不住"，比答得简略难看得多。现在按**结构**匹配：
+       [用户] + 能/会/可以 + [帮系统] + 做/干 + 什么/什么，以及「有什么功能 / 能力 / 用处」。
+*/
+    { re: /^(?:请问)?(?:你|您)?(?:都|到底|究竟)?(?:能|会|可以)(?:帮我|给我|为我)?(?:做|干|做点|干点|做些|干些)?(?:什么|啥|哪些事|些什么|点啥|点儿啥)?(?:呢|呀|啊|吗)?[？?！!。~～\s]*$/i,
+      r: () => capabilityAnswer() },
+    { re: /^(?:请问)?(?:你|您)?(?:有|有些|有哪些|有什么|有什么样的)?(?:什么|啥)?(?:功能|能力|用处|本事)[？?！!。~～\s]*$|^(?:帮助|help|怎么用|怎么使用|使用说明)[？?！!。~～\s]*$/i,
+      r: () => capabilityAnswer() },
+    /* 「详细点 / 还有呢」：把清单摊开到"每一类能怎么问、以及我不管什么"。
+       为什么要单独一条：能力清单写太长，第一次问的人会被淹没；
+       写太短又答不上"你到底行不行"。所以短的先给，想细的再要一层。 */
+    { re: /^(?:再)?(?:详细|具体|展开)(?:一?点|一些|说说|讲讲|说|讲)?[。！!~～\s]*$|^还有呢[？?]?$|^就这些[？?]?$/,
+      r: () => {
+        setOptions([
+          { label: "从图书馆到东区餐厅", say: "从图书馆到东区餐厅怎么走" },
+          { label: "最近的食堂", say: "最近的食堂" },
+          { label: "还有多久到", say: "还有多久到" }
+        ]);
+        return "细一点说，我能办这些：\n"
+          + "· 画路线：「从 A 到 B」「带我去北门」「再画一次」「反过来走」\n"
+          + "· 找点位：「X 在哪」「最近的 X」「A 和 B 哪个近」「图书馆远不远」\n"
+          + "· 走的过程中：「还有多久到」「走到哪了」「快到了吗」「走反了」「现在往哪走」「有近道吗」\n"
+          + "· 报位置：「我在哪」「我在图书馆」（后者会把起点记成图书馆）\n"
+          + "· 吃的：「食堂随便推荐一家」「食堂人多吗」「有什么好吃的」\n"
+          + "· 别的：「今天天气怎么样」「这条路线怎么走」「清除路线」\n"
+          + "· 说话：可以打字也可以按麦克风说；「别念了」「说慢点」「再念一遍」都听。\n"
+          + "课表、成绩、心情这些不归我管 —— 在对应的页面里，别在这儿问，我怕答错。";
+      } },
+    { re: /你是谁|你叫什么|你是什么|介绍一下你自己|你是干什么的/,
+      r: () => "我是小Y，住在导航页里。只认得校内的路、几处食堂和今天的天气，别的不敢乱说。" },
+    { re: /你真(厉害|棒|聪明)|不错啊|厉害了/,
+      r: () => "过奖了。认路这活儿，我尽量不含糊。" },
+    { re: /(我)?迷路|找不到(路|地方)|不知道在哪/,
+      r: () => "别急。点一下「定位到我」，图上会出个蓝点；或者告诉我你在哪栋楼旁边，我带你过去。" },
+    { re: /我到了|到了[。！!]?$/,
+      /* 没画过路线时说「路线先留着」是句空话 —— 按实际状态说 */
+      r: () => {
+        const d = (document.getElementById("dest") || {}).value || "";
+        return d.trim()
+          ? "到了就好。路线先留着，要收起来说一声「清除路线」。"
+          : "到了就好。要回去或者去别处，随时叫我。";
+      } },
+    { re: /无聊|没意思/,
+      r: () => "那我陪你走一段？说个地方，我带你去。" },
+    { re: /对不起|抱歉|不好意思/,
+      r: () => "没事，接着说。" },
+    { re: /你是(机器人|ai|AI)|是不是机器人/,
+      r: () => "算是个住在页面里的助手吧。路我认得清，别的事不敢乱讲。" }
+  ];
+
+  function smallTalk(q) {
+    for (let i = 0; i < SMALL_TALK.length; i++) {
+      if (SMALL_TALK[i].re.test(q)) return SMALL_TALK[i].r();
+    }
+    return null;
+  }
+
+  /* 时间类：只回答「现在几点 / 今天几号」，不猜别的 */
+  function dateAnswer(q) {
+    const d = new Date();
+    /* 必须整句匹配：不然「图书馆几点关门」会被当成「现在几点」，
+       答一句「现在 9 点 34 分」—— 这是把提问答错了，比不答更糟。
+*/
+    if (/^(现在)?(几点了?|现在时间|现在钟点)[？?。！!]*$/.test(q)) {
+      const hh = d.getHours();
+      const mm = d.getMinutes();
+      return "现在 " + hh + " 点" + (mm ? " " + mm + " 分" : "") + "。";
+    }
+    if (/(几号|几月几号)|(今天|现在)(是)?(几|什么)(号|日)/.test(q)) {
+      return "今天是 " + (d.getMonth() + 1) + " 月 " + d.getDate() + " 日，周"
+        + "日一二三四五六".charAt(d.getDay()) + "。";
+    }
+    if (/星期几|周几/.test(q)) {
+      return "今天周" + "日一二三四五六".charAt(d.getDay()) + "。";
+    }
+    return null;
+  }
+
+  /* 兜底 = 「没听明白」这一种。口径要和学业规划一致（refusals.UNRECOGNIZED）：
+     先说没听懂、不猜，再说清认什么，最后给一句能照着说的例子。
+     原为「这个我接不住」—— 那是在说自己不行，不是在帮用户想下一句。
+*/
+  const FALLBACK = "这句我没听明白，就不猜了 —— 在导航页我只认路、食堂和今天的天气。"
+    + "要说去哪儿，说一句「从图书馆到东区餐厅」这样的，我直接把路线画在图上；"
+    + "问「食堂随便推荐一家」「今天天气怎么样」也行。";
+
+  /* 兜底也得给下一步。原先它是一堵墙：答不上来，屏幕上什么都没有，只能自己想。
+     有路线时给这条路的三个追问，没路线时给三个最常用的入口。
+*/
+  function fallbackAnswer() {
+    if (routeOnMap()) {
+      setOptions([
+        { label: "这条路怎么走", say: "这条路怎么走" },
+        { label: "还有多远", say: "还有多远" },
+        { label: "清除路线", say: "清除路线" }
+      ]);
+    } else {
+      setOptions([
+        { label: "最近的食堂", say: "最近的食堂" },
+        { label: "我在哪", say: "我在哪" },
+        { label: "今天天气", say: "今天天气怎么样" }
+      ]);
+    }
+    return FALLBACK;
+  }
+
+  /* 顺序有讲究：
+       ① 地图技能先跑 —— 「上课的楼怎么走」这种含敏感词、但确实是路线问题的，
+          必须让它先拿到手，否则会被后面的拒答误伤。
+       ② 寒暄（「你好」不能被当成不认识的地名）
+       ③ 吃的（没给店名时列清单）
+       ④ 天气
+       ⑤ 时间
+       ⑥ 接上一轮（多远 / 换一家 / 那食堂呢）—— 放在具体问答之后
+          免得「食堂有什么」被「食堂」两个字抢走
+       ⑦ 才轮到拒答
+       ⑧ 都不沾边 → 兜底，也是拒答，不送模型。
+*/
+  async function answerLocally(rawQ) {
+    /* 「第二个 / 最后一家」在解析前展开成上一轮那句 say。
+       气泡里显示的仍是需求原文，只有判断用展开后的句子 —— 和纠错同一个思路。 */
+    const ord = takeOrdinal(rawQ);
+    const q = ord ? ord.say : rawQ;
+    /* 图上没收录的设施（厕所 / 快递 / 医务室）先接住：
+       往后走就会被「附近」那套抢走 —— 「食堂附近有厕所吗」会答成
+       「最近的食堂是…」，等于答了另一个问题。 */
+    const nm = notMappedAnswer(q);
+    if (nm) return nm;
+    const nav = await runMapSkill(q);
+    if (nav) return nav;
+    const talk = smallTalk(q);
+    if (talk) return talk;
+    const food = await foodAnswer(q);
+    if (food) return food;
+    const queue = queueAnswer(q);
+    if (queue) return queue;
+    const picky = await undecidedAnswer(q);
+    if (picky) return picky;
+    const far = tooFarAnswer(q);
+    if (far) return far;
+    const wx = weatherAnswer(q);
+    if (wx) return wx;
+    const dt = dateAnswer(q);
+    if (dt) return dt;
+    const ctx = contextAnswer(q);
+    if (ctx) return ctx;
+    const off = offTopicAnswer(q);
+    if (off) return off;
+    return fallbackAnswer();
+  }
+
+  async function ask(rawText) {
+    const q = String(rawText || "").trim();
+    if (!q || busy) return;
+
+    busy = true;
+    turn += 1;
+    pendingOptions = [];
+    clearOptions();          // 旧候选已经过期，留着会点错
+    clearReplay();           // 旧的重听按钮一起摘掉，屏幕上只留最新一条
+    stopSpeak();
+    fab.classList.add("is-busy");
+    input.disabled = true;
+    sendBtn.disabled = true;
+
+    if (body) body.setAttribute("aria-busy", "true");
+    push("me", mdLite(q));
+    const wait = pushTyping();
+
+    const t0 = Date.now();
+    let reply = "";
+    try {
+      reply = await answerLocally(q);
+    } catch (e) {
+      reply = "刚才没处理过来，换个说法再说一次。";
+    }
+
+    /* 本地回答是毫秒级的。直接替换会让「正在想」三点一闪而过，
+       看起来像卡了一下 —— 补到 320ms，读起来才像「想了一下再回答」。 */
+    const gap = Date.now() - t0;
+    if (gap < 320) await new Promise(r => setTimeout(r, 320 - gap));
+
+    fillTyping(wait, mdLite(reply));
+    /* 朗读失败（没有语音包、被系统策略拦住）不该把对话卡死：
+       后面还有 busy=false 要执行，抛在这儿输入框就再也解不开了。 */
+    if (pendingOptions.length) {
+      pushOptions(pendingOptions);
+      pendingOptions = [];
+    }
+    /* 没听清想再听一遍：按钮挂在刚这条回答上，不用把问题重问一遍 */
+    lastReply = reply;
+    addReplay(wait, reply);
+    if (muteNext) {
+      muteNext = false;       // 只静这一条，下一句照常念
+    } else {
+      try { speak(reply); } catch (e) { /* 静默降级成只看文字 */ }
+    }
+
+    if (body) body.removeAttribute("aria-busy");
+    busy = false;
+    fab.classList.remove("is-busy");
+    input.disabled = false;
+    sendBtn.disabled = false;
+    // 手机上不要抢焦点：openPanel / setMin 都特意判了
+    //   `pointer: coarse`（软键盘一弹，面板上半截被顶出视口），这里漏了 ——
+    //   每答一句键盘就弹回来盖住气泡。同一套判断，不再各写各的。
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      input.focus({ preventScroll: true });
+    }
+  }
+
+  /* ======================= 六、面板 ======================= */
+
+  function welcomeText() {
+    const g = GREET[dayPart()];
+    const how = MODE === "hold" ? "按住话筒说一句" : "点一下话筒说一句";
+    return g + "，我是小Y，管导航页这点事。"
+      + how + "「从图书馆到东区餐厅」，我直接把路线画在图上；"
+      + "食堂有几处、今天什么天气，也能问。课表和心情那些，得去对应页面问。";
+  }
+
+  function hideHello() {
+    if (!hello || hello.hidden) return;
+    hello.hidden = true;
+    try { localStorage.setItem(HELLO_KEY, "1"); } catch (e) { /* 隐私模式：下次再冒一次，不算错 */ }
+  }
+
+  /* 收起/展开。收起只隐藏正文与输入区，对话内容留在 DOM 里 ——
+     展开还是刚才那几条，不会因为看一眼地图就把上下文丢掉。 */
+  function setMin(on) {
+    panel.classList.toggle("is-min", !!on);
+    if (minBtn) {
+      minBtn.setAttribute("aria-expanded", on ? "false" : "true");
+      minBtn.setAttribute("aria-label", on ? "展开对话" : "收起面板看地图");
+    }
+    if (!on && !window.matchMedia("(pointer: coarse)").matches) {
+      setTimeout(function () { input.focus({ preventScroll: true }); }, 140);
+    }
+  }
+
+  /* 画完路线之后：角标写距离（收起状态也看得见），窄屏自动收起让出地图。
+     只收窄屏：桌面下面板本来就缩在右下角，收起来反而多一步。
+*/
+  function noteRoute(meters, mins) {
+    if (badge) {
+      badge.textContent = !meters ? "已画好"
+        : meters >= 1000 ? (meters / 1000).toFixed(1) + " 公里" : meters + " 米";
+      badge.hidden = false;
+    }
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      setTimeout(function () {
+        if (!panel.hidden && !panel.classList.contains("is-min")) setMin(true);
+      }, 1600);
+    }
+  }
+
+  function openPanel() {
+    if (!panel.hidden) return;
+    panel.hidden = false;
+    fab.setAttribute("aria-expanded", "true");
+    hideHello();
+    if (!started) {
+      started = true;
+      push("ai", mdLite(welcomeText()));
+      /* 第一屏给三个例子：人第一次用不知道能问什么，打字和说话都有门槛 */
+      pushOptions([
+        { label: "去东区餐厅", say: "去东区餐厅" },
+        { label: "食堂在哪", say: "食堂在哪" },
+        { label: "今天天气", say: "今天天气怎么样" }
+      ]);
+    }
+    /* 手机上不自动聚焦：软键盘一弹，面板上半截会被顶出视口 */
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      setTimeout(function () { input.focus({ preventScroll: true }); }, 140);
+    }
+  }
+
+  function closePanel() {
+    if (panel.hidden) return;
+    stopListen();
+    stopSpeak();
+    hideTip();
+    setMin(false);           // 下次打开是完整面板，不是上次收起的样子
+    panel.hidden = true;
+    fab.setAttribute("aria-expanded", "false");
+    fab.focus({ preventScroll: true });
+  }
+
+  /* ======================= 六点五、显示开关 ======================= */
+
+  /* 地图页「我的位置」那一排的滑块：小Y语音助手要不要出现。
+     关掉 = 悬浮球和对话面板一起藏起来，并把正在念的语音停掉 ——
+       只藏球不停嘴的话，页面上没人说话了却还有声音，比不关更怪。
+     状态记本机：嫌它挡视线的人，下次进来不想再关一遍。
+     和「我的」页那一行是**同一个键、同一个名字**（小Y语音助手）：
+       一个管看不看得见，念不念出来仍由对话里的「别念了 / 念给我听」控制。
+*/
+  const FAB_KEY = "yFabOn";
+  const fabToggle = document.getElementById("y-fab-toggle");
+  const fabWrap = document.querySelector(".y-fab-wrap");
+
+  function applyFabVisible(on) {
+    if (fabWrap) fabWrap.hidden = !on;
+    if (fabToggle) fabToggle.checked = on;
+    if (on) return;
+    hideHello();
+    if (!panel.hidden) closePanel();
+  }
+
+  /* 关掉之后球就没了，页面上不留任何入口 —— 得当场说一句"去哪儿打开"，
+     否则用户只会以为坏了。开关就在旁边，指回它自己就够了。 */
+  function fabFeedback(on) {
+    if (typeof announce === "function") {
+      announce(on ? "小Y语音助手已显示" : "小Y语音助手已隐藏，用旁边这个开关可以再打开");
+    }
+    if (typeof toast === "function") {
+      toast(on ? "小Y语音助手已显示，要去哪儿跟我说"
+        : "已隐藏小Y语音助手 —— 旁边这个开关可以再打开", on ? "ok" : "info");
+    }
+  }
+
+  if (fabToggle) {
+    fabToggle.addEventListener("change", function () {
+      applyFabVisible(fabToggle.checked);
+      try {
+        localStorage.setItem(FAB_KEY, fabToggle.checked ? "1" : "0");
+      } catch (e) { /* 隐私模式：这次生效即可
+*/ }
+      // 关掉之后焦点留在开关上（closePanel 会把焦点给那颗已经隐藏的球）
+      if (!fabToggle.checked) fabToggle.focus({ preventScroll: true });
+      fabFeedback(fabToggle.checked);
+    });
+  }
+
+  (function initFabVisible() {
+    let on = true;
+    try { on = localStorage.getItem(FAB_KEY) !== "0"; } catch (e) { on = true; }
+    applyFabVisible(on);
+  })();
+
+  /* ======================= 七、事件 ======================= */
+
+  fab.addEventListener("click", function () {
+    /* 收起状态下点悬浮球 = 想回到对话，不是想关掉 —— 先展开。
+       只有「完整面板」时再点它才是关闭。 */
+    if (panel.hidden) openPanel();
+    else if (panel.classList.contains("is-min")) setMin(false);
+    else closePanel();
+  });
+  closeBtn.addEventListener("click", closePanel);
+  if (minBtn) {
+    minBtn.addEventListener("click", function () {
+      setMin(!panel.classList.contains("is-min"));
+    });
+  }
+
+  /* 一边念一边打字 = 想插话。停掉朗读，别跟人抢话；
+     点话筒也一样（startListen 里会先 stopSpeak）。 */
+  input.addEventListener("input", function () {
+    if (panel.classList.contains("is-speaking")) { stopSpeak(); hideTip(); }
+  });
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    const q = input.value;
+    input.value = "";
+    ask(q);
+  });
+
+  /* 「在说…（点一下停）」：念长回答时，人想插话就得能一键掐掉 */
+  if (tip) {
+    tip.addEventListener("click", function () {
+      if (!tip.classList.contains("is-stop")) return;
+      stopSpeak();
+      hideTip();
+    });
+  }
+
+  /* 两种说话方式，由「我的 → 语音对话方式」切换：
+       tap  —— 点一下开始，再点一下结束（默认，适合连着问几句）
+       hold —— 按住说、松开结束（适合一口气说长句）
+     两种都靠浏览器识不要在停顿后自己收尾，所以 hold 松手只是「提前结束」。
+*/
+  if (mic && canSTT) {
+    mic.hidden = false;
+    if (MODE === "hold") {
+      mic.setAttribute("aria-label", "按住说话，松开结束");
+      mic.addEventListener("pointerdown", function (e) {
+        e.preventDefault();
+        try { mic.setPointerCapture(e.pointerId); } catch (err) { /* 老浏览器没有，不影响 */ }
+        startListen();
+      });
+      mic.addEventListener("pointerup", function (e) { e.preventDefault(); stopListen(); });
+      mic.addEventListener("pointercancel", stopListen);
+      /* 按住时也会补一个 click，不要让它再 toggle 一次（否则松手立刻又开听）
+*/
+      mic.addEventListener("click", function (e) { e.preventDefault(); });
+    } else {
+      mic.setAttribute("aria-label", "点一下说话（再点一下结束）");
+      mic.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (listening) stopListen();
+        else startListen();
+      });
+    }
+  } else if (mic) {
+    mic.hidden = true;
+  }
+
+  /* 面板里的点击不能冒到地图上：nav.js 全局监听点选，会把「点按钮」当成
+     「在地图上选点」，顺便把起点改掉。
+*/
+  panel.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+  panel.addEventListener("click", function (e) { e.stopPropagation(); });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || panel.hidden) return;
+    /* 收起状态按 Esc 先展开（人想回到对话），再按一次才关掉 */
+    if (panel.classList.contains("is-min")) { setMin(false); return; }
+    closePanel();
+  });
+
+  /* 离开页面时把还在念的语音掐掉，否则后台会一直读 */
+  window.addEventListener("pagehide", function () { stopSpeak(); });
+
+  /* 首次进站的一次性招呼：2.4 秒后冒出来，9 秒后自己收。
+     不做成必读引导 —— 地图页的主任务是把人送到目的地，这个只是捎带。 */
+  (function firstVisit() {
+    let seen = "";
+    try { seen = localStorage.getItem(HELLO_KEY) || ""; } catch (e) { seen = ""; }
+    if (seen) return;
+    setTimeout(function () { if (panel.hidden) hello.hidden = false; }, 2400);
+    setTimeout(hideHello, 9000);
+  })();
+})();

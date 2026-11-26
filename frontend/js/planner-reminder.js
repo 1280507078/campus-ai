@@ -25,12 +25,8 @@ function renderReminders() {
   const today = todayIso();
   const nowMin = nowMinutes();
 
-  // 今天 / 明天各自的清单（按开始时间排序，无时间的排在最后）
-  //
-  // ★ 不能使用 `c.date === iso`：date 仅为该课程所属的某一天，
-  //   课程实际**每周重复**（见 common.js 的 courseOnDate）。
-  //   一条 date=周二、weeks="2-3,6-8周" 的课，第 7 周周二仍需上课。
-  //   按 date 相等判断会导致提醒页与课表页结果不一致。
+  // 今天 / 明天各自的清单（按开始时间排序，没时间的排最后）
+  // 走 coursesOnDate()：课程是每周重复的，`c.date === iso` 会让别的时间全空。
   const listOf = iso => coursesOnDate(courses, iso);
 
   const hasAny = listOf(today).length || listOf(isoOf(addDays(new Date(), 1))).length;
@@ -54,8 +50,7 @@ function renderReminders() {
 
 /** 一个「今天/明天」区块的 HTML。 */
 function dayBlockHtml(iso, title, nowMin) {
-  // ★ 口径与上面一致：走 common.js 的 coursesOnDate（星期 + 周次），
-  //   不是 `c.date === iso`。别在这里另写一份过滤条件。
+  // 同 coursesOnDate 口径（按星期 + 周次），别改回按具体日期比。
   const list = coursesOnDate(courses, iso);
 
   if (!list.length) {
@@ -80,12 +75,10 @@ function dayBlockHtml(iso, title, nowMin) {
       }
     }
     const where = [c.building, c.location].filter(Boolean).join(" ");
-    // 有教学楼则提供「导航」入口；无楼名（体育、线上课等）时不提供，避免跳转落空。
-    // 无教室信息时显示灰态「无教室」，表明数据缺失，而非按钮未渲染。
+    // 有教学楼就给个「导航」入口，没楼名（线上课等）就不给，避免点了跳空
     const nav = c.building
       ? `<a class="rem-nav" href="nav.html?to=${encodeURIComponent(c.building)}"
-            title="在地图上导航到${escapeHtml(c.building)}">导航</a>`
-      : `<span class="rem-nav is-off" title="这门课没有登记教室">无教室</span>`;
+            title="在地图上导航到${escapeHtml(c.building)}">导航</a>` : "";
     return `<div class="rem-item ${cls}">
       <div class="rem-time"><b>${escapeHtml(c.start || "—")}</b>
         <span>${escapeHtml(c.end || "")}</span></div>
@@ -120,45 +113,6 @@ function nowMinutes() {
   return n.getHours() * 60 + n.getMinutes();
 }
 
-/** 两个数字补零成 hh:mm。 */
-function hhmmNow() {
-  const n = new Date();
-  return String(n.getHours()).padStart(2, "0") + ":" + String(n.getMinutes()).padStart(2, "0");
-}
-
-/**
- * 顶部「刷新」按钮。
- *
- * ★ 刷新必须重新取数，不能直接调用 `renderReminders()`：
- *   仅重画内存中的 courses 会得到相同 DOM，点击后页面无变化。
- *
- *   正确流程：重新请求时间表 → 渲染 → 给出明确反馈
- *   （带时分的「已刷新 15:01」，以区分本次与上次）。
- *
- *   刷新期间按钮 disabled 且文案改为「刷新中…」，既作为反馈，也避免连点
- *   导致并发请求返回顺序错乱、覆盖新数据。
- */
-async function refreshReminder() {
-  const btn = onEl("btn-refresh-reminder");
-  if (btn) { btn.disabled = true; btn.textContent = "刷新中…"; }
-  try {
-    // loadTimetable 内部已经 refreshAllViews()（会调 renderReminders），
-    // 这里再显式画一次，是为了以后 core 改了刷新范围也不会漏掉本页。
-    await loadTimetable(true);
-    renderReminders();
-    const t = hhmmNow();
-    // 说真话：没连上后端时 loadTimetable 会退到本地缓存，别报「已同步」
-    toast(lastLoadSource === "local"
-      ? `已刷新（${t}）· 没连上服务器，显示的是本地缓存`
-      : `已刷新（${t}）`, lastLoadSource === "local" ? "error" : "ok");
-  } catch (e) {
-    console.error("[reminder] 刷新失败：", e);
-    toast("刷新失败，请检查网络后重试", "error");
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "刷新"; }
-  }
-}
-
 /** Date + n 天（返回新对象，不改原值）。 */
 function addDays(d, n) {
   const x = new Date(d);
@@ -177,25 +131,24 @@ function addDays(d, n) {
 let notifyTimer = null;
 let notifiedKeys = null;   // Set，记录已提醒过的「课程+时间」，避免重复推送
 
-/**
- * 提醒开关是否处于「开启」状态。
- *
- * ⚠️ 不能只依据 `Notification.permission`：
- *
- * 浏览器权限为**站点级**，用户选择「允许」后即为永久的 "granted"。
- * 因此「权限已允许」≠「用户当前需要提醒」——用户可能已授权，
- * 但暂时不希望接收提醒。若只判断权限：
- *   · 关闭操作会再次进入 startNotifyLoop()，文案仍显示「通知已开启」，
- *     缺少关闭路径；
- *   · 按钮语义变为只能开启。
- *
- * 因此将「权限」与「开关意愿」分离：
- *   权限 granted  = 浏览器允许发送通知（点击按钮时申请）
- *   notifyEnabled = 用户当前是否需要提醒（点击按钮切换）
- */
+/* 提醒开关当前是不是「开着」。
+
+ 为什么需要这个状态，而不是只看 `Notification.permission`：
+
+ 浏览器权限是**站点级**的，一旦用户点了「允许」，它就是永久的 "granted"。
+ 所以「权限=已允许」≠「我现在想收提醒」—— 用户完全可能允许了权限、
+ 但临时不想被打扰。原先只判断权限，导致：
+   · 想关掉的时候，点按钮只会又走一遍 startNotifyLoop()，
+     文案还一直写「通知已开启」，**根本没有关掉的路径**；
+   · 按钮看着像个开关，实际是个只能开的单向按钮。
+
+ 现在把「权限」和「开关意愿」拆成两件事：
+   权限 granted  = 浏览器允许发通知（用户点按钮时才申请）
+   notifyEnabled = 用户现在想不想要提醒（点按钮切换）
+*/
 let notifyEnabled = false;
 
-/** 持久化开关状态，刷新或换页后仍为上次选择（按账号隔离）。 */
+/** 记住开关状态，刷新/换页回来还是上次的选择（按账号隔离）。 */
 function notifyPrefKey() {
   const u = (typeof getUser === "function" && getUser()) || null;
   return "notify_on_" + ((u && u.id) || "guest");
@@ -283,7 +236,7 @@ function checkUpcoming() {
 
   const nowMin = nowMinutes();
   const today = todayIso();
-  courses.filter(c => c.date === today).forEach(c => {
+  coursesOnDate(courses, today).forEach(c => {
     const diff = toMin(c.start) - nowMin;
     const key = (c._id || c.name) + "@" + c.date + "@" + c.start;
     if (diff > 0 && diff <= 10 && !notifiedKeys.has(key)) {
@@ -301,42 +254,14 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) callIfDefined("renderReminders");
 });
 
-/* ============================================================
-   提醒页首屏骨架
-   ------------------------------------------------------------
-   与课表页相同：`bootPlanner` 中 await loadTimetable() 完成之前，
-   #reminder-body 为空，页面呈现空白卡片，无法区分「加载中」与「无课程」。
-
-   结构照真实 .rem-item 铺设（左 time 块 + 两行文字），4 行即可：
-   提醒清单通常不长，行数过多会被理解为"大量待办"。
-   数据到达后 renderReminders() 重建整块内容，占位随之消失。
-   ============================================================ */
-function remSkeleton() {
-  const body = onEl("reminder-body");
-  if (!body) return;
-  const row = `
-    <div class="rem-item" aria-hidden="true">
-      <div class="rem-time">
-        <span class="skel-line" style="width:34px;height:12px"></span>
-        <span class="skel-line" style="width:26px;height:10px;margin-top:6px"></span>
-      </div>
-      <div style="flex:1 1 auto;min-width:0">
-        <span class="skel-line w60" style="display:block;height:13px"></span>
-        <span class="skel-line w40" style="display:block;height:11px"></span>
-      </div>
-    </div>`;
-  body.innerHTML = row.repeat(4);
-}
-
 /* ---------- 启动 ---------- */
 (async function initReminderPage() {
-  remSkeleton();                       // 先占位，别让卡片空着
   await bootPlanner("reminder", ["renderReminders"]);
 
-  // 恢复上次的开关选择。两个条件必须同时满足：
-  //   · 用户**此前开启过**（记录于 localStorage）
-  //   · 浏览器权限**仍然允许**（用户可能在站点设置中撤回）
-  // 均满足才自动进入轮询，否则按钮显示「开启通知」。
+  // 恢复上次的开关选择。注意两个条件缺一不可：
+  //   · 用户**之前开过**（localStorage 记着）
+  //   · 浏览器权限**仍然允许**（用户可能事后在站点设置里收回了）
+  // 只有都满足才自动进轮询，否则按钮老老实实显示「开启通知」。
   const wantOn = loadNotifyPref();
   if (wantOn && "Notification" in window && Notification.permission === "granted") {
     startNotifyLoop();

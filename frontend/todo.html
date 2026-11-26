@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>待办 · 学业规划 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
+       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
+       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+</head>
+<body>
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="check" data-icon-size="22"></span>待办</h1>
+        <p class="muted">没定好时间的事放这儿。点一下「放进时间表」，就变成课表里的一条，不用两边各填一遍。</p>
+      </div>
+    </div>
+
+    <div class="subnav-row">
+      <a class="subnav-pill" href="planner.html">时间表</a>
+      <a class="subnav-pill active" href="todo.html">待办</a>
+      <a class="subnav-pill" href="reminder.html">日程提醒</a>
+      <a class="subnav-pill" href="plan.html">学业规划</a>
+    </div>
+
+    <div class="card">
+      <form class="todo-add" id="todo-form" autocomplete="off">
+        <label class="sr-only" for="tf-title">待办内容</label>
+        <input id="tf-title" type="text" maxlength="128" required
+               placeholder="要做什么？例如：交形策论文" />
+        <label class="sr-only" for="tf-due">截止日期（可不填）</label>
+        <input id="tf-due" type="date" />
+        <button class="btn" type="submit">添加</button>
+      </form>
+      <p class="todo-hint muted">
+        截止日期可以不填。这里只记「有件事没做」—— 不催你、不倒计时，也不会因为你没做完而标红。
+      </p>
+
+      <div id="todo-list">
+        <div class="empty">
+          <div class="e-ico" data-icon="inbox" data-icon-size="32"></div>
+          <p>正在读取你的待办…</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/todo.js?v=20261126a"></script>
+</body>
+</html>

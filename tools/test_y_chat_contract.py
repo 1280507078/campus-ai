@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""地图页小Y（js/y-chat.js）的契约测试。
+
+跑法：python tools/test_y_chat_contract.py
+
+## 为什么用静态检查，而不是再起一个浏览器
+
+小Y 的判断全是前端本地的正则 + 白名单调用，跑起来要地图 SDK、定位权限、
+语音包三样东西，e2e 在 CI 上是注定不稳的。但**出错的地方很固定**，
+都在下面这几条上（每条都有复现）：
+
+1. **只操作地图**：不调 /planner、不发请求；能动的只有
+   startNav / clearRoute / locateMe / toggleType / setZoomAndCenter + 两个输入框。
+2. **图上没有的点不能算认得**：`findPlace` 查的是 CAMPUS_PLACES（44 个），
+   地图只画 POIS（24 个），停车场这类不在图上 —— 必须再核一次 `onMap`。
+   犯这个错的表现是「说认识北门停车场，地图上却没有这个点」。
+3. **「从这出发」不能被上一轮的起点顶掉**，否则会算出「图书馆 → 图书馆」。
+4. **导航失败要把起终点一起还原**：只还原路线摘要，会出现「线还是去餐厅的，
+   输入框却写着游泳馆」。
+5. **「图书馆几点关门」不是「现在几点」**：时间分支必须整句锚定。
+6. **朗读要念得顺**：符号换停顿、℃ 念摄氏度、7-ELEVEn 念「七幺幺」（口语里没人带「便利店」后缀）、
+   长回答按句切段（Chrome 对超长 utterance 会中途静音）。
+7. **两个开关的键名两边一致**：yVoiceMode / yVoiceOn，account 页写、地图页读。
+8. **收起面板不能丢上下文**：只隐藏正文与输入区，DOM 里的对话一条都不能删。
+
+⚠️ 这是**静态契约**，不验证运行时行为；真正跑一遍靠 gtest 里的 e2e。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+JS = ROOT / "frontend/js/y-chat.js"
+NAV = ROOT / "frontend/nav.html"
+ACC_HTML = ROOT / "frontend/account.html"
+ACC_JS = ROOT / "frontend/js/account.js"
+
+passed = 0
+failed = 0
+
+
+def chk(name: str, ok: bool, detail: str = "") -> None:
+    global passed, failed
+    if ok:
+        passed += 1
+        print(f"[ OK ] {name}")
+    else:
+        failed += 1
+        print(f"[FAIL] {name}" + (f" —— {detail}" if detail else ""))
+
+
+def main() -> int:
+    for p in (JS, NAV, ACC_HTML, ACC_JS):
+        if not p.exists():
+            print(f"[FAIL] 缺文件：{p}")
+            return 1
+
+    js = JS.read_text(encoding="utf-8")
+    nav = NAV.read_text(encoding="utf-8")
+    acc_html = ACC_HTML.read_text(encoding="utf-8")
+    acc_js = ACC_JS.read_text(encoding="utf-8")
+
+    # ---------- 1. 只操作地图 ----------
+    # 只看**字符串字面量**：文件头注释里就写着「不调 /planner/chat」，
+    # 直接搜 /planner 会把那句说明也算成调用（该问题出现过一次）。
+    chk("不调模型：没有 '/planner' 字面量、没有 fetch(、没有 api( 调用",
+        not __import__("re").search(r"""["'`]/planner""", js)
+        and "fetch(" not in js
+        and not __import__("re").search(r"(?<![\w.])api\(", js))
+    for fn in ("startNav(", "clearRoute(", "locateMe(", "toggleType(", "setZoomAndCenter("):
+        chk(f"白名单操作存在：{fn}", fn in js)
+
+    # ---------- 2. 图上有没有这个点 ----------
+    chk("findPlace 的结果要过 onMap 判定（直接信它会承诺图外点位）",
+        "onMap(p.name)" in js and "onMap(a.name)" in js)
+
+    # ---------- 3. 起点沿用 ----------
+    chk("起点沿用有 fromHere 守卫（「从这出发」不被上一轮顶掉）",
+        "opts.fromHere" in js and "fromHere:" in js)
+    chk("要去的正好是上一轮起点时不沿用",
+        "cur !== toName" in js)
+
+    # ---------- 4. 失败还原 ----------
+    chk("导航失败会把起点写回输入框", "oEl.value = beforeFrom" in js)
+    chk("导航失败会把终点写回输入框", "dEl.value = beforeDest" in js)
+
+    # ---------- 5. 时间 / 日期 ----------
+    chk("「几点」必须是整句（否则「图书馆几点关门」被答成现在几点）",
+        "^(现在)?(几点了?" in js)
+    chk("「几点关门」走开放时间口径，指向手册问答",
+        "开放和营业时间" in js)
+
+    # ---------- 6. 朗读 ----------
+    for token, why in (("摄氏度", "℃ 要念摄氏度"),
+                       ('replace(/7-ELEVEn|7-11|711/gi, "七幺幺")', "7-ELEVEn 念「七幺幺」，不带后缀"),
+                       ("chunkText", "长回答按句切段"),
+                       ("speakToken", "新朗读要能作废旧的排队"),
+                       ("speechSynthesis.cancel", "要能中途停")):
+        chk(f"朗读：{why}", token in js)
+    chk("「小Y」念「小歪」（字母 Y 在中文里就是「歪」）",
+        r'replace(/小\s*Y/gi, "小歪")' in js)
+    chk("报警号码念「幺二零」，不念「一百二十」",
+        '"幺二零"' in js and '"幺幺零"' in js)
+    chk("号码换读法卡 \\b（1200 米不能被念成幺二零0 米）",
+        r'replace(/\b120\b/g, "幺二零")' in js)
+    chk("朗读文本去掉只给眼睛看的备注（校内路线）",
+        "校内路线" in js and "replace(/[（(]" in js)
+    chk("「食堂餐饮」不直接念给用户（内部标签要削后缀）",
+        'replace(/餐饮$/, "")' in js)
+    chk("圈码①②③④ 念成「第一，」（语音合成会念成圈一或跳过）",
+        "charCodeAt(0) - 0x2460" in js and "第\" + [\"一\"" in js)
+    chk("「」换成停顿而不是删掉（否则一长串没呼吸）",
+        '.replace(/[「」『』]/g, "，")' in js)
+    chk("短名字直接去掉引号（别念成「从，图书馆，到」）",
+        r'.replace(/「([^「」]{1,10})」/g, "$1")' in js)
+    chk("括号插入语换逗号（有的引擎会念「左括号」）",
+        '.replace(/[）)]/g, "，")' in js)
+    chk("± 念「正负」", 'replace(/±/g, "正负")' in js)
+
+    # ---------- 6.5 语音输入的现实问题 ----------
+    chk("语音识别的词间空格会被清掉（「从 图书馆 到」）",
+        "[\\s\\u3000]+" in js)
+    chk("同音错字有纠正表（图使馆→图书馆、游泳管→游泳馆）",
+        "ASR_FIX" in js and "图使馆" in js and "游泳管" in js)
+    chk("纠错只整词替换，不动单字", "for (let i = 0; i < ASR_FIX.length" in js)
+
+    # ---------- 6.6 多轮指代与候选 ----------
+    chk("「第二个 / 最后一家」有指代解析", "takeOrdinal" in js)
+    chk("指代只认两轮以内", "turn - lastOptTurn > 2" in js)
+    chk("候选会渲染成可点胶囊", "pushOptions" in js and "clearOptions" in js)
+    chk("起点候选点一下要问「从 X 到 Y」（不能只说 X）",
+        'say: "从" + p.name' in js)
+    chk("每轮开始清掉旧候选（否则会点到上一轮的）", "pendingOptions = [];" in js)
+    chk("首屏给三个例子", '"去东区餐厅", say: "去东区餐厅"' in js)
+    css = (ROOT / "frontend/css/style.css").read_text(encoding="utf-8")
+    chk("胶囊样式在 CSS 里（含手机端字号）",
+        ".y-quick" in css and ".y-q" in css and ".y-q { font-size: 12px" in css)
+
+    # ---------- 6.7 最近 / 附近 ----------
+    chk("有「最近/附近」的问答", "nearbyAnswer" in js)
+    chk("距离用 haversine 自己算（不编一个步行距离）",
+        "metersBetween" in js and "6378137" in js)
+    chk("文案写「直线约」，不冒充步行距离",
+        "直线约 " in js and "步行约" not in js)
+    chk("定位拿不到就如实说，不拿地图中心点冒充",
+        "没拿到你的位置，说不出哪个最近" in js)
+    chk("定位有第二来源：缓存优先，拿不到再连采",
+        "async function myPos" in js and "locateOnce(5000)" in js)
+    chk("「从 A 到最近的 B」按距离直接挑，不反问",
+        "wantNearest" in js and "b.kind === \"many\" && wantNearest" in js)
+
+    # ---------- 6.8 「我在哪」要答到楼和方向 ----------
+    chk("有「我在哪」的问答", "whereAmI" in js and "quickPos" in js)
+    chk("方向用八方位算，不写死", "bearingText" in js and "东北|东南" not in js)
+    chk("定位精度差时不给方向（±100 米外说方向等于瞎猜）",
+        "acc > 100" in js and "方向就不猜了" in js)
+    chk("自己就在点上时直说「你就在这儿」", "你就在「" in js)
+    chk("「我在哪」与「定位到我」分成两个动作",
+        "②.1 定位到我" in js and "想知道自己在哪栋楼旁边" in js)
+
+    # ---------- 6.9 路线能追问细节 ----------
+    chk("有「这条路怎么走」的分步讲解", "routeDetail" in js)
+    chk("分步讲解读的是页面上真实的指引（#route-steps li）",
+        'querySelectorAll("li")' in js and "route-steps" in js)
+    chk("分步文本去掉序号、给距离补逗号（不然念成「东区餐厅268 米」）",
+        "cloneNode(true)" in js and 'em.textContent = "，"' in js)
+    chk("只有一段时不硬凑「一步一步」", "items.length <= 1" in js)
+    chk("「这条路线怎么走」必须指着已有的路，别误伤「我现在去食堂怎么走」",
+        "aboutThisRoute" in js)
+
+    # ---------- 6.10 再画一次 ----------
+    chk("记住上一次导航，支持「再画一次」",
+        "lastNav = { from: from, to: toName }" in js
+        and "doNavigate(lastNav.from, lastNav.to" in js)
+    chk("没画过路线时如实说，不装作有", "还没画过路线" in js)
+
+    # ---------- 6.11 收起看地图 ----------
+    chk("面板有收起按钮（nav.html）", 'id="y-min"' in nav and 'id="y-badge"' in nav)
+    chk("收起态只藏正文与输入区，对话不销毁",
+        ".y-panel.is-min .y-body" in css and ".y-panel.is-min .y-form" in css)
+    chk("收起后箭头翻转（方向别让人猜）",
+        ".y-panel.is-min .y-min svg" in css)
+    chk("画完路线写距离角标", "noteRoute" in js and 'badge.textContent' in js)
+    chk("清掉路线时角标一起收", "badge.hidden = true" in js)
+    chk("窄屏才自动收起（桌面收起来反而多一步）",
+        'matchMedia("(pointer: coarse)")' in js and "setMin(true)" in js)
+    chk("Esc 在收起态先展开，再按一次才关", "panel.classList.contains(\"is-min\")" in js)
+    chk("收起时点悬浮球先展开（不是直接关掉）",
+        'else if (panel.classList.contains("is-min")) setMin(false);' in js)
+
+    # ---------- 6.12 语音细节 ----------
+    chk("识别允许停顿后接着说（continuous=true）", "rec.continuous = true" in js)
+    chk("静两秒自己收尾（continuous 下引擎不会自己停）",
+        "armSettle" in js and "}, 2000);" in js)
+    chk("已经听到内容就不报「没听到声音」", "if (String(finalText).trim()) { stopListen(); return; }" in js)
+    chk("打字即停朗读（想插话不用先找按钮）",
+        'input.addEventListener("input"' in js and "is-speaking" in js)
+    chk("startNav 抛错有自己的话术，不落成「刚才没处理过来」",
+        "地图这会儿没响应" in js)
+
+    # ---------- 6.14 脏输入：零宽 / emoji ----------
+    chk("解析前洗掉零宽字符与 emoji（否则切出「😀带我」这种假地名）",
+        "NOISE_RE" in js and "cleanQuery(raw)" in js)
+    chk("气泡里仍显示原话（只清判断用的副本）", 'push("me", mdLite(q))' in js)
+
+    # ---------- 6.15 定位只写一份 ----------
+    chk("「我在哪」与「最近」共用 myPos（别让一处修好另一处还犯）",
+        "async function myPos" in js and js.count("await myPos()") >= 2)
+
+    # ---------- 6.16 清路线要清干净 ----------
+    chk("清除路线同时清掉起终点输入框", '["origin", "dest"].forEach' in js and 'el.value = ""' in js)
+    chk("「当前路线」以图上的摘要为准，不只看输入框", "!d.trim() || !meta" in js)
+
+    # ---------- 6.17 无障碍 ----------
+    chk("面板是 dialog 且带 aria-labelledby", 'role="dialog"' in nav and 'aria-labelledby="y-title"' in nav)
+    chk("语音状态条是 role=status（读屏能听到「在听」）",
+        'id="y-voice-tip" role="status"' in nav and 'aria-live="polite"' in nav)
+    chk("收起按钮有 aria-expanded", 'id="y-min"' in nav and 'aria-expanded="true"' in nav)
+
+    # ---------- 6.18 清单与追问 ----------
+    chk("「有几个食堂 / 食堂有哪些 / 那食堂呢」有清单口径",
+        "const LIST_RE" in js and "function listAnswer" in js)
+    chk("清单数字现算，不写死「5 个食堂」",
+        "function overviewAnswer" in js and "poiCounts()" in js)
+    chk("「学校有什么」给按类型的总览", "图上一共 " in js)
+    chk("「换一家」接上一轮清单，只认两轮",
+        "function nextOfList" in js and "turn - lastList.turn > 2" in js)
+    chk("清单记在 rememberList 里（吃的与类目共用）",
+        "function rememberList" in js and js.count("rememberList(") >= 3)
+    chk("追问「多远」读图上的摘要，不重新算一遍",
+        "function contextAnswer" in js and "return currentRoute();" in js)
+    chk("「那图书馆呢」指位置并给一颗「去」的胶囊", "要我带你过去吗" in js)
+
+    # ---------- 6.19 距离 / 参照 / 视野 ----------
+    chk("「A 离 B 多远」只报直线距离，不画线",
+        "function apartAnswer" in js and "mApart" in js)
+    chk("「离」在「从 A 到 B」之前判（问距离别被画成路线）",
+        js.index("mApart") < js.index("for (let i = 0; i < PAIR_RES.length"))
+    chk("一头是「我」时现定位，拿不到就如实说", "算不出你离" in js)
+    chk("「距离图书馆多远」没主语也能当「我」问", '|| "我";' in js)
+    chk("距离回答给「画路线」胶囊（直线不等于步行时间）",
+        'label: "画路线"' in js and "直线距离；要算上绕路" in js)
+    chk("「旁边 / 边上 / 跟前」也算参照点", "旁边|边上|跟前" in js)
+    chk("放大 / 缩小 / 全图走地图视野白名单",
+        "function zoomBy" in js and "function zoomAll" in js)
+    chk("缩放回读 getZoom 再算（手捏过之后不能用记的数）", "map.getZoom()" in js)
+    chk("起终点相同时直接说不用走（不然画出 0 米的线）", "这段不用走" in js)
+
+    # ---------- 6.20 天气 ----------
+    chk("明天 / 后天读 3 天预报缓存，不拿今天冒充",
+        "function forecastFor" in js and "wxCacheGet" in js)
+    chk("预报读不到就说读不到", "预报我这会儿没拿到" in js)
+    chk("预报按日期对，不按下标猜", "slice(0, 10) === key" in js)
+    # 卡面拆不下来时返回 null，绝不带着 temp=null 往下拼「null 度」
+    _wi = js.split("function weatherInfo()", 1)[-1].split("/** 明天", 1)[0]
+    chk("★ 拆不出温度 → 返回 null（不小Y 念「null 度」）",
+        "return null;" in _wi and "temp: null" not in _wi and "isFinite(temp)" in _wi)
+    chk("  温度按「数字 + ℃」取，天气词缺一个也能读", "℃/" in _wi)
+
+    # ---------- 6.21 重听 / 忙时说话 ----------
+    chk("最后一条回答挂「再念一遍」", "function addReplay" in js and '"y-replay"' in js)
+    chk("重听按钮只留一条（新的来了旧的摘掉）",
+        "function clearReplay" in js and "clearReplay();" in js)
+    chk("「再念一遍」的样式在 CSS 里", ".y-replay" in css)
+    chk("正在答话时按话筒有提示，不静默吞掉", "等我说完这句" in js)
+    chk("「再说一遍 / 没听清」把上一条回答原样重念",
+        "let lastReply" in js and "lastReply ||" in js)
+
+    # ---------- 6.22 方位 / 反向 / 全显 ----------
+    chk("「X 在 Y 的哪边」能用八方位算",
+        "function sideAnswer" in js and "bearingText(fromPos, toPos)" in js)
+    chk("方位一定连距离一起说（只说「在东边」等于没说）",
+        '+ dir + "边，直线约 "' in js)
+    chk("「我往哪走能到 X」给方向 + 距离",
+        "function goAnswer" in js and 'return "朝" + dir + "走' in js)
+    chk("方位在「X 在哪」之前判（哪边 ≠ 在哪）",
+        js.index("mSide") < js.index("const mw = q.match"))
+    chk("「带我去最近的食堂」直接画线（祈使句不是问句）",
+        "fromHere: !centerName" in js)
+    chk("「全部显示」能恢复筛选（以前掉兜底）",
+        js.count('toggleType("__all__")') >= 2)
+    chk("「反过来走」交换起终点", "doNavigate(lastNav.to, lastNav.from" in js)
+    chk("从定位出发的路线反不了，要说清终点", "反过来得先知道终点" in js)
+
+    # ---------- 6.23 没有的点位不硬指 ----------
+    chk("厕所 / 快递 / 医务室有专门话术，不答「没有这个地方」",
+        "function notMappedAnswer" in js and "图上没收录厕所" in js)
+    chk("这类问题先于「附近」判（否则答成最近的食堂）",
+        js.index("const nm = notMappedAnswer(q)") < js.index("const nav = await runMapSkill(q)"))
+
+    # ---------- 6.25 回程 / 报位置 / 收线 ----------
+    # 「回去」三种口语说法走同一条反向分支：原先全掉兜底
+    # 其中「我要回去」更糟 —— 被 ⑤ 切成地名「去」，答「地图上没有「去」」。
+    chk("「回去 / 往回走 / 怎么回去」都走反向那条",
+        "原路返回|回去(?:一趟)?|往回走" in js)
+    chk("回程许可是可选的（我要 / 想 / 怎么 都能说）",
+        "(?:要|想|得|该)?(?:先|就)?(?:怎么|如何)?(?:反过来" in js)
+    chk("回程排在单点之前（否则「我要回去」被切成地名）",
+        js.index("回去(?:一趟)?") < js.index("// ⑤ 单点"))
+    chk("「去刚才那个」复用上一次目的地，不再问一遍",
+        "还没说过要去哪儿" in js
+        and js.index("还没说过要去哪儿") < js.index("// ⑤ 单点"))
+
+    chk("「我在图书馆」记成起点，不再画一条「去图书馆」",
+        "记下了，起点是" in js and "const mHere" in js)
+    chk("它排在配对之后（「我在 A，要去 B」仍算路线）",
+        js.index("const mHere") > js.index("for (let i = 0; i < PAIR_RES.length"))
+    chk("它排在单点之前（否则先被 ⑨ 裸地名抓走）",
+        js.index("const mHere") < js.index("// ⑤ 单点"))
+    chk("「我在食堂」给「我在 X」胶囊，点一下记成起点",
+        'say: "我在" + p.name' in js and "我把它记成起点" in js)
+    chk("报位置时收掉从别处出发的旧路线（否则摘要和起点打架）",
+        "刚才那条路线我收起来了" in js and "const stale = routeOnMap()" in js)
+
+    chk("一句「好 / 嗯 / 知道了」是应答，不落兜底",
+        "(?:好|行|嗯|恩|哦|噢|可以|收到|知道了" in js)
+    chk("应答看图上有没有路线（清掉之后不再说「路上小心」）",
+        "routeOnMap()" in js and js.count("routeOnMap()") >= 2)
+    chk("「别念了」关掉本页朗读，且不把自己念出来",
+        "let muteNext" in js and "if (muteNext)" in js
+        and "voiceOn = false; muteNext = true" in js)
+    chk("「念给我听」能重新打开朗读（关了就回不来是死路）",
+        "念给我听" in js and "voiceOn = true" in js)
+    chk("「没听清」时顺手打开朗读（重念得让人听见）",
+        "if (lastReply) voiceOn = true" in js)
+    chk("「说慢点 / 说快点」改的是朗读语速，且下一句生效",
+        "let voiceRate = 1" in js and "u.rate = voiceRate" in js)
+    chk("「等等 / 等一下」不追一句「要去哪儿」",
+        "好，不急，我在这儿" in js)
+
+    chk("「带我去吃早饭」直接挑最近的画线（不是报菜名）",
+        "const meal = /早饭|午饭" in js
+        and 'return await doNavigate("", best.p.name' in js)
+    chk("「早饭有什么」仍走清单（祈使句与提问分开）",
+        "if (meal && !/有什么|有哪些" in js)
+    chk("「随便 / 不知道去哪」按定位挑一个最近的",
+        "function undecidedAnswer" in js and "那我替你挑个近的" in js)
+    chk("拿不到定位时改成反问，不编一个「最近的」",
+        "是去吃饭，还是去自习" in js)
+
+    chk("兜底也给三颗胶囊（有路线时给这条路的追问）",
+        "function fallbackAnswer" in js and 'label: "这条路怎么走"' in js)
+    chk("没路线时兜底给三个常用入口",
+        'label: "最近的食堂", say: "最近的食堂"' in js
+        and 'label: "我在哪", say: "我在哪"' in js)
+    chk("「我在哪边」也算问位置", "我在哪(儿|呢|边)?" in js)
+
+    # ---------- 6.24 口语输入 / 有没有 / 起点是「这」 ----------
+    chk("填充词能连着剥（「嗯嗯那个我想去图书馆」）",
+        "^(?:(?:请问" in js and ")+/i" in js)
+    chk("「学校有游泳馆吗」问的是有没有，不是画路线", "const mHave" in js and "有，「" in js)
+    chk("「有区别吗」这种不像地名的别硬接", "if (looksLikePlace(word)) return unknownPlaceAnswer(word);" in js)
+    chk("「从这到最近的食堂」按定位挑最近（不只认具体点位）",
+        'a.kind === "one" || a.kind === "here"' in js)
+    chk("「最近的食堂怎么走」直接画线（怎么走 = 要路线）",
+        "走一趟|怎么走|怎么去|咋走" in js)
+    chk("「去最近的食堂」也算祈使（不只有「带我去」）", "|^去|^到/" in js)
+    chk("「算了 / 不用了」收住话题，不硬塞兜底", "算了|算了算了|没事了" in js)
+    chk("同音表补了平远楼 / 创四小镇 / 学生公寓", "创世小镇" in js and "平原楼" in js)
+
+    # ---------- 6.13 能力自述 ----------
+    chk("问「你会什么」给四个可点的入口", "我会四件事" in js and "能干什么" in js)
+
+    # ---------- 6.26 距离 / 比较 / 目的地 ----------
+    chk("「最近的操场」问的是某个点，不是「附近有什么」",
+        "let target = null" in js and "你要问哪一处离你多远" in js)
+    chk("这个分支只在没点名类目、也不是 X 附近时生效",
+        "if (!word && !around)" in js)
+    chk("「最近的银行 / 医院」如实说在校外",
+        "else if (isOutsidePlace(t)) {" in js)
+    chk("「A 和 B 哪个近」能比（不是答附近三处）",
+        "function compareNear" in js and "更近，" in js)
+    chk("比较排在「附近」之前（否则被当成附近有什么）",
+        js.index("const mCmp") < js.index("const near = await nearbyAnswer(q)"))
+    chk("差 20 米内说差不多（定位误差比它大）", "df - dn < 20" in js)
+    chk("「X 远不远」报距离，不画线（以前被 ⑨ 当成喊地名）",
+        "const mFar" in js and "远不远|近不近|远吗|近吗" in js)
+    chk("「从宿舍出发去东区餐厅」剥掉「出发」",
+        "出发|动身|起身|走" in js)
+    chk("「食堂人多吗」如实说没数据（不编「现在人不多」）",
+        "function queueAnswer" in js and "看不到队有多长" in js)
+    chk("「太远了」报真实里程 + 两条出路",
+        "function tooFarAnswer" in js and "是不算近" in js)
+    chk("「我要去上课」问楼名，不推去学业规划",
+        "function goingToClassAnswer" in js)
+    chk("上课分支排在配对之前（否则被切成 我要 / 上课）",
+        js.index("const cls = goingToClassAnswer") < js.index("for (let i = 0; i < PAIR_RES.length"))
+
+    # ---------- 6.27 走路途中：进度 / 走错 / 下一步 ----------
+    chk("剩余里程读 nav.js 的实时进度（不是拿全程当剩余）",
+        "function walkProgress" in js and "walkState.walked" in js)
+    chk("进度用页面自己的 walkMinutes 折算分钟（不另编一个速度）",
+        "walkMinutes(remain)" in js)
+    chk("快到 15 米内改说「快到了」", "WALK_ARRIVE_M" in js and "快到了 ——" in js)
+    chk("「还有多久到 / 快到了吗 / 走到哪了」都走进度",
+        "const askLeft" in js and "还有多久(?:才)?(?:能)?到" in js)
+    chk("「还有多久下课」不算路线（带课的一律放过）",
+        "!/上课|下课|放假|开学|考试|几点/" in js)
+    chk("「走反了 / 走错路了」是对脚下这条路的反馈",
+        "function wrongWayAnswer" in js and "那就掉头" in js)
+    chk("「现在往哪走」念图上这条路的第一步",
+        "function nowStepAnswer" in js and "第一步：" in js)
+    chk("分步文本只写一份（routeDetail 与「往哪走」共用）",
+        "function stepTextOf" in js and js.count("stepTextOf(") >= 3)
+    chk("「现在往哪走」不被 mGo 当成目的地「现在」",
+        "const goWord = String(mGo[1]).replace" in js)
+    chk("「有近道吗」如实说已是最短（Dijkstra）",
+        "没有更近的道了" in js)
+    chk("「那东区餐厅呢」不再只认五个名字",
+        "(?:那|那么|还有|另外)(.{2,14})$" in js)
+    chk("校门没画在图上时不说「没有北门」",
+        "校门本身没画在图上" in js)
+    chk("「我走了 / 先回了」收线（且不误伤「我走了多久了」）",
+        "走了|走啦|回去(?:了|啦)" in js and "我走了多久了" in js)
+    chk("距离显示取整（实时剩余是浮点）",
+        "Math.round(Number(m) || 0)" in js)
+
+    # ---------- 7. 开关键名两边一致 ----------
+    chk("地图页读 yVoiceMode", '"yVoiceMode"' in js)
+    chk("地图页读 yVoiceOn", '"yVoiceOn"' in js)
+    # 需求：「我的」里那个开关管的是**小Y 显不显示**（yFabOn），
+    # 不是"把回答念出来"。朗读（yVoiceOn）只由地图页里的「别念了 / 念给我听」控制。
+    chk("account.js 写的是说话方式 + 显示开关这两个键",
+        'VOICE_MODE_KEY = "yVoiceMode"' in acc_js and 'FAB_KEY = "yFabOn"' in acc_js)
+    chk("地图页读同一个显示键", '"yFabOn"' in js)
+    chk("显示开关有 for 且 id 对得上",
+        'for="toggle-y-fab-acc"' in acc_html and 'id="toggle-y-fab-acc"' in acc_html)
+    chk("账号页不再管朗读（避免两个开关打架）",
+        "yVoiceOn" not in acc_js and 'id="toggle-voice-read"' not in acc_html)
+    # 叫法：用户定的是「小Y语音助手」，不是按位置起的名。
+    chk("★ 「我的」页那一行叫「小Y语音助手」",
+        'id="y-fab-label">小Y语音助手<' in acc_html
+        and "地图页的小Y助手</p>" not in acc_html)
+    # 邮箱是找回凭据：改它要当前密码，不能只凭一枚 token
+    chk("★ 改邮箱的小窗里有「当前密码」一栏",
+        'pwField("acc-email-pwd"' in acc_js
+        and 'querySelector("#acc-email-pwd")' in acc_js)
+    chk("★ 提交时把 password 一起发（后端要验）",
+        "password: pwd.value" in acc_js)
+    # 单选就是答案：选完自动收，不用再点「完成」。
+    chk("★ 说话方式选完自动关（单选不需要第二个动作）",
+        "window.setTimeout(d.close, 160)" in acc_js and 'label: "完成"' not in acc_js)
+    chk("★ 开关切换有读屏播报（只变颜色，读屏听不出结果）",
+        "小Y语音助手已隐藏" in acc_js and "announce(" in acc_js)
+
+    # ---------- 8. 面板结构 ----------
+    for el in ("y-fab", "y-panel", "y-body", "y-form", "y-mic", "y-input", "y-voice-tip"):
+        chk(f"nav.html 有 #{el}", f'id="{el}"' in nav)
+
+    # ---------- 8.4 能力说明（问「能干什么」要说得具体） ----------
+    chk("★ 能力清单按「想干的事」分类，不是一句「我会四件事」",
+        "① 带路" in js and "② 找地方" in js and "⑤ 天气和位置" in js)
+    chk("★ 每类都带一句真能照着说的例子",
+        "从图书馆到东区餐厅" in js and "最近的操场" in js and "还有多久到" in js)
+    chk("★ 结尾告诉他能要更细的（「详细点」）", "想听更细的就说「详细点」" in js)
+    chk("「详细点 / 还有呢」有单独一支", "还有呢" in js and "就这些" in js)
+    chk("详细版摊开成六类以上，且带可点的胶囊",
+        "细一点说，我能办这些" in js and "· 画路线" in js and "· 谈" not in js)
+    chk("★ 详细版说清「什么不归我管」（课表 / 成绩 / 心情）",
+        "课表、成绩、心情这些不归我管" in js)
+
+    # ---------- 8.5 显示开关（「我的位置」那一排的滑块） ----------
+    chk("nav.html 有「小Y语音助手」滑块", 'id="y-fab-toggle"' in nav)
+    chk("滑块默认是开的（第一次来应该看得见小Y）",
+        'id="y-fab-toggle" checked' in nav)
+    # 名字统一「小Y语音助手」。和「我的」页那一行同名 ——
+    #   两处指的是同一个东西，叫法不一样会被当成两个开关。
+    chk("滑块有配对的 label（点文字也能切），且名字是「小Y语音助手」",
+        'for="y-fab-toggle"' in nav and ">小Y语音助手<" in nav)
+    chk("滑块和「自动定位」同一排（都在我的位置这组）",
+        nav.index('id="y-fab-toggle"') > nav.index('id="auto-locate"'))
+    chk("滑动样式：轨道与滑块都画在 label 上",
+        ".y-switch label::before" in css and ".y-switch label::after" in css)
+    chk("★ input 没用 display:none（否则键盘和读屏都碰不到）",
+        ".y-switch input" in css and "display: none" not in css.split(".y-switch input")[1][:200])
+    chk("★ .y-fab-wrap[hidden] 显式 display:none（不然被 flex 盖掉，关了还在）",
+        ".y-fab-wrap[hidden] { display: none; }" in css)
+    chk("开关状态记本机", 'FAB_KEY = "yFabOn"' in js and "localStorage.setItem(FAB_KEY" in js)
+    chk("★ 关掉时把面板一起收起、招呼也收掉",
+        "function applyFabVisible" in js and "hideHello()" in js
+        and "if (!panel.hidden) closePanel()" in js)
+    chk("刷新后的状态要读回来", "initFabVisible" in js and "getItem(FAB_KEY)" in js)
+    chk("关掉后焦点留在开关上（closePanel 会把焦点给隐藏的球）",
+        "fabToggle.focus({ preventScroll: true })" in js)
+    chk("★ 地图页只管看不看得见，不替「我的」写另外两个键",
+        'setItem("yVoiceOn"' not in js and 'setItem("yVoiceMode"' not in js)
+    chk("★ 关掉/打开都当场说一句（球没了，页面上没别的入口）",
+        "function fabFeedback" in js and "旁边这个开关可以再打开" in js)
+
+    # ---------- 9. 校外 / 校内 ----------
+    chk("校外词表认火车站、机场", "火车站" in js and "机场" in js)
+    chk("「菜鸟驿站」不被 /站$/ 误判成校外", "驿站$" in js)
+
+    print()
+    print(f"{passed} 通过，{failed} 失败")
+    print(f"[ OK ] {passed} 项全部通过" if not failed else "[FAIL] 见上面")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

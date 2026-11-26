@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>失物招领 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、失物招领、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+</head>
+<body>
+  <!--    失物招领挂在「地图导航」这一组下，作为第三个页签：
+        地图导航 / 食堂档口 / 失物招领
+      为什么是页签而不是地图上的一个浮层：公告板要一屏能扫完「最近丢了什么」，
+      浮层里只能塞三四条，而且手机上会把地图压没。
+      每条启事都写**地点**（校内点位或「图书馆三楼」这种描述都行）。
+      用户：「把去这里去掉」—— 卡片只显示地点胶囊，不再挂跳地图的按钮：
+      认领本来就要私下联系，多一颗按钮反而像让他在线下单。
+-->
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="inbox" data-icon-size="22"></span>失物招领</h1>
+        <p class="muted">丢了东西、捡到东西都发在这里。写清地点与外观，看到的人知道去哪儿找。</p>
+      </div>
+    </div>
+
+    <!-- 与 nav.html / canteen.html 同一排页签 -->
+    <div class="subnav-row">
+      <a class="subnav-pill" href="nav.html">地图导航</a>
+      <a class="subnav-pill" href="canteen.html">食堂档口</a>
+      <a class="subnav-pill active" href="lostfound.html">失物招领</a>
+    </div>
+
+    <!--      两个板块切换。
+        此前是左右并排（公告在左、表单在右），手机上表单被挤到最下面
+        而且「公告板 + 发一条」同时出现，看着像两件事都要现在做。
+        改成切换之后：一次只做一件事，手机上尤其明显。
+        用真正的 tab 语义（role=tablist / tab / tabpanel），左右方向键可切；
+          地址栏用 #post 记住当前板块，刷新不会跳回公告。
+-->
+    <div class="lf-tabs-wrap">
+      <div class="lf-tabs" role="tablist" aria-label="失物招领板块">
+        <button class="lf-tab is-on" id="lf-tab-board" type="button" role="tab"
+                aria-selected="true" aria-controls="lf-panel-board">公告板</button>
+        <button class="lf-tab" id="lf-tab-post" type="button" role="tab" tabindex="-1"
+                aria-selected="false" aria-controls="lf-panel-post">发布</button>
+      </div>
+      <span class="lf-tabs-hint muted" id="lf-tabs-hint">自己发的会标上「我发布的」</span>
+    </div>
+
+    <!--      交接提示（用户先问「防骗的提示那种要不要放一个」，
+        随后又指出「这是大学不是社会」，最后从六个候选里选了 D）。
+        所以这里不写转账、验证码、付款码那一套 —— 那是社会上防电诈的话术，
+        放在校园公告板上既不像学生写的，也把同学之间的关系说成了「互相提防」。
+        也不写「交给宿管或保卫处」（用户：「这个不要」）——
+        只留一件事：约在食堂、图书馆门口，当面还给本人。
+        不做成可关掉的横幅。
+-->
+    <p class="lf-safety">
+      <span class="lf-safety-ico" data-icon="pin" data-icon-size="16"></span>
+      <span><b>校园里丢的东西，多半能找回来。</b>约在食堂、图书馆门口见一面就好。</span>
+    </p>
+
+    <!-- 板块一：公告板 -->
+    <section id="lf-panel-board" role="tabpanel" aria-labelledby="lf-tab-board" tabindex="0">
+      <div class="lf-filters">
+        <div class="lf-filter-btns" role="group" aria-label="按类型筛选">
+          <button class="btn ghost sm btn-on" data-kind="" type="button">全部</button>
+          <button class="btn ghost sm" data-kind="lost" type="button">寻物</button>
+          <button class="btn ghost sm" data-kind="found" type="button">拾获</button>
+        </div>
+        <label class="lf-closed" for="lf-show-closed">
+          <input type="checkbox" id="lf-show-closed" />
+          <span>含已解决</span>
+        </label>
+      </div>
+
+      <!-- tabindex="-1"：详情小窗关闭时如果原卡片已被重渲染掉，
+           焦点落到这里（脚本可聚焦，不占 Tab 顺序） -->
+      <div id="lf-list" tabindex="-1">
+        <div class="skel-line w60"></div>
+        <div class="skel-line w40"></div>
+      </div>
+    </section>
+
+    <!-- 板块二：发布。输入框只在这里，不往公告板中间插 -->
+    <section id="lf-panel-post" role="tabpanel" aria-labelledby="lf-tab-post" tabindex="0" hidden>
+      <div class="card lf-post-card">
+        <h2 id="lf-form-title">发布一条</h2>
+        <p class="muted lf-side-note">发之前先翻一眼公告板，说不定已经有人捡到了。</p>
+
+        <form id="lf-form" novalidate>
+          <div class="field">
+            <!-- 组标题用 span：它不是一个可关联的控件，写成 label 就得硬挂一个 for -->
+            <span class="lf-group-label">是哪一种</span>
+            <div class="lf-kinds">
+              <label class="lf-kind-opt" for="lf-kind-lost">
+                <input type="radio" id="lf-kind-lost" name="lf-kind" value="lost" checked />
+                <span>我丢了东西</span>
+              </label>
+              <label class="lf-kind-opt" for="lf-kind-found">
+                <input type="radio" id="lf-kind-found" name="lf-kind" value="found" />
+                <span>我捡到东西</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="lf-title">丢了 / 捡到了什么</label>
+            <input id="lf-title" maxlength="40" autocomplete="off"
+                   placeholder="例如：一张校园卡、一把黑伞" />
+          </div>
+
+          <!-- 地点是自由文本。
+               所以没有下拉、也没有 datalist —— 想写「图书馆三楼」「博文楼 201」
+               都行。卡片上只把它原样显示成一颗地点胶囊，不跳地图。
+-->
+          <div class="field">
+            <label for="lf-place">地点</label>
+            <input id="lf-place" maxlength="32" autocomplete="off"
+                   placeholder="在哪儿丢的 / 捡到的，例如：图书馆三楼" />
+          </div>
+
+          <div class="field">
+            <label for="lf-detail">补充（可选）</label>
+            <textarea id="lf-detail" rows="3" maxlength="300"
+                      placeholder="颜色、时间、大概在哪儿丢的 / 捡到的…"></textarea>
+          </div>
+
+          <!-- 图片：
+               选完自动上传，三张图一起让 AI 看一遍。结果不直接写进输入框，
+               而是出一张卡片（像是「一把黑伞」+ ［填进表单］［系统自己写］）
+               点了才填，填完还能撤销 —— 之前直接覆盖，先写了标题的人根本
+               感觉不到识别发生过。
+-->
+          <div class="field">
+            <label for="lf-image-input">照片（可选，最多 3 张）</label>
+            <input id="lf-image-input" type="file" multiple
+                   accept="image/jpeg,image/png,image/gif,image/webp" />
+            <p class="lf-contact-tip muted">jpg / png / gif / webp，单张不超过 3 MB。</p>
+            <div class="lf-thumbs" id="lf-thumbs"><!-- JS 生成 --></div>
+            <div class="lf-recog" id="lf-recog" hidden><!-- JS 生成：AI 看图结果卡片 --></div>
+            <button class="btn ghost sm" type="button" id="lf-recog-btn" hidden>重新识别</button>
+          </div>
+
+          <div class="field">
+            <label for="lf-contact">联系方式（可选）</label>
+            <input id="lf-contact" maxlength="64" autocomplete="off"
+                   placeholder="微信号 / 手机号" />
+            <p class="lf-contact-tip muted">不会出现在公告板上。有人申请认领、你点了通过之后，对方才看得到。</p>
+          </div>
+
+          <div class="lf-form-actions">
+            <!-- 只留一颗：
+                 两颗并排时「先去看看公告板」和主按钮一样抢眼，发布反而没重点。
+-->
+            <button class="btn" type="submit" id="lf-submit">发到公告板</button>
+          </div>
+          <p class="muted lf-form-tip" id="lf-form-tip">用学校账号登录后才能发布。</p>
+        </form>
+
+        <!-- 系统的发布：未审核的启事不会出现在公告板
+             没有这一块用户会以为「发丢了」。状态标记「未审核 / 已审核」就在这里。
+-->
+        <hr class="lf-hr" />
+        <section class="lf-mine" aria-labelledby="lf-mine-title">
+          <div class="lf-mine-head">
+            <h2 id="lf-mine-title">我的发布</h2>
+            <span class="muted">未审核的只有你和管理员看得到</span>
+          </div>
+          <div id="lf-mine-list">
+            <div class="skel-line w60"></div>
+            <div class="skel-line w40"></div>
+          </div>
+        </section>
+
+        <!-- 系统发出的认领。
+             没有站内通知，所以「对方通过了没有」只能在这里看：
+             applied 等确认 / accepted 给出对方联系方式 / rejected 说明被婉拒。
+-->
+        <hr class="lf-hr" />
+        <section class="lf-mine" aria-labelledby="lf-myclaims-title">
+          <div class="lf-mine-head">
+            <h2 id="lf-myclaims-title">我发出的认领</h2>
+            <span class="muted">对方通过后，这里会出现他的联系方式</span>
+          </div>
+          <div id="lf-myclaims-list">
+            <p class="muted lf-mine-empty">还没申请过。</p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+  </main>
+
+    <!--      详情小窗。
+        卡片整块可点（键盘 Enter / 空格也行），点「标记已解决 / 删除」不会误触 ——
+        JS 先看有没有 [data-act]，再看点在不在卡片里。
+        内容**打开时才渲染**，关掉之后 DOM 里不留上一次的字，读屏也不会念到旧启事。
+-->
+    <div class="lf-dlg-mask" id="lf-dlg" hidden>
+      <div class="lf-dlg" role="dialog" aria-modal="true" aria-labelledby="lf-dlg-title" tabindex="-1">
+        <div class="lf-dlg-head">
+          <h2 class="lf-dlg-title" id="lf-dlg-title">启事详情</h2>
+          <button class="lf-dlg-x" type="button" aria-label="关闭详情">
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+        <div class="lf-dlg-body" id="lf-dlg-body"></div>
+        <div class="lf-dlg-foot">
+          <button class="btn ghost sm" type="button" data-dlg-close>关闭</button>
+        </div>
+      </div>
+    </div>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <!-- 点位候选与地图页共用同一份数据，不要在这里再抄一遍地名
+-->
+  <script src="js/campus.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/lostfound.js?v=20261126a"></script>
+</body>
+</html>

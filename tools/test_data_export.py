@@ -20,7 +20,6 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import sys
@@ -30,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 
-# ★ 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）
+# 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）
 _TMP_DB = Path(tempfile.gettempdir()) / "campus_ai_export_test.db"
 if _TMP_DB.exists():
     _TMP_DB.unlink()
@@ -76,7 +75,7 @@ db.add_all([
     Assessment(user_id=u1.id, result={"mood": "疲惫", "score": 42}),
 ])
 db.commit()
-# ⚠️ 先把要用的 id 取出来再关 session：关了之后再读 ORM 属性会触发懒加载刷新，
+# 先把要用的 id 取出来再关 session：关了之后再读 ORM 属性会触发懒加载刷新，
 #    直接抛 DetachedInstanceError。
 ALICE_ID, BOB_ID = u1.id, u2.id
 db.close()
@@ -91,7 +90,7 @@ print("\n--- ① 全量输出（换包路径）---")
 snap_all = DX.collect()
 check("scope = all", snap_all.get("scope") == "all", str(snap_all.get("scope")))
 sq = snap_all.get("sqlite") or {}
-# ★ 库里除了本测试插的 alice / bob，还有启动时 seed 的**默认管理员 admin**
+# 库里除了本测试插的 alice / bob，还有启动时 seed 的**默认管理员 admin**
 #   还有演示账号 demo（自带一份示例时间表）。导出是「如实列出库里有什么」，
 #   所以各类行数都不能写死 —— 以库里的实际行数为准，同时仍然要求 alice / bob 都在。
 #   行数不能写死：库内账号与示例课程会随初始化数据调整。
@@ -139,7 +138,7 @@ check("个人输出也落了盘，且文件名带账号名",
 
 print("\n--- ③ 容错：导出失败绝不能带崩主流程 ---")
 _bak = DX.EXPORT_DIR
-# ★ 跨平台：不使用 Path("Z:/definitely-not-a-real-drive/out")。
+# 跨平台：不使用 Path("Z:/definitely-not-a-real-drive/out")。
 #   Windows 上该盘符不存在，写入会失败；但 Linux 上「Z:」只是普通目录名，
 #   os.makedirs 会在仓库根下创建 `Z:/definitely-not-a-real-drive/out/` 并写入 JSON，
 #   导致「写盘失败」断言在 CI 上失败。
@@ -160,8 +159,8 @@ DX.EXPORT_DIR = _bak
 print("\n--- ④ 静态守卫：顺序与排除规则 ---")
 auth_src = (BACKEND / "routers" / "auth.py").read_text(encoding="utf-8")
 i_audit = auth_src.find("data_export.audit_user")
-# 删除动作在 services/user_purge.purge_account（全表自动清除），
-# 所以这里的位置守卫是「输出必须先于 purge_account 调用」；
+# -h 起删除动作搬进 services/user_purge.purge_account（全表自动清除），
+# 所以这里的位置守卫改为「输出必须先于 purge_account 调用」；
 # 真正的 db.delete(user) 在 user_purge.py 里，另行断言存在。
 i_purge = auth_src.find("purge_account(db, user")
 check("★ auth.py 里「输出」必须出现在清除 **之前**",

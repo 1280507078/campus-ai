@@ -1,6 +1,6 @@
 """校园文档 RAG：把 `backend/data/campus_docs/*.md` 切块、向量化、写进 Qdrant。
 
-与情绪记忆的区别（两者用途与隔离方式不同）：
+与情绪记忆的区别（这是两套东西，别混）：
 
 |            | 情绪记忆（services/qdrant.py 的 emotion_memory） | 校园文档（campus_docs） |
 |------------|-----------------------------------------------|------------------------|
@@ -9,8 +9,8 @@
 | 谁写入     | 对话过程中自动写                                | 由本模块一次性导入        |
 | 清个人数据 | 整集合删除                                      | **不动**（见 clear_all_memory 的注释） |
 
-语料来源：阳光学院教务处官网（jwc.ygu.edu.cn）公开的「学生办事指南」与「校历」。
-每篇 Markdown 开头都带原文链接与抓取日期，
+语料来源：阳光学院教务处官网（jwc.ygu.edu.cn）公开的「学生办事指南」与「校历」，
+抓取脚本见项目外 `gtest/scrape_jwc_docs.py`。每篇 Markdown 开头都带原文链接与抓取日期，
 检索结果会把 `source` 一起返回，答案里能标出处 —— 这是「不编」的前提。
 
 用法：
@@ -25,7 +25,6 @@ import argparse
 import asyncio
 import hashlib
 import logging
-import os
 import re
 import sys
 from pathlib import Path
@@ -39,6 +38,12 @@ CHUNK_SIZE = 400      # 单块目标字数。400 字 ≈ 一段流程说明，�
 CHUNK_OVERLAP = 60    # 相邻块重叠。跨块的句子不会被切断后两边都读不懂
 MIN_CHUNK = 40        # 太短的块（「流程图」这种独立成行的词）没有检索价值，丢掉
 
+# 切块算法/入库字段的版本号。**改这里等于改语料指纹**：
+#   块文本本身带上下文头、或入库字段变了，必须让线上重新导一遍。
+#   不加版本号的话，指纹只按 *.md 内容算 —— 代码改了，库还是旧的，
+#   表现是「改了检索却一点效果都没有」，而日志干干净净。
+CHUNK_VERSION = "7"   # 7：全文第一小节若不足 MIN_CHUNK，并到下一块（原先会留成碎块）
+
 
 # 语料指纹存这里（运行时产物，不进包 —— 见 .dockerignore 与 tools/gen_structure.py）
 FINGERPRINT_FILE = DOCS_DIR.parent / ".docs_fingerprint"
@@ -48,20 +53,22 @@ def fingerprint(docs_dir: Path | str | None = None) -> str:
     """语料指纹：文件名 + 大小 + 修改时间 的哈希。
 
     ★ 为什么需要它：
-      启动自检若只判「集合是不是空的」，语料**改了**但集合非空时，
-      新增的文档永远进不去库 —— 表现为「问图书馆几点开门，系统答
-      '手册里没写'」，而手册中实际已有记载。这种错不抛异常、日志也没有痕迹。
-      因此判据为「集合为空 或 指纹变了」。
+      启动自检原来只判「集合是不是空的」。语料**改了**但集合非空时，
+      的文档永远进不去库 —— 表现为「学生问图书馆几点开门，系统答
+      '手册里没写'」，而手册里明明写了。这种错不报异常、日志也干净。
+      所以判据升级成「集合为空 或 指纹变了」。
     """
     d = Path(docs_dir or DOCS_DIR)
     if not d.is_dir():
         return ""
     h = hashlib.sha1()
+    # 版本号进指纹：切块口径变了要重导，否则线上库还是旧块（见 CHUNK_VERSION）。
+    h.update(("chunk-v" + CHUNK_VERSION).encode())
     for p in sorted(d.glob("*.md")):
         if p.name.startswith("_"):
             continue
         try:
-            # ★ 只算内容，**不算 mtime**：mtime 会随拷贝、解压、git checkout 变化，
+            # 只算内容，**不算 mtime**：mtime 会随拷贝、解压、git checkout 变化，
             #   同一份语料在开发机和服务器上会算出不同指纹 → 每次部署都白导一遍
             #   （91 块要调 8 次 embedding，白花钱白等待）。判据要的是「内容变没变」。
             h.update(p.name.encode())
@@ -110,69 +117,6 @@ def load_docs(docs_dir: Path | str | None = None) -> list:
     return out
 
 
-# ---------------------------------------------------------------------------
-# 手册目录（给「手册里都写了哪些流程」这类问题用）
-# ---------------------------------------------------------------------------
-# 文件名是**给检索看的**（保留「办理流程」「指南」等词，召回更准），
-# 念给学生听要短：`2.休学手续办理流程` -> `休学`。
-# 这张表同时承担分组：数一数就知道每类几篇，回答里不用手写「14 篇」。
-# ⚠️ 新增/改名语料时**必须同步这张表**：`tools/test_doc_catalog.py` 会逐个核对，
-#    少一条（或多一条）都会红 —— 否则回答里会漏掉新文档，学生以为没这回事。
-DOC_INDEX = {
-    "1.学分认定、置换与奖励成绩流程指南": ("教务", "学分认定与成绩置换"),
-    "2.休学手续办理流程": ("教务", "休学"),
-    "3.退学手续办理流程": ("教务", "退学"),
-    "4.复学手续办理流程": ("教务", "复学"),
-    "5.出国留学用在读及成绩均分证明办理流程": ("教务", "在读/成绩均分证明"),
-    "6.毕业、学位证明书办理流程": ("教务", "毕业/学位证明书"),
-    "7.学生（含离校待考）重修报名流程": ("教务", "重修报名"),
-    "8.学生缓考办理流程": ("教务", "缓考"),
-    "9.学生查卷申请办理流程": ("教务", "查卷"),
-    "11.学生多媒体教室申请办理流程": ("教务", "多媒体教室申请"),
-    "12.辅修报名流程": ("教务", "辅修报名"),
-    "13.转专业申请流程": ("教务", "转专业"),
-    "【全体阳光学子】新教务系统操作指南": ("教务", "新教务系统操作"),
-    "阳光学院2026-2027学年校历": ("教务", "校历"),
-    "图书馆专座管理办法": ("图书馆", "专座管理"),
-    "图书馆借阅流程": ("图书馆", "借阅"),
-    "图书馆场地借用管理办法": ("图书馆", "场地借用"),
-    "图书馆常见问题答疑": ("图书馆", "常见问题"),
-    "图书馆开放时间": ("图书馆", "开放时间"),
-    "图书馆数字资源使用指南": ("图书馆", "数字资源"),
-    "图书馆空间使用管理办法": ("图书馆", "空间使用"),
-    "图书馆自助借还": ("图书馆", "自助借还"),
-    "图书馆读者须知": ("图书馆", "读者须知"),
-    "图书馆馆藏分布": ("图书馆", "馆藏分布"),
-    "阳光学院图书馆管理办法": ("图书馆", "图书馆管理办法"),
-    "后勤工作职责": ("后勤", "后勤职责"),
-    "校园一卡通线上充值指南": ("后勤", "一卡通充值"),
-    "校园报修系统使用指南": ("后勤", "报修"),
-    "校园网准入系统密码找回方法": ("信息", "校园网密码找回"),
-}
-
-GROUP_ORDER = ("教务", "图书馆", "后勤", "信息", "其他")
-
-
-def doc_catalog(docs_dir: Path | str | None = None) -> list:
-    """按来源分组的手册目录：`[{"group": "教务", "items": ["休学", ...]}, ...]`。
-
-    只列**真实存在**的文件：目录里少了谁，回答就少谁；以后加了新文件，
-    未登记进 DOC_INDEX 的也会以文件名兜底出现在「其他」里，不会被丢弃。
-    """
-    names = [d["name"] for d in load_docs(docs_dir)]
-    have = set(names)
-    # 先按 DOC_INDEX 的书写顺序（1,2,3…），再补目录里多出来的文件。
-    # 直接按文件名排序会得到 1、11、12、13、2…，念出来像乱序。
-    ordered = [n for n in DOC_INDEX if n in have]
-    ordered += sorted(n for n in names if n not in DOC_INDEX)
-    buckets: dict[str, list] = {}
-    for name in ordered:
-        group, short = DOC_INDEX.get(name, ("其他", name))
-        buckets.setdefault(group, []).append(short)
-    return [{"group": g, "items": buckets[g]}
-            for g in GROUP_ORDER if buckets.get(g)]
-
-
 def _split_sections(md: str) -> list:
     """按二级标题切段，返回 `[(section_title, section_text)]`。
 
@@ -214,10 +158,27 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
     out, start = [], 0
     while start < len(text):
         end = min(start + size, len(text))
+        at_row = False
         if end < len(text):
             window = text[start:end]
             cut = max(window.rfind("。"), window.rfind("！"), window.rfind("？"),
                       window.rfind("；"), window.rfind("\n"))
+            # 优先在**空行**处切：表格与列表靠空行分块，按单换行切会把一张表
+            #   拦腰截断（「5 楼有什么书」拿到的第一段从 2F 中间开始）。
+            #   只要空行落在后半段就用它，宁可这一块短一点，也别切开一张表。
+            para = window.rfind("\n\n")
+            if para >= size * 0.55:
+                cut = para
+            # 再优先在**表格行尾**切（`|` + 换行）。一整张 20 行的周次表
+            #   没有空行，只能硬切；按行尾切，下一块至少从完整的一行开始 ——
+            #   否则会出现「| （日） | | 第 8 周 |…」这种半行开头，
+            #   模型读不出哪一列是哪一列。
+            row = window.rfind("|\n")
+            if row >= size * 0.45:
+                cut = row + 1
+                # 表格块**不吃重叠**：往后回退 60 字就又退回半行了，
+                #   前面的行尾对齐等于白做。表头由 build_chunks 补。
+                at_row = True
             if cut >= size * 0.55:          # 离末尾太近就不值当切（会切出极短块）
                 end = start + cut + 1
         piece = text[start:end].strip()
@@ -225,21 +186,113 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
             out.append(piece)
         if end >= len(text):
             break
-        start = max(end - overlap, start + 1)
+        start = end if at_row else max(end - overlap, start + 1)
     return out
 
 
+def _table_head(body: str) -> str:
+    """段落开头若是 markdown 表格，返回它的两行表头（列名 + 分隔行）。
+
+    ★ 一张表被切成两块之后，第二块只剩数据行「| 第 8 周 | 2026-10-26 | …」——
+      没有列名，模型只能猜哪一列是"周次"。把表头补回去，每块都能自己读懂。
+    """
+    lines = (body or "").splitlines()
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("|"):
+            if i + 1 < len(lines) and re.match(r"^\|[\s:|-]+\|$", lines[i + 1].strip()):
+                return lines[i].rstrip() + "\n" + lines[i + 1].rstrip()
+            return ""
+    return ""
+
+
+def doc_summary(md: str) -> str:
+    """读头部那行 `> 一句话：…`。没有就返回空串。
+
+    作用是给每块补一句「这篇讲什么」—— 见 `build_chunks` 的 `embed_text`。
+    """
+    for ln in (md or "").splitlines()[:12]:
+        if ln.startswith(">") and "一句话：" in ln:
+            return ln.split("一句话：", 1)[1].strip()
+    return ""
+
+
+def doc_questions(md: str) -> list:
+    """读头部那行 `> 常问：问法一 / 问法二 / …`，返回问法列表。
+
+    ## 为什么要有这一行
+
+    「一句话」解决的是「这篇讲什么」，但学生开口是**问句**：
+    「缓考要交什么材料」「图书馆几点关门」「饭卡怎么充钱」。
+    这类短问句和公文正文的词面几乎不重合 —— 问「几点关门」，
+    正文写的是「周一至周日 8:00-22:00」，一个「关门」都没有。
+
+    把这几个真实问法拼进 `embed_text`，等于给每篇语料预置了
+    「学生是这样问的」这份对照，短查询的召回明显不一样。
+
+    ★ 只在向量里用，不进 payload：把它当正文展示给用户，会看到一串
+      没头没尾的问句，反而像没答完。
+    """
+    for ln in (md or "").splitlines()[:12]:
+        if not ln.startswith(">"):
+            continue
+        for key in ("常问：", "常问:"):
+            if key in ln:
+                raw = ln.split(key, 1)[1]
+                return [q.strip() for q in re.split(r"\s*[/／]\s*", raw) if q.strip()]
+    return []
+
+
 def build_chunks(docs_dir: Path | str | None = None) -> list:
-    """把整个语料目录切成 `[{"text","source","section"}]`。"""
+    """把整个语料目录切成 `[{"text","source","section","embed_text"}]`。
+
+    `text` 是**给模型和用户看的正文**（不含元信息）；`embed_text` 是**拿去算向量**
+    的那一份，前面加了「《文档名》·小节。一句话结论」的上下文头。
+
+    ★ 为什么要分开：像「一楼总服务台 周一至周日 8:00-22:00」这样的块，正文里
+      **没有「图书馆」也没有「开门」**，只把它丢进向量空间，问「图书馆几点开门」
+      未必拉得到它。补上标题与一句话之后，短查询的命中率明显不一样。
+      但这段头不该出现在「查看依据」里 —— 那边已经有出处了，重复一遍只是噪音。
+    """
     chunks = []
     for doc in load_docs(docs_dir):
+        summary = doc_summary(doc["text"])
+        questions = doc_questions(doc["text"])
+        # 极短的小节（「说明：法定节假日全馆闭馆。」）**并进上一块**，不单独成块：
+        #   它单独入库只是一个 10 字的碎块，检索命中它反而答不出完整信息；
+        #   直接丢掉又会丢掉一条事实（节假日闭馆）。拼接是唯一不丢也不脏的做法。
+        parts: list[tuple[str, str]] = []
         for title, body in _split_sections(doc["text"]):
-            for piece in chunk_text(body):
-                chunks.append({
-                    "text": piece,
-                    "source": doc["name"],
-                    "section": title or doc["name"],
-                })
+            head_row = _table_head(body)
+            for i, piece in enumerate(chunk_text(body)):
+                # 续块若是表格数据行，把列名补回去（见 `_table_head`）
+                if i and head_row and piece.lstrip().startswith("|"):
+                    piece = head_row + "\n" + piece
+                if len(piece) < MIN_CHUNK and parts:
+                    prev_title, prev_text = parts[-1]
+                    parts[-1] = (prev_title, prev_text + "\n" + piece)
+                else:
+                    parts.append((title or doc["name"], piece))
+        # 短块并到下一块：上面的合并只能往后并，**全文第一小节就短**时没有
+        #   「上一块」，于是「一站式服务平台 → 旁听服务、免听服务。」这种 30 字的
+        #   小节会单独入库 —— 它是一条真事实，丢了可惜，可单独成块又答不出完整信息。
+        #   （扫校历、办事流程里这种"一节只有一行"的写法很多。）
+        if len(parts) > 1 and len(parts[0][1]) < MIN_CHUNK:
+            _t0, _p0 = parts.pop(0)
+            parts[0] = (parts[0][0], _p0 + "\n" + parts[0][1])
+        for title, piece in parts:
+            head = f"《{doc['name']}》·{title}。"
+            if summary:
+                head += summary
+            # 学生问法进向量、不进正文：短查询（「几点关门」）靠它命中，
+            #   展示时它是噪音（一串问句看着像没答完）。
+            if questions:
+                head += "常问：" + " / ".join(questions) + "。"
+            chunks.append({
+                "text": piece,
+                "source": doc["name"],
+                "section": title,
+                "embed_text": (head + "\n" + piece)[:1200],
+            })
     return chunks
 
 
@@ -266,6 +319,14 @@ async def ingest(rebuild: bool = False, docs_dir: Path | str | None = None) -> d
 
     written = await q.add_docs(chunks)
     stats = q.docs_stats()
+    # 语料变了，字面索引（BM25）必须跟着重建，否则「向量答得出、字面答旧料」。
+    #   放在写库成功之后：写失败时索引仍对应旧库，两边至少是一致的。
+    if written > 0:
+        try:
+            from services import bm25_docs
+            bm25_docs.reset()
+        except Exception as e:                  # noqa: BLE001 —— 重建失败不影响导入
+            logger.warning("字面索引重置失败（下次查询会自建）：%s", e)
     return {
         "ok": written > 0,
         "files": files,

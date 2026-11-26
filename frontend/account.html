@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>账号设置 · 校园 AI 助手</title>
-  <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
+  <title>我的 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,134 +22,195 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261115o" />
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
 </head>
 <body>
-  <div class="container">
+  <main id="main" class="container acc-page">
     <div class="page-head">
       <div>
-        <h1><span class="h-ico" data-icon="user" data-icon-size="22"></span>账号设置</h1>
-        <p class="muted" id="acc-sub">在这里修改昵称、密码，或注销账号。</p>
+        <h1><span class="h-ico" data-icon="user" data-icon-size="22"></span>我的</h1>
+        <p class="muted" id="acc-sub">账号、偏好与数据。点开一行就能改。</p>
       </div>
-      <!-- 「返回主页」由 common.js 的 injectBackHome() 统一注入：
-           写死 href="index.html" 的话，管理员在用户视图点它会丢掉 ?view=user，
-           而且会和注入的那个并排出现两个。 -->
+      <!-- 这里此前写死了一个 href="index.html" 的「返回主页」：
+           全站由 common.js 的 injectBackHome 注入同一个按钮（管理员指向 admin.html），
+           两个并排出现，管理员点上面那个就回到了用户主页。删掉，只留注入的那一个。
+-->
     </div>
 
-    <!-- 1. 基本信息 -->
-    <div class="card acc-card">
-      <h3 class="acc-title">基本信息</h3>
-      <div class="row acc-row">
-        <div class="field acc-col">
-          <label>用户名（登录用，不可修改）</label>
-          <div class="plan-box acc-readonly" id="acc-username">—</div>
-        </div>
-        <div class="field acc-col">
-          <label>昵称（显示名，可修改）</label>
-          <input id="acc-nickname" maxlength="32" placeholder="2-32 个字符" />
-        </div>
+    <!-- 身份卡：头像 + 昵称 + 用户名。
+         改版：此前「基本信息 / 修改密码」各占一张卡、三排输入框常驻
+           平时没人改密码，它们却一直挡在页面上（手机要滚两屏才看到「注销」）。
+           现在页面只留**一行一件事**，输入框都在点开的小窗里。
+-->
+    <section class="card acc-hero" aria-labelledby="acc-name">
+      <span class="acc-avatar" aria-hidden="true" id="acc-avatar">?</span>
+      <div class="acc-hero-main">
+        <h2 class="acc-name" id="acc-name">—</h2>
+        <p class="acc-hero-sub">
+          <span id="acc-username">—</span>
+          <span class="acc-sep" id="acc-sep" aria-hidden="true">·</span>
+          <span id="acc-role">普通用户</span>
+        </p>
       </div>
-      <p class="muted acc-note">
-        昵称要和其他人的用户名、昵称都不重复，否则保存会失败。
-      </p>
-      <button class="btn" id="btn-save-nick">保存昵称</button>
-    </div>
+      <span class="acc-tag" id="acc-admin-tag" hidden>管理员</span>
+    </section>
 
-    <!-- 2. 修改密码 -->
-    <div class="card acc-card">
-      <h3 class="acc-title">修改密码</h3>
-      <div class="field">
-        <label>原密码</label>
-        <input id="acc-old-pwd" type="password" autocomplete="current-password"
-          placeholder="请输入当前密码" />
+    <!-- 1. 账号：昵称、邮箱与密码都在小窗里改 -->
+    <section class="acc-group" aria-labelledby="acc-g-account">
+      <h2 class="acc-group-title" id="acc-g-account">账号</h2>
+      <div class="card acc-card">
+        <button class="acc-row" id="row-nick" type="button">
+          <span class="acc-row-label">昵称</span>
+          <span class="acc-row-value" id="acc-nick-value">—</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+        <!-- 邮箱：忘记密码时收验证码用。
+             没填 = 不能用验证码找回 —— 这是产品口径，提示写在这张卡下面。
+-->
+        <button class="acc-row" id="row-email" type="button">
+          <span class="acc-row-label">邮箱</span>
+          <span class="acc-row-value" id="acc-email-value">未填写</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+        <button class="acc-row" id="row-pwd" type="button">
+          <span class="acc-row-label">登录密码</span>
+          <span class="acc-row-value">已设置</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
       </div>
-      <div class="row acc-row">
-        <div class="field acc-col">
-          <label>新密码</label>
-          <input id="acc-new-pwd" type="password" autocomplete="new-password"
-            placeholder="至少 6 位" />
+      <p class="acc-foot-note" id="email-note">
+        邮箱只用于<b>忘记密码</b>时收验证码；不填的话，忘了密码就再也找不回来了。
+      </p>
+    </section>
+
+    <!-- 2. 偏好：两项开关直接拨，语音方式这种要选的才开小窗。
+         这几项都存**本机**（localStorage），不是账号数据：
+            同一台电脑换账号互不影响，换台设备各自决定。
+-->
+    <section class="acc-group" aria-labelledby="acc-g-pref">
+      <h2 class="acc-group-title" id="acc-g-pref">偏好</h2>
+      <div class="card acc-card">
+        <div class="acc-row acc-row-static">
+          <div class="acc-row-txt">
+            <p class="acc-row-label" id="today-switch-label">首页「今天」卡片</p>
+            <p class="acc-row-hint" id="today-desc">关掉后首页直接从功能卡开始。</p>
+            <p class="acc-row-hint" id="today-hint" hidden>已关闭 —— 回到首页看看，这张卡不会再出现。</p>
+          </div>
+          <label class="switch" for="toggle-today-deck">
+            <input type="checkbox" id="toggle-today-deck" role="switch"
+                   aria-labelledby="today-switch-label" aria-describedby="today-desc" />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
         </div>
-        <div class="field acc-col">
-          <label>确认新密码</label>
-          <input id="acc-new-pwd2" type="password" autocomplete="new-password"
-            placeholder="请再输入一遍" />
+
+        <!-- 小Y 要不要出现。
+             「不要就没这功能，不挡屏幕」：关掉 = 地图页右下角那颗球整个不出现，
+               不是把它藏一半、也不是只把问候收起来。
+             状态记本机（键 yFabOn），和地图页「我的位置」那一排的滑块**同一个键** ——
+               两处都能改，谁改都立刻生效。
+             名字就叫「小Y语音助手」：不要写成
+               「地图页的小Y助手」这种按位置起的名，用户认的是这个叫法。
+-->
+        <div class="acc-row acc-row-static">
+          <div class="acc-row-txt">
+            <p class="acc-row-label" id="y-fab-label">小Y语音助手</p>
+            <p class="acc-row-hint" id="y-fab-desc">地图页右下角那颗球，关掉就不出现。</p>
+            <p class="acc-row-hint" id="y-fab-hint" hidden>已关闭 —— 地图页不再出现小Y，想用就回这里打开。</p>
+          </div>
+          <label class="switch" for="toggle-y-fab-acc">
+            <input type="checkbox" id="toggle-y-fab-acc" role="switch"
+                   aria-labelledby="y-fab-label" aria-describedby="y-fab-desc" />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
         </div>
+        <button class="acc-row" id="row-voice" type="button">
+          <span class="acc-row-label">小Y的说话方式</span>
+          <span class="acc-row-value" id="acc-voice-value">点一下说话</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+
       </div>
-      <p class="pw-hint" id="acc-pwd-hint"></p>
-      <button class="btn" id="btn-save-pwd">修改密码</button>
-    </div>
+      <!-- 三项都是本机偏好：换台电脑就是默认样子。写在这里，免得有人以为
+           "关掉后账号也跟着关，换设备还这样"。 -->
+      <p class="acc-foot-note">只在这台设备生效，不跟账号走。</p>
+    </section>
 
-    <!-- 3. 使用引导（管理端也有自己的一套，见 common.js 的 guideSteps） -->
-    <div class="card acc-card" id="card-guide">
-      <h3 class="acc-title">使用引导</h3>
-      <p class="muted acc-note-top">
-        第一次登录时走过一遍的分步提示，可以随时重看 —— 它会指着页面上真实的位置走，
-        不是一屏说明书。
-      </p>
-      <button class="btn ghost sm" id="btn-replay-guide">
-        <span class="h-ico" data-icon="compass" data-icon-size="16"></span> 重新观看引导
-      </button>
-    </div>
+    <!-- 3. 更多：引导重播（管理端也有一套，见 common.js 的 guideSteps）、
+           意见反馈（管理员整张收起来 —— 他是**收**反馈的那一方）、
+           管理员视角切换（默认 hidden，由 account.js 按 is_admin 打开）。 -->
+    <section class="acc-group" aria-labelledby="acc-g-more">
+      <h2 class="acc-group-title" id="acc-g-more">更多</h2>
+      <div class="card acc-card">
+        <button class="acc-row" id="btn-replay-guide" type="button">
+          <span class="acc-row-label">新手引导</span>
+          <span class="acc-row-value">重新看一遍</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+        <a class="acc-row" id="card-feedback" href="feedback.html">
+          <span class="acc-row-label">意见反馈</span>
+          <span class="acc-row-value">提建议 · 看回复</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </a>
+        <!-- 视角跟着当前所在的一侧反过来：在管理视角 -> 进用户视图；反之亦然。
+             这只是显示开关，权限仍在后端 /api/admin/* 的 get_admin_user。
+-->
+        <a class="acc-row" id="card-view" href="admin.html" hidden>
+          <span class="acc-row-label" id="card-view-title">管理员视图</span>
+          <span class="acc-row-value" id="card-view-label">进入管理员视图</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </a>
+      </div>
+    </section>
 
-    <!-- 4. 意见反馈：给普通用户；管理员是「收」反馈的那一方，整张不显示（account.js 控制） -->
-    <div class="card acc-card" id="card-feedback">
-      <h3 class="acc-title">意见反馈</h3>
-      <p class="muted acc-note-top">
-        用着不顺手的地方、想要的功能，都可以提。<b>管理员会回复</b>，回复和你的历史反馈
-        都能在反馈页里看到。
+    <!-- 4. 危险区：注销（管理员换成退出登录）。
+         说明文字放在卡片**外面**：它是解释，不是可点的行。 -->
+    <section class="acc-group acc-group-danger" id="acc-danger-group"
+             aria-labelledby="acc-g-danger">
+      <h2 class="acc-group-title" id="acc-g-danger">危险区</h2>
+      <div class="card acc-card danger-zone" id="acc-danger-card">
+        <button class="acc-row acc-row-danger" id="btn-delete" type="button">
+          <span class="acc-row-label" id="danger-title">注销账号</span>
+          <span class="acc-row-value">永久删除全部数据</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+        <button class="acc-row" id="row-logout" type="button" hidden>
+          <span class="acc-row-label">退出登录</span>
+          <span class="acc-chev" aria-hidden="true"></span>
+        </button>
+      </div>
+      <p class="acc-foot-note" id="danger-note">
+        注销会<b>永久删除</b>账号和全部数据，无法恢复；只想换账号请用顶栏「退出」。
       </p>
-      <a class="btn ghost sm" href="feedback.html">
-        <span class="h-ico" data-icon="chat" data-icon-size="16"></span> 我要反馈
-      </a>
-    </div>
-
-    <!-- 5. 视角切换：只有管理员账号看得到（默认 hidden，由 account.js 按 is_admin 打开）。
-         ★ 这张卡不是固定的「进入后台」，而是**跟着当前视角反过来**：
-           在管理视角 -> 进入用户视图；在用户视角 -> 进入管理员视图。
-         ⚠️ 这只是显示开关，权限仍在后端 /api/admin/* 的 get_admin_user。 -->
-    <div class="card acc-card" id="card-view" hidden>
-      <h3 class="acc-title" id="card-view-title">切换视图</h3>
-      <p class="muted acc-note-top" id="card-view-note">
-        管理员可以随时看用户那边是什么样子，也能一键回来。
-      </p>
-      <a class="btn ghost sm" href="admin.html" id="card-view-link">
-        <span class="h-ico" data-icon="target" data-icon-size="16"></span>
-        <span id="card-view-label">进入管理员视图</span>
-      </a>
-    </div>
-
-    <!-- 6. 注销账号（管理员看不到注销按钮，整段换成「不能注销」的说明，见 account.js） -->
-    <div class="card acc-card danger-zone">
-      <h3 class="acc-title" id="danger-title">注销账号</h3>
-      <p class="muted acc-note-top" id="danger-note">
-        注销会<b>永久删除</b>你的账号，以及账号下的全部数据（课表、对话、测评、反馈等），无法恢复。
-        如果只是想换个账号登录，用下面的「退出登录」即可，不需要注销。
-      </p>
-      <p class="muted acc-note-top" id="danger-admin-note" hidden>
+      <p class="acc-foot-note" id="danger-admin-note" hidden>
         管理员账号<b>不能注销</b>：它是数据大屏与反馈处理的唯一入口，删掉就没人能管后台
-        （而且启动时会按配置重新建出来，等于没删）。要退出请用下面的「退出登录」；
+        （而且启动时会按配置重新建出来，等于没删）。要退出请用上面的「退出登录」；
         确需更换管理员，请改 <code>.env</code> 里的 <code>ADMIN_USERNAME</code> 并用新账号重启。
       </p>
-      <div class="row" style="gap:10px; flex-wrap:wrap;">
-        <button class="btn ghost" id="btn-logout"
-                onclick="clearToken(); location.href='login.html'">退出登录</button>
-        <button class="btn danger" id="btn-delete">注销账号</button>
+    </section>
+  </main>
+
+  <!-- 小窗：改昵称 / 改密码 / 语音方式 / 注销确认都往这一个壳子里填。
+       桌面居中、手机从底部升起；Esc、点遮罩、点 × 都能关。 -->
+  <div class="dlg-mask" id="dlg" hidden>
+    <div class="dlg" role="dialog" aria-modal="true"
+         aria-labelledby="dlg-title" aria-describedby="dlg-desc">
+      <div class="dlg-head">
+        <h2 class="dlg-title" id="dlg-title">修改</h2>
+        <button class="dlg-x" id="dlg-x" type="button" aria-label="关闭">
+          <span aria-hidden="true">×</span>
+        </button>
       </div>
+      <p class="dlg-desc" id="dlg-desc" hidden></p>
+      <div class="dlg-body" id="dlg-body"><!-- 动态内容 --></div>
+      <div class="dlg-foot" id="dlg-foot" hidden><!-- 动态按钮 --></div>
     </div>
   </div>
 
-  <!-- 注销确认弹窗 -->
-  <div class="modal-mask" id="modal">
-    <div class="modal">
-      <span class="close" id="modal-close">×</span>
-      <h3 id="modal-title">注销账号</h3>
-      <div id="modal-body"><!-- 动态内容 --></div>
-    </div>
-  </div>
-
-  <script src="js/config.js?v=20261115o"></script>
-  <script src="js/icons.js?v=20261115o"></script>
-  <script src="js/common.js?v=20261115o"></script>
-  <script src="js/account.js?v=20261115o"></script>
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/account.js?v=20261126a"></script>
 </body>
 </html>

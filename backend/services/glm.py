@@ -3,9 +3,9 @@
 设计要点：
   1. **未配置 key 时自动降级**：直接返回空串，由上层走占位文案。
      这样别人拿到项目不填 key 也能跑通全流程，不会一打开就报错。
-  2. **所有异常都被捕获并降级**：网络不通、key 失效、额度用尽……
-     任何情况都不应使页面空白。出错时打印一行日志便于排查。
-  3. **超时要给够**（见下方超时说明）。
+  2. **所有异常都被吞掉并降级**：网络不通、key 失效、额度用尽……
+     任何情况都不应该让页面白屏。出错时打印一行日志便于排查。
+  3. **超时要给够**（见下方 TIMEOUT 说明）。这是注意点，别再调小。
 
 关于模型：
   glm-4-flash 是官方承诺「永久免费、不限量」的对话模型，适合本项目。
@@ -13,15 +13,16 @@
 
 ## 超时为什么是 180 秒
 
-生成计划约需 **70 秒**（7 天、每天若干时段，输出近 1900 字）。
-超时设得过短（如 60 秒）会在长输出上必然触发，表现为每次都降级成本地占位计划。
+原先设 60 秒，结果「生成计划」要 **69.6 秒**（生成 7 天、每天若干时段，
+输出近 1900 字），正好卡在超时线上 —— 表现为每次都降级成本地占位计划，
+日志里刷「GLM 请求超时（60s）」，用户看到的是「生成计划用不了」。
 
-关键点：**超时不是「网络慢」，而是「输出长」**。模型逐字输出，
-输出越长总耗时越长，与网速关系不大。7 天计划约 70 秒；
-14 天需要 140 秒以上。
+这里有个容易忽略的点：**超时不是「网络慢」，而是「输出长」**。
+大模型是一个字一个字往外吐的，输出越长总耗时越长，跟网速关系不大。
+7 天计划 ≈ 70 秒；用户如果把天数调到 14 天，就要 140 秒以上。
 
-因此：
-  - 默认超时取 **180s**，覆盖 14 天计划的量级；
+所以：
+  - 默认超时从 60s 提到 **180s**，覆盖 14 天计划的量级；
   - httpx 的 timeout 用元组分别设置（连接 / 读取），
     让「连不上」能快速失败，而「在慢慢输出」不被打断。
 
@@ -29,7 +30,9 @@
 不是整个请求的总时长。所以 read=180 表示「超过 180 秒没吐出新数据才算超时」，
 只要模型在持续输出就不会误杀 —— 这正是要的行为。
 """
+import json
 import logging
+import time
 
 import httpx
 
@@ -90,14 +93,81 @@ async def glm_chat(messages: list, temperature: float = 0.8,
     return (msg.get("content") or "").strip()
 
 
+async def glm_chat_stream(messages: list, temperature: float = 0.8,
+                          timeout: float = DEFAULT_READ_TIMEOUT,
+                          max_tokens: int | None = None,
+                          model: str | None = None):
+    """流式调用 GLM，**逐段 yield 文本**（async generator）。
+
+    为什么单独开一条：情绪陪伴里那 2~3 秒的空白是最难熬的 ——
+    人对着一个不动的气泡，很容易以为对面没在听。流式让第一个字
+      在 0.4~0.8 秒就出现，剩下的字跟着往外走，等待感基本消失。
+
+    与 `glm_chat` 的约定一致：
+      · 未配置 key → 什么都不 yield（调用方走占位文案）；
+      · 出错 → 打一行日志，**已吐出的部分保留**，不再抛异常。
+        宁可给半句话，也别把已经显示出来的字抹掉。
+
+    ⚠️ 读取超时是「两次数据之间的间隔」，不是总时长 ——
+       模型只要还在吐字就不会被误杀（与 `_post_chat` 同一个理由）。
+    """
+    if not is_configured():
+        logger.info("未配置 GLM_API_KEY，流式对话降级为占位文案。")
+        return
+
+    base = settings.GLM_BASE_URL.rstrip("/") + "/"
+    url = base + "chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.GLM_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload: dict = {
+        "model": model or settings.GLM_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": True,
+    }
+    if max_tokens:
+        payload["max_tokens"] = max_tokens
+
+    to = httpx.Timeout(timeout, connect=DEFAULT_CONNECT_TIMEOUT)
+    try:
+        async with httpx.AsyncClient(timeout=to) as client:
+            async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                if resp.status_code != 200:
+                    body = (await resp.aread()).decode("utf-8", "replace")[:200]
+                    logger.warning("GLM 流式返回 %s：%s", resp.status_code, body)
+                    return
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue          # 空行、注释行、心跳，跳过
+                    chunk = line[5:].strip()
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(chunk)
+                    except ValueError:
+                        continue          # 半行 JSON（极少见）：跳过，别中断整段
+                    choices = obj.get("choices") or []
+                    if not choices:
+                        continue
+                    piece = (choices[0].get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
+    except httpx.TimeoutException:
+        logger.warning("GLM 流式超时（%.0fs 无新数据），保留已输出部分。", timeout)
+    except Exception as e:
+        logger.warning("GLM 流式失败，保留已输出部分：%s: %s", type(e).__name__, e)
+
+
 async def _post_chat(url: str, headers: dict, payload: dict, timeout: float) -> dict:
     """POST 一次 chat/completions，返回 assistant 的 **message 字典**；失败返回 {}。
 
     为什么单独抽出来：`glm_chat` 只要 content 纯文本，而 **function calling 必须拿到
     完整的 message**（`tool_calls` 就挂在 message 上，只取 content 会把调用请求丢掉）。
-    两边共用同一套超时与降级策略，避免"两条路径行为不一致"这类难以定位的缺陷。
+    两边共用同一套超时与降级策略，避免"两条路径行为不一致"这种最难查的 bug。
 
-    所有异常一律捕获并返回 {}（与 glm_chat 的降级策略一致：任何情况都不应使页面空白）。
+    所有异常一律吞掉并返回 {}（与 glm_chat 的降级哲学一致：任何情况都不该让页面白屏）。
     """
     # 连接 10 秒快速失败，读取按传入值（长文本生成要等得起）
     to = httpx.Timeout(timeout, connect=DEFAULT_CONNECT_TIMEOUT)
@@ -112,19 +182,6 @@ async def _post_chat(url: str, headers: dict, payload: dict, timeout: float) -> 
             if not choices:
                 logger.warning("GLM 返回体没有 choices：%s", str(data)[:200])
                 return {}
-            # ★ 每次成功返回都记录 usage（见 services/usage.py），
-            #   使 token 消耗与成本可查询；评测报告中的成本数据即来自该记录。
-            try:
-                from services import usage as _usage
-                _u = data.get("usage") or {}
-                _usage.record(
-                    model=data.get("model") or payload.get("model") or "",
-                    prompt_tokens=_u.get("prompt_tokens") or 0,
-                    completion_tokens=_u.get("completion_tokens") or 0,
-                    total_tokens=_u.get("total_tokens"),
-                )
-            except Exception:                   # noqa: BLE001 —— 埋点失败不影响对话
-                logger.debug("记录 token 用量失败", exc_info=True)
             return choices[0].get("message") or {}
     except httpx.TimeoutException:
         logger.warning("GLM 请求超时（读取 %.0fs 无新数据），降级为占位文案。", timeout)
@@ -185,11 +242,30 @@ async def glm_chat_tools(messages: list, tools: list,
     return await _post_chat(url, headers, payload, timeout)
 
 
+# ============================================================================
+# Embedding 熔断
+# ----------------------------------------------------------------------------
+# 为什么必须熔断：embedding 是**付费资源**，余额不足时上游返回 429。
+# 原先的行为是每条消息先试 embedding-3（约 1.5s）再试 embedding-2（约 1.5s）
+# 两次都 429 才放弃 —— 单次对话白等 3 秒。而情绪页是流式接口，这 3 秒
+# **正好卡在首字之前**（验证单路首字 9.9s，空载约 6s）。
+# 8 路并发时同一秒能打出 6 次无效请求，还可能触发上游更严格的限速。
+#
+# 策略：失败后 60 秒内直接返回 []，不再打上游；期间每 8 秒只放一个请求探路
+# （其余并发请求看到「探路中」也直接跳过），成功一次就自动清零。
+# 记忆本身已经 fail-soft（检索/写入失败不影响对话），熔断只是止损。
+# ============================================================================
+_EMBED_BACKOFF = 60.0        # 失败后停多久
+_EMBED_PROBE = 8.0           # 探测窗口：同一时刻只放一个请求去试
+_embed_down_until = 0.0      # monotonic 时间戳：在此之前直接返回 []
+_embed_probe_until = 0.0     # monotonic 时间戳：已有请求在探路
+
+
 async def glm_embed(texts: list, timeout: float = 30.0) -> list:
     """把一批文本向量化（智谱 Embedding 接口，OpenAI 兼容）。
 
     主要用于情绪陪伴的长期记忆检索：把聊过的话转成向量存进 Qdrant，
-    下次对话时按语义相似度找回相关片段，让 AI 记得用户此前说过什么。
+    下次对话时按语义相似度找回相关片段，让 AI 记得用户原先说过什么。
 
     Args:
         texts: 待向量化的文本列表。空列表直接返回 []。
@@ -199,10 +275,20 @@ async def glm_embed(texts: list, timeout: float = 30.0) -> list:
         与输入等长的向量列表；**未配置 key 或调用失败时返回 []**（长度不匹配也返回 []），
         调用方据此跳过记忆检索，不影响正常对话。
     """
+    global _embed_down_until, _embed_probe_until
+
     if not texts:
         return []
     if not is_configured():
         return []
+
+    now = time.monotonic()
+    if now < _embed_down_until:
+        return []
+    if now < _embed_probe_until:
+        # 已经有一个请求在探路，别一起打上游（并发时最容易把限速打满）
+        return []
+    _embed_probe_until = now + _EMBED_PROBE
 
     base = settings.GLM_BASE_URL.rstrip("/") + "/"
     url = base + "embeddings"
@@ -232,24 +318,42 @@ async def glm_embed(texts: list, timeout: float = 30.0) -> list:
                 items = sorted(items, key=lambda x: x.get("index", 0))
                 vecs = [it.get("embedding") or [] for it in items]
                 if len(vecs) == len(texts) and all(vecs):
+                    # 成功一次就恢复：不必等冷却期结束
+                    _embed_down_until = 0.0
+                    _embed_probe_until = 0.0
                     return vecs
         except httpx.TimeoutException:
             logger.warning("GLM Embedding(%s) 超时（%.0fs）。", model, timeout)
         except Exception as e:
             logger.warning("GLM Embedding(%s) 失败：%s: %s", model, type(e).__name__, e)
+
+    # 两个模型都没成功：进入冷却，不要让后续每条消息都白等两次
+    _embed_down_until = time.monotonic() + _EMBED_BACKOFF
+    _embed_probe_until = 0.0
+    logger.warning(
+        "Embedding 连续失败，%.0f 秒内跳过向量化（长期记忆暂时不可用，"
+        "对话不受影响）。请检查 GLM 余额 / 资源包。", _EMBED_BACKOFF,
+    )
     return []
 
 
+# 免费视觉模型白名单：只有 flash。
+# 付费的 glm-4v / glm-4v-plus 不许出现在任何调用链里。
+#   失物识图（lostfound_vision._vision_models）与本文件的默认链都以它为准。
+FREE_VISION_MODELS = ("glm-4v-flash",)
+
+
 async def glm_vision(image_b64: str, prompt: str, timeout: float = 90.0,
-                     models: tuple | None = None, max_tokens: int = 0) -> str:
+                     models: tuple | None = None, max_tokens: int = 0,
+                     temperature: float = 0.1) -> str:
     """让视觉模型看图并返回文本（用于课表截图识别）。
 
     Args:
         image_b64: 图片的 base64（**不带** data:image/...;base64, 前缀）。
         prompt: 给模型的指令。
         timeout: 超时秒数。识别课表图比普通对话慢，默认放宽到 90 秒。
-        models: 依次尝试的视觉模型。默认取 .env 的 GLM_VISION_MODEL 打头，
-                后面跟 glm-4v-flash / glm-4v 兜底。
+        models: 依次尝试的视觉模型。默认取 .env 的 GLM_VISION_MODEL，
+                但只有名字带 flash 的会留下（付费模型一律挡掉）。
         max_tokens: 输出上限。**0 表示不传该参数、用服务端默认值**。
                     GLM 的视觉模型对上限卡得很死（glm-4v-flash 最多 1024、
                     其他最多 2048），传大了直接 400，所以这里保守地不传，
@@ -264,11 +368,16 @@ async def glm_vision(image_b64: str, prompt: str, timeout: float = 90.0,
         logger.info("未配置 GLM_API_KEY，图片识别不可用。")
         return ""
 
-    # 组装候选模型：配置项优先，其余按「免费→付费」补位，去重保序
+    # 只走免费视觉模型（用户 ：「不要切付费模型」）。
+    #   glm-4v / glm-4v-plus 是付费的，**不许**进候选链：这里原先写的是
+    #   `[preferred, flash, glm-4v, glm-4v-plus]`，flash 一失败（图太大、
+    #   当日额度到顶）就静默切到付费模型 —— 课表识图这条路会直接产生账单。
+    #   失物识图的 `_vision_models()` 早就是这么挡的，两条路现在同源。
+    #   代价：flash 全失败时返回空串，前端提示「识别失败，手动填一下」。
     if models is None:
         preferred = (getattr(settings, "GLM_VISION_MODEL", "") or "").strip()
-        chain = [preferred, "glm-4v-flash", "glm-4v", "glm-4v-plus"]
-        models = tuple(dict.fromkeys([m for m in chain if m]))
+        chain = [preferred, *FREE_VISION_MODELS]
+        models = tuple(dict.fromkeys(m for m in chain if m and "flash" in m.lower()))
 
     base = settings.GLM_BASE_URL.rstrip("/") + "/"
     url = base + "chat/completions"
@@ -285,7 +394,7 @@ async def glm_vision(image_b64: str, prompt: str, timeout: float = 90.0,
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": content}],
-            "temperature": 0.1,      # 识别任务要稳定，别发挥
+            "temperature": temperature,   # 识别任务要稳定，别发挥
             "stream": False,
         }
         if max_tokens:

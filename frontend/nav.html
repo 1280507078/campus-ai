@@ -3,14 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>天气地图导航 · 校园 AI 助手</title>
-  <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
-  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
-       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
-       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+  <title>天气地图导航 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
   <script>
     (function () {
       try {
@@ -22,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261115o" />
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
 </head>
 <body>
   <main id="main" class="container">
@@ -33,27 +31,80 @@
       </div>
     </div>
 
-    <!-- 两个页签，与「学业规划」那一排同一个写法：
-         地图和食堂是同一件事的两个看法 —— 一个是「怎么走」，一个是「有什么吃的」 -->
+    <!-- 两个页签，和「学习规划」那一排同一个写法（时间表 / 待办 / 日程提醒 / 学业规划）：
+         地图和食堂是同一件事的两个看法 —— 一个是「怎么走」，一个是「有什么吃的」。
+         食堂档口是**开发包独有**的模块（竞赛包没有这块）。
+-->
     <div class="subnav-row">
       <a class="subnav-pill active" href="nav.html">地图导航</a>
       <a class="subnav-pill" href="canteen.html">食堂档口</a>
+      <!-- 失物招领：启事只写地点，不再从公告板带 ?to= 跳回本页
+-->
+      <a class="subnav-pill" href="lostfound.html">失物招领</a>
     </div>
 
     <!-- 天气提示（API 空：先占位） -->
     <div class="weather-tip" id="weather-tip">
-      <b><span class="h-ico" data-icon="weather" data-icon-size="20"></span>今日天气</b>
-      <div id="weather-text" class="muted" style="margin-top:6px;">正在获取天气提示…（接入高德 + GLM 后展示温度与是否带伞）</div>
+      <b><span class="h-ico" id="weather-ico" data-icon="weather" data-icon-size="20"></span>今日天气</b>
+      <div id="weather-text" class="muted" style="margin-top:6px;">正在获取实时天气…</div>
     </div>
 
     <div class="map-layout">
       <!-- 左栏：地图。sticky 固定在视口高度内，滚页面时地图不跑掉。 -->
       <div class="card map-pane">
-        <div id="map"></div>
+        <!-- 包一层是为了让「你在哪」浮在**地图上**（绝对定位）。
+             放在按钮排下面的话，一屏放不下就要滚动才看得见 ——
+             而这个提示恰恰是"现在就要点一下"的东西，不能藏在折叠下面。
+-->
+        <div class="map-wrap">
+          <div id="map"></div>
+          <!-- 定位不准时才出现（JS 控制 hidden）：直接点用户在哪一栋。
+               比"在地图上找到自己那栋楼再点一下"快得多，也不用先知道楼叫什么。
+-->
+          <div class="where-pick" id="where-pick" hidden>
+            <span class="where-pick-t" id="where-pick-t">定位不准，你在哪？</span>
+            <div class="where-pick-list" id="where-pick-list"><!-- JS 生成 --></div>
+          </div>
+        </div>
         <!-- 类型筛选：点一下只看某一类点位，再点一次恢复全部 -->
         <div class="type-filter" id="type-filter"><!-- JS 生成 --></div>
-        <div class="row" style="margin-top:10px; gap:10px;">
+        <div class="row map-actions" style="margin-top:10px;">
           <button class="btn ghost" onclick="clearRoute()">清除路线</button>
+          <button class="btn ghost" type="button" onclick="locateMe()" aria-label="定位到我">
+            <span class="h-ico" data-icon="target" data-icon-size="16"></span> 定位到我
+          </button>
+          <!-- 定位飘了就地校正：算法只能猜最近的点位，人点一下一定对。
+               这排是**常驻**的（不导航时也要能校正），所以和行走面板里那个
+               用同一个 data-pickme 标记，JS 统一改按下态。 -->
+          <button class="btn ghost" type="button" data-pickme onclick="togglePickMe()">自己点位置</button>
+          <!-- 自动定位开关：进页面自动定位 + 吸附到最近点位。
+               勾选状态记在 localStorage（关过一次就记住，别每次刷新都问）。 -->
+          <!-- 和下面「小Y语音助手」用同一个滑动开关样式（.y-switch）：
+               此前这个是浏览器原生的方勾，旁边是紫色胶囊 —— 同一排两个开关
+               长得不一样，看着像一个是开关、一个是复选框。
+-->
+          <span class="auto-locate y-switch">
+            <input type="checkbox" id="auto-locate" onchange="onAutoLocateToggle()" />
+            <label for="auto-locate">自动定位</label>
+          </span>
+          <!-- 小Y语音助手的显示开关。
+               和上面「自动定位」同一排：都在「我的位置」这组控制里，改的都是
+                 "我自己这块要不要出现什么"。状态记本机 —— 关掉的人多半是嫌挡视线，
+                 下次进来还挡着就是没记住。
+               只管看不看得见（球 + 面板），不管念不念出来：
+                 念不念由对话里说「别念了 / 念给我听」控制。
+               叫法统一「小Y语音助手」（和「我的」页那一行同名）——
+                 两处指的是同一个东西，名字不一样会让人以为是两个开关。
+-->
+          <span class="auto-locate y-switch">
+            <input type="checkbox" id="y-fab-toggle" checked />
+            <label for="y-fab-toggle">小Y语音助手</label>
+          </span>
+          <!-- 失物招领入口只留页头那排页签。
+               地图按钮排是「和地图本身有关」的动作用，多挂一个跳走的链接会让这排说不清。
+-->
+          <!-- 食堂入口已经挪到页头的「食堂档口」页签，这里不再重复放按钮
+-->
         </div>
       </div>
 
@@ -62,15 +113,19 @@
            让它内部滚而不是把整页往下顶 —— 页面高度锁在视口内，
            地图和输入框始终停在原地，看路线不用来回滚。 -->
       <div class="card side-pane">
-        <div class="nav-setup">
-        <h3>导航设置</h3>
+        <h2>导航设置</h2>
         <p class="muted" style="margin:-4px 0 12px;">
-          点左边地图上的标记，就会自动填进你<b>刚点过</b>的那个框（看框的高亮）。
+          也可以直接点地图上的点，会填进<b>刚点过</b>的那个框。
         </p>
         <div class="field">
-          <label for="origin">起点（留空 = 用校内默认出发点）</label>
+          <label for="origin">起点（留空 = 用我的位置）</label>
           <input id="origin" list="building-options" autocomplete="off"
-                 placeholder="留空就默认从图书馆出发" />
+                 placeholder="留空就用我的位置出发" />
+          <!-- 定位没拿到时才出现：不自动替换起点，由用户点一下确认 -->
+          <p class="origin-fallback" id="origin-fallback" hidden>
+            <span class="origin-fallback-text" id="origin-fallback-text">定位不可用</span>
+            <button type="button" class="btn ghost sm" onclick="useDefaultOrigin()">改用图书馆出发</button>
+          </p>
         </div>
         <div class="field">
           <label for="dest">终点（教学楼 / 宿舍 / 食堂 / 图书馆…）</label>
@@ -81,35 +136,167 @@
         <datalist id="building-options"><!-- JS 生成 --></datalist>
 
         <p class="muted" style="margin:-4px 0 10px;font-size:12.5px;">
-          <b>起点留空</b>就默认从图书馆出发（可在起点里改成任意校内地名）；
-          校内道路都走真实路网，比如去图书馆或游泳馆也能导航。
+          <b>起点留空</b>就用「我的位置」出发；拿不到定位会原地提示你，
+          不会自动换成别的起点。校内道路都走真实路网。
         </p>
         <div class="row" style="gap:10px;">
           <button class="btn" style="flex:1" onclick="startNav()">开始导航</button>
         </div>
 
-        <!-- 分步路线指引（JS 填充） -->
-        <div id="route-steps" class="route-steps"></div>
+        <!-- 实时行走面板：开始导航后出现。
+             箭头跟着人走（朝向 = 行进方向）、走过的线变灰、这里报「已走多少 / 还剩多少」。
+             定位不可用时（内网 http / 拒绝授权 / 精度太差）这里不出现，
+             只在 toast 里说清原因 —— 绝不假装在导航。
+-->
+        <div id="walk-panel" class="walk-panel" hidden>
+          <div class="walk-head">
+            <span class="walk-led" aria-hidden="true"></span>
+            <b id="walk-state">正在定位…</b>
+            <span class="walk-acc" id="walk-acc"></span>
+            <!-- 定位到底按哪个点算的。之前只在 toast 里闪一下，
+                 用户看不出「是没吸附，还是吸附到了别的楼」。 -->
+            <span class="walk-acc" id="walk-src"></span>
+          </div>
+          <div class="walk-bar"><i id="walk-fill" style="width:0%"></i></div>
+          <div class="walk-nums">
+            <span>已走 <b id="walk-walked">0</b> 米</span>
+            <span id="walk-remain">剩余 —</span>
+          </div>
+          <div class="walk-warn" id="walk-warn" hidden>
+            <span id="walk-warn-text">你已偏离路线</span>
+            <button class="btn ghost" type="button" onclick="rerouteFromHere()">从当前位置重新规划</button>
+          </div>
+          <!-- 三颗按钮挤成一行时右边那颗会被顶出卡片（.btn 是 nowrap，压不下去），
+               所以交给 .walk-actions 换行：前两颗都是「校正我的位置」，同一件事。 -->
+          <div class="row walk-actions">
+            <button class="btn ghost" type="button" onclick="locateMe()">定位到我</button>
+            <!-- 定位飘了就自己点一下：算法只能猜最近的点位，人点一下一定对 -->
+            <button class="btn ghost" type="button" data-pickme onclick="togglePickMe()">自己点位置</button>
+            <button class="btn ghost" type="button" onclick="stopWalk()">停止跟踪</button>
+          </div>
+          <p class="walk-tip">走过的那段会变灰。箭头朝你正在走的方向，拐弯会跟着拐；
+          站着不动时靠手机指南针转向。走路时箭头会贴到路线线上，不飘在路边。
+          定位由浏览器提供：会连采几帧取最稳的点（挤在一起就提前出结果，不必等满），
+          箭头旁那个虚线圈就是当前精度范围。
+          只有落在圈里的楼才会说「你在哪栋」；飘出圈外就不猜了，改成让你点一下 ——
+          点「自己点位置」在地图上点，或在下方「你在哪」里点一栋，点过就记住。</p>
         </div>
 
+        <!-- 分步路线指引（JS 填充） -->
+        <div id="route-steps" class="route-steps"></div>
+
         <hr />
-        <div class="nav-pois">
-        <h3>校内点位</h3>
+        <h2>校内点位</h2>
         <p class="muted" style="margin:-4px 0 10px;font-size:12.5px;">
           点一下即可填入起终点。教学楼之外，宿舍、食堂、图书馆等也都能导航。
         </p>
         <div class="poi-list" id="poi-list"><!-- JS 生成 --></div>
-        <p class="muted" style="margin-top:10px;">在「学业规划」里点课程，会带着终点打开本页。</p>
-        </div>
+        <p class="muted" style="margin-top:10px;">提示：从「学业规划」点课程可直接带终点进入本页。</p>
       </div>
     </div>
   </main>
 
-  <script src="js/config.js?v=20261115o"></script>
-  <script src="js/campus.js?v=20261115o"></script>
-  <script src="js/campus-graph.js?v=20261115o"></script>
-  <script src="js/icons.js?v=20261115o"></script>
-  <script src="js/common.js?v=20261115o"></script>
-  <script src="js/nav.js?v=20261115o"></script>
+  <!-- 小Y 悬浮对话
+       放在 <main> 外面：它是全局限定定位，塞进 .container 会被 max-width 与
+         padding 裁掉；也不能进文档流 —— 地图页一屏锁高，多一个块就把地图挤小。
+       形象是「渐变环 + 笑脸球」：环走 SVG 描边（不是 conic-gradient + mask，
+         那种写法在中低端安卓上环宽会飘）。渐变 stop-color 吃 CSS 变量，
+         所以三套主题不用换图。
+-->
+  <div class="y-fab-wrap">
+    <div class="y-fab-hello" id="y-fab-hello" hidden>要去哪儿？我带路</div>
+    <button class="y-fab" id="y-fab" type="button"
+            aria-expanded="false" aria-controls="y-panel" aria-label="打开小Y对话">
+      <!-- 动画只作用在这一层：button 自己必须保持静止，否则它的包围盒每帧都在变，
+           自动化测试（和某些辅助技术）会判定「元素不稳定」点不到。 -->
+      <span class="y-fab-in">
+        <span class="y-halo" aria-hidden="true"></span>
+        <svg class="y-ring" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="yRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="var(--y-r1)" />
+              <stop offset="52%" stop-color="var(--y-r2)" />
+              <stop offset="100%" stop-color="var(--y-r3)" />
+            </linearGradient>
+          </defs>
+          <circle cx="32" cy="32" r="30" fill="none" stroke="url(#yRing)" stroke-width="4" />
+        </svg>
+        <span class="y-ball" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 100 100">
+            <circle cx="36" cy="46" r="5.4" fill="#fff" />
+            <circle cx="64" cy="46" r="5.4" fill="#fff" />
+            <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
+                  stroke-linecap="round" fill="none" />
+          </svg>
+        </span>
+        <i class="y-dot" aria-hidden="true"></i>
+      </span>
+    </button>
+  </div>
+
+  <section class="y-panel" id="y-panel" hidden role="dialog" aria-modal="false"
+           aria-labelledby="y-title">
+    <header class="y-head">
+      <span class="y-head-ava" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 100 100">
+          <circle cx="36" cy="46" r="5.6" fill="#fff" />
+          <circle cx="64" cy="46" r="5.6" fill="#fff" />
+          <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
+                stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <span class="y-head-txt"><b id="y-title">小Y同学</b><i>只认路，但认得准</i></span>
+      <!-- 画完路线的距离角标：收起面板后还知道这条有多远，不用重新问一遍 -->
+      <span class="y-badge" id="y-badge" hidden></span>
+      <!-- 收起看全图：手机上路线被面板挡掉半张图，这是必须有的一个动作 -->
+      <button class="y-min" id="y-min" type="button" aria-expanded="true"
+              aria-label="收起面板看地图">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <button class="y-close" id="y-close" type="button" aria-label="收起对话">×</button>
+    </header>
+    <!-- aria-live：读屏用户不用去猜回答什么时候出来 -->
+    <div class="y-body" id="y-body" aria-live="polite"></div>
+
+    <!-- 语音状态条：只在「在听 / 在想 / 在说」时出现，别的时候不占位 -->
+    <!-- role=status：读屏会把「在听…」「没听到声音」念出来，不用去猜状态条变了没有 -->
+    <div class="y-voice-tip" id="y-voice-tip" role="status" aria-live="polite" hidden>
+      <span class="y-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="y-voice-text">在听…</span>
+    </div>
+
+    <form class="y-form" id="y-form">
+      <!-- 按住说话：松开结束并自动发送。浏览器不支持语音识别时整颗按钮不出现 -->
+      <button class="y-mic" id="y-mic" type="button" aria-label="点一下说话（再点一下结束）" hidden>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
+          <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+      <input id="y-input" type="text" autocomplete="off"
+             placeholder="说个地方，我带你走…" aria-label="输入问题" />
+      <button class="y-send" id="y-send" type="submit">发送</button>
+    </form>
+  </section>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/campus.js?v=20261126a"></script>
+  <script src="js/campus-graph.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
+  <script src="js/weather.js?v=20261126a"></script>
+  <!-- 行走几何（纯函数）必须在 nav.js 之前：nav.js 直接调 walkSplit/walkProgress 等
+-->
+  <script src="js/walk-nav.js?v=20261126a"></script>
+  <script src="js/nav.js?v=20261126a"></script>
+  <!-- 小Y 悬浮对话：只依赖 common.js 的 api() / escapeHtml()，放最后不抢地图初始化 -->
+  <script src="js/y-chat.js?v=20261126a"></script>
 </body>
 </html>

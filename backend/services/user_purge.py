@@ -2,11 +2,11 @@
 
 ## 为什么单独抽一个服务
 
-手写「要删哪几张表」的清单不可靠：每加一张带 `user_id` 的表就多一个漏掉的机会，
-而漏掉的表会留下隐私数据 —— 例如 `feedback` 的正文可能含学号、宿舍号，
-账号注销后仍在库里、管理后台仍能看到。
+注销原来手写了一张「要删哪几张表」的清单（Course / ChatSession / Assessment），
+每加一张带 `user_id` 的表就多一个「忘了加」的机会 —— 线上就漏过 `feedback`：
+账号注销了，反馈正文（可能含学号、宿舍号）还留在库里，管理后台仍能看到。
 
-因此按 ORM 注册表**自动发现**所有带 `user_id` 列的模型：
+这里改成按 ORM 注册表**自动发现**所有带 `user_id` 列的模型：
   · 新增表不用改注销代码，天然被覆盖；
   · 删完**逐表 count 复核**，任何一张表还有残留就整体回滚并抛错 ——
     宁可注销失败让用户重试，也不能留下「账号没了、数据还在」。
@@ -76,14 +76,52 @@ def purge_account(db, user, vector_purge=None) -> dict:
         其它异常       —— 已回滚后原样抛出
     """
     uid = int(user.id)
+    # 注销后实例已从库里删掉，再读属性会触发 refresh 报错 —— 先取出来。
+    uname = (getattr(user, "username", "") or "")
     scope = (getattr(user, "memory_scope", "") or "").strip()
 
     if vector_purge is not None:
         if not vector_purge(uid, scope):
             raise PurgeIncomplete({"vectors": -1}, "云端记忆未清理，账号未注销")
 
+    # 失物招领的图片：库里的行会被下面的循环删掉，但文件在 uploads/ 下，
+    # 不主动清就永远留着（账号注销了、照片还在服务器上，正是最不该发生的）。
+    # 放在删除之前：先记下 URL，删完行就查不到了。
+    try:
+        import json as _json
+        from models.orm import LostItem
+        from services import lostfound_images
+        urls: list[str] = []
+        for (raw,) in db.query(LostItem.images).filter(LostItem.user_id == uid).all():
+            try:
+                arr = _json.loads(raw or "[]")
+            except (ValueError, TypeError):
+                continue
+            if isinstance(arr, list):
+                urls += [x for x in arr if isinstance(x, str)]
+        lostfound_images.delete_urls(urls)
+    except Exception as e:                       # noqa: BLE001
+        # 清图片失败不该拦住注销：账号与数据行的删除才是主线
+        logger.warning("注销时清理失物招领图片失败（不影响注销）：%s: %s",
+                       type(e).__name__, e)
+
     deleted: dict = {}
     try:
+        # 先清「别人对我发的启事」的认领申请。
+        #   下面那个循环只按 `model.user_id == uid` 扫，所以：
+        #     · 系统发的 lost_items 会被删掉；
+        #     · 别人对系统那些启事提交的 lost_claims 的 user_id 是**别人**，扫不到。
+        #   结果：申请人打开「我的认领」，那条记录凭空消失（my_claims 是 inner join），
+        #   库里则留下指向不存在启事的孤儿行。delete_item 里已经这么做了，
+        #   注销这条路原先漏了。
+        from models.orm import LostClaim, LostItem
+        my_item_ids = [r[0] for r in
+                       db.query(LostItem.id).filter(LostItem.user_id == uid).all()]
+        if my_item_ids:
+            db.query(LostClaim).filter(
+                LostClaim.item_id.in_(my_item_ids)
+            ).delete(synchronize_session=False)
+
         for model in user_models():
             n = (db.query(model)
                    .filter(model.user_id == uid)
@@ -105,4 +143,13 @@ def purge_account(db, user, vector_purge=None) -> dict:
         raise
 
     logger.info("账号 uid=%s 已清除：%s", uid, deleted)
+    # 限流窗口按 user.id 存，而 id 会被下一个注册的人复用 —— 不清的话
+    # 新账号会继承前一位的计数（「刚注册就说我发得太频繁」）。
+    # 放在 commit 之后：清理失败不影响注销本身。
+    try:
+        from services import rate_limit
+        rate_limit.forget_user(uid, uname)
+    except Exception as e:                       # noqa: BLE001
+        logger.warning("注销后清理限流计数失败（不影响注销）：%s: %s",
+                       type(e).__name__, e)
     return {"uid": uid, "deleted": deleted}

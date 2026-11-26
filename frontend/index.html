@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="校园 AI 助手：学业规划、情绪陪伴、天气地图导航，一站式服务大学生活。" />
-  <title>校园 AI 助手 · 主页</title>
-  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
+  <meta name="description" content="小Y同学：学业规划、情绪陪伴、天气地图导航，一站式服务大学生活。" />
+  <title>小Y同学 · 主页</title>
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -19,16 +19,26 @@
           t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         }
         if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+
+        /* 「今天」卡片在「我的」里被关掉时，首页连占位都不要出现。
+           必须在首次绘制前判断：放到 DOMContentLoaded 再隐藏，会先闪一下卡片。
+           键与 account.js 的 todayOffKey() 一致（home-today-off:<id 或用户名>）。 */
+        var u = null;
+        try { u = JSON.parse(localStorage.getItem("user") || "null"); } catch (e2) { u = null; }
+        var who = (u && (u.id || u.username)) || "guest";
+        if (localStorage.getItem("home-today-off:" + who) === "1") {
+          document.documentElement.classList.add("no-today-deck");
+        }
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261115o" />
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
 </head>
 <body>
-  <!-- 左下角的校园：学校山坡红砖楼群的实景线稿，压到水印浓度。
-       纯装饰，不进读屏、不接鼠标，见 style.css 的 .campus-deco。 -->
+
+  <!-- 左下角校园底图：纯装饰，不进读屏、不接鼠标，见 style.css 的 .campus-deco -->
   <div class="campus-deco" aria-hidden="true"></div>
-  <div class="container" role="main">
+  <main id="main" class="container">
     <!-- 首屏轮播：① 品牌紫渐变 → ② 校门实景 → ③ 图书馆实景。
          实景图由 tools/make_hero.py 从原片裁宽压好，放在 img/hero-*.jpg。
          标题等文字浮在图层之上（.hero-body），所以换到哪张图都不会被挡。
@@ -40,8 +50,10 @@
         <div class="hero-slide hero-slide--library"></div>
       </div>
       <div class="hero-body">
-        <h1><span class="hero-ico" data-icon="cap" data-icon-size="34"></span>欢迎来到校园 AI 助手</h1>
-        <p>一个为大学生打造的智能助手：规划学业、陪伴情绪、导航校园。</p>
+        <h1><span class="hero-ico" data-icon="cap" data-icon-size="30"></span><span class="hero-title">你好，我是<span id="hero-brand">小Y同学</span></span></h1>
+        <p>课表、学业规划、情绪陪伴、校园导航，从下面选一个开始。</p>
+        <!-- 登录了就**不再重复**这句话：顶栏右上角已经写着昵称了。
+             未登录才显示一行登录引导（见页底 showUser）。 -->
         <p id="hero-user"></p>
       </div>
       <div class="hero-dots" role="tablist" aria-label="首屏图片切换">
@@ -51,35 +63,101 @@
       </div>
     </section>
 
-    <section class="features">
-      <div class="card feature planner" tabindex="0" onclick="location.href='planner.html'">
-        <!-- 悬停时淡入的渐变主题图（样式见 style.css 的「悬停渐变主题图」） -->
-        <div class="feature-bg" aria-hidden="true"></div>
-        <div class="ico" data-icon="planner" data-icon-size="26"></div>
-        <h3>学业规划</h3>
-        <p>导入课表，AI 生成学习计划，课程提醒；点课程直达教学楼导航。</p>
-        <div class="go">进入 <span>→</span></div>
+    <!-- 今日卡牌：**一张卡、三个面**，用顶部标签切换（今天怎么过 / 待办 / 一句）。
+         不是三张并列的卡片 —— 并列会把首屏撑成两行，而且「每天进来只想看一个」，
+            三个面轮着看更省地方。
+         三个面的数据都是真的：课表（后端）、天气（后端 / Open-Meteo）、步行（自建路网）、
+         待办（后端）、鸡汤（js/daily-quote.js 里的常量）。
+         未登录时「怎么过 / 待办」两个面换成登录提示，**不做假数据**；「一句」照常可看。
+         切换逻辑见 js/today-deck.js，面板内容由 js/today-card.js 渲染。
+-->
+    <section class="card deck" id="today-deck" aria-labelledby="deck-title">
+      <div class="deck-head">
+        <h2 id="deck-title"><span class="h-ico" data-icon="calendar" data-icon-size="20"></span>今天</h2>
+        <div class="deck-tabs" role="tablist" aria-label="今日卡牌切换">
+          <button type="button" class="deck-tab is-on" id="tab-today" role="tab"
+                  aria-selected="true" aria-controls="today-card" data-deck="today">怎么过</button>
+          <button type="button" class="deck-tab" id="tab-todo" role="tab"
+                  aria-selected="false" aria-controls="pane-todo" data-deck="todo">待办</button>
+          <button type="button" class="deck-tab" id="tab-quote" role="tab"
+                  aria-selected="false" aria-controls="pane-quote" data-deck="quote">一句</button>
+        </div>
       </div>
 
-      <div class="card feature emotion" tabindex="0" onclick="location.href='emotion-chat.html'">
-        <div class="feature-bg" aria-hidden="true"></div>
-        <div class="ico" data-icon="emotion" data-icon-size="26"></div>
-        <h3>情绪陪伴</h3>
-        <p>情绪对话倾听你的心声、提供温柔安慰，并附情绪测评问卷。</p>
-        <div class="go">进入 <span>→</span></div>
+      <div class="deck-pane" id="today-card" role="tabpanel" aria-labelledby="tab-today">
+        <div class="today-head">
+          <label class="today-origin" for="today-origin">从
+            <select id="today-origin"><option>图书馆</option></select>
+            出发
+          </label>
+          <!-- 实况天气由 today-card.js 填进来：和「从…出发」同一行，一个靠左一个靠右 -->
+          <div class="today-meta" id="today-meta"></div>
+        </div>
+        <div id="today-body"><!-- JS 生成 --></div>
       </div>
 
-      <div class="card feature map" tabindex="0" onclick="location.href='nav.html'">
-        <div class="feature-bg" aria-hidden="true"></div>
-        <div class="ico" data-icon="map" data-icon-size="26"></div>
-        <h3>天气地图导航</h3>
-        <p>今日温度与降雨提醒，校园地图；教学楼、宿舍、食堂、图书馆都能一键导航。</p>
-        <div class="go">进入 <span>→</span></div>
+      <div class="deck-pane" id="pane-todo" role="tabpanel" aria-labelledby="tab-todo" hidden>
+        <div id="deck-todo"><div class="skel-line w60"></div><div class="skel-line w40"></div></div>
+      </div>
+
+      <div class="deck-pane" id="pane-quote" role="tabpanel" aria-labelledby="tab-quote" hidden>
+        <div class="deck-quote-pane">
+          <div class="deck-quote-ico" data-icon="leaf" data-icon-size="30"></div>
+          <p class="deck-quote" id="quote-text">今天也辛苦了，先喘口气。</p>
+          <button class="quote-next" type="button" id="quote-next">换一句</button>
+        </div>
       </div>
     </section>
 
-    <!-- 数据概览：登录后展示真实统计 -->
+    <!-- 功能卡：顺序是定过的 —— 学业规划（左）· 天气地图导航（中）· 情绪陪伴（右）。
+         不要按「规划 / 情绪 / 导航」这种直觉再排回去。
+         待办与每日鸡汤**不在这里**：它们是「今日卡牌」里的两个面（见上面 #today-deck）。
+-->
+    <section class="features">
+      <div class="card feature planner" tabindex="0" role="link" onclick="location.href='planner.html'">
+        <!-- 悬停时淡入的渐变主题图（样式见 style.css 的「悬停渐变主题图」） -->
+        <div class="feature-bg" aria-hidden="true"></div>
+        <div class="ico" data-icon="planner" data-icon-size="26"></div>
+        <h2>学业规划</h2>
+        <p>课表、AI 计划与提醒，点课直达教学楼。</p>
+        <div class="go">进入 <span>→</span></div>
+        <span class="fnum" aria-hidden="true">01</span>
+      </div>
+
+      <div class="card feature map" tabindex="0" role="link" onclick="location.href='nav.html'">
+        <div class="feature-bg" aria-hidden="true"></div>
+        <div class="ico" data-icon="map" data-icon-size="26"></div>
+        <h2>天气地图导航</h2>
+        <p>天气提醒 + 校园地图，教学楼宿舍食堂一键导航。</p>
+        <div class="go">进入 <span>→</span></div>
+        <span class="fnum" aria-hidden="true">02</span>
+      </div>
+
+      <!-- 情绪陪伴卡的落点 = **心情日历**（emotion-trend.html），不是 AI 对话页：
+           用户点「情绪陪伴」十次里有八次是想记今天的心情，直接落对话页会先看到
+           一个空输入框，还得再找一次入口。对话、测评都在日历页的二级导航里。 -->
+      <div class="card feature emotion" tabindex="0" role="link" onclick="location.href='emotion-trend.html'">
+        <div class="feature-bg" aria-hidden="true"></div>
+        <div class="ico" data-icon="emotion" data-icon-size="26"></div>
+        <h2>情绪陪伴</h2>
+        <p>心情日历、AI 倾听、五种测评，都在这里。</p>
+        <div class="go">进入 <span>→</span></div>
+        <span class="fnum" aria-hidden="true">03</span>
+      </div>
+    </section>
+
+    <!-- 数据概览：登录后展示真实统计。
+         三张卡的**顺序是用户指定的**：今日（左）· 本周（中）· 教学楼（右）——
+         特意换过位置，不要按「日历→楼→靶心」之类的直觉再排回去。
+-->
     <section class="stats" id="stats" hidden>
+      <div class="stat">
+        <div class="s-ico" data-icon="target" data-icon-size="20"></div>
+        <div>
+          <div class="s-num" id="stat-today">—</div>
+          <div class="s-label">今日课程</div>
+        </div>
+      </div>
       <div class="stat">
         <div class="s-ico" data-icon="calendar" data-icon-size="20"></div>
         <div>
@@ -97,23 +175,48 @@
           <div class="s-label">教学楼 <span class="s-sub" id="stat-places">—</span></div>
         </div>
       </div>
-      <div class="stat">
-        <div class="s-ico" data-icon="target" data-icon-size="20"></div>
-        <div>
-          <div class="s-num" id="stat-today">—</div>
-          <div class="s-label">今日课程</div>
-        </div>
-      </div>
     </section>
-  </div>
+  </main>
 
-  <script src="js/config.js?v=20261115o"></script>
-  <script src="js/campus.js?v=20261115o"></script>
-  <script src="js/icons.js?v=20261115o"></script>
-  <script src="js/common.js?v=20261115o"></script>
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/campus.js?v=20261126a"></script>
+  <!-- 自建路网（planCampusRoute）：今日卡片的步行时间用它算，纯前端不发请求 -->
+  <script src="js/campus-graph.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <!-- 天气工具：与地图页共用同一份（含 Open-Meteo 兜底），否则下雨提醒只在配了 Key 时才有 -->
+  <script src="js/weather.js?v=20261126a"></script>
+  <!-- 每日鸡汤：纯文案零件，不请求接口（见文件头注释） -->
+  <script src="js/daily-quote.js?v=20261126a"></script>
   <script>
+    /* 管理员的首页不是这一页。
+
+       这个欢迎页、下面那块「今天怎么过」、三张功能卡，都是**给用户看的**；
+       管理员有自己的主页 admin-home.html（概览 + 数据 / 反馈 / 失物招领入口）。
+
+       必须放在最前面（renderTopbar 之前）：晚一帧就会先闪一下用户页面再跳走，
+          看着像页面闪屏。
+       留一个 `?view=user` 的口子：管理员偶尔要看看用户看到的样子。
+          没有这个口子的话，他在用户页面点「主页」会被弹回后台 —— 死胡同。
+*/
+    (function adminHome() {
+      const u = getUser();
+      const asUser = /(?:^|[?&])view=user(?:[&=]|$)/.test(location.search);
+      if (u && u.is_admin && !asUser) location.replace("admin-home.html");
+    })();
+
     renderTopbar("home");
     hydrateIcons();
+
+    /* 首屏标题里的品牌字样：Y 换成 SVG 艺术字（见 icons.js 的 brandName）。
+       先写普通文本、再替换 —— 脚本万一没跑，看到的仍是「小Y同学」四个字，
+       不会留下一个空位。 */
+    (function heroBrand() {
+      const el = document.getElementById("hero-brand");
+      if (el && typeof brandName === "function") el.outerHTML = brandName();
+    })();
 
     /* 首屏轮播：自动播放 + 圆点切换。
        细节都按"别烦人"来设计：
@@ -162,15 +265,20 @@
       start();
     })();
 
-    // 主页显示当前用户昵称
+    // 主页问候：登录了就不重复（昵称顶栏已经显示），只给未登录的人一句入口
     (function showUser() {
       const u = getUser();
       const el = document.getElementById("hero-user");
-      if (u) {
-        el.innerHTML = `当前登录：<b>${escapeHtml(u.nickname || u.username)}</b>，祝你今天学习顺利`;
-      } else {
-        el.innerHTML = `你还没有登录，<a href="login.html">现在登录</a> 后可保存课表与情绪记录。`;
-      }
+      if (u) { el.hidden = true; return; }
+      el.innerHTML = `<a href="login.html">登录</a>后可保存课表与情绪记录。`;
+      /* ：游客不显示「今天」卡。
+         它的三个面全靠登录后的数据（课表 / 待办 / 一句里的天气与步行），
+         未登录时整张卡只剩一句「登录后可以看到今天的课」，却占掉 200+px ——
+         首屏被挤成一屏半。用户拿线上版（首页只有 hero + 三张功能卡）对比，
+         说「太长」。游客要看今天，顶栏和 hero 里都有登录入口。
+*/
+      const deck = document.getElementById("today-deck");
+      if (deck) deck.hidden = true;
     })();
 
     // 卡片支持键盘打开，兼顾可访问性
@@ -180,60 +288,76 @@
       });
     });
 
+    /* 数字从 0 滚到目标值。
+       为什么值得为三个数字加动画：它们是"今天有几节课 / 本周几节"这类
+       *即时信息**，滚上来会让人感觉"刚查过、是活的"；静止地换一次
+       textContent 则像一张静态截图。
+       手感：0.62s、三次方 ease-out、不弹跳 —— 弹跳会让「3」中途闪过「4」。
+       系统开了「减少动态效果」就直接写终值；目标为 0 也直接写，
+          否则会看到"0 滚到 0"的空白动画。
+*/
+    function countUp(el, to) {
+      if (!el) return;
+      const target = Number(to) || 0;
+      if (target <= 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.textContent = target;
+        return;
+      }
+      const dur = 620;
+      const t0 = performance.now();
+      el.textContent = "0";
+      function tick(now) {
+        const p = Math.min(1, (now - t0) / dur);
+        el.textContent = Math.round(target * (1 - Math.pow(1 - p, 3)));
+        if (p < 1) requestAnimationFrame(tick);
+        else el.textContent = target;
+      }
+      requestAnimationFrame(tick);
+    }
+
     // 登录后展示真实统计数据
     (async function showStats() {
       if (!getUser()) return;
       const box = document.getElementById("stats");
       try {
-        /* ⚠️ 这里有两点要注意，都写下来：
-           1. 课程存的是**真实日期** date（"2026-09-21"），没有「星期几」字段。
-              但一条 date=周二 的课在 weeks 里说明的那几周**每周都要上**，
-              所以「今天有没有课」不能写 `c.date === 今天` ——
-              那只看「录它的那一天」，今天必然 0、别的周反而会串到今天来。
-              统一走 common.js 的 coursesOnDate()（星期 + 周次，与课表页同一口径）。
-           2. 不传区间时接口会返回**全部**历史课程，拿它统计会越用越大。
-         */
+        /* 这里说明一下为什么要按区间查、为什么不能用 c.day：
+           1. 课程存的是**真实日期** date（""），
+              早期版本用过「星期几」字段 day，但为了能按周浏览已经废弃了。
+              所以判断"今天有没有课"要拿 date 比，不能再用 c.day
+              （c.day 永远是 undefined，等于每天都是 0 —— 就是"今日课程 0"的原因）。
+           2. 不传区间时接口会返回**全部**历史课程，
+              拿它当"本周课程"会越用越大，所以这里显式传本周的起止日期。
+*/
         const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const now = new Date();
         const monday = new Date(now);
         monday.setDate(now.getDate() - ((now.getDay() || 7) - 1));   // 本周一
+        const sunday = new Date(monday);
+        sunday.setDate(monday.getDate() + 6);                        // 本周日
 
-        /* 拉**整学期**的课，而不是只拉本周：
-           「每周重复」的课在库里只有一条（比如 date=9/8 周二），
-           只按本周日期区间查是查不到它的 —— 查到了也没有周次信息可用。 */
-        const termStart = new Date(SEMESTER_START + "T00:00:00");
-        const termEnd = new Date(termStart);
-        termEnd.setDate(termStart.getDate() + (SEM_WEEKS_BEFORE + SEM_WEEKS_AFTER + 1) * 7 - 1);
-        const tt = await api(`/planner/timetable?start=${fmt(termStart)}&end=${fmt(termEnd)}`);
+        const tt = await api(`/planner/timetable?start=${fmt(monday)}&end=${fmt(sunday)}`);
         const courses = tt.courses || [];
-        const todayIsoStr = fmt(now);
+        const todayIso = fmt(now);
 
-        // 本周 7 天逐天按「星期 + 周次」数 —— 与提醒页 / 课表页看到的是同一批课
-        let weekCount = 0;
-        for (let i = 0; i < 7; i++) {
-          const d = new Date(monday);
-          d.setDate(monday.getDate() + i);
-          weekCount += coursesOnDate(courses, fmt(d)).length;
-        }
-
-        document.getElementById("stat-courses").textContent = weekCount;
+        countUp(document.getElementById("stat-courses"), courses.length);
         /* 两个数分开：
              stat-buildings = 教学楼数（BUILDINGS，课表里会出现的，共 10）
              stat-places    = 地图上**实际展示**的点位数（CAMPUS_PLACES 去掉关掉的类型）
-           两者必须分开统计：合并后会显示「教学楼 45」，
-           被读成学校有 45 栋教学楼。
-           ⚠️ 这里必须和 nav.html 用同一套过滤口径（PLACE_TYPES 里 `off: true` 的
+           早期这两者是一个数，加了生活类点位后必须拆开，
+           否则「教学楼 45」会让人以为学校有 45 栋教学楼。
+           这里必须和 nav.html 用同一套过滤口径（PLACE_TYPES 里 `off: true` 的
            院系场馆/停车场/校区/附属学校不上图），否则主页写着 45、
-           地图页只数得出 24，用户会以为地图漏点了。 */
+           地图页只数得出 24，用户会以为地图漏点了。
+*/
         const placeCount = (typeof CAMPUS_PLACES !== "undefined" && typeof PLACE_TYPES !== "undefined")
           ? CAMPUS_PLACES.filter((p) => !((PLACE_TYPES[p.type] || {}).off)).length
           : 0;
-        document.getElementById("stat-buildings").textContent =
-          (typeof BUILDINGS !== "undefined" ? BUILDINGS.length : 0);
+        countUp(document.getElementById("stat-buildings"),
+          typeof BUILDINGS !== "undefined" ? BUILDINGS.length : 0);
         document.getElementById("stat-places").textContent =
           placeCount ? `· 点位 ${placeCount}` : "";
-        document.getElementById("stat-today").textContent =
-          coursesOnDate(courses, todayIsoStr).length;
+        countUp(document.getElementById("stat-today"),
+          courses.filter((c) => c.date === todayIso).length);
         box.hidden = false;
       } catch {
         // 统计拿不到就静默隐藏，不打扰主页浏览
@@ -241,5 +365,12 @@
       }
     })();
   </script>
+  <!-- 放在内联脚本之后：它要用 renderTopbar / hydrateIcons 已经铺好的页面。
+       顺序不能换：先 today-deck（决定初始停在哪个面、绑好标签），
+          再 today-card（只往里填内容，不碰 hidden）—— 反过来会把用户上次
+          停在「一句」的状态强行拉回「怎么过」。
+-->
+  <script src="js/today-deck.js?v=20261126a"></script>
+  <script src="js/today-card.js?v=20261126a"></script>
 </body>
 </html>

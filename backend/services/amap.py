@@ -12,9 +12,8 @@
 """
 import asyncio
 import logging
+import re
 import time
-from typing import Optional
-
 import httpx
 
 from config import settings
@@ -26,8 +25,12 @@ TIMEOUT = 10.0
 
 # 天气缓存：高德实况接口给的是「最近一次观测」，本身 20~40 分钟才更新一次，
 # 每问一句「今天冷吗」都打两次外部请求既慢又白烧并发额度（CUQPS 是每秒并发，
-# 超了直接返回 infocode=10021）。10 分钟足够新，也把重复提问压到 0 次请求。
-WEATHER_TTL = 600.0
+# 超了直接返回 infocode=10021）。5 分钟一档，与前端 weather.js 的缓存同周期 ——
+# 两边周期不一致时，前端看着"刚刷新"，拿到的却可能是后端 10 分钟前的旧值。
+WEATHER_TTL = 300.0
+# 缓存键来自请求参数（city_adcode），**必须有上限**：
+#   原先只增不删，脚本遍历 adcode 就能把这个 dict 塞到几万条常驻内存。
+WEATHER_CACHE_MAX = 200
 _weather_cache: dict = {}          # adcode -> (monotonic 时间戳, 结果 dict)
 _weather_inflight: dict = {}       # adcode -> asyncio.Task，冷启动时合并并发请求
 
@@ -49,7 +52,7 @@ def _check(data: dict, api_name: str) -> bool:
 
 
 async def amap_weather(city_adcode: str) -> dict:
-    """查询实况天气 + 未来预报（结果按 adcode 缓存 10 分钟）。
+    """查询实况天气 + 未来预报（结果按 adcode 缓存 5 分钟）。
 
     Args:
         city_adcode: 城市 adcode，如福州 "350100"、北京 "110101"。
@@ -59,13 +62,18 @@ async def amap_weather(city_adcode: str) -> dict:
         外加一个 "forecast" 键放未来 3 天预报列表。
         未配置或失败时返回 {}。
 
-    ★ 缓存只存**成功**结果：接口抖动一次就锁死 10 分钟空数据，
+    ★ 缓存只存**成功**结果：接口抖动一次就锁死 5 分钟空数据，
       用户会连问十遍都是「查不到」，比不缓存更糟。
     ★ 并发的第一次请求会合并（single-flight）：页面同时发天气与首页卡片时，
       两路合并后共 2 次请求，不随调用方数量翻倍。
     """
     if not is_configured():
         logger.info("未配置 AMAP_WEB_KEY，天气降级为占位。")
+        return {}
+    # 只接受 6 位行政区划码：这个值直接进高德请求与缓存键，
+    #   不做校验的话，任意字符串都能换一次真实请求 + 一条永久缓存。
+    if not re.fullmatch(r"\d{6}", (city_adcode or "").strip()):
+        logger.info("天气请求的 city_adcode 不合法：%r", city_adcode)
         return {}
 
     now = time.monotonic()
@@ -90,6 +98,9 @@ async def amap_weather(city_adcode: str) -> dict:
 
     if result:
         _weather_cache[city_adcode] = (time.monotonic(), result)
+        if len(_weather_cache) > WEATHER_CACHE_MAX:
+            oldest = min(_weather_cache.items(), key=lambda kv: kv[1][0])[0]
+            _weather_cache.pop(oldest, None)
     return result
 
 
@@ -137,36 +148,6 @@ async def _fetch_weather(city_adcode: str) -> dict:
         result = dict(live)
         result["forecast"] = casts
         return result
-
-
-async def amap_geocode(address: str) -> Optional[dict]:
-    """地理编码：地址/地标名称 -> 经纬度。
-
-    Returns:
-        {"lng": "119.29", "lat": "26.08", "formatted": "..."}；失败返回 None。
-    """
-    if not is_configured() or not (address or "").strip():
-        return None
-    try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            r = await client.get(f"{BASE}/geocode/geo", params={
-                "key": settings.AMAP_WEB_KEY,
-                "address": address.strip(),
-                "output": "JSON",
-            })
-            data = r.json()
-            if not _check(data, "geocode"):
-                return None
-            geocodes = data.get("geocodes") or []
-            if not geocodes:
-                logger.info("高德地理编码无结果：%s", address)
-                return None
-            g = geocodes[0]
-            lng, lat = (g.get("location") or ",").split(",")[:2]
-            return {"lng": lng, "lat": lat, "formatted": g.get("formatted_address", "")}
-    except Exception as e:
-        logger.warning("高德地理编码失败：%s: %s", type(e).__name__, e)
-        return None
 
 
 async def amap_walking_route(origin: str, destination: str,

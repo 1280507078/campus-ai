@@ -74,7 +74,7 @@ console.log('='.repeat(62));
   const c = candidatesFor(href);
   check('双端口：config.js 推出局域网 IP', runConfig(href).API_BASE === 'http://192.168.1.5:8000/api',
     runConfig(href).API_BASE);
-  // ⚠️ 这是本测试存在的最大理由：手机场景下绝不能出现 127.0.0.1
+  // 这是本测试存在的最大理由：手机场景下绝不能出现 127.0.0.1
   check('★ 手机场景候选里【绝不能】出现 127.0.0.1 / localhost',
     !c.some(x => HAS_LOOPBACK.test(x)),
     c.some(x => HAS_LOOPBACK.test(x)) ? c.filter(x => HAS_LOOPBACK.test(x)).join(', ') : '');
@@ -120,12 +120,13 @@ console.log('='.repeat(62));
     !codeOnly.includes('__API_BASE__'));
 }
 
-// ---- 7) 前端静态服务器必须禁用缓存 ----------------------------------------
+// ---- 7) 前端自带静态服务器必须禁缓存（防「页面被缓存住」）------------------
 //
-// 浏览器缓存 login.html 时，即使已更换构建包，页面仍显示旧构建号。
-// 端口 8000（后端托管）发送 no-cache，但启动脚本默认打开 5500，
-// 该服务为 `python -m http.server`，不发送任何 Cache-Control。
-// 本节校验：静态服务器脚本必须存在，且对 .html/.js/.css 发送 no-store。
+// 真实事故：用户换了新包、旧文件删干净、旧窗口也关了，登录页却仍显示更早的
+// 构建号 —— 因为浏览器把旧的 login.html 缓存了，根本没去服务器拿新页面。
+// 端口 8000（后端托管）已经发 no-cache，但启动脚本默认打开的是 5500，
+// 那个服务原为 `python -m http.server`，它**不发任何 Cache-Control**。
+// 这一节把这个洞钉死：脚本必须存在，且必须对 .html/.js/.css 发 no-store。
 {
   const p = path.join(ROOT, 'frontend/serve_nocache.py');
   const exists = fs.existsSync(p);
@@ -144,9 +145,13 @@ console.log('='.repeat(62));
     check('拒绝下载 .env', src.includes('".env"'));
   }
 
-  // 启动脚本必须改用它，否则等于没修
-  {
-    const bat = 'start-windows.bat';
+  // 启动脚本必须改用它（含备用副本）。
+  //   `启动工具/start.bat` 只在交付包里，仓库不带；缺省时只校验根目录那份，
+  //   不能因为「仓库里没有打包产物」判失败。
+  const launchers = ['start-windows.bat', '启动工具/start.bat']
+    .filter((bat) => fs.existsSync(path.join(ROOT, bat)));
+  check('至少有一份启动脚本可供检查', launchers.length > 0);
+  for (const bat of launchers) {
     const t = fs.readFileSync(path.join(ROOT, bat), 'utf8');
     check(`${bat} 前端改用它启动（不再裸用 http.server）`,
       t.includes('serve_nocache.py'));
@@ -172,12 +177,14 @@ console.log('='.repeat(62));
       .includes('build-tag'));
 }
 
-// ---- 9) 公网 https 部署 ------------------------
+// ---- 9) 公网 https 部署------------------------
 //
-// config.js 若固定拼接 `http://${host}:8000`，在本机（http）可用，
-// 但公网页面为 https，请求 http 接口属于混合内容，会被浏览器拦截；
-// 若探测恰逢后端冷启动超时，兜底地址仍为 http，页面将空白。
-// 处理：https 页面一律返回**同源**地址，协议随页面。
+// 真实风险，值得单独守一节：
+//   config.js 原先一律拼 `http://${host}:8000`。**本机**（http）正好对
+//   但**公网部署后页面是 https**，用 https 页面去连 http 接口属于混合内容，
+//   浏览器**直接拦掉**；更糟的是探测一旦超时（后端冷启动那几秒），连兜底
+//   都会落到这个 http 地址上 —— 页面就这样白屏了，而且在本机怎么试都复现不出来。
+//   修复：https 页面一律返回**同源**地址，协议跟着页面走。
 {
   const HOST = 'campus-ai-demo.workbuddy.link';
   const base = runConfig(`https://${HOST}/app/login.html`).API_BASE;
@@ -212,10 +219,11 @@ console.log('='.repeat(62));
      confirmImport() 也一样，是白名单式挑字段。
 
      这种写法的问题在于：**少写一个字段既不报错也不警告**，字段就这么没了。
-     漏掉 `weeks` 会使导入的课全部变成「每周都上」——
-     在界面上看起来就是「按周显示完全没生效」，而且**没有任何错误信息**。
+     一旦漏掉 weeks，导入的课全变成「每周都上」——
+     在界面上看起来就是「按周显示完全没生效」，而且**一条错误信息都没有**。
 
-     人工审查不可靠，所以这里做机械检查：
+     这个 bug 真的发生过一次（importTextFile 漏了 weeks）。
+     靠人工 review 显然靠不住，所以这里做机械检查：
      把函数体抠出来，逐个确认里面出现了 `weeks:` 赋值。
 
      检查方式刻意用「抠函数体 + 找 weeks:」而不是跑起来测 ——
@@ -225,14 +233,14 @@ console.log('='.repeat(62));
 {
   const src = fs.readFileSync(path.join(ROOT, 'frontend/js/planner-timetable.js'), 'utf8');
 
-  /**
-   * 抠出一个顶层函数的函数体（按大括号配平）。
-   *
-   * ⚠️ 不能直接按字符计数 —— 纯 `src[i] === '{'` 在 importTextFile() 上会失败：
-   *    函数体里到处是模板字面量（`${...}`）、正则量词（`\d{4}`）和注释里的花括号，
-   *    全被当成结构括号，配平会提前偏掉。
-   *    因此必须**先跳过**字符串 / 模板字面量 / 注释再计数。
-   */
+  /*   抠出一个顶层函数的函数体（按大括号配平）。
+
+   不能天真地数字符 —— 第一版就是纯 `src[i] === '{'` 计数，
+      在 importTextFile() 上直接失败了。原因是函数体里到处是
+      模板字面量（`${...}`）、正则量词（`\d{4}`）和注释里的花括号，
+      全被当成了真的结构括号，配平早就偏了。
+      所以这里必须**先跳过**字符串 / 模板字面量 / 注释再计数。
+*/
   function funcBody(name) {
     const start = src.indexOf(`function ${name}(`);
     if (start < 0) return null;

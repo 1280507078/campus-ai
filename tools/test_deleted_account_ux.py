@@ -85,7 +85,9 @@ print("\n④ 账号页：注销后给出结果页")
 # ---------------------------------------------------------------------------
 acc_html = read(FRONTEND / "account.html")
 check("有「重新观看引导」入口", 'id="btn-replay-guide"' in acc_html)
-check("有引导卡（card-guide）", 'id="card-guide"' in acc_html)
+# 「我的」页改成设置行：引导入口是那一行按钮本身，不再是一张卡
+check("引导入口在页面里（改版后是 btn-replay-guide 那一行）",
+      'id="btn-replay-guide"' in acc_html)
 acc_js = read(FRONTEND / "js" / "account.js")
 check("注销成功后进入结果页", "showAccountPurge()" in acc_js)
 check("结果页先给「正在清理」态（不是等接口回来才出现）",
@@ -172,6 +174,8 @@ check("课表页导入按钮带引导锚点",
 anchor_pages = {
     "#reminder-card": "reminder.html",
     "#plan-msg": "plan.html",
+    "#todo-form": "todo.html",
+    "#mood-cta": "emotion-trend.html",
     "#msg": "emotion-chat.html",
     "#scale-groups": "emotion-quiz.html",
     "#dest": "nav.html",

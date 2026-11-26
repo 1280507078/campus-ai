@@ -1,8 +1,8 @@
 """数据「输出」：在**删除之前**把库数据与向量库数据导出并打印出来。
 
-## 需求
+## 用户的要求
 
-    每次换包或注销账号时，均需导出个人或全量的数据库与向量库数据。
+    「每次换包、用户注销账号都要把个人的或者全部的库里数据，向量库数据输出。」
 
 这两条路径正好对应两个**范围**：
 
@@ -11,10 +11,11 @@
 
 ## 为什么必须做
 
-换包与注销都会删除数据。删除前不输出即不可追溯：换包后库被重建，账号与课表
-随之消失，而使用者只会看到"登录不上"。
+这个项目最疼的一次事故就是**静默丢数据** —— 换了一份包，库被重建、账号全没了，
+而用户那边只表现为"登录不上"，查了半天才发现数据早就不在了。
+（后来 `_reset_if_stale_package()` 改成默认只备份不删，就是为了这个。）
 
-因此原则是：**数据可以删，但不能悄悄删。**
+所以现在的原则是：**数据可以删，但不能悄悄删。**
 动手之前先把「有什么、有多少」输出出来：
 
   1. 落一份 JSON 到 `backend/data_export/`（完整内容，可回溯）；
@@ -30,8 +31,8 @@
   1. **自己吞掉所有异常。** 这个模块是"记录"用的，绝不能因为导出失败就把
      注销 / 换包这些主流程带崩 —— 那等于用一个新故障换掉一个观测手段。
   2. **`data_export/` 必须排除在交付包之外。** 里面是真实用户数据，
-     打进 zip 发放会造成隐私泄露（打包脚本与 `tools/gen_structure.py` 的
-     排除规则须保持一致）。
+     打进 zip 发出去就是隐私事故（两边排除规则：`gtest/pack_zip.py` +
+     `tools/gen_structure.py`）。
   3. **不引入 async。** 换包那条路径是在 FastAPI 的 lifespan 里跑的（**已经在事件循环里**），
      那里用 `asyncio.run()` 会直接抛 "cannot be called from a running event loop"。
      所以本模块**保持同步**；需要联网的高成本项（按用户数向量条数）由调用方
@@ -40,6 +41,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -57,6 +59,19 @@ MAX_MESSAGES_PER_SESSION = 60
 
 def _iso_now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _plan_msgs(raw) -> list:
+    """把 plan_chats.messages（JSON 字符串）解析成列表。
+
+    ★ 导出是**删除前**的最后一次机会，所以这里绝不能因为一条脏数据就整份导出失败：
+      解析不出来就当空列表，宁可在文件里少一段，也不能让注销流程卡死。
+    """
+    try:
+        v = json.loads(raw or "[]")
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
 
 
 def _stamp() -> str:
@@ -84,13 +99,25 @@ def collect(user_id: int | None = None, username: str | None = None,
         "user_id": int(user_id) if user_id else None,
         "username": username,
         "generated_at": _iso_now(),
+        # 后端方言名：报告标题按它写「SQLite（本地库）」还是「MySQL（远程库）」
+        #   原先标题**写死** SQLite，切到 MySQL 后导出报告仍说
+        #   「SQLite（本地库）」—— 用户拿这份清单核对"删了哪些数据"时会以为
+        #   程序看错了库。
+        "dialect": "sqlite",
         "sqlite": {},
         "vector": {},
     }
 
     try:
+        from database import get_engine
+        snap["dialect"] = get_engine().dialect.name
+    except Exception:                             # noqa: BLE001 引擎还没建好也不影响清点
+        pass
+
+    try:
         from database import get_session_factory
-        from models.orm import User, Course, ChatSession, Assessment, TimeSlot
+        from models.orm import (User, Course, ChatSession, Assessment, TimeSlot, Todo,
+                                PlanChat, Feedback, Mood, MoodNote, LostItem, LostClaim)
 
         db = get_session_factory()()
         try:
@@ -100,8 +127,20 @@ def collect(user_id: int | None = None, username: str | None = None,
                 snap["sqlite"] = {
                     "users": 1 if u else 0,
                     "courses": db.query(Course).filter(Course.user_id == uid).count(),
+                    "todos": db.query(Todo).filter(Todo.user_id == uid).count(),
                     "chat_sessions": db.query(ChatSession).filter(ChatSession.user_id == uid).count(),
+                    "plan_chats": db.query(PlanChat).filter(PlanChat.user_id == uid).count(),
                     "assessments": db.query(Assessment).filter(Assessment.user_id == uid).count(),
+                    "moods": db.query(Mood).filter(Mood.user_id == uid).count(),
+                    "mood_notes": db.query(MoodNote).filter(MoodNote.user_id == uid).count(),
+                    "feedback": db.query(Feedback).filter(Feedback.user_id == uid).count(),
+                    # 失物招领：发过的启事也属于个人内容，注销一并输出
+                    "lost_items": db.query(LostItem).filter(LostItem.user_id == uid).count(),
+                    # 认领申请单：申请人填的线索和自己的联系方式
+                    #   都在这张表里，是**用户自己写的内容**。原先清点漏了这张表 ——
+                    #   注销时它确实被删了（user_purge 自动发现带回 user_id 的表），
+                    #   但导出里没有，等于「删掉了却没留档」，与本模块的原则相反。
+                    "lost_claims": db.query(LostClaim).filter(LostClaim.user_id == uid).count(),
                     "user": ({"id": u.id, "username": u.username, "nickname": u.nickname,
                               "created_at": str(u.created_at)} if u else None),
                     # 明细：这是"个人的库里数据"的主体，注销后就没了，所以留全
@@ -115,11 +154,68 @@ def collect(user_id: int | None = None, username: str | None = None,
                         {"created_at": str(a.created_at), "result": a.result}
                         for a in db.query(Assessment).filter(Assessment.user_id == uid).all()
                     ],
+                    # 心情日历：一天一个标签，是用户自己点的，注销一并输出
+                    "moods_detail": [
+                        {"day": m.day, "mood": m.mood}
+                        for m in db.query(Mood).filter(Mood.user_id == uid)
+                                   .order_by(Mood.day.asc()).all()
+                    ],
+                    # 心情记录：用户自己写的字，属于个人内容，注销一并输出
+                    "mood_notes_detail": [
+                        {"day": n.day, "text": n.text,
+                         "updated_at": str(n.updated_at) if n.updated_at else ""}
+                        for n in db.query(MoodNote).filter(MoodNote.user_id == uid)
+                                   .order_by(MoodNote.day.asc()).all()
+                    ],
+                    "todos_detail": [
+                        {"title": t.title, "note": t.note or "",
+                         "due_date": t.due_date or "", "done": bool(t.done),
+                         "done_at": str(t.done_at) if t.done_at else "",
+                         "source": t.source or "user",
+                         "placed": bool(t.course_id),
+                         "created_at": str(t.created_at)}
+                        for t in db.query(Todo).filter(Todo.user_id == uid).all()
+                    ],
                     "chat_sessions_detail": [
                         {"created_at": str(s.created_at),
                          "message_count": len(s.messages or []),
                          "messages": (s.messages or [])[-MAX_MESSAGES_PER_SESSION:]}
                         for s in db.query(ChatSession).filter(ChatSession.user_id == uid).all()
+                    ],
+                    # 意见反馈：正文里可能有学号/宿舍号，属于个人内容，注销一并输出
+                    "feedback_detail": [
+                        {"created_at": str(f.created_at), "kind": f.kind or "other",
+                         "content": f.content or "", "contact": f.contact or "",
+                         "reply": f.reply or "",
+                         "replied_at": str(f.replied_at) if f.replied_at else ""}
+                        for f in db.query(Feedback).filter(Feedback.user_id == uid).all()
+                    ],
+                    # 失物招领：标题/地点/联系方式都是自己写的，注销一并输出
+                    "lost_items_detail": [
+                        {"created_at": str(x.created_at), "kind": x.kind or "lost",
+                         "title": x.title or "", "detail": x.detail or "",
+                         "place": x.place or "", "contact": x.contact or "",
+                         "status": x.status or "open",
+                         "review_status": x.review_status or "pending",
+                         "images": x.images or "[]"}
+                        for x in db.query(LostItem).filter(LostItem.user_id == uid).all()
+                    ],
+                    # 系统发起的认领申请。只导出**自己申请的**：
+                    # 别人对系统启事的申请里是**对方的**联系方式，不该出现在系统的导出里
+                    # （那属于对方的数据，管理员另有入口查看）。
+                    "lost_claims_detail": [
+                        {"created_at": str(k.created_at), "item_id": k.item_id,
+                         "message": k.message or "", "contact": k.contact or "",
+                         "status": k.status or "applied",
+                         "handled_at": str(k.handled_at) if k.handled_at else ""}
+                        for k in db.query(LostClaim).filter(LostClaim.user_id == uid).all()
+                    ],
+                    # 学业规划的对话（一人一条快照）。和个人课表一样，注销就没了，所以留全。
+                    "plan_chat_detail": [
+                        {"updated_at": str(p.updated_at),
+                         "message_count": len(_plan_msgs(p.messages)),
+                         "messages": _plan_msgs(p.messages)}
+                        for p in db.query(PlanChat).filter(PlanChat.user_id == uid).all()
                     ],
                 }
             else:
@@ -127,8 +223,15 @@ def collect(user_id: int | None = None, username: str | None = None,
                 snap["sqlite"] = {
                     "users": len(users),
                     "courses": db.query(Course).count(),
+                    "todos": db.query(Todo).count(),
                     "chat_sessions": db.query(ChatSession).count(),
+                    "plan_chats": db.query(PlanChat).count(),
                     "assessments": db.query(Assessment).count(),
+                    "moods": db.query(Mood).count(),
+                    "mood_notes": db.query(MoodNote).count(),
+                    "feedback": db.query(Feedback).count(),
+                    "lost_items": db.query(LostItem).count(),
+                    "lost_claims": db.query(LostClaim).count(),
                     "time_slots": db.query(TimeSlot).count(),
                     "usernames": [u.username for u in users[:MAX_LISTED_USERS]],
                     "usernames_truncated": max(0, len(users) - MAX_LISTED_USERS),
@@ -173,7 +276,8 @@ def emit(snapshot: dict, reason: str) -> dict:
     ]
 
     s = snapshot.get("sqlite") or {}
-    lines.append("  ── SQLite（本地库）──")
+    _is_mysql = (snapshot.get("dialect") or "sqlite") == "mysql"
+    lines.append(f"  ── {'MySQL（远程库）' if _is_mysql else 'SQLite（本地库）'}──")
     if "error" in s:
         lines.append(f"     ！清点失败：{s['error']}")
     else:
@@ -183,10 +287,15 @@ def emit(snapshot: dict, reason: str) -> dict:
             u = s.get("user") or {}
             if u:
                 lines.append(f"     账号：{u.get('username')}（昵称 {u.get('nickname')}，建于 {u.get('created_at')}）")
-            for key, label in (("courses_detail", "时间表"), ("assessments_detail", "测评"),
-                               ("chat_sessions_detail", "情绪对话")):
+            for key, label in (("courses_detail", "时间表"), ("todos_detail", "待办"),
+                               ("assessments_detail", "测评"),
+                               ("moods_detail", "心情记录"),
+                               ("chat_sessions_detail", "情绪对话"),
+                               ("plan_chat_detail", "伴学对话"),
+                               ("lost_claims_detail", "认领申请"),
+                               ("feedback_detail", "意见反馈")):
                 items = s.get(key) or []
-                if label == "情绪对话":
+                if label in ("情绪对话", "伴学对话"):
                     lines.append(f"     {label}：{len(items)} 个会话，共 "
                                  f"{sum(i.get('message_count', 0) for i in items)} 条消息")
                 elif items:
@@ -213,7 +322,16 @@ def emit(snapshot: dict, reason: str) -> dict:
     path = None
     try:
         EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-        slug = "user-%s" % (snapshot.get("username") or snapshot.get("user_id")) if snapshot.get("user_id") else "all"
+        # 用户名只校验了长度，可以含 / \ ..：
+        #   直接拼文件名时 write_text 会抛错，而异常被下面吞掉 ——
+        #   这个人的数据被删了却没有留档，违反本模块「不能悄悄删」的原则。
+        #   统一白名单化；同时去掉首尾的点，避免出现 `user-..` 这种怪名字。
+        if snapshot.get("user_id"):
+            _raw = str(snapshot.get("username") or snapshot.get("user_id"))
+            _safe = re.sub(r"[^0-9A-Za-z_.-]", "_", _raw).strip(". ") or str(snapshot["user_id"])
+            slug = "user-%s" % _safe
+        else:
+            slug = "all"
         f = EXPORT_DIR / f"{_stamp()}-{slug}.json"
         f.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
         path = str(f)
@@ -248,10 +366,8 @@ def audit_user(snapshot_user_id: int, username: str | None = None,
 def purge_expired(days: int | None = None) -> int:
     """删掉过期的导出文件（默认保留 30 天），返回删除个数。
 
-    为什么需要：注销前导出的 JSON 里是**这个人的完整对话与课表**。它的用途是
-    事后核对「删之前有什么」，属于短期审计材料；无限期堆在服务器上，等于
-    换个文件名继续留着已注销用户的隐私。保留窗口由 `EXPORT_RETENTION_DAYS`
-    控制（0 = 不清理），启动时跑一次，失败只记日志。
+    注销前导出的 JSON 里是**这个人的完整对话与课表**，属于短期审计材料；
+    无限期堆在服务器上等于换个文件名继续留着已注销用户的隐私。
     """
     import time
     from config import settings

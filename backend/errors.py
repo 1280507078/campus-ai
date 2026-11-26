@@ -6,6 +6,7 @@
   3. 未捕获的服务端异常    —— 默认返回 "Internal Server Error"，对用户毫无帮助
 """
 import logging
+import re
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -15,11 +16,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 logger = logging.getLogger("campus-ai")
 
 # ---------- 字段中文名 ----------
+# 键是**请求体里的字段名**，所以同一个名字在不同接口里必须是同一种东西。
+#    「day」在心情接口里是**日期**（""），不是星期 —— 星期那个字段
+#    叫 `weekday`。原先这里写着 `"day": "星期"`，于是日期填错时用户收到的是
+#    「星期填写有误」：既指错了字段，也说不清错在哪（验证 ）。
 FIELD_NAMES = {
     "username": "用户名",
     "password": "密码",
     "nickname": "昵称",
-    "day": "星期",
+    "day": "日期",
+    "date": "日期",
+    "weekday": "星期",
     "slot_order": "节次",
     "start": "开始时间",
     "end": "结束时间",
@@ -37,10 +44,49 @@ FIELD_NAMES = {
     "days": "计划天数",
     "origin": "起点",
     "destination": "终点",
+    # ---- 待办 / 失物 / 反馈 / 心情 ----
+    "title": "标题",
+    "content": "内容",
+    "text": "内容",
+    "note": "备注",
+    "due_date": "截止日期",
+    "mood": "心情",
+    "kind": "类别",
+    "place": "地点",
+    "images": "图片",
+    "email": "邮箱",
+    "scale": "量表",
 }
 
+# 自定义校验器（`field_validator` 里 `raise ValueError("…")`）的提示里有中文时，
+# 说明那是**作者写给用户看的**原话，直接用它（见 `_custom_msg`）。
+_CJK = re.compile(r"[\u4e00-\u9fa5]")
+
 # ---------- 校验错误类型 → 中文模板 ----------
+def _custom_msg(field: str, ctx: dict) -> str:
+    """自定义校验器抛出的那句话，原样用。
+
+    ★ 2026-11-20：`PUT /emotion/mood` 传一个不认识的心情，前端拿到的是
+      「mood填写有误」—— 字段名是英文，错在哪也没说。而校验器里明明写着
+      「未知的心情」「内容不能为空」「日期格式应为 YYYY-MM-DD」，
+      那些是**作者特意写给用户看的**，被这条兜底整句吞掉了。
+      现在有中文就用原话；万一校验器给的是英文，才退回「字段填写有误」，
+      不把英文抛给学生。
+    """
+    raw = ctx.get("error")
+    msg = str(raw).strip() if raw is not None else ""
+    if _CJK.search(msg):
+        # 列表里的第几条要带上行号：一批 20 门课里有 1 条日期写错，
+        # 只说「上课日期格式应为 YYYY-MM-DD」用户不知道该改哪一条。
+        # 行号是 `_field_label` 拼的（"第 3 项的日期"），单字段时没有这一层，不硬加。
+        if field.startswith("第 ") and "项的" in field:
+            return f"{field}：{msg}"
+        return msg
+    return f"{field}填写有误"
+
+
 TYPE_MESSAGES = {
+    "value_error": lambda f, ctx: _custom_msg(f, ctx),
     "string_too_short": lambda f, ctx: f"{f}长度不足，至少需要 {ctx.get('min_length', '?')} 个字符",
     "string_too_long": lambda f, ctx: f"{f}过长，最多 {ctx.get('max_length', '?')} 个字符",
     "missing": lambda f, ctx: f"缺少必填项：{f}",

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>测评结果 · 校园 AI 助手</title>
-  <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
+  <title>测评结果 · 小Y同学</title>
+  <meta name="description" content="小Y同学：情绪测评与性格测评的结果报告（PHQ-9 / GAD-7 / MBTI / DISC / 大五人格）。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。 -->
   <script>
     (function () {
@@ -20,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261115o" />
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
 </head>
 <body>
   <main id="main" class="container">
@@ -30,7 +30,7 @@
         <p class="muted" id="result-time">—</p>
       </div>
       <div class="row tight">
-        <a class="btn ghost" href="emotion-quiz.html" id="btn-switch">换个测评</a>
+        <a class="btn ghost" href="emotion-quiz.html">换个测评</a>
         <a class="btn" href="emotion-chat.html">
           <span class="h-ico" data-icon="chat" data-icon-size="16"></span>去倾诉一下
         </a>
@@ -38,8 +38,9 @@
     </div>
 
     <div class="subnav-row">
+      <a class="subnav-pill" href="emotion-trend.html">心情日历</a>
       <a class="subnav-pill" href="emotion-chat.html">情绪陪伴</a>
-      <a class="subnav-pill active" href="emotion-quiz.html">情绪测评</a>
+      <a class="subnav-pill" href="emotion-quiz.html">情绪测评</a>
     </div>
 
     <!-- 无数据兜底 -->
@@ -63,15 +64,24 @@
     <!-- 其他量表的结果：同一个设备做过的都能翻出来看 -->
     <div class="card" id="other-results" style="margin-top:20px;" hidden></div>
 
+    <!-- 常规测评的 30 天趋势。数据来自后端历史，不依赖本地那份结果，
+         所以清过缓存、直接打开这一页也看得到。 -->
+    <div class="card" id="trend-card" style="margin-top:20px;" hidden></div>
   </main>
 
-  <script src="js/config.js?v=20261115o"></script>
-  <script src="js/icons.js?v=20261115o"></script>
-  <script src="js/common.js?v=20261115o"></script>
-  <script src="js/quiz/scales.js?v=20261115o"></script>
-  <script src="js/quiz/scale-phq.js?v=20261115o"></script>
-  <script src="js/quiz/scale-scl90.js?v=20261115o"></script>
-  <script src="js/quiz/quiz-engine.js?v=20261115o"></script>
-  <script src="js/emotion-result.js?v=20261115o"></script>
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/quiz/scales.js?v=20261126a"></script>
+  <script src="js/quiz/scale-phq.js?v=20261126a"></script>
+  <script src="js/quiz/scale-scl90.js?v=20261126a"></script>
+  <script src="js/quiz/scale-mbti.js?v=20261126a"></script>
+  <script src="js/quiz/scale-disc.js?v=20261126a"></script>
+  <script src="js/quiz/scale-big5.js?v=20261126a"></script>
+  <script src="js/quiz/quiz-engine.js?v=20261126a"></script>
+  <script src="js/emotion-chart.js?v=20261126a"></script>
+  <script src="js/emotion-result.js?v=20261126a"></script>
 </body>
 </html>

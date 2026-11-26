@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>找回密码 · 小Y同学</title>
+  <meta name="description" content="小Y同学：用「我的」里绑定的邮箱收验证码，重设登录密码。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与登录页同一段） -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+</head>
+<body>
+  <!-- 与登录页同一张校园线稿：卡片居中压在主建筑正前方 -->
+  <div class="campus-deco" aria-hidden="true"></div>
+  <main id="main" class="auth-page">
+    <!-- 独立一页。
+         · 不套 .auth-cols：这里没有扫码栏，单栏 430（桌面 460）。
+         · 也不放右上角那张翻面贴纸：这一页没有"另一面"。
+-->
+    <div class="auth-wrap auth-wrap-reset">
+      <div class="auth-card">
+        <h1 class="sr-only">找回密码 · 小Y同学</h1>
+        <div class="auth-brand"><span class="logo-mark" id="auth-logo"></span><span id="auth-name">小Y同学</span></div>
+        <h2 class="auth-title">找回密码</h2>
+        <!-- 这句只留「发到哪」这一个信息。
+             此前还带一句「没填过就先登录补一个」，在 350 宽里会折成
+             「…先登录补 / 一个。」，第二行只剩两个字。没绑邮箱的人
+             提交时会拿到「这个邮箱还没有绑定账号」的报错，信息闭环在那儿。
+-->
+        <p class="auth-sub">验证码发到「我的」里填过的邮箱。</p>
+
+        <form id="form-reset" novalidate onsubmit="return doReset(event)">
+          <div class="field">
+            <label for="reset-email">邮箱</label>
+            <input id="reset-email" type="email" autocomplete="email" inputmode="email"
+                   placeholder="在「我的」里填过的邮箱" />
+          </div>
+          <div class="field">
+            <label for="reset-code">验证码</label>
+            <div class="code-row">
+              <input id="reset-code" inputmode="numeric" autocomplete="one-time-code"
+                     maxlength="6" placeholder="6 位数字" />
+              <button class="btn ghost" id="btn-send-code" type="button"
+                      onclick="sendCode(this)">发送验证码</button>
+            </div>
+            <!-- 发送结果写在这里；用 announce() 同步播报 -->
+            <p class="code-note" id="code-note" hidden></p>
+          </div>
+          <div class="field">
+            <label for="reset-password">新密码</label>
+            <input id="reset-password" type="password" autocomplete="new-password"
+                   placeholder="至少 6 位" />
+          </div>
+          <div class="field">
+            <label for="reset-password2">确认新密码</label>
+            <input id="reset-password2" type="password" autocomplete="new-password"
+                   placeholder="请再输入一遍" />
+            <p class="pw-hint" id="reset-match-hint"></p>
+          </div>
+          <p class="auth-msg" id="reset-msg" role="alert" hidden></p>
+          <button class="btn block" type="submit">重设密码并登录</button>
+        </form>
+
+        <a class="auth-back" href="login.html">← 返回登录</a>
+        <p class="auth-footer"><span class="build-tag">构建 2026-11-26-a</span></p>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/forgot.js?v=20261126a"></script>
+</body>
+</html>

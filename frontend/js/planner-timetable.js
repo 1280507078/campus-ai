@@ -4,26 +4,27 @@
    本文件是原 planner.js 里「课表相关」部分的归位处：
      · 表格渲染（周次条 / 节次列 / 课程卡片 / 南北区作息高亮）
      · 课程与活动的增删改（详情弹窗 / 表单）
-
+     · 沿用上周
      · 课表截图导入（走 AI）+ JSON/CSV 导入（本地解析）+ 结果核对弹窗
 
    依赖 planner-core.js —— 必须先引 core，再引本文件。
 
-   ⚠️ 所有「可能不在本页」的元素都走 onEl / onElBind。
+   所有「可能不在本页」的元素都走 onEl / onElBind。
    本页是唯一三个弹窗（#modal / #scan-mask / #review-mask）和课表 DOM 齐全的页面，
    但为了和另外两页保持同一种写法（也防止以后有人把函数挪走），
    统一用安全取元素的习惯，不写裸 getElementById。
-   ================================================================== */
+   ==================================================================
+*/
 
 /* ---------- 课表渲染 ---------- */
 function renderHead() {
   const dates = weekDates();
   const today = todayIso();
   onEl("tt-head").innerHTML = `<tr>
-    <th>节次＼星期</th>
+    <th scope="col">节次＼星期</th>
     ${dates.map((d, i) => {
       const isToday = d === today;
-      return `<th class="${isToday ? "is-today" : ""}">${DAYS[i]}<br>
+      return `<th scope="col" class="${isToday ? "is-today" : ""}">${DAYS[i]}<br>
         <span class="th-date">${fmtMD(d)}${isToday ? " · 今天" : ""}</span></th>`;
     }).join("")}
   </tr>`;
@@ -37,9 +38,9 @@ function renderGrid() {
 
   // ---- 按周过滤 + 「每周重复」归位 ----
   //
-  // ⚠️ 这里有个**必须理解**的数据模型冲突，不搞清会写出「课莫名消失」的 bug：
+  // 这里有个**必须理解**的数据模型冲突，不搞清会写出「课莫名消失」的 bug：
   //
-  //   库里的课是按**具体日期**存的（`2026-09-08`），不是「周二」。
+  //   库里的课是按**具体日期**存的（``），不是「周二」。
   //   而教务表格给的是「周二第1节 + 每周都上」——一门课要出现在**每一周**。
   //
   //   两者对不上：存成 9/8 的课，翻到第 2 周（9/15）时就匹配不到那个格子了，
@@ -52,7 +53,7 @@ function renderGrid() {
   //   为什么不用「导入时按周展开成 N 条记录」：库里有唯一约束
   //   uq_user_date_slot(user_id,date,slot_order)，同一节次同一天只能一条，
   //   展开会大面积撞约束；而且展开后用户改一次课要改 N 条，改不干净。
-  // ⚠️ 判「本周上不上」用的是**当前浏览的周次**，不是课程自己存的那个日期所属的周。
+  // 判「本周上不上」用的是**当前浏览的周次**，不是课程自己存的那个日期所属的周。
   //    用课程自己的日期会退化成「永远都上」（因为它无论如何都属于某一周），
   //    这正是本节要避免的。当前周次从 weekDates() 的第一天推。
   const curWeek = weekNumberByDate(dates[0]);
@@ -67,7 +68,7 @@ function renderGrid() {
     const wd = weekdayOf(c.date);                     // 1..7
     const target = dates[wd - 1];
     if (!target) return;                              // 数据里星期非法，跳过
-    // ⚠️ 用一份浅拷贝，只加一个渲染用的日期：
+    // 用一份浅拷贝，只加一个渲染用的日期：
     //    绝不能直接改 c.date（那是要存库的原值，改了会把课真的挪到本周）。
     byDate[target].push(Object.assign({}, c, { _renderDate: target }));
   });
@@ -76,16 +77,25 @@ function renderGrid() {
   // courses 是要存进库的（saveTimetable 会 serialize），多出这几个前端字段
   // 就会跟着存进后端，换个星期/刷新后对不上，数据越攒越脏。
   // 所以这里现算一份「课程 _id -> span 位置」的临时表，只用于本次渲染。
-  // ⚠️ 传**本周实际要显示的**列表（带 _renderDate 的那份），
+  // 传**本周实际要显示的**列表（带 _renderDate 的那份），
   //    否则「这周只上一节」的连堂课会留下孤零零的断口样式。
   const spanOf = computeSpanMap(Object.values(byDate).flat());
 
+  // 今天这一列的日期：整列一周共用一套作息，判据必须是「今天在哪个区上课」。
+  // 取周一（dates[0]）会答成「周一那天的区」，今天在北区也照样高亮南区。
+  const today = todayIso();
+  const regionOfCourse = c =>
+    regionOfBuilding(c.building || c.location) === "north";
+
   slots.forEach(s => {
-    // 该行是否含北区课程 —— 决定节次列显示哪套作息、以及是否高亮。
+    // 该行按哪套作息高亮：今天这一节有课 -> 看今天在哪区；今天没课（或不在本周）
+    // -> 回落到整周（本周任意一天这节有北区课就按北区）。
     // 必须用本周实际显示的列表算，否则「这周没课但别的周有北区课」也会高亮。
-    const rowHasNorth = dates.some(d =>
-      byDate[d].some(c => c.slot_order === s.order_no
-        && c.type !== "activity" && regionOfBuilding(c.building) === "north"));
+    const northOn = d => (byDate[d] || []).some(c =>
+      c.slot_order === s.order_no && c.type !== "activity" && regionOfCourse(c));
+    const todayHasClass = (byDate[today] || []).some(c =>
+      c.slot_order === s.order_no && c.type !== "activity");
+    const rowHasNorth = todayHasClass ? northOn(today) : dates.some(northOn);
 
     const tr = document.createElement("tr");
     tr.innerHTML = `<td class="slot-col">${renderSlotCell(s, rowHasNorth)}</td>`;
@@ -96,7 +106,7 @@ function renderGrid() {
       // 这周不上课 -> 这里自然为空 -> 显示「＋」，正是「没课就不显示」要的效果。
       td.innerHTML = `<div class="cell">
         ${cellCourses.map(c => renderChip(c, spanOf.get(c._id))).join("")}
-        ${cellCourses.length ? "" : `<button type="button" class="add" title="添加课程 / 活动" aria-label="添加课程或活动" onclick="openAdd(${s.order_no},'${date}')">＋</button>`}
+        ${cellCourses.length ? "" : `<div class="add" role="button" tabindex="0" title="添加课程 / 活动" onclick="openAdd(${s.order_no},'${date}')">＋</div>`}
       </div>`;
       tr.appendChild(td);
     });
@@ -156,18 +166,28 @@ function renderSlotCell(s, rowHasNorth) {
   const north = slotTimeFor(s, "north");
   const same = south.start === north.start && south.end === north.end;
   if (same) {
-    // 非节次/南北一致的整点行：时间单独一行，居中显示。
-    // 整点行的 label 就是开始时间（06:00），再写一遍会变成
-    // 「06:00 / 06:00-07:00」两行同一个数 —— 只保留区间。
-    const label = String(s.label || "").trim();
-    const head = label && label !== south.start ? `<b>${escapeHtml(label)}</b>` : "";
-    return `${head}<span class="slot-time-plain">${south.start}-${south.end}</span>`;
+    // 非节次/南北一致的整点行：时间单独一行，居中显示
+    return `<b>${escapeHtml(s.label)}</b>
+      <span class="slot-time-plain">${south.start}-${south.end}</span>`;
   }
   return `<b>${escapeHtml(s.label)}</b>
     <div class="slot-times">
       <span class="${rowHasNorth ? "muted" : "on"}">南 ${south.start}-${south.end}</span>
       <span class="${rowHasNorth ? "on" : "muted"}">北 ${north.start}-${north.end}</span>
     </div>`;
+}
+
+/* 节次序号（order_no）→ 人看的节名。
+
+ order_no 是**排序序号**，不是节次号：3 对应「第一节」（前面还排着 06:00、
+   07:00 两个整点槽）。直接拼「第 3 节」会和格子里写的「第一节」对不上 ——
+   待办的「建议时段」有同样的约束（后端已改成读 label），这里跟着统一。
+ @param {number} order
+*/
+function slotName(order) {
+  const list = (typeof TIME_SLOTS !== "undefined" && TIME_SLOTS) || [];
+  const hit = list.find((s) => s.order_no === order);
+  return (hit && hit.label) || ("第 " + order + " 节");
 }
 
 /**
@@ -197,7 +217,8 @@ function renderChip(c, span) {
   const pos = (!isActivity && span) ? span.pos : "solo";
   const spanCls = pos === "first" ? " span-first"
     : (pos === "last" ? " span-last" : (pos === "mid" ? " span-cont" : ""));
-  const spanTip = (pos !== "solo" && span) ? `连堂：第 ${span.start}-${span.end} 节连排` : "";
+  const spanTip = (pos !== "solo" && span)
+    ? `连堂：${slotName(span.start)}到${slotName(span.end)}连排` : "";
 
   // 周次角标：把原始串（最长 60 字符）压成 "2-3,6-8,19周" 这种紧凑写法。
   // 空 weeks（手动加的课、图片识别的课）不显示角标 —— 那类就是「每周都上」，
@@ -218,7 +239,7 @@ function renderChip(c, span) {
   const chipSpan = pos === "first" ? '<span class="chip-span">连堂</span>' : "";
   const chipOnline = isOnline ? '<span class="chip-online">线上</span>' : "";
 
-  return `<div class="course-chip${isActivity ? " type-activity" : ""}${bad ? " need-check" : ""}${spanCls}"
+  return `<div role="button" tabindex="0" class="course-chip${isActivity ? " type-activity" : ""}${bad ? " need-check" : ""}${spanCls}"
     title="${escapeHtml(title)}"
     onclick="openDetail('${c._id}')">
     ${isActivity ? '<span class="chip-tag">活动</span>' : ""}${chipOnline}
@@ -264,7 +285,7 @@ function renderWeekPicker() {
     const r = weekRange(off);
     const n = weekNumberOf(off);
     const isCur = off === weekOffset;          // 当前正在浏览
-    // ⚠️ 「本周」= 今天真实落在的那一周，**不是 off === 0**。
+    // 「本周」= 今天真实落在的那一周，**不是 off === 0**。
     //    off=0 现在指「第 1 周」，学期过半时它早就不是本周了。
     const isThis = off === curOff;
     // 今天是这周里的某一天 -> 打个「今天在这周」的点
@@ -332,6 +353,10 @@ function openDetail(id) {
   const isActivity = c.type === "activity";
   const canNav = !isActivity && !!c.building;
   onEl("modal-title").textContent = isActivity ? "活动详情" : "课程详情";
+  // 教学楼是自由文本（可手输、Excel 导入原样落库），**不能**拼进 onclick 字符串：
+  //   `escapeHtml` 会把 ' 转成 &#39;，可 HTML 解析器先解码属性、再交给 JS 解析，
+  //   &#39; 又变回单引号，直接闭合字符串 —— 一句 `x');alert(1);//` 就能执行。
+  //   所以改成 data-nav（纯数据属性）+ `this.dataset.nav`（不经过 JS 源码解析）。
   onEl("modal-body").innerHTML = `
     <div class="field"><label>${isActivity ? "活动名称" : "课程名称"}</label>
       <div class="plan-box">${escapeHtml(c.name)}</div></div>
@@ -339,7 +364,7 @@ function openDetail(id) {
       <div class="field" style="flex:1"><label>日期 / 节次</label>
         <div class="plan-box">${DAYS[weekdayOf(c.date) - 1]} ${fmtMD(c.date)} · ${escapeHtml(s.label || "—")}</div></div>
       <div class="field" style="flex:1"><label>时间</label>
-        <div class="plan-box">${c.start || "—"}${c.end ? " - " + c.end : ""}</div></div>
+        <div class="plan-box">${escapeHtml(c.start || "—")}${c.end ? " - " + escapeHtml(c.end) : ""}</div></div>
     </div>
     ${isActivity ? "" : `
       <div class="field"><label>教师</label><div class="plan-box">${escapeHtml(c.teacher || "—")}</div></div>
@@ -354,12 +379,13 @@ function openDetail(id) {
         if (r.all) return "";
         return `<div class="field"><label>上课周次</label><div class="plan-box">第 ${r.weeks.join("、")} 周（${formatWeeksLabel(r.weeks)}）</div></div>`;
       })()}`}
-    <div class="row" style="margin-top:8px; gap:10px;">
-      ${isActivity ? "" : `<button class="btn" ${canNav ? "" : "disabled"} onclick="goNav('${escapeHtml(c.building)}')">
+    <div class="row detail-actions" style="margin-top:8px; gap:10px; flex-wrap:wrap; justify-content:flex-start;">
+      ${isActivity ? "" : `<button class="btn btn-detail-nav" ${canNav ? "" : "disabled"} onclick="goNav(this.dataset.nav)" data-nav="${escapeHtml(c.building)}">
         导航去教学楼</button>`}
       <button class="btn ghost" onclick="openEdit('${c._id}')">编辑</button>
-      <button class="btn ghost" style="color:var(--danger)" onclick="delCourse('${c._id}')">删除</button>
+      ${deleteButtons(c)}
     </div>
+    ${repeatHint(c)}
     ${!isActivity && !canNav ? '<p class="muted">给课程填好教学楼后，就能一键导航过去。</p>' : ""}`;
   showModal();
 }
@@ -382,7 +408,7 @@ function reusableCourses() {
 
 function entryForm(c, isEdit) {
   const isActivity = c.type === "activity";
-  // ⚠️ 这里只带「课程固有」的字段（教师 / 教学楼 / 教室），**不带时间** ——
+  // 这里只带「课程固有」的字段（教师 / 教学楼 / 教室），**不带时间** ——
   //    时间属于「节次 + 校区」，不是课程的属性，见 fillFromReuse 里的说明。
   const reuseOptions = reusableCourses().map(r =>
     `<option value="${escapeHtml(r.name)}"
@@ -425,17 +451,13 @@ function entryForm(c, isEdit) {
     </p>
 
     <div id="f-course-fields" ${isActivity ? "hidden" : ""}>
-      <!-- 字段顺序：教学楼 → 教室 → 教师 → 周次。
-           按填写时的自然顺序排：先确定在哪上课，再补教室与教师。
-           教师和教室都不是必填（只有课程名带 *），
-           因此两项均标「（选填）」，避免被理解为不填则无法保存。 -->
+      <div class="field"><label>教师</label><input id="f-teacher" value="${escapeHtml(c.teacher || "")}" /></div>
       <div class="field">
         <label>教学楼（下拉选择或直接输入）</label>
         <input id="f-building" list="building-list" value="${escapeHtml(c.building || "")}"
           placeholder="选一个，或输入楼名" oninput="onBuildingInput(this.value)" />
       </div>
-      <div class="field"><label>教室（选填）</label><input id="f-location" value="${escapeHtml(c.location || "")}" placeholder="如 博文楼-301" /></div>
-      <div class="field"><label>教师（选填）</label><input id="f-teacher" value="${escapeHtml(c.teacher || "")}" placeholder="如 邱烨" /></div>
+      <div class="field"><label>教室</label><input id="f-location" value="${escapeHtml(c.location || "")}" placeholder="如 博文楼-301" /></div>
       <div class="field">
         <label>上课周次（选填）</label>
         <input id="f-weeks" value="${escapeHtml(c.weeks || "")}"
@@ -472,7 +494,7 @@ function fillFromReuse(sel) {
   const o = sel.options[sel.selectedIndex];
   if (!o || !o.value) return;
   const set = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
-  // ⚠️ 这里**故意不**带出开始 / 结束时间：时间是只读的、由「你点的节次 + 教学楼校区」
+  // 这里**故意不**带出开始 / 结束时间：时间是只读的、由「你点的节次 + 教学楼校区」
   //    唯一决定（见 onBuildingInput）。带出旧课程的时间会打破这条不变量 —— 被复用的
   //    课程往往在别的节次（比如上周的周三第 3 节），套到这一格就会出现「格子写第 1 节、
   //    时间却是 10:00」的矛盾。节次变了，时间本来就该跟着变。
@@ -486,17 +508,18 @@ function fillFromReuse(sel) {
   if (nameEl) nameEl.value = o.value;
 }
 
-/**
- * 选择教学楼时，将开始 / 结束时间替换为该楼所在校区的作息。
- *
- * ⚠️ 两个时间输入框均为**只读**，因此无条件覆盖即可。
- *    若增加「仅在用户未手动修改时覆盖」的判断，先选 A 楼再改选 B 楼时，
- *    输入框的值已不等于基准节次时间，该判断会阻止更新，时间停留在 A 区。
- *    只读状态下不存在"用户已修改"的情况，一律按「当前节次 + 当前教学楼校区」重算。
- *
- * 教学楼无法识别（已清空或不在点位表中）时 regionOfBuilding 返回 undefined，
- * slotTimeFor 回落到基准（南区）时间，清空教学楼时同样还原。
- */
+/* 教学楼输入时，把开始 / 结束时间换成该楼所在校区的作息。
+
+ 这两个输入框现在是**只读**的（用户改不了），所以这里无条件覆盖即可。
+    原先那句「只在用户没手动改过时间时才覆盖」的守卫不但没必要，本身还是个
+    真 bug：先选 A 楼（时间变成 A 区作息）再改选 B 楼时，输入框里的值已经不等于
+    基准节次时间了，守卫会判定为「用户改过」而拒绝更新 —— 时间就永远停在 A 区。
+    只读之后不存在「用户改过」这种状态，一律按「当前节次 + 当前教学楼校区」
+    重算，最省事也最不容易错。
+
+ 教学楼认不出来（清空了、或不在点位表里）时 regionOfBuilding 返回 undefined，
+ slotTimeFor 会回落到基准（南区）时间 —— 顺便把「清空教学楼」也还原了。
+*/
 function onBuildingInput(name) {
   const s = slotByOrder(Number(onEl("f-slot").value));
   if (!s) return;
@@ -537,9 +560,10 @@ function saveFromForm() {
     teacher: type === "activity" ? "" : v("f-teacher").trim(),
     location: v("f-location").trim(),
     building,
-    // 上课周次（选填）。留空表示每周都上，与「读不到即每周都上」的兜底一致。
-    // ⚠️ 该字段**必须保留**：编辑分支以 `courses[i] = obj` 整体替换，
-    //    obj 缺少 weeks 会清空原有周次，表现为「编辑一次课程后变为每周都上」。
+    // 上课周次（选填）。留空 = 每周都上，与「读不到就当每周都上」的兜底一致。
+    // 这一行**必须有**：下面编辑分支是 `courses[i] = obj` 的整体替换，
+    //    obj 里少了 weeks 就会把原先导入的周次**冲成空** ——
+    //    用户表现为「编辑一下课程，它就变成每周都上了」，极难排查。
     weeks: type === "activity" ? "" : v("f-weeks").trim(),
     lng: b ? b.lng : null,
     lat: b ? b.lat : null,
@@ -548,19 +572,20 @@ function saveFromForm() {
     const i = courses.findIndex(x => x._id === id);
     if (i >= 0) courses[i] = obj; else courses.push(obj);
   } else {
-    // 一个时间点只允许一条记录：同一天同节次已占用时拦截。
+    // 一个时间点只允许一条：同一天同节次已占用就拦下来。
     //
-    // ★ 冲突判断必须包含周次：
-    //   若只比较 `date + slot_order`，可能出现「格子已有课程，但该课程 weeks
-    //   仅为 1-5 周」的情况。当前查看第 6 周时表格按周次将其隐藏，
-    //   显示为空并带「＋」；用户填写后添加却被告知该时间点已有课程，
-    //   而该课程在当周不可见。
+    // 修「添加的课会没显示」：
+    //   原先只比 `date + slot_order`，不看周次。于是会出现最气人的一种情况 ——
+    //   这个格子**已经有一门课**，但它 weeks 只写「1-5周」，当前看的是第 6 周，
+    //   表格按周次把它藏了（看起来是空格、还带着「＋」），用户填完点添加却被告知
+    //   「这个时间点已经有「高等数学」了」，而且**怎么找都找不到那门课**。
+    //   （就是卡在这里：格子空着、加不进去、也看不见到底是谁占了。）
     //
-    //   因此分两种情况：
-    //     · 冲突课程在当周可见 -> 保持原提示，拦截合理。
-    //     · 冲突课程在当周不可见 -> 说明其所在周次，并询问「是否让其在当周也上」。
-    //       确认后将当前周并入其 weeks，而不是新建记录 ——
-    //       新建会触发 uq_user_date_slot 唯一约束。
+    //   现在分两种情况：
+    //     · 那条课本周看得到 -> 保持原提示（用户自己能看见，拦得合理）
+    //     · 那条课本周看不到 -> 明说它在哪几周，并问一句「要不要让它本周也上」。
+    //       同意就把当前周并进它的 weeks（等价于让它在本周显示），
+    //       而不是新建一条 —— 后者会撞库的 uq_user_date_slot 唯一约束。
     const taken = courses.find(c => c.date === obj.date && c.slot_order === obj.slot_order);
     if (taken) {
       const curWeek = weekNumberByDate(obj.date);
@@ -594,29 +619,136 @@ function saveFromForm() {
   toast(id ? "已保存修改，记得点「保存时间表」同步到账号" : `已添加${type === "activity" ? "活动" : "课程"}，记得点「保存时间表」`, "ok");
 }
 
+/* ---------- 删除：这一次 / 全部 ---------- */
+
+/** 学期全部周次（1 起算）。数量与 `parseWeeks` 里的 TOTAL 保持一致。 */
+function termWeeks() {
+  return Array.from(
+    { length: SEM_WEEKS_BEFORE + SEM_WEEKS_AFTER + 1 }, (_, i) => i + 1);
+}
+
 /**
- * 删除一节课 / 一个活动。
- *
- * 约束：此处必须落库，不能只改内存。
- *   若只改内存，用户删除后打开「日程提醒」页仍能看到该课程 ——
- *   因为提醒页是**重新从后端读**的，而删掉的那条从来没同步上去过。
- *   删除是明确的、后果最直接的破坏性操作（课表空了、提醒还在，
- *   人会照着提醒跑去教室），不该再等用户去点一次保存。
- *   所以这里删完立刻整份提交；没连上后端就明说「只在本机删了」，
- *   而不是假装成功。
+ * 一条记录一共会在几个周次上出现（空 weeks = 每周都上 = 整个学期）。
+ * @param {any} c
+ * @returns {number[]} 周次数组
  */
-async function delCourse(id) {
-  const gone = courses.find(x => x._id === id);
-  courses = courses.filter(x => x._id !== id);
+function courseWeeks(c) {
+  const r = parseWeeks(c && c.weeks);
+  return r.all ? termWeeks() : r.weeks;
+}
+
+/* 详情弹窗底部的删除按钮。
+
+ 为什么是「两个按钮」而不是一个：
+   一条课程/活动记录是**每周重复**的 —— `date` 只说明它是星期几，`weeks` 才说明
+   哪几周上。所以「删掉这一节」有两种完全不同的意思：
+     · 只删这一次：把这周从 weeks 里摘掉，别的周照常上（临时停课、调课）
+     · 删全部    ：整条记录删掉，整个学期都不再出现（选错课、退课）
+   原先只有一个「删除」，点下去只能是「全删」；想停一周就得把整门课删掉
+   下周再加回来 —— 而加回来还得重新填教师/教室/周次。
+   现在两个都给出来。
+
+ 按钮文案必须短：「只删第 11 周」「删除全部 20 次」在小窗里
+    （body 只有 412px）四个按钮合计 471px，最后一个直接被裁掉。
+   具体是第几周、一共几次写在按钮下方的 repeatHint 里，不塞进按钮。
+*/
+function deleteButtons(c) {
+  const label = c.type === "activity" ? "活动" : "课程";
+  const curWeek = weekNumberByDate(weekDates()[0]);
+  const weeks = courseWeeks(c);
+  // 只有「本来就不止一次」且「当前浏览的这周确实在上」时，才有「删除本次」
+  const canOne = curWeek != null && weeks.length > 1 && weeks.includes(curWeek);
+
+  const oneBtn = canOne
+    ? `<button class="btn ghost" style="color:var(--danger)"
+         title="只把第 ${curWeek} 周这一节去掉，其他周照常上"
+         onclick="delCourse('${c._id}','one')">删除本次</button>`
+    : "";
+  const allText = weeks.length > 1 ? "删除全部" : `删除${label}`;
+  return `${oneBtn}
+    <button class="btn ghost" style="color:var(--danger)"
+      title="${weeks.length > 1 ? `整${label}从全部 ${weeks.length} 个周次删掉` : `删掉这${label}`}"
+      onclick="delCourse('${c._id}','all')">${allText}</button>`;
+}
+
+/** 详情弹窗里那句「这门课重复了几次」的说明；只出现一次时不显示。 */
+function repeatHint(c) {
+  const weeks = courseWeeks(c);
+  if (weeks.length <= 1) return "";
+  const r = parseWeeks(c.weeks);
+  const kind = c.type === "activity" ? "活动" : "课程";
+  const how = r.all ? "每周都上" : `第 ${formatWeeksLabel(r.weeks)}`;
+  return `<p class="muted" style="margin:6px 0 0">这门${kind}共 ${weeks.length} 个周次（${how}）。`
+    + `只停这周选「删除本次」；`
+    + `<strong style="color:var(--danger)">「删除全部」会删掉所有周次。</strong></p>`;
+}
+
+/* 删除课程 / 活动。
+
+ @param {string} id
+ @param {"one"|"all"} [scope] one=只删当前浏览的这一周；all=删掉全部周次。
+        不传按 all 处理（兼容老调用）。
+
+ 删完**立刻落库**，不再提示「记得点保存」：
+   提醒页、首页今日卡片都是重新从后端读的，只改内存的话「课删了提醒还在」
+   。失败必须说清「只在本机删了」，不许假装成功。
+*/
+async function delCourse(id, scope) {
+  const c = courses.find(x => x._id === id);
+  if (!c) { closeModal(); refreshAllViews(); return; }
+  const label = c.type === "activity" ? "活动" : "课程";
+  const curWeek = weekNumberByDate(weekDates()[0]);
+  const allWeeks = courseWeeks(c);
+  const wantOne = scope === "one"
+    && curWeek != null && allWeeks.length > 1 && allWeeks.includes(curWeek);
+
+  if (!wantOne) {
+    // ---- 删全部周次 ----
+    if (allWeeks.length > 1
+      && !confirm(`删除「${c.name}」的全部 ${allWeeks.length} 个周次？\n删除后其他周也不会再显示这门${label}。`)) {
+      return;
+    }
+    courses = courses.filter(x => x._id !== id);
+    refreshAllViews();
+    closeModal();
+    // 已存到后端的行有数字 id，直接按主键删，比整表重传更准（也不会漏掉「删的正好是最后一条」的情况）
+    if (/^\d+$/.test(String(id))) {
+      try {
+        await api(`/planner/timetable/${id}`, { method: "DELETE" });
+        localStorage.setItem(LOCAL_KEY, JSON.stringify(courses));
+        markClean();
+        toast(`已删除这${label}（全部 ${allWeeks.length} 个周次）`, "ok");
+      } catch (e) {
+        // 404 不是网络问题：保存时后端整段重插过，本地 `_id` 可能已经指向
+        //   一个不存在的主键。重读一次课表把 `_id` 对齐，不要让用户去"检查网络"。
+        const msg = String((e && e.message) || "");
+        if (/不存在|not found|404/i.test(msg)) {
+          await loadTimetable(true);
+          toast("这门课在账号里已经变了，已按账号里的最新数据刷新", "error");
+        } else {
+          toast(`没删成功：${msg || "请稍后重试"}`, "error");
+        }
+      }
+    } else {
+      // 还没保存过的新记录，后端本来就没有，清掉本地即可
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(courses));
+      toast(`已删除这${label}`, "ok");
+    }
+    return;
+  }
+
+  // ---- 只删这一次 ----
+  const rest = allWeeks.filter(w => w !== curWeek);
+  if (!confirm(`只删除第 ${curWeek} 周的「${c.name}」？\n另外 ${rest.length} 个周次照常上课。`)) return;
+  c.weeks = formatWeeksLabel(rest);      // 例："1-5,7-20周" —— parseWeeks 能原样解回去
   refreshAllViews();
   closeModal();
-
   const ok = await saveTimetable({ quiet: true });
-  const what = gone ? `「${gone.name || "这一项"}」` : "这一项";
-  toast(ok
-    ? `已删除${what}，日程提醒里也不会再出现`
-    : `${what}已在本机删除，但没连上服务器 —— 联网后请再点一次「保存时间表」同步`,
-    ok ? "ok" : "error");
+  if (ok) {
+    toast(`已删除第 ${curWeek} 周这一次，其他 ${rest.length} 个周次不变`, "ok");
+  } else {
+    toast(`只在本机删了第 ${curWeek} 周这一次，没能同步到账号`, "error");
+  }
 }
 
 /**
@@ -634,21 +766,18 @@ function goNav(building) {
   location.href = "nav.html?" + q.toString();
 }
 
-/* ---------- 不提供「沿用上周」 ----------
-   课表按周次重复渲染，同一门课在 weeks 里的每一周都会自动出现；
-   再「把上周复制一份到本周」只会造出重复记录。 */
-
 /* ---------- 导入课表（截图走 AI / 表格走后端解析 / JSON / CSV 走本地解析）----------
 
    三条路：
      · 图片 → 交给后端智谱视觉模型读图，产出结构化课表 → 走「核对弹窗」
-     · 表格 → .xls/.xlsx 交给后端解析（xlrd / openpyxl，pandas 可选）
+     · 表格 → .xls/.xlsx 交给后端 pandas 解析（前端零依赖，装不了 SheetJS）
      · 文本 → 本地直接解析（不花 AI 额度，格式固定也不需要理解能力）
 
    图片这条路一定要让用户过一眼：模型识别课表不是 100% 准，
    所以识别存疑的格子会标黄 + 弹框列出，用户确认后才写进课表。
-   表格这条路同理 —— 数据本身准确，但「哪格对应哪门课」取决于解析假设，
-   所以也走同一套核对流程，让用户扫一眼再落库。                        */
+   表格这条路同理 —— 数据本身是准的，但「哪格是哪门课」依赖系统的解析假设
+   所以也走同一套核对流程，让用户扫一眼再落库。
+*/
 
 function importTimetable() { onEl("file-import").click(); }
 
@@ -662,7 +791,7 @@ function handleImport(e) {
     return;
   }
   // Excel 是二进制，走 readAsText 必然乱码，必须送后端解析。
-  // ⚠️ 放在图片判断**后面**：有些系统给 .xls 的 file.type 是 image/... 之类
+  // 放在图片判断**后面**：有些系统给 .xls 的 file.type 是 image/... 之类
   //    的怪值（WPS 导出偶发），但扩展名是可靠的，这里以扩展名为准。
   if (/\.(xlsx?|xlsm)$/i.test(file.name)) {
     importSheetFile(file);
@@ -850,18 +979,18 @@ function toLocalCourse(r) {
     uncertain.push("slot_order");
   }
 
-  // ⚠️ 去掉后端可能带回来的 `date` 存疑标记。
+  // 去掉后端可能带回来的 `date` 存疑标记。
   //
   // 后端在「没有参考周一」时算不出具体日期，会把它记进 uncertain。
   // 但**前端这里能自己算**：下面第 739 行就是用 weekday 去 weekDates() 里取对应那天。
   // 所以这个标记在前端毫无意义，留着只会让**每一格都变黄**，
-  // 「全部都要核对」会让用户认为识别质量差，实际星期与节次均正确。
+  // 用户看到「全部都要核对」会以为识别得很差，星期和节次都是对的。
   // 真正需要用户补的是「星期认错了」，那由 `weekday` 这个键负责。
   const dateUncertain = uncertain.includes("date");
   const strictUncertain = uncertain.filter(k => k !== "date");
 
   // 后端没给时间就按节次套学校作息。
-  // ⚠️ 线上课 / 未知楼（building 为空）一律按**南区**作息 ——
+  // 线上课 / 未知楼（building 为空）一律按**南区**作息 ——
   //    南北区作息是「哪栋楼决定的」，没有楼就没有理由套北区时间；
   //    南区是基准作息（campus.js 里 start_south 就等于默认 start），
   //    取它最不容易出错，也和后端 _align_courses() 的兜底口径一致。
@@ -933,7 +1062,7 @@ function importTextFile(file) {
         building,
         lng: b ? b.lng : null,
         lat: b ? b.lat : null,
-        // ⚠️ weeks 必须同步更新。
+        // weeks 必须跟着走！
         //    这就是「白名单式拷贝」的经典问题：上面这份对象是**新造的**，
         //    少写一个字段就无声丢掉一个 —— JSON/CSV 里带了周次，
         //    导入后却全变成「每周都上」，而且**一点报错都没有**。
@@ -963,7 +1092,7 @@ function openReview(list, warnings, raw) {
   markConsecutive(list);
 
   const bad = list.filter(c => c._uncertain && c._uncertain.length);
-  // ⚠️ list 为空时不能直接除 —— 0/0 是 NaN，会渲染成「识别度：NaN%」。
+  // list 为空时不能直接除 —— 0/0 是 NaN，会渲染成「识别度：NaN%」。
   //    走到这里基本都是「识别出来的课全被过滤掉了」，给 0 更直观。
   const conf = list.length ? Math.round((list.length - bad.length) / list.length * 100) : 0;
   const spans = summarizeSpans(list);
@@ -988,10 +1117,7 @@ function openReview(list, warnings, raw) {
     </div>
     ${warnings.length ? `<div class="plan-box" style="background:#fffbeb;border-color:#fcd34d;margin-bottom:12px;">
       ${warnings.map(w => "· " + escapeHtml(w)).join("<br>")}</div>` : ""}
-    <!-- 这层只负责「表格太高时内部滚动」。高度写在 CSS（.review-scroll）里，
-         不在行内写 max-height —— 手机上要把它放开成 0，
-         否则弹窗里还要再套一层滚不动的小窗口。 -->
-    <div class="review-scroll">
+    <div style="max-height:44vh; overflow:auto;">
       <table class="review-table">
         <!-- 用 colgroup 精确控宽，而不是给 <th> 写 width。
              原因：table-layout:fixed 下浏览器会**按比例重新分配**剩余的宽度，
@@ -1005,21 +1131,18 @@ function openReview(list, warnings, raw) {
           <col />                      <!-- 课程名：吃掉剩余（但有合理上限） -->
           <col style="width:120px" />  <!-- 教学楼 -->
           <col style="width:96px" />   <!-- 教室 -->
-          <!-- 教师排在教室后面（与「添加课程」表单的字段顺序一致：
-               先想「在哪上课」，再想「谁上」）。列宽跟着字段走，
-               所以下面周次变成 110px 的那一列。 -->
-          <col style="width:88px" />   <!-- 教师 -->
           <col style="width:110px" />  <!-- 周次：要放下 "2-3,6-8周" -->
+          <col style="width:88px" />   <!-- 教师 -->
         </colgroup>
         <thead><tr>
-          <th title="行号">#</th>
-          <th title="上课的星期">星期</th>
-          <th title="第几节课（一节两节的连堂会标出来）">节次</th>
-          <th title="课名太长时，点一下单元格就能看全">课程名</th>
-          <th title="从下拉里挑；没有的楼可手输，这类不参与导航">教学楼</th>
-          <th title="教室号，如 301 / B203">教室</th>
-          <th title="选填，空着也能导入">教师</th>
-          <th title="教务给的周次，如 2-3,6-8周；留空 = 每周都上">周次</th>
+          <th scope="col" title="行号">#</th>
+          <th scope="col" title="上课的星期">星期</th>
+          <th scope="col" title="第几节课（一节两节的连堂会标出来）">节次</th>
+          <th scope="col" title="课名太长时，点一下单元格就能看全">课程名</th>
+          <th scope="col" title="从下拉里挑；没有的楼可手输，这类不参与导航">教学楼</th>
+          <th scope="col" title="教室号，如 301 / B203">教室</th>
+          <th scope="col" title="教务给的周次，如 2-3,6-8周；留空 = 每周都上">周次</th>
+          <th scope="col" title="选填，空着也能导入">教师</th>
         </tr></thead>
         <tbody>${list.map((c, i) => reviewRow(c, i)).join("")}</tbody>
       </table>
@@ -1030,13 +1153,10 @@ function openReview(list, warnings, raw) {
       <b>教师是选填</b>，空着也能导入；教学楼可从下拉里选，选不出来直接手输（这类楼不参与导航）。
       课名太长看不全，<b>点一下那一格</b>即可展开全文。
     </p>
-    <!-- 底部操作条。布局全交给 CSS（.review-foot），不写在行内：
-         手机上要把它从「一行左右分列」改成「上面统计、下面两个平分按钮」，
-         行内样式优先级更高，会盖掉媒体查询，改了也看不出效果。 -->
     <div class="review-sticky-bar">
-      <div class="review-foot">
+      <div class="row" style="justify-content:space-between; align-items:center;">
         <span class="muted" id="review-count">共 ${list.length} 条${bad.length ? `，${bad.length} 条待补全` : ""}</span>
-        <span class="review-foot-btns">
+        <span class="row" style="gap:10px;">
           <button class="btn ghost" onclick="closeReview()">取消</button>
           <button class="btn" id="btn-import-confirm" onclick="confirmImport()">
             确认导入这些课程
@@ -1059,7 +1179,7 @@ function openReview(list, warnings, raw) {
  *    teacher  教师         选填，空着无所谓
  *
  *  学校课表格子常把这一串印在一起（`数据库原理与应用-邱烨@知行楼B`），
- *  后端 `_split_cell_text()` 已经按 `-` / `@` 拆成四栏，这里只负责让他改。
+ *  后端 `_split_cell_text()` 已经按 `-` / `@` 拆成四栏，这里只负责让用户改。
  */
 function reviewRow(c, i) {
   const bad = c._uncertain && c._uncertain.length;
@@ -1081,7 +1201,7 @@ function reviewRow(c, i) {
       + `${c._span_pos === "first" ? "连堂·首" : c._span_pos === "last" ? "连堂·尾" : "连堂"}</span>`
     : "";
 
-  // ⚠️ 节次下拉必须保证「当前值一定在选项里」。
+  // 节次下拉必须保证「当前值一定在选项里」。
   //    否则 <select> 会**静默**退回到第一项（显示「06:00」），
   //    而 c.slot_order 还是原值 —— 用户看着是第一节、存下去却是别的节次。
   //    正常路径上 toLocalCourse 已经把节次夹进合法范围了，这里是第二道保险。
@@ -1099,40 +1219,33 @@ function reviewRow(c, i) {
     ? '<span class="badge-region" title="没有教学楼，按南区作息算时间">南</span>'
     : "";
 
-  // 每个 <td> 都带 data-label：手机上没有表头（一行 8 列根本摆不下），
-  // 卡片式布局（一条课一张卡）下，靠 ::before{content:attr(data-label)} 当字段名。
-  // 桌面端这些属性完全没用到，不影响表格。
-  //
-  // data-idx 是**从 0 开始**的数组下标（bindReviewInputs 用它取 pendingImport[idx]），
-  // 绝不能改。卡片上要显示「第 N 条」是给人看的，从 1 开始，所以另给一个 data-no ——
-  // 让 CSS 的 ::before 直接取这个 1 起的数字，省得在 ::before 里做不了加法。
-  return `<tr class="${bad ? "row-bad" : ""}${c._span_pos && c._span_pos !== "solo" ? " row-span" : ""}" data-idx="${i}" data-no="${i + 1}">
-    <td class="cell-idx">${i + 1}</td>
-    <td data-label="星期"><select data-f="date"${has("weekday") ? ' class="miss"' : ""} onchange="onReviewDate(this)">
+  return `<tr class="${bad ? "row-bad" : ""}${c._span_pos && c._span_pos !== "solo" ? " row-span" : ""}" data-idx="${i}">
+    <td>${i + 1}</td>
+    <td><select data-f="date"${has("weekday") ? ' class="miss"' : ""} onchange="onReviewDate(this)">
       ${DAYS.map((d, k) => {
         const iso = weekDates()[k];
         return `<option value="${iso}" ${iso === c.date ? "selected" : ""}>${d}</option>`;
       }).join("")}
     </select></td>
-    <td class="cell-slot" data-label="节次">
+    <td class="cell-slot">
       <select data-f="slot_order"${has("slot_order") ? ' class="miss"' : ""} onchange="onReviewSlot(this)">
         ${slotOpts}
       </select>
       ${regionTag}
     </td>
-    <td class="cell-name" data-label="课程名">
+    <td class="cell-name">
       <textarea data-f="name"${cls("name")} rows="${rows}"
                 placeholder="（务必填写）">${escapeHtml(nameFull)}</textarea>
       ${spanBadge}
     </td>
-    <td data-label="教学楼"><input data-f="building" list="building-list"${cls("building")} autocomplete="off"
+    <td><input data-f="building" list="building-list"${cls("building")} autocomplete="off"
                value="${escapeHtml(c.building)}" placeholder="选楼名" title="从下拉里挑；没有的楼可手输，这类不参与导航" /></td>
-    <td data-label="教室"><input data-f="location"${cls("location")} value="${escapeHtml(c.location)}" placeholder="如 301" /></td>
-    <td data-label="教师"><input data-f="teacher" value="${escapeHtml(c.teacher)}" placeholder="选填" title="选填，不填也能导入" /></td>
-    <td data-label="周次"><input data-f="weeks" value="${escapeHtml(c.weeks || "")}" placeholder="每周"
+    <td><input data-f="location"${cls("location")} value="${escapeHtml(c.location)}" placeholder="如 301" /></td>
+    <td><input data-f="weeks" value="${escapeHtml(c.weeks || "")}" placeholder="每周"
                title="${parseWeeks(c.weeks).parsed || !c.weeks
                  ? "教务给的周次，留空 = 每周都上。可写成 1-8周 / 2-3,6-8周"
                  : "没读懂这串周次，导入后会按「每周都上」处理，可以在这里改成 2-3,6-8周 这种写法"}" /></td>
+    <td><input data-f="teacher" value="${escapeHtml(c.teacher)}" placeholder="选填" title="选填，不填也能导入" /></td>
   </tr>`;
 }
 
@@ -1192,14 +1305,13 @@ function bindReviewInputs() {
   });
 }
 
-/**
- * 教学楼这一格填了个「校内没有的楼」时，给个黄底提示。
- *
- * ⚠️ 刻意**不拦着**用户：真实校园总有导航表里没收录的教学楼
- *    （新楼、外校区、附属学校…），拦了他就没法录课表了。
- *    只是提醒一句「这栋楼不参与导航」，坐标留空，
- *    详情页/提醒里仍会如实写出楼名 —— 有名字总比什么都没有强。
- */
+/* 教学楼这一格填了个「校内没有的楼」时，给个黄底提示。
+
+ 刻意**不拦着**用户：真实校园总有导航表里没收录的教学楼
+    （新楼、外校区、附属学校…），拦了用户就没法录课表了。
+    只是提醒一句「这栋楼不参与导航」，坐标留空，
+    详情页/提醒里仍会如实写出楼名 —— 有名字总比什么都没有强。
+*/
 function markBuildingCell(el, c) {
   const v = String(el.value || "").trim();
   const known = !!v && !!findBuilding(v);
@@ -1207,7 +1319,7 @@ function markBuildingCell(el, c) {
   el.title = !v ? "从下拉里挑；没有的楼可手输，这类不参与导航"
     : known ? `${v}：已收录，可用于导航`
       : `${v}：校内导航表里没有这栋楼，课程能存但不提供导航`;
-  // 同时将坐标同步到 pendingImport：已知楼才有坐标，未知楼清空
+  // 顺便把坐标同步到 pendingImport：已知楼才有坐标，未知楼清空
   const b = findBuilding(v);
   c.lng = b ? b.lng : null;
   c.lat = b ? b.lat : null;
@@ -1242,7 +1354,8 @@ function paintSpanMarks() {
   });
 }
 
-/** 修改星期后，同一天同节次可能冲突，同时重新套用节次时间 */
+/*改了星期 -> 同一天同节次可能撞车，顺便把节次时间重新套一遍
+*/
 function onReviewDate(sel) {
   const idx = Number(sel.closest("tr").dataset.idx);
   pendingImport[idx].date = sel.value;
@@ -1260,7 +1373,7 @@ function onReviewSlot(sel) {
     const t = slotTimeFor(s, region);
     c.start = t.start || c.start;
     c.end = t.end || c.end;
-    // 节次由用户选择，先前的「节次存疑」标记可清除
+    // 节次是用户自己选的，之前的「节次存疑」可以消掉了
     c._uncertain = (c._uncertain || []).filter(k => k !== "slot_order");
     sel.classList.remove("miss");
     sel.closest("tr").classList.toggle("row-bad", (c._uncertain || []).length > 0);
@@ -1385,12 +1498,13 @@ function confirmImport() {
   const list = pendingImport.filter(c => String(c.name || "").trim());
   if (!list.length) { toast("没有可导入的课程", "error"); return; }
 
-  // ★★★ 去重的 key 必须与「课表格子如何摆放」使用同一规则：星期 + 节次。
+  // 去重的 key 必须和「时间表怎么摆格子」用同一套规则：星期 + 节次。
   //
-  //   若使用 `${c.date}#${c.slot_order}`（具体日期），而渲染按**星期**
-  //   挂到列上（见 renderGrid：`weekdayOf(c.date)` 决定列），
-  //   同一门课在不同周导入时 date 变化、星期与节次不变，key 不相等，
-  //   会被当作新课程追加，两条记录叠加在同一格。
+  //   原先这里用 `${c.date}#${c.slot_order}` —— 具体日期。可渲染是按**星期**
+  //   往格子里挂的（见 renderGrid：`weekdayOf(c.date)` 决定放哪一列），
+  //   于是同一门课「这周导一次、下周再导一次」，date 变了、星期和节次没变，
+  //   key 就不相等 → 被当成新课追加 → 两块叠在同一个格子里。
+  //   用户看到的就是「重复导入，课程会叠加」。
   const cellKey = c => `${weekdayOf(c.date)}#${Number(c.slot_order)}`;
   const byCell = new Map();          // 星期#节次 -> 该格已有的课（可能多条：真冲突）
   courses.forEach(c => {
@@ -1413,9 +1527,10 @@ function confirmImport() {
   };
 
   list.forEach(c => {
-    // ⚠️ 节次 / 日期缺失的记录**必须在此拦截并提示**。
-    //    若直接 push，slot_order=undefined 的课程在 renderGrid 中匹配不到任何行，
-    //    表现为「导入成功但课表无此课」，且用户只能发现条数不一致。
+    // 节次 / 日期缺失的**必须挡在这里并说出来**。
+    //    原为静默 push 进去：slot_order=undefined 的课在 renderGrid 里
+    //    永远匹配不到任何一行，等于「导入成功但时间表里找不到」——
+    //    用户只能看到条数对不上，完全不知道哪条丢了。
     if (!c.date || !c.slot_order) { bad++; return; }
 
     const bucket = byCell.get(cellKey(c)) || [];
@@ -1429,7 +1544,7 @@ function confirmImport() {
       same.teacher = c.teacher || "";
       same.building = c.building || "";
       same.location = c.location || "";
-      // ⚠️ 同一次导入里，同一格同一门课可能出现**两行周次不同**（单双周、分段上）。
+      // 同一次导入里，同一格同一门课可能出现**两行周次不同**（单双周、分段上）。
       //    第一行直接覆盖周次（用户改过的周次要能盖掉旧的）；
       //    第二行起改成**并集**，否则后一行会把前一行刚写进去的周次冲掉 ——
       //    表现是「导进去只剩一半周次」，而且完全不报错。
@@ -1447,7 +1562,7 @@ function confirmImport() {
     }
 
     // ② 格子被**别的**课占着 -> 仍按「放不下」处理。
-    //    教务系统确实会在同一节次排两门课（理论 + 实验），课表一个格子放不下，
+    //    教务系统确实会在同一节次排两门课（理论 + 实验），一个格子放不下，
     //    叫它「重复」会让用户以为系统看错了，于是既不补也不查。
     if (bucket.length) { clashNames.push(c.name); dup++; return; }
 
@@ -1465,7 +1580,7 @@ function confirmImport() {
       teacher: c.teacher || "",
       building: c.building || "",
       location: c.location || "",
-      // ⚠️ weeks 必须位于该白名单内。
+      // weeks 必须在这份白名单里！
       //    这里只挑「该存的业务字段」，漏一个就静默丢掉一个 ——
       //    漏了 weeks 的话导入的课全变成「每周都上」，
       //    「按周显示」看起来像完全没生效，而且完全不报错。
@@ -1476,15 +1591,15 @@ function confirmImport() {
     courses.push(obj);
     if (!byCell.has(cellKey(obj))) byCell.set(cellKey(obj), []);
     byCell.get(cellKey(obj)).push(obj);
-    // ★ 新推的这条也要登记进 touched：紧接着的下一行可能是「同格同课、另一段周次」
+    // 新推的这条也要登记进 touched：紧接着的下一行可能是「同格同课、另一段周次」
     //   （单双周/分段上），那一行走的是 ① 的覆盖分支，靠 touched 才会取并集。
     touched.add(obj);
     added++;
   });
 
-  // ④ 同时合并**完全重复的记录**（同星期、同节次、同课名、同周次、同地点）。
-  //    多次导入产生的重复记录可在一次重导中清理，无需逐条删除。
-  //    周次不同的记录（同一格上半学期 / 下半学期两门课）**不算**重复，予以保留。
+  // ④ 顺便合并**历史遗留的完全重复**（同星期、同节次、同课名、同周次、同地点）。
+  //    用户之前导过几遍留下的叠影，重导一次就能收干净，不用手动一条条删。
+  //    周次不同的（同一格上半学期 / 下半学期两门课）**不算**重复，保留。
   let merged = 0;
   const seen = new Map();
   courses = courses.filter(c => {
@@ -1503,7 +1618,7 @@ function confirmImport() {
   const hadUncertain = pendingImport.some(c => (c._uncertain || []).length);
   closeReview();
 
-  // 结果分开报：新增 / 覆盖 / 清重 / 撞格 / 缺字段，别让它们互相背锅
+  // 结果分开报：新增 / 覆盖 / 清重 / 撞格 / 缺字段，不要让它们互相背锅
   const parts = [];
   if (added) parts.push(`新增 ${added} 条`);
   if (updated) parts.push(`覆盖 ${updated} 条同名课`);
@@ -1529,8 +1644,6 @@ function confirmImport() {
   toast(`已导入：${parts.join("，")}。记得点「保存时间表」`,
         hadUncertain || bad ? "info" : "ok");
 }
-
-
 function nearestSlot(startStr) {
   if (!startStr) return slots[0] && slots[0].order_no;
   let best = slots[0], bestDiff = Infinity;
@@ -1542,54 +1655,20 @@ function nearestSlot(startStr) {
 }
 
 /* ============================================================
-   课表首屏骨架（占位）
-   ------------------------------------------------------------
-   课表页需等待两个接口（时间槽 + 整学期课程）。接口返回前 tbody 为空，
-   整张表仅剩表头与空白区；网络较慢时页面表现为「课表为空」而非「正在加载」。
-
-   布局与真实行一致：左侧节次列 + 6 天，行高与空单元格相同（min-height 56px）。
-   数据到达后 renderGrid() 重建 tbody，占位随之消失，
-   因此**不需要**额外的「移除骨架」清理代码。
-
-   ⚠️ 行数取 `slots.length`（18 节次），不写死 8：
-      bootPlanner 先 await loadSlots() 再调用 pageInit，本函数执行时
-      时间槽已返回，可取得真实行数。使用真实行数可使数据到达前后
-      **表格高度一致**，避免「骨架 8 行、真表 18 行」引起的页面跳动。
-      兜底值 8：slots 未返回（接口失败）时仍有占位内容。
-
-   ⚠️ 不区分登录态，一律先铺：未登录时 loadTimetable 走本地缓存，
-      同样需要等待（localStorage 读取为同步，但渲染在 await 之后）。
-   ============================================================ */
-function ttSkeleton() {
-  const body = onEl("tt-body");
-  if (!body) return;
-  const DAYS = 6;
-  const ROWS = (typeof slots !== "undefined" && slots && slots.length) ? slots.length : 8;
-  const bar = '<span class="skeleton" style="display:block;height:44px;width:100%;border-radius:8px"></span>';
-  body.innerHTML = Array.from({ length: ROWS }, () => `
-    <tr>
-      <td class="slot-col"><span class="skeleton" style="display:block;height:14px;width:28px;margin:0 auto"></span></td>
-      ${Array.from({ length: DAYS }, () => `<td><div class="cell">${bar}</div></td>`).join("")}
-    </tr>`).join("");
-}
-
-/* ============================================================
    课表页启动
    ============================================================ */
 
-/** 课表页特有的初始化：把周次条定位到「本周在学期里的那一周」
- *  （core 的 bootPlanner 会调它）。
- *
- *  ⚠️ 这里**不能写 shiftWeek(0)**。weekOffset=0 现在是「第 1 周」，
- *     写死 0 会让每次打开都停在开学第一周 —— 学期过半后用户每次进来
- *     都得手动往右滑十几周，非常烦。
- *     正确行为是落在 currentWeekOffset()（本周真实对应的周次），
- *     开学前/学期结束后会被它夹到边界，不会越界。 */
+/*课表页特有的初始化：把周次条定位到「本周在学期里的那一周」
+  （core 的 bootPlanner 会调它）。
+
+  这里**不能写 shiftWeek(0)**。weekOffset=0 现在是「第 1 周」，
+     写死 0 会让每次打开都停在开学第一周 —— 学期过半后用户每次进来
+     都得手动往右滑十几周，非常烦。
+     正确行为是落在 currentWeekOffset()（本周真实对应的周次），
+     开学前/学期结束后会被它夹到边界，不会越界。
+*/
 globalThis.__plannerPageInit = function () {
   try { shiftWeek(currentWeekOffset()); } catch (e) { console.error("[planner] 周次条初始化失败：", e); }
-  // 骨架必须在此刻铺 —— bootPlanner 在 pageInit 之后才 await loadTimetable，
-  // 铺早了会被 renderHead 之外的重排挤掉，铺晚了就白屏完了才出现，没意义。
-  ttSkeleton();
 };
 
 (async function initTimetablePage() {

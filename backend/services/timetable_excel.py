@@ -11,15 +11,15 @@
     pandas -> 可选。装了就用它选引擎、拿 DataFrame；没装就直接调上面两个库。
 
 > **为什么刻意做成「不依赖 pandas」**：
->   `import pandas` 放在文件第一行，而依赖清单只写了它的两个引擎
->   （xlrd / openpyxl）、又漏了 pandas 本身，启动脚本的依赖探测同样不含它 ——
->   三处互相掩护，用户机器上就永远装不上 pandas，一导入表格即 ModuleNotFoundError，
->   还会被兜底文案说成「文件损坏」；且**重装多少次都没用**，
->   因为探测语句没通过就不会触发安装。
+>   原来这里第一行就是 `import pandas as pd`，而 requirements.txt 又漏写了
+>   pandas 本身（只写了它的两个引擎 xlrd / openpyxl），启动脚本的依赖探测
+>   同样没含 pandas —— 三处互相掩护，导致用户机器上永远装不上 pandas，
+>   一导入表格就 ModuleNotFoundError，被兜底文案说成「文件损坏」。
+>   最要命的是**用户重装多少次都没用**：探测语句没通过就不会触发安装。
 >
->   治本的办法不是「把 pandas 加进依赖清单」（那只是补一处），
->   而是**让这个功能不依赖它**：pandas 在这里的唯一用途是「打开工作簿、
->   遍历单元格」，xlrd / openpyxl 本来就能做，且它们才是真正的
+>   治本的办法不是「把 pandas 加进依赖清单」（那只是修了这一处），
+>   而是**让这个功能不依赖它**：pandas 在这里的唯一用途就是「打开工作簿、
+>   遍历单元格」，而 xlrd / openpyxl 本来就能干这件事，且它们才是真正的
 >   解析引擎。pandas 只是包装。
 >
 >   所以现在：pandas 在就用（少写点代码），不在就自己读 —— 两条路产出
@@ -47,17 +47,18 @@ _PERIOD_WORDS = ("上午", "下午", "晚上")
 # 星期表头：一 二 三 四 五 六 日
 _WEEKDAY_HEADERS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7}
 
-# 星期表头的各种写法。各校模板不统一，常见形式包括：
-#     "一"           最简形式（阳光学院模板）
-#     "星期一"       全称
-#     "周一"         简写
-#     "周1" "星期1"  数字写法（部分教务系统导出）
-#     "一\n周一"     单元格内换行
-#     "星期一(9/7)"  附带日期
+# 星期表头的各种写法。各校模板不统一，/常见的有：
+#     "一"           阳光学院这份就是（最简）
+#     "星期一"       最常见的全称
+#     "周一"         最口语的简写
+#     "周1" "星期1"  数字写法（有些教务系统导出就是数字）
+#     "一\n周一"     单元格里换行塞了两行
+#     "星期一(9/7)"  还带日期
 #
-# ⚠️ 必须支持变体：若只匹配 `v in _WEEKDAY_HEADERS`（要求整格恰为「一」），
-#    模板写作「星期一」时表头行无法识别，导入会提示「未找到星期表头」，
-#    而表中实际存在该表头。
+# 为什么要单独做这个：原先只认 `v in _WEEKDAY_HEADERS`（要求整格**正好**
+#    是一个「一」字）。只要模板写「星期一」，整张表的表头行就找不到，
+#    用户拿到的是「没在这张表里找到「星期一~日」的课表格子」—— 提示里写着
+#    「星期一」，而用户表格里实际就是「星期一」，看了只会更懵。必须修。
 _WEEKDAY_PREFIX_RE = re.compile(r"^(?:星期|周|礼拜)\s*")
 _WEEKDAY_DIGIT_RE = re.compile(r"^(?:星期|周|礼拜)?\s*([1-7])\s*(?:$|[\s(（])")
 
@@ -104,15 +105,23 @@ def parse_weekday(value) -> int | None:
 _CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
            "六": 6, "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
 
+# 「08:10-08:55」「8:10」这种**时钟时间**不是节次。
+# 审计：parse_period 原先取开头第一个数字，于是时间列
+#   （不少学校的模板把它放在节次列右边）会被判成「节次列」——
+#   整张表的课全落到「第 8 节」「第 10 节」，用户看到的是课表错位，
+#   而导入提示一句都不报。只在**整格以时间开头**时拒绝：
+#   「第1节（08:10）」仍然按 1 解析。
+_CLOCK_RE = re.compile(r"^\d{1,2}\s*[:：]\s*\d{1,2}")
+
 
 def parse_period(value) -> int | None:
     """把「第几节」这一格解析成 1..12 的整数；解析不出返回 None。
 
     ⚠️ 这是**唯一**一处「节次文字 -> 数字」的解析入口。
-       若路由层直接写 `int(period)`，格子不是纯数字即抛出 ValueError，
-       被最外层兜底捕获，用户收到「这个表格读不了，可能是文件损坏或格式太特殊」；
-       而「第1节」这类内容含义明确，提示却指向文件损坏。
-       因此解析必须宽容，失败交给上层标黄。
+       以前路由层直接写 `int(period)`，只要格子不是纯数字就抛 ValueError，
+       被最外层的兜底 except 抓住，用户看到的是「这个表格读不了，可能是文件
+       损坏或格式太特殊」—— 明明是「第1节」这种一眼能懂的内容，却被告知文件坏了，
+       完全没法自查。所以解析必须宽容，失败就交给上层标黄。
 
     取连排的首节（"3-4" -> 3）：课表一个格子放不下两节，落到首节让用户核对时
     自己调整，比整条丢掉好。
@@ -126,6 +135,10 @@ def parse_period(value) -> int | None:
 
     s = str(value).strip()
     if not s:
+        return None
+
+    # 时钟时间（"08:10-08:55"、"8:10:00"）不是节次，见 _CLOCK_RE 的说明
+    if _CLOCK_RE.match(s):
         return None
 
     # 抹掉「第」「节」「上午/下午/晚上」这些修饰，只留数字
@@ -152,10 +165,11 @@ def looks_like_period(value) -> bool:
 class _Iat:
     """替身：让 `grid.iat[r, c]` 这种**下标语法**能跑。
 
-    ⚠️ pandas 的 `.iat` 是支持 `[]` 的**属性**（`df.iat[r, c]`），不是方法
-    （不是 `df.iat(r, c)`）。若按方法实现，下游数十处 `df.iat[r, c]` 均报
+    ⚠️ 这里出现过一次问题：pandas 的 `.iat` 是个支持 `[]` 的**属性**
+    （`df.iat[r, c]`），不是方法（不是 `df.iat(r, c)`）。
+    我一开始写成了方法，结果下游几十处 `df.iat[r, c]` 全部报
     `TypeError: 'method' object is not subscriptable`。
-    因此这里必须实现 `__getitem__`，把 (r, c) 元组接住。
+    所以这里必须实现 `__getitem__`，把 (r, c) 元组接住。
     """
 
     __slots__ = ("_rows",)
@@ -281,6 +295,12 @@ def _read_with_xlrd(data: bytes) -> "_Book":
 
     for name in book.sheet_names():
         sh = book.sheet_by_name(name)
+        if sh.nrows > MAX_ROWS or sh.ncols > MAX_COLS:
+            raise ValueError(
+                f"工作表「{name}」有 {sh.nrows} 行 × {sh.ncols} 列，"
+                f"超出课表的正常范围（上限 {MAX_ROWS} 行 × {MAX_COLS} 列）。"
+                "请确认选的是课表，而不是成绩单或通讯录。"
+            )
         rows: list[list[str]] = []
         for r in range(sh.nrows):
             row = []
@@ -318,8 +338,20 @@ def _read_with_openpyxl(data: bytes) -> "_Book":
 
     try:
         for ws in wb.worksheets:
+            # max_row 在 read_only 模式下不一定准确，但它足够挡住「整本账」级别的表；
+            # 真正的上限还要在逐行累加时判一次（见下）。
+            if (ws.max_row or 0) > MAX_ROWS * 2:
+                raise ValueError(
+                    f"工作表「{ws.title}」行数太多（{ws.max_row} 行），"
+                    f"课表不会超过 {MAX_ROWS} 行。请确认选错了文件没有。"
+                )
             rows = []
             for row in ws.iter_rows(values_only=True):
+                if len(rows) > MAX_ROWS:
+                    raise ValueError(
+                        f"工作表「{ws.title}」超过 {MAX_ROWS} 行，"
+                        "不像是一张课表。请确认选错了文件没有。"
+                    )
                 rows.append([_cell_to_text(v, None, None) for v in row])
             sheets[str(ws.title)] = _Grid(rows)
     finally:
@@ -354,6 +386,12 @@ def _cell_to_text(value, ctype=None, datemode=None) -> str:
     if isinstance(value, int):
         return str(value)
     return str(value).strip()
+
+
+# 一张课表最多能有多少行/列。教务模板通常 10~30 行 × 8~10 列；
+# 放大到几百倍仍然只是「挡 DOS」，不会误伤任何真实课表。
+MAX_ROWS = 2000
+MAX_COLS = 200
 
 
 def parse_timetable_excel(data: bytes, filename: str = "", monday: str = "") -> dict:
@@ -443,10 +481,10 @@ def _pick_sheet(xl, warnings: list[str]) -> tuple[str, "object"]:
 def _parse_sheet(xl, name: str):
     """把某张工作表读成「有 .shape / .iat 的二维表」。
 
-    封装原因：pandas 的 `ExcelFile.parse()` 返回 DataFrame，
+    为什么要包一层：pandas 的 `ExcelFile.parse()` 返回 DataFrame，
     需要 `.fillna("")` 把空值变空串；而自带的 _Book 返回的 _Grid
     本来就保证是字符串。两条后端的收尾动作不同，统一在这里做，
-    调用方无需关心实际使用的解析后端。
+    免得调用方还要关心「我用的是哪条后端」。
     """
     df = xl.parse(name, header=None, dtype=str)
     if hasattr(df, "fillna"):
@@ -491,12 +529,12 @@ def _extract_grid(df, warnings: list[str]) -> dict:
     grid_start = min(header_cols)             # 星期表头最左边那一列（周一）
     slot_col = None
     # 从星期表头往左找节次列，但别一路找到 A~D 列的课程总表里去。
-    # ⚠️ 用「整列像节次」判定而不是「某个格子像节次」：
+    # 用「整列像节次」判定而不是「某个格子像节次」：
     #    A~D 列里有「学分」这种恰好是 1 位数字的格（如 3、2），
     #    只抽 5 行做「存在任一格像节次」的判断，很容易把学分列误认成节次列。
-    #    判定条件因此取「这一列的绝大多数非空格子都像节次」，误判几乎消除。
+    #    改成「这一列的绝大多数非空格子都像节次」才认，误判几乎消除。
     #
-    # ⚠️ 但「多数票」在**只有一行课**的小表上会挂：整列只有 1 个非空格，
+    # 但「多数票」在**只有一行课**的小表上会挂：整列只有 1 个非空格，
     #    max(2, ...) 要求至少 2 票，永远达不到 -> slot_col=None -> 一门课都读不出。
     #    所以下面补一个「单行也认」的兜底（见 else if hit == len(non_empty) == 1）。
     best = None
@@ -537,7 +575,7 @@ def _extract_grid(df, warnings: list[str]) -> dict:
 
     # 3) 判断「节次列的数字是大节还是小节」—— 决定一节课要占 1 格还是 2 格。
     #
-    # 背景：
+    # 背景（真实出现过一次）：
     #   阳光学院教务导出的表格里，**一节课的格子是上下合并的**，节次列写
     #   `1,2,3,...,12`，但课程只出现在奇数行：
     #
@@ -547,13 +585,13 @@ def _extract_grid(df, warnings: list[str]) -> dict:
     #       行6 | 3   | 数据库原理与应用 / 1周       <- 占第 3-4 小节
     #       行7 | 4   | (空)
     #
-    #   即：节次列的 1、2 属于**同一大节的两个小节**，课程单元格把
+    #   也就是说：节次列的 1、2 是**同一大节的两个小节**，课程单元格把
     #   它们合并了。而库里 TimeSlot 是**逐小节**的（第一节/第二节/第三节…），
     #   所以「表格第 1 行」对应的是库里的 2 个槽，不是 1 个。
     #
     #   如果按「1 行 = 1 小节」导入，课会落到第一、三、五、七节上，
     #   表现就是用户看到的「**每个格子只有一节、隔一格才有课**」——
-    #   课表上实际是连堂两节，系统里却显示成一节。
+    #   实际课表上是连堂两节，系统里却显示成一节。
     #
     # 判据（不用猜，看的是表格的**物理结构**）：
     #   有「教室」行 => 这是「一大节两行（课名行 + 教室行）」的模板，
@@ -585,7 +623,7 @@ def _read_cells(df, grid: dict, warnings: list[str]) -> list[dict]:
         行4  col5='2'      col6=''                              ← 第2节 没课
         行5  col5='教室'   col6='软件工程实验室二(启智楼306) …'  ← 地点行（属于第1节）
 
-       即：**地点行位于整组课名行之后**，以 col5 单元格的「教室」二字定位，
+       也就是说：**地点行跟在整组课名行之后**，靠 col5 那一格的「教室」二字定位，
        它描述的是**上面那一节**（或上面那几节共享）的地点，不是下面那一节。
        所以读到「教室」行时，要把它贴给**紧邻的上一个节次**，不能往后贴。
 
@@ -596,17 +634,18 @@ def _read_cells(df, grid: dict, warnings: list[str]) -> list[dict]:
     slot_col = grid["slot_col"]
     if slot_col is None:
         # ---------------------------------------------------------------
-        # 兜底：整张表无法识别「第几节」，但存在有效课名。
+        # 兜底：整张表都认不出「第几节」，但格子里的课是真的。
         # ---------------------------------------------------------------
-        # 触发场景：节次列为「上午」「一」等 parse_period 无法识别的文字，
-        # 或该列为空（模板仅绘制网格，节次信息在其他位置）。
+        # 触发场景：节次列写的是「上午」「一」这类 parse_period 认不出的文字，
+        # 或者那列直接是空的（模板只画了网格，节次在别处）。
         #
-        # 若直接 `return []` 并提示「已跳过」，用户会看到表中有课但导入结果为空，
-        # 且提示未说明后续操作。
+        # 原先这里直接 `return []` + 一句「已跳过」，结果是：**用户实际看到
+        # 表里有课，导入后一门都没有**，提示还只说「已跳过」，完全不知道
+        # 下一步该干什么 —— 比报错更让人摸不着头脑。
         #
-        # 处理方式：将「课名行」判据放宽为「该行在网格中存在非空课名」，
-        # 节次统一记为 1（当天第一节），并**明确告知有几门课需要手动调整节次**。
-        # 优先导入并提示修正，不静默丢弃。
+        # 现在的处理：把「课名行」的判据放宽成「这一行在网格里有非空课名」，
+        # 节次统一挂 1（也就是当天第一节课），并**明确告诉用户有几门课
+        # 需要手动改节次**。宁可导进来让用户改，也不要静默丢掉。
         return _read_cells_no_period(df, grid, header_row, columns, warnings)
 
     return _read_cells_from(df, grid, slot_col, header_row, columns, warnings)
@@ -720,6 +759,32 @@ def _read_cells_from(df, grid: dict, slot_col: int, header_row: int,
     return _merge_same_course(courses, warnings)
 
 
+# 「这一行看起来是个地点吗」—— 只在**地点写进课名格子**时才用。
+#
+# 审计：不少教务模板把「课名 / 周次 / 地点」三行塞进同一个格子
+#   （没有单独的「教室」行）。原先 `_split_cell` 把每一行非周次文字都当成课名
+#   于是「博文楼-301」变成第二门课：核对弹窗里多一条没有周次、没有地点的空课，
+#   导进去之后课表上真的会多一门叫「博文楼-301」的课。
+#   判据要求「场所词 + 门牌号」（或本来就无号的场地词），单看「馆/楼」不够 ——
+#   课名里出现「图书馆学」「体育馆」这类词时不能误判。
+_PLACE_WORD_RE = re.compile(r"(楼|室|馆|场|厅|中心|机房|实验室|校区|操场|基地)")
+_PLACE_NO_RE = re.compile(r"\d{2,4}|[A-Za-z]\s*-?\s*\d{2,3}")
+_ONLINE_PLACE_RE = re.compile(r"^(线上|网课|网络课|慕课|腾讯会议|钉钉直播|学习通)$")
+
+
+def _looks_like_place(line: str) -> bool:
+    s = str(line or "").strip()
+    if not s or len(s) > 32:
+        return False
+    if _ONLINE_PLACE_RE.match(s):
+        return True
+    if not _PLACE_WORD_RE.search(s):
+        return False
+    # 有门牌号，或是「操场 / 校区 / 基地」这类不带号也认得出的场地
+    return bool(_PLACE_NO_RE.search(s)) or bool(
+        re.search(r"(操场|体育场|田径场|校区|基地)", s))
+
+
 def _split_cell(cell: str, loc_text: str) -> list[dict]:
     """拆开一个格子：可能含多门课，地点与课名按出现顺序一一对应。
 
@@ -755,6 +820,12 @@ def _split_cell(cell: str, loc_text: str) -> list[dict]:
             if pending is not None:
                 pending["weeks"] = (pending.get("weeks", "") + " " + ln).strip()
             continue
+        # 地点写在格子里的情况（没有单独的「教室」行）：
+        # 课名之后出现的「博文楼-301」是上一条课的地点，不是另一门课。
+        if loc_text == "" and pending is not None and _looks_like_place(ln):
+            if not pending.get("location"):
+                pending["location"] = ln
+            continue
         if pending is not None:
             items.append(pending)
         pending = {"name": ln, "weeks": "", "uncertain": []}
@@ -763,8 +834,12 @@ def _split_cell(cell: str, loc_text: str) -> list[dict]:
 
     # 地点按顺序贴；数量不一致时（常见于多门课共享地点格）多出来的忽略，
     # 缺的留空 —— 不猜，让用户在核对弹窗里补。
+    # 不要把格子里自带的地点覆盖成空串：没有「教室」行时才靠它。
     for i, it in enumerate(items):
-        it["location"] = locations[i] if i < len(locations) else ""
+        if i < len(locations):
+            it["location"] = locations[i]
+        else:
+            it.setdefault("location", "")
         it["teacher"] = ""
         it["building"] = ""
     return items

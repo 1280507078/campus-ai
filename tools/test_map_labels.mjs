@@ -1,37 +1,32 @@
 /* 地图标签显示规则 + 类型筛选交互的验收测试。
- *
- * 规则（需求）：
- *   · 教学楼  —— 标签**常驻**，地图上永远能看到名字
- *   · 其它类型 —— 默认**只有鼠标悬停时**才显示名字，移开立刻消失；
- *                 但**筛选到只剩少数几类时**（原句：「如果单选的话
- *                 这类的 POI 就开启显示」），把选中类型的标签全部亮出来。
- *                 屏幕上本来就被过滤掉一大半，点少了不挤，直接看名字
- *                 比一个个悬停方便得多 —— 这也是用户点筛选的本来目的。
- *                 为防「选两类 = 十几个标签」又糊掉，加了数量闸
- *                 LABEL_AUTO_MAX = 14：选中点总数超过就退回悬停显示。
- *
- * 类型筛选的交互语义：
- *   · 每个类型按钮都是**独立开/关**（标准多选），不是"单选/全选"两态开关
- *   · 点某类：没选中 -> 加入；已选中 -> 取消（**只取消这一个**）
- *   · 全部取消 = 回到全选（兜底，防地图一片空白）
- *   · 点「全部」= 清空筛选回全选
- *   ⚠️ 若做成单选态（再点同一类即弹回全选），用户想"取消这一个"却得到
- *      "全部恢复"，会认为筛选无法取消。
- *
- * 额外覆盖一种交互现象：
- *   在地图上按住拖动 / 滚轮缩放时，指针会从标记上「跳过」，
- *   mouseout 被吞掉，悬停标签会永久留在地图上。代码用
- *   movestart / zoomstart / mouseout 三个时机兜底清理。
- */
-import pw from 'playwright';
 
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
-const CHROME = process.env.CHROME_PATH || undefined;
+ 规则（需求）：
+   · 教学楼  —— 标签**常驻**，地图上永远能看到名字
+   · 其它类型 —— 默认**只有鼠标悬停时**才显示名字，移开立刻消失；
+                 但**筛选到只剩少数几类时**（原句：「如果单选的话
+                 这类的 POI 就开启显示」），把选中类型的标签全部亮出来。
+                 屏幕上本来就被过滤掉一大半，点少了不挤，直接看名字
+                 比一个个悬停方便得多 —— 这也是用户点筛选的本来目的。
+                 为防「选两类 = 十几个标签」又糊掉，加了数量闸
+                 LABEL_AUTO_MAX = 14：选中点总数超过就退回悬停显示。
+
+ 类型筛选的交互语义（第 7 轮改过，问题：「无法取消全选模式」）：
+   · 每个类型按钮都是**独立开/关**（标准多选），不是"单选/全选"两态开关
+   · 点某类：没选中 -> 加入；已选中 -> 取消（**只取消这一个**）
+   · 全部取消 = 回到全选（兜底，防地图一片空白）
+   · 点「全部」= 清空筛选回全选
+   旧逻辑在单选态再点同一类会**整个弹回全选 45 个**，
+      用户想"取消这一个"却得到"全部恢复"，所以觉得取消不了。
+
+ 额外覆盖一个真实发生过的现象：
+   在地图上按住拖动 / 滚轮缩放时，指针会从标记上「跳过」，
+   mouseout 被吞掉，悬停标签会永久留在地图上。代码用
+   movestart / zoomstart / mouseout 三个时机兜底清理。
+*/
+import pw from 'playwright';
+import { chromePath } from './_chrome_path.mjs';
+
+const CHROME = chromePath();
 const P = process.env.CAMPUS_WEB_PORT || '5500';
 const BASE = `http://127.0.0.1:${P}`;
 /* 后端地址也要能换：默认 8000，但解包后用别的端口验证时（CAMPUS_API_PORT=8200）
@@ -92,28 +87,31 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
   // 不挂 window），所以这里用 getAllOverlays 遍历 marker 的 position，
   // 再对照 POIS 的坐标找出非教学楼的那些。
   const target = await page.evaluate(() => {
-    // ⚠️ 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
+    // 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
     // 高德会把地图实例挂到容器元素上：document.getElementById('map').amap
     const m = document.getElementById('map') && document.getElementById('map').amap;
     if (!m || !m.getAllOverlays) return null;
     const overlays = m.getAllOverlays('marker');
     for (const mk of overlays) {
-      // 「有没有常驻标签」就是「是不是教学楼」（教学楼的标签在建标记时就挂上了）
-      const el = mk.getLabel && mk.getLabel();
-      if (el && (el.dom || el.domElement)) continue;
       const dom = mk.dom;
       if (!dom) continue;
+      /* 不要用「有没有标签对象」判断是不是教学楼：
+           高德的 getLabel() 对**没设过标签**的 marker 也会返回一个空壳对象，
+           于是教学楼（本来就有常驻标签）反而漏了过滤 —— 挑中的是「博文楼（教学楼）」，
+           鼠标移上去它当然不会"新增"一个非教学标签，两条断言就永远红着。
+         改为直接看 marker 的 title（nav.js 建标记时写的是「名称（类型）」）。
+*/
+      const tt = dom.getAttribute('title') || '';
+      if (tt.includes('教学楼')) continue;
       const r = dom.getBoundingClientRect();
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      // 只挑**中间安全带**里的点：贴边的地方常被顶栏、筛选栏、定位按钮
-      // 这类固定层压住，鼠标移过去事件落到浮层上，测出来是"悬停没反应"。
-      if (cx < 80 || cy < 140 || cx > innerWidth - 80 || cy > innerHeight - 180) continue;
-      // ★ 必须确认这个点上真能收到鼠标事件（最顶层元素就是它自己）。
+      if (cx < 10 || cy < 10 || cx > innerWidth - 10 || cy > innerHeight - 10) continue;
+      // 必须确认这个点上真能收到鼠标事件（最顶层元素就是它自己）。
       //   有标记被教学楼常驻标签压住，鼠标移过去事件落在标签上，
       //   测出来的「悬停没反应」是假象。只挑未被遮挡的点来测。
       const top = document.elementFromPoint(cx, cy);
       if (top && (top === dom || dom.contains(top) || top.contains(dom)))
-        return { x: Math.round(cx), y: Math.round(cy) };
+        return { x: Math.round(cx), y: Math.round(cy), title: tt };
     }
     return null;
   });
@@ -121,16 +119,20 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
   if (!target) {
     bad('找不到视口内的非教学楼点位（地图可能没加载完）');
   } else {
-    console.log(`    悬停目标 @ ${Math.round(target.x)},${Math.round(target.y)}`);
+    console.log(`    悬停目标 @ ${Math.round(target.x)},${Math.round(target.y)}  ${target.title}`);
 
     const before = (await labels()).filter(x => !x.teaching).length;
-    // 高德的 marker 悬停要先有一次 mousemove 更新它内部的指针位置，再命中；
-    // 瞬移（不带 steps）在无头浏览器里只产生一个事件，标签不会出来。
-    // 这里模拟人手：先离开、再从旁边分几步移进去。
-    await page.mouse.move(2, 2);
-    await page.mouse.move(target.x - 12, target.y, { steps: 4 });
-    await page.mouse.move(target.x, target.y, { steps: 4 });
-    await page.waitForTimeout(650);
+    // 分两步移入：先落到点旁边（地图内部），再小步挪到点上。
+    //
+    // 为什么不能一步瞬移：高德的 marker 事件是它自己在 mousemove
+    // 上做命中判定后合成的，指针**一步跳到点上**时它经常不发 mouseover ——
+    // 表现为「悬停不出名字」。用探针单独验过：先移到 (x-60,y-60) 再 8 小步进点，
+    // 标签稳定出现（10 -> 11 个），且之后微动鼠标也不会被清理逻辑收走。
+    // 所以这是**测试手法**的问题，不是页面功能坏了；不要把它改成"断言放宽"。
+    await page.mouse.move(target.x - 60, target.y - 60, { steps: 6 });
+    await page.waitForTimeout(300);
+    await page.mouse.move(target.x, target.y, { steps: 8 });
+    await page.waitForTimeout(700);
     const during = (await labels()).filter(x => !x.teaching);
     if (during.length > before) ok(`悬停后标签出现（非教学标签 ${before} -> ${during.length}）`);
     else bad(`悬停后标签没出现（仍为 ${during.length}）`);
@@ -158,6 +160,8 @@ async function clickChip(re) {
     return null;
   }, re.source);
   await page.waitForTimeout(900);
+  // 找不到就报错：静默 no-op 会让后面所有断言都拿旧状态"假通过"（真出现过）
+  if (!hit) bad(`没找到匹配 ${re} 的筛选按钮（文案改过了？）`);
   return hit;
 }
 
@@ -193,7 +197,7 @@ async function chipState() {
     bad(`单选「${dorm}」后只有 ${s1.withLabel}/${s1.visible} 个点带标签，应全部亮出`);
   }
 
-  // 单选「食堂餐饮」——比宿舍还少，且一定有名字
+  // 单选「食堂餐饮」——另一类点数少的
   const svc = await clickChip(/食堂/);
   const s1b = await chipState();
   console.log(`    单选「${svc}」:`, JSON.stringify(s1b));
@@ -211,12 +215,12 @@ async function chipState() {
 }
 
 /* ---------- 3b. 多选语义：能"取消某一个"而不是弹回全选 ---------- */
-console.log('\n--- 3b. 多选语义（需支持取消全选） ---');
+console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」） ---');
 {
   await clickChip(/^全部/);
   const n0 = (await chipState()).visible;
 
-  // 点 A -> 只看 A（挑筛选栏里**真正露出来**的两类；停车场是 off 类，不在栏里）
+  // 点 A -> 只看 A
   await clickChip(/宿舍/);
   const a = await chipState();
 
@@ -241,7 +245,7 @@ console.log('\n--- 3b. 多选语义（需支持取消全选） ---');
     : bad(`取消「宿舍」后可见 ${c.visible}，疑似弹回了全选 ${n0}`);
 
   c.on.length === 1 && /食堂/.test(c.on[0])
-    ? ok(`取消后只剩「快递」被选中（${JSON.stringify(c.on)}）`)
+    ? ok(`取消后只剩「食堂餐饮」被选中（${JSON.stringify(c.on)}）`)
     : bad(`取消后选中态应为只剩「食堂餐饮」，实际 ${JSON.stringify(c.on)}`);
 
   // 再取消最后一个 -> 兜底回全选（地图不能一片空白）
@@ -253,26 +257,27 @@ console.log('\n--- 3b. 多选语义（需支持取消全选） ---');
     : bad(`全部取消后可见 ${d.visible}，应兜底回全选 ${n0}`);
 }
 
-/* ---------- 4. 拖动地图后不残留悬停标签 ---------- */
+/* ---------- 4. 拖动地图后不残留悬停标签（出现过的问题） ---------- */
 console.log('\n--- 4. 拖地图 / 缩放后不残留 ---');
 {
   const target = await page.evaluate(() => {
-    // ⚠️ 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
+    // 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
     // 高德会把地图实例挂到容器元素上：document.getElementById('map').amap
     const m = document.getElementById('map') && document.getElementById('map').amap;
     if (!m || !m.getAllOverlays) return null;
     const overlays = m.getAllOverlays('marker');
     for (const mk of overlays) {
-      const el = mk.getLabel && mk.getLabel();
-      if (el && (el.dom || el.domElement)) continue;
       const dom = mk.dom;
       if (!dom) continue;
+      // 同样按 title 过滤教学楼（getLabel() 判不准，见第 2 节的说明）
+      if ((dom.getAttribute('title') || '').includes('教学楼')) continue;
       const r = dom.getBoundingClientRect();
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
       if (cx < 60 || cy < 60 || cx > innerWidth - 60 || cy > innerHeight - 60) continue;
       const top = document.elementFromPoint(cx, cy);
       if (top && (top === dom || dom.contains(top) || top.contains(dom)))
-        return { x: Math.round(cx), y: Math.round(cy) };
+        return { x: Math.round(cx), y: Math.round(cy),
+                 title: dom.getAttribute('title') || '' };
     }
     return null;
   });

@@ -8,27 +8,35 @@
  *   ⑤ 电脑端轮询到 confirmed -> consume 领到 token（bonus）
  */
 import pw from 'playwright';
+import { chromePath } from './_chrome_path.mjs';
 const { chromium } = pw;
 
 const BASE = process.env.CAMPUS_BASE || 'http://127.0.0.1:8000';
 /* 沙箱/离线机上的 Chromium 是**预先下载好的固定版本**，而 playwright npm 包
    如果升过版，会去找一个更新的 build 号（比如 chromium_headless_shell-1243），
-   机器上没有，直接报 “Executable doesn't exist”——表现为测试失败，实际是环境不匹配。
-   所以和其它测试脚本统一：显式指向已下载的那份浏览器。 */
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
-const CHROME = process.env.CHROME_PATH || undefined;
+   机器上没有，直接报 “Executable doesn't exist”——看着像测试挂了，是环境对不上。
+   所以和其它测试脚本统一：显式指向已下载的那份浏览器（解析见 `_chrome_path.mjs`）。
+*/
+const CHROME = chromePath();
 
 const results = [];
 function check(name, cond, detail = '') {
   results.push({ name, ok: !!cond, detail });
   console.log(`  ${cond ? '[PASS]' : '[FAIL]'} ${name}${detail ? '  ' + detail : ''}`);
 }
-const noise = (arr) => arr.filter((t) => !/favicon|404 \(Not Found\)/i.test(t));
+/* 控制台噪音白名单：
+   · favicon / 404 —— 静态服务器的常规 404，不是页面问题
+   · ViewTransition —— 全站用了 `@view-transition { navigation: auto }`（页面切换淡入）。
+     注册成功后 location.href 跳 index.html 时，Chrome 12x 会把这次自动过渡
+     判为「aborted / opt-in disabled」并在控制台留一条 InvalidStateError；
+     只是浏览器噪音，页面本身正常，不要让它把「0 控制台错误」这条判假红。
+*/
+const noise = (arr) =>
+  arr.filter(
+    (t) =>
+      !/favicon|404 \(Not Found\)/i.test(t) &&
+      !/ViewTransition opt-in disabled|Transition was aborted because of invalid state/i.test(t),
+  );
 
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 
@@ -48,7 +56,14 @@ pc.on('response', async (r) => {
 });
 
 await pc.goto(`${BASE}/app/login.html`, { waitUntil: 'networkidle' });
-await pc.click('#tab-scan');                       // 正确 id：tab-scan
+/* 桌面是双栏：二维码就在左边，右上角贴纸被 CSS 隐藏。
+   只有窄屏才需要"点贴纸切换"，所以这里按可见性决定点不点。
+*/
+const tagVisible = await pc.evaluate(() => {
+  const b = document.getElementById('tab-scan');
+  return !!b && getComputedStyle(b).display !== 'none';
+});
+if (tagVisible) await pc.click('#tab-scan');        // 正确 id：tab-scan
 await pc.waitForTimeout(2500);
 
 check('电脑端能切到「扫码登录」tab', await pc.isVisible('#pane-scan'));
@@ -69,34 +84,41 @@ check('二维码目标 = 登录页自己（login.html?t=）', scanTarget.include
 const pcHint = await pc.evaluate(() => (document.getElementById('scan-hint') || {}).textContent.trim());
 check('电脑端提示是「让手机扫」', pcHint.includes('请用手机'), pcHint.slice(0, 30));
 
-/* ★ 「手机如何扫码」说明的第一句必须随部署形态变化。
- *
- * 固定为"手机与电脑连同一个 Wi-Fi"在本机 / 局域网演示下成立
- * （二维码中为局域网 IP，手机未连接同一网络无法访问）；
- * 公网部署下不成立：二维码中为公网域名，手机使用移动网络即可打开。
- * 过时的使用前提会导致用户放弃扫码入口。
- *
- * 此处校验**本机形态**，公网形态需另行校验；两者均需覆盖。
- */
+/* 底部那段「手机怎么扫」的说明，**第一句必须跟着部署形态变**。
+
+ 为什么专门守这一条：这句话原先写死在 login.html 里，内容是"手机与电脑连
+ 同一个 Wi-Fi"。本机 / 局域网演示时它是对的（二维码里放的是局域网 IP，
+ 手机不连同一网络确实够不着）；**但公网部署之后就是错的** —— 那时二维码里
+ 已经是公网域名，手机用 4G/5G 就能打开，跟 Wi-Fi 没半点关系。
+ 留着一句过时说明的代价不是"不准确"这么轻：评委看到"要连同一 Wi-Fi"
+ 很可能直接放弃扫码，一个本来更好用的入口就这么没了。
+
+ 这里守**本机这一侧**（公网那一侧由 gtest/e2e_scan_public.mjs 守），两边都不能丢。
+*/
 const pcNote = await pc.evaluate(() => (document.getElementById('scan-note') || {}).textContent.replace(/\s+/g, ' ').trim());
 check('★ 本机形态：说明里明确「手机要和电脑连同一个网络」（局域网 IP 手机够不着）',
   pcNote.includes('连同一个网络'), pcNote.slice(0, 46));
 check('★ 本机形态：不该出现「不用连同一个网络」——那是公网才成立的话',
   !pcNote.includes('不用'), pcNote.slice(0, 46));
 
-/* ★★ 口径统一：本机与公网均只提示「用浏览器」。
- *
- * 界面只需回答"用什么打开"，统一为浏览器可避免同屏出现相互矛盾的说法。
- *
- * 三处（副标题 #auth-sub / 提示语 #scan-hint / 图标 #scan-apps）均需校验：
- * 它们位于同一屏，任何一处不一致都会使页面自相矛盾。
- */
+/* 口径统一
+
+ 这里原先守的是**反向**的东西：「本机形态仍推荐微信」。原先的分工是本机劝微信
+ 公网劝浏览器。这个分工后来被明确否掉了 —— 界面上只需要回答"用什么打开"，
+ 本机 / 公网都是「用浏览器」最省事，也不会在同一屏里出现互相打架的说法。
+ 所以这条守卫**必须跟着反转**，否则它会把正确的实现判成失败。
+
+ 三处（副标题 #auth-sub / 提示语 #scan-hint / 图标 #scan-apps）都要守，因为
+ 它们在同一屏里，任何一处漏改都会让页面自相矛盾。
+*/
 const pcSub = await pc.evaluate(() => (document.getElementById('auth-sub') || {}).textContent.trim());
 check('★ 本机形态：提示语只说浏览器', pcHint.includes('浏览器'), pcHint);
-check('★ 本机形态：顶部副标题也统一成浏览器', pcSub.includes('浏览器') && !pcSub.includes('微信'), pcSub);
+check('★ 本机形态：顶部副标题也统一成浏览器（窄屏切到扫码面时）',
+  !tagVisible || (pcSub.includes('浏览器') && !pcSub.includes('微信')), pcSub);
 
-/* 底部 App 图标：只保留「浏览器」一个。
-   同时断言整页不出现「微信 / 相机 / QQ」字样 —— 图标不在时，文案也不应残留。 */
+/* 底部 App 图标：按需求**只剩「浏览器」一个**。
+   （演化：六个 → 微信+百度 → 只剩浏览器。）
+   顺带断言整页不再出现「微信 / 相机 / QQ」字样 —— 图标删了文案还留着，比不删更糟。 */
 const scanApps = await pc.evaluate(() =>
   [...document.querySelectorAll('.scan-app')].map(e => e.textContent.replace(/\s+/g, '').trim()));
 check('★ 扫码 App 图标只剩「浏览器」一个',
@@ -149,7 +171,21 @@ await mb.fill('#reg-username', uname);
 await mb.fill('#reg-password', pwd);
 await mb.fill('#reg-password2', pwd);
 await mb.click('#form-register button[type="submit"]');
-await mb.waitForTimeout(3500);
+/* 不要写死 sleep。这台机器上注册要 5~7 秒才返回：后端给新用户初始化时
+   会碰向量库，Qdrant 没起就等满客户端超时才继续（验证 1.2s 发出、6.6s 返回）。
+   原先固定等 3500ms，于是「手机端没拿到 token」隔三差五假红一次。
+   改成等条件：一旦有 token 立刻往下走，正常环境仍然 0 秒。
+*/
+for (let i = 0; i < 30; i++) {
+  const hasTok = await mb
+    .evaluate(() => { try { return !!localStorage.getItem('token'); } catch { return false; } })
+    .catch(() => false);
+  if (hasTok) break;
+  await mb.waitForTimeout(500);
+}
+/* 拿到 token 之后还有一步：doRegister 里 `setTimeout(…, 600)` 才跳首页。
+   不等这一下就断言「进入移动版 index.html」会抢在跳转前，读到的还是 login.html。 */
+await mb.waitForURL(/\/app\/index\.html/, { timeout: 8000 }).catch(() => {});
 
 const mbToken = await mb.evaluate(() => { try { return localStorage.getItem('token') || ''; } catch { return ''; } });
 const mbUrl = mb.url();
@@ -167,11 +203,23 @@ check('★ 手机端 token 经 /auth/me 验证有效', meOk === uname, `me=${meO
 
 /* ---------------- ④ 电脑端：bonus 同步 ---------------- */
 console.log('\n--- ④ 电脑端同步（bonus） ---');
-await pc.waitForTimeout(3000);
-const pcState = await pc.evaluate(() => ({
-  token: (() => { try { return localStorage.getItem('token') || ''; } catch { return ''; } })(),
-  url: location.href,
-}));
+/* 电脑端此刻可能正被「consume 成功 → 跳 index.html」带着导航，
+   evaluate 会撞上 Execution context destroyed。等它落脚再读。 */
+await pc.waitForLoadState('load').catch(() => {});
+await pc.waitForTimeout(800);
+let pcState = { token: '', url: pc.url() };
+for (let i = 0; i < 10; i++) {
+  try {
+    pcState = await pc.evaluate(() => ({
+      token: (() => { try { return localStorage.getItem('token') || ''; } catch { return ''; } })(),
+      url: location.href,
+    }));
+    if (pcState.token) break;
+  } catch {
+    /* 导航中，等下一轮 */
+  }
+  await pc.waitForTimeout(400);
+}
 check('电脑端轮询到并 consume 领到 token', !!pcState.token,
   pcState.token ? 'yes' : `no (url=${pcState.url.split('/').slice(-1)[0]})`);
 

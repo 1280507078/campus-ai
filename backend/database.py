@@ -6,6 +6,8 @@
 引擎采用「懒加载」：create_engine 不在 import 时执行，否则配置错误会在
 模块导入阶段就抛异常，导致启动期的友好提示没机会打印出来。
 """
+import re
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 from config import BASE_DIR, settings
@@ -16,6 +18,18 @@ _engine = None
 _SessionLocal = None
 
 
+def _mysql_connect_args(url: str) -> dict:
+    """MySQL 连接参数：URL 没写 charset 时补 utf8mb4。
+
+    ★ 心情日历存的是 emoji。驱动默认 charset 不一定是 utf8mb4（mysqlclient
+      老版本是 latin1），写 emoji 会直接报 `Incorrect string value` —— 而
+      SQLite 上永远看不到这个问题。URL 里显式写了 charset 的以 URL 为准。
+    """
+    if "charset" in (url or "").lower():
+        return {}
+    return {"charset": "utf8mb4"}
+
+
 def get_engine():
     """首次调用时创建引擎（懒加载，便于统一捕获配置错误）。"""
     global _engine
@@ -23,7 +37,22 @@ def get_engine():
         url = settings.resolved_database_url()   # 相对路径 -> 基于 backend 目录的绝对路径
         # SQLite 需要 check_same_thread=False，否则多线程下会报线程限制
         connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-        _engine = create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+        kw: dict = {"pool_pre_ping": True}
+        if url.startswith("mysql"):
+            # MySQL 的连接会被服务端 wait_timeout（默认 8 小时）单方面掐断，
+            #   池子里留下的是死句柄。pool_pre_ping 能在**取出时**发现并重连，
+            #   但每次都要多一次往返；pool_recycle 让连接用满 1 小时就换掉，
+            #   两者配合才是「既不断线、也不每次都探活」。
+            kw["pool_recycle"] = 3600
+            connect_args.update(_mysql_connect_args(url))
+        # 这里**没有**开 `PRAGMA foreign_keys=ON`，是有意的：
+        #   ORM 里那些 ondelete="CASCADE" 在 SQLite 默认关闭外键时确实不生效，
+        #   全项目的级联删除都是**手写**的（delete_item、purge_account 里都能看到）。
+        #   现在补开这个 pragma 会让「先删父行再删子行」的既有代码顺序反过来报错，
+        #   而且历史库里已经存在孤儿行，一开就会在删除时炸。
+        #   所以维护规则是：**新增带子表的删除路径，必须显式删子表**；
+        #   修的那处（注销时别人的认领申请）就是漏了这一步。
+        _engine = create_engine(url, connect_args=connect_args, **kw)
     return _engine
 
 
@@ -43,27 +72,35 @@ def get_db():
 
 
 def init_db():
-    """首次运行建表并写入 06:00-23:00 空白时间槽（幂等；结构变更由 `_ensure_columns` 补充）。"""
+    """首次运行建表并写入 6:00-23:00 空白时间槽（开发期用；生产建议用 Alembic 迁移）。"""
     import models.orm  # noqa: F401 确保模型被注册
-    _reset_if_stale_package()  # 换了一份新的压缩包 -> 丢弃上一份留下的数据库
-    was_empty = _is_fresh_sqlite()   # 建表前判断：是不是一个全新的空库
-    added_cols = _ensure_columns()   # 既有数据库补新列（SQLite 没有自动迁移）
+    _reset_if_stale_package()  # 换了一份新的压缩包 -> 丢掉上一份留下的老库
+    was_empty = _is_fresh_db()       # 建表前判断：是不是一个全新的空库（两种方言都适用）
+    added_cols = _ensure_columns()   # 老库补新列（SQLite 没有自动迁移）
     Base.metadata.create_all(bind=get_engine())
+    _ensure_indexes()                # 老库补唯一索引（create_all 只建表，不改老表）
     from seed import (seed_time_slots, migrate_course_dates, polish_slot_labels,
-                      seed_canteens, seed_admin, seed_demo)
+                      seed_canteens, seed_admin, seed_demo, seed_demo_content)
     db = get_session_factory()()
     try:
         seed_time_slots(db)
-        polish_slot_labels(db)     # 既有数据库的节次名去掉「第」字
+        polish_slot_labels(db)     # 老库节次名去掉「第」字
         migrate_course_dates(db)   # 旧 day 数据补 date
         seed_canteens(db)          # 食堂 + 档口（参考数据，以 data/canteens.json 为准）
         # 管理员账号（用户名/密码见 config.ADMIN_USERNAME / ADMIN_PASSWORD）。
-        # ★ 放在最后：它依赖 users 表已建好，且不该影响任何参考数据的写入。
-        # ★ 它是**幂等**的：每次启动都跑，已存在就什么都不做（不重置密码）。
+        # 放在最后：它依赖 users 表已建好，且不该影响任何参考数据的写入。
         seed_admin(db)
-        # 演示账号（含 7 条示例课程），同样幂等：已存在就跳过，
-        # 不覆盖已修改的课表。仅供演示，配空 DEMO_USERNAME 即不创建。
+        # 演示账号（config.DEMO_USERNAME / DEMO_PASSWORD）与管理员同一套规则：
+        # 只在不存在时创建，已存在则不动密码与课表。放在管理员之后、回填之前，
+        # 让它的 memory_scope 也走同一条回填路径（否则演示账号的记忆存不进去）。
         seed_demo(db)
+        # 示例内容（待办 / 心情 / 失物招领 / 反馈 / 对话…）—— **只在全新库上写**，
+        # 而且要 .env 里 SEED_DEMO_CONTENT=1（交付包设 1，开发机默认 0）。
+        # 用 was_empty 而不是"demo 有没有数据"：用户在演示账号里删掉待办之后
+        # 重启，不该又被塞回一份。放在 _backfill_memory_scope 之前，
+        # 让这里新建的 xuezhang 也走同一条回填路径。
+        if was_empty and bool(getattr(settings, "SEED_DEMO_CONTENT", True)):
+            seed_demo_content(db)
         # 老库补列后 memory_scope 是空串 —— 必须回填随机隔离键，
         # 否则这些账号的情绪记忆既写不进也查不到（检索端 fail-closed）。
         _backfill_memory_scope(db)
@@ -72,13 +109,23 @@ def init_db():
         # 本质上还是新用户，应该看到引导。
         if "users.guide_seen_at" in added_cols:
             _backfill_guide_seen(db)
+        # 顺便清「传了图但没发布」的孤儿文件（>24 小时且没人引用）。
+        # 只跑一次，失败不影响启动 —— 见 lostfound_images.cleanup_orphans。
+        try:
+            from services import lostfound_images
+            _n = lostfound_images.cleanup_orphans(db)
+            if _n:
+                print(f"[维护] 清理未引用的失物招领图片 {_n} 个")
+        except Exception as e:                     # noqa: BLE001
+            print(f"[提示] 图片清理跳过（不影响启动）：{type(e).__name__}: {e}")
     finally:
         db.close()
     _write_package_marker()
 
     if was_empty:
         print("\n" + "=" * 58)
-        print("[提示] 检测到数据库是新建的空库，当前没有任何账号。")
+        print("[提示] 检测到数据库是新建的：里面只有启动时内置的账号")
+        print("       （管理员 / 演示账号，见 config.py），还没有你自己注册的账号。")
         print("       如果你之前注册过账号却登录不上，多半是 campus_ai.db")
         print("       被删除或更换了位置 —— 这个文件就是账号数据的全部。")
         print("       重新注册一个账号即可继续使用。")
@@ -86,15 +133,23 @@ def init_db():
 
 
 # =====================================================================
-# 换包检测（默认只备份，不删库）
+# 换包检测（**不再自动删库**）
 # ---------------------------------------------------------------------
-# 换包后如何处置旧库，两个方向都必须照顾：
-#   · 直接删库代价太大：公网重新发布会刷新源码 mtime，被判定成「换了包」后
-#     清空全部账号；客户端仍持旧 token，每个请求都 401，表现就是「一直登录不了」。
-#     本机把新包解压到旧目录，同样会静默丢掉课表与情绪记录。
-#   · 完全不处理也不行：解压新包后注册新账号，可能看到上一个账号的数据。
-# 因此默认**另存备份**（campus_ai.db.bak-<旧标识>）并告知备份位置，
-# 只有显式设置 CAMPUS_RESET_DB=1 才真的删库重建 —— 数据只在用户亲手要求时才消失。
+# 历史：这段逻辑原先做的是「换了新包就把旧 SQLite 删掉重建」，理由是出现过
+# 「解压了新包、注册了新账号，看到的却还是上一个账号的数据」。
+#
+# build q：**改成默认不删**。因为「自动删用户数据」这件事本身太危险，
+#   而且已经真出事了：
+#     · 公网部署时，每次重新发布都会重置源码 mtime -> 判定成「换了包」-> 删库
+#       -> 所有已注册账号被清空。用户浏览器里还留着旧 token，于是每个请求都 401、
+#       被弹「登录状态已过期」并踢回登录页，看起来就是「一直登录不了」（真实案例）。
+#     · 本机「把新包解压到旧文件夹」也一样会**静默丢掉全部课表和情绪记录**。
+#
+#   现在的行为：
+#     · 默认什么都不删 —— 把旧库**另存一份备份**（campus_ai.db.bak-<旧标识>），
+#       并明确告诉用户数据和备份在哪、想从零开始该怎么做；
+#     · 只有显式设了 CAMPUS_RESET_DB=1 才真的删库重建（给确实要干净环境的人）。
+#   一句话：数据只在用户亲手要求时才消失。
 #
 # 注意：只有在使用默认 SQLite 时才涉及这段；配了 MySQL 的属于自己管数据，一律不动。
 # =====================================================================
@@ -131,7 +186,8 @@ def _marker_path():
 def _audit_before_reset(old: str, cur: str) -> None:
     """换包前的「数据输出」：把**全部**库数据 + 向量库数据打印出来并落一份 JSON。
 
-    ⚠️ 这里**必须自己吞异常**：导出只是观测手段，导出失败不应影响换包流程。
+    ⚠️ 这里**必须自己吞异常**：导出只是"观测手段"，绝不能因为导出失败
+       就把换包流程带崩（那是用新故障换掉旧手段）。
     ⚠️ 用同步调用，**不要**在这里 `asyncio.run()` —— 本函数是在 FastAPI 的
        lifespan 里被调用的，那时事件循环已经在跑，会直接抛
        "cannot be called from a running event loop"。
@@ -175,21 +231,22 @@ def _reset_if_stale_package():
         old = ""
     cur = _package_id()
 
-    # 未换包（old == cur），或历史版本包未留标记、无从判断（not old）—— 均不处理。
+    # 没换包（old == cur），或老版本包没留标记、无从判断（not old）—— 都不动。
     if not old or old == cur:
         return
 
-    # ★ 确认换包后，先把库里有什么输出出来。
-    #   范围 = 「全部」：这条路径要么清库、要么整份换掉，
-    #   「删掉了什么、涉及哪些账号」必须留下痕迹 —— 否则用户只会看到「登录不上」。
+    # 确实是换包了。**先把库里有什么输出出来**。
+    #   范围 = 「全部」：换包这条路要么清库、要么整份换掉，
+    #   而"删掉了什么、涉及哪些账号"必须留下痕迹 —— 这个项目吃过**静默丢数据**的亏
+    #   （库被重建、账号全没，用户那边只表现为"登录不上"，查了半天才发现）。
     _audit_before_reset(old, cur)
 
     if _env_truthy("CAMPUS_RESET_DB"):
         try:
             db_file.unlink()
-            # ★ 删完必须**丢弃连接池**：审计（_audit_before_reset）已经在旧文件上
+            # 删完必须**丢弃连接池**：审计（_audit_before_reset）已经在旧文件上
             #   开过连接，文件被删后池里仍是折断的句柄；紧接着 _ensure_columns 用
-            #   inspector 读表就会抛异常，启动流程直接中断。
+            #   inspector 读表就会抛异常，整个启动流程挂掉（线上清库时遇到过）。
             #   WAL 模式还会留下 -wal / -shm 旁文件，一并清掉。
             for suffix in ("-wal", "-shm"):
                 side = db_file.with_name(db_file.name + suffix)
@@ -200,7 +257,7 @@ def _reset_if_stale_package():
             print("[提示] 你设了 CAMPUS_RESET_DB=1，已按你的要求清空本地数据库。", flush=True)
             print("       现在是一套全新环境，重新注册账号即可开始使用。", flush=True)
             print("       想保留数据就删掉这个环境变量再启动。", flush=True)
-            # ★ 清库必须**连向量库一起清**。
+            # 清库必须**连向量库一起清**。
             #   为什么不能只清 SQLite：users.id 没有 AUTOINCREMENT，清库后
             #   第一个注册的用户会拿到 id=1，而 id=1 的历史向量还躺在 Qdrant 里，
             #   新用户直接检索到**上一个人的隐私片段**（auth.py 注销账号时
@@ -240,15 +297,24 @@ def _write_package_marker():
         pass
 
 
-def _is_fresh_sqlite() -> bool:
-    """SQLite 且文件不存在（或没有任何表）时返回 True —— 说明这是全新空库。"""
-    if not settings.resolved_database_url().startswith("sqlite"):
-        return False
+def _is_fresh_db() -> bool:
+    """建表**之前**：这个库是不是完全空的（SQLite / MySQL 同一套判断）。
+
+    ★ 原来叫 `_is_fresh_sqlite`，第一行就是「不是 sqlite 就 return False」
+MySQL 下这里永远是 False，于是 init_db 里的
+      `was_empty` 恒假，`SEED_DEMO_CONTENT=1` 对 MySQL **完全不生效** ——
+      交付包承诺的「首启有示例待办 / 心情 / 失物」，换库后静默落空。
+      判断依据其实与方言无关：库里一张表都没有 = 全新库。
+    """
     from sqlalchemy import inspect
     try:
         return not inspect(get_engine()).get_table_names()
     except Exception:
         return False
+
+
+# 兼容旧名（老脚本 / 文档里可能仍按这个名字找）
+_is_fresh_sqlite = _is_fresh_db
 
 
 def _backfill_memory_scope(db) -> int:
@@ -285,10 +351,11 @@ def _backfill_guide_seen(db) -> int:
     """
     from datetime import datetime
 
-    from models.orm import Assessment, ChatSession, Course, Feedback, User
+    from models.orm import (Assessment, ChatSession, Course, Feedback,
+                            Mood, PlanChat, Todo, User)
 
     used = set()
-    for model in (Course, ChatSession, Assessment, Feedback):
+    for model in (Course, ChatSession, Assessment, Feedback, Mood, PlanChat, Todo):
         for (uid,) in db.query(model.user_id).distinct().all():
             if uid is not None:
                 used.add(int(uid))
@@ -308,14 +375,97 @@ def _backfill_guide_seen(db) -> int:
     return int(total)
 
 
+def _ensure_indexes() -> list[str]:
+    """补唯一索引（`create_all` 只建不存在的表，不会给老表加约束）。
+
+    ★ `lost_claims(item_id, user_id)` 必须唯一：
+      申请入口是「先查有没有 → 没有再插」，双击发布按钮或两个并发请求
+      会同时通过检查，插出两条一模一样的申请。应用层挡不住并发，
+      边界只能由数据库来划。
+
+    老库里如果已经有重复行，先留最新的一条再建索引 —— 否则 CREATE 会失败，
+    而失败会被静默吞掉（这个函数只返回补了哪些，不抛异常）。
+    """
+    from sqlalchemy import inspect as _inspect, text
+
+    engine = get_engine()
+    try:
+        if "lost_claims" not in set(_inspect(engine).get_table_names()):
+            return []
+    except Exception as e:                    # noqa: BLE001
+        print(f"[提示] 检查 lost_claims 失败，跳过索引维护：{type(e).__name__}: {e}", flush=True)
+        return []
+
+    done: list[str] = []
+    dialect = engine.dialect.name
+    try:
+        with engine.begin() as conn:
+            if dialect == "sqlite":
+                has = conn.execute(text(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type='index' AND name='uq_lost_claim_item_user'"
+                )).fetchone()
+            elif dialect in ("mysql", "mariadb"):
+                # 不能一律查 sqlite_master：MySQL 下这张表不存在，
+                #   语句当场报错 → 启动失败；而 main.py 会把它误报成「数据库连接不上」，
+                #   用户去查密码查服务，越查越远。MySQL 查 information_schema。
+                has = conn.execute(text(
+                    "SELECT index_name FROM information_schema.statistics "
+                    "WHERE table_schema = DATABASE() "
+                    "  AND table_name = 'lost_claims' "
+                    "  AND index_name = 'uq_lost_claim_item_user' LIMIT 1"
+                )).fetchone()
+            else:
+                has = None
+            if has:
+                return done
+
+            # 老库里的重复行必须先清掉，否则 CREATE UNIQUE INDEX 会失败。
+            # 保留哪一条：**优先 accepted**。
+            #   原先留 MAX(id)，会把「已通过、双方已互见联系方式」的那条删掉
+            #   留下后来重复提交的 applied —— 申请人手里的联系方式凭空消失。
+            #   三步走：accepted 组内去重 → 有 accepted 的组删掉其余 → 剩下的留最大 id。
+            #   子查询都套一层派生表：MySQL 不允许 DELETE 时直接 SELECT 同一张表。
+            n1 = conn.execute(text(
+                "DELETE FROM lost_claims WHERE status='accepted' AND id NOT IN ("
+                "  SELECT MAX(id) FROM ("
+                "    SELECT id, item_id, user_id, status FROM lost_claims) t"
+                "  WHERE t.status='accepted' GROUP BY t.item_id, t.user_id)"
+            )).rowcount
+            n2 = conn.execute(text(
+                "DELETE FROM lost_claims WHERE status<>'accepted' AND EXISTS ("
+                "  SELECT 1 FROM ("
+                "    SELECT item_id, user_id FROM lost_claims WHERE status='accepted') c2"
+                "  WHERE c2.item_id = lost_claims.item_id"
+                "    AND c2.user_id = lost_claims.user_id)"
+            )).rowcount
+            n3 = conn.execute(text(
+                "DELETE FROM lost_claims WHERE id NOT IN ("
+                "  SELECT MAX(id) FROM ("
+                "    SELECT id, item_id, user_id FROM lost_claims) t2"
+                "  GROUP BY t2.item_id, t2.user_id)"
+            )).rowcount
+            removed = int(n1 or 0) + int(n2 or 0) + int(n3 or 0)
+            conn.execute(text(
+                "CREATE UNIQUE INDEX uq_lost_claim_item_user "
+                "ON lost_claims(item_id, user_id)"
+            ))
+            done.append("lost_claims.uq_lost_claim_item_user")
+            if removed:
+                print(f"[迁移] lost_claims 清掉 {removed} 条重复申请（accepted 优先保留）",
+                      flush=True)
+    except Exception as e:                    # noqa: BLE001
+        # 维护动作不该阻止启动 —— docstring 一直这么写，但原先没有 try。
+        print(f"[提示] 认领申请唯一索引没建上（不影响启动）：{type(e).__name__}: {e}",
+              flush=True)
+    return done
+
+
 def _ensure_columns():
     """给已存在的旧库补上后加的列（SQLite 用 ALTER TABLE ADD COLUMN 即可）。
 
     只处理「加了新字段」的增量场景；如果列已经存在会抛错，忽略即可。
-    既有数据库的 courses 表若已存在，create_all 不会改结构，因此必须显式补列。
-
-    @returns {set[str]} 这次真正补上的列（`表名.列名`）。调用方据此决定要不要
-        做一次性回填 —— 不能每次启动都跑回填，否则新用户会被误标成「看过」。
+    老库的 courses 表若已存在，create_all 不会改结构，所以这里必须显式补列。
     """
     engine = get_engine()
     # 表名 -> [(列名, 类型定义)]
@@ -327,19 +477,30 @@ def _ensure_columns():
                        ("end_south", "VARCHAR(8) DEFAULT ''"),
                        ("start_north", "VARCHAR(8) DEFAULT ''"),
                        ("end_north", "VARCHAR(8) DEFAULT ''")],
-        # 管理员标记：既有数据库没有这一列，补上后已有行默认 0（普通用户）。
+        # 管理员标记：老库没有这一列，补上后已有行默认 0（普通用户）。
         # 管理员本身由 seed_admin 在启动时创建/升级，不靠这个默认值。
         # memory_scope：向量记忆隔离键（见 models/orm.py 注释）；老账号补列后为空，
         # 由 _backfill_memory_scope 生成随机值。
-        # guide_seen_at：首次引导看过的时间。老库补列后全是 NULL，
-        # 由 _backfill_guide_seen 给「已经有数据」的账号补上。
+        # 失物招领的审核与图片。老库里的启事原先都是直接
+        # 公开的，所以 review_status 补列时默认 approved —— 不能因为加审核
+        # 就把已经在公告板上的东西抹掉。
+        "lost_items": [("review_status", "VARCHAR(10) DEFAULT 'approved'"),
+                       ("reviewed_at", "DATETIME"),
+                       ("reviewed_by", "INTEGER"),
+                       ("images", "TEXT DEFAULT '[]'")],
         "users": [("is_admin", "BOOLEAN DEFAULT 0"),
                   ("memory_scope", "VARCHAR(64) DEFAULT ''"),
-                  ("guide_seen_at", "DATETIME")],
+                  ("guide_seen_at", "DATETIME"),
+                  # 改密码后作废旧 token（见 models/orm.py 的注释）。
+                  # 老库补列默认 0，与「从没改过密码」的语义一致。
+                  ("token_version", "INTEGER DEFAULT 0"),
+                  # 找回密码的邮箱（空串 = 没填，不能用验证码找回）
+                  ("email", "VARCHAR(128) DEFAULT ''")],
     }
     from sqlalchemy import text, inspect
     insp = inspect(engine)
     existing_tables = set(insp.get_table_names())
+    dialect = engine.dialect.name
     added = set()
     with engine.begin() as conn:
         for table, cols in wanted.items():
@@ -348,6 +509,27 @@ def _ensure_columns():
             have = {c["name"] for c in insp.get_columns(table)}
             for name, ddl in cols:
                 if name not in have:
+                    ddl = _ddl_for(dialect, ddl)
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
                     added.add(f"{table}.{name}")
     return added
+
+
+def _ddl_for(dialect: str, ddl: str) -> str:
+    """按方言修一下补列的 DDL。
+
+    ★ MySQL 的 TEXT / BLOB / JSON **不允许字面默认值**：
+        ALTER TABLE lost_items ADD COLUMN images TEXT DEFAULT '[]'
+        -> (1101, "BLOB, TEXT, GEOMETRY or JSON column 'images' can't have a default value")
+      `init_db()` 在建表之前就跑 `_ensure_columns()`，所以老库（缺 images 列）
+      一换到 MySQL 就直接抛异常、**服务起不来** —— 新建库反而看不出问题
+      （新库走 create_all，SQLAlchemy 不会给 Text 生成 server_default）。
+
+      去掉默认值后补出来的列是 NULL：读取处已经按 `row.images or "[]"` 兜底
+      （routers/lostfound.py 的 `_row_images`），老数据的语义不变。
+      MySQL 8.0.13+ 虽然支持 `DEFAULT ('[]')` 这种**表达式**默认，但写成带括号的
+      形式在 SQLite / 老 MySQL 上又不通用，不如统一不给默认值。
+    """
+    if dialect == "mysql" and re.match(r"^\s*(TEXT|BLOB|JSON)\b", ddl, re.I):
+        return re.sub(r"\s+DEFAULT\s+'[^']*'", "", ddl, flags=re.I)
+    return ddl

@@ -23,9 +23,10 @@ const runParams = new URLSearchParams(location.search);
 const SCALE_ID = runParams.get("scale") || "phq-lite";
 const SCALE = quizScale(SCALE_ID);
 
-/* ⚠️ 变量声明必须在 boot() 之前：`let` 存在暂时性死区，
-   在声明之前调用 boot() 会抛出「Cannot access 'plan' before initialization」，
-   页面仅渲染骨架屏。 */
+/* 变量声明必须在 boot() 之前：`let` 有暂时性死区，
+   把 boot() 写在声明上面会直接抛「Cannot access 'plan' before initialization」。
+   （这不是理论问题，第一版就是这么挂的，页面只剩骨架屏。）
+*/
 /** @type {any[]} */
 let answers = [];
 /** @type {any} */
@@ -50,9 +51,9 @@ if (!SCALE) {
 }
 
 function boot() {
-  document.title = `${SCALE.name} · 答题 · 校园 AI 助手`;
+  document.title = `${SCALE.name} · 答题 · 小Y同学`;
   document.getElementById("run-title").textContent = SCALE.name;
-  // ⚠️ sub 里本来就带「90 题 · 十项因子」，再拼一次「共 90 题」会变成
+  // sub 里本来就带「90 题 · 十项因子」，再拼一次「共 90 题」会变成
   //   「SCL-90 · 90 题 · 十项因子 · 共 90 题」—— 副标题里同一个数字出现两遍。
   const countPart = /\d+\s*题/.test(SCALE.sub) ? "" : ` · 共 ${SCALE.count} 题`;
   document.getElementById("run-sub").textContent =
@@ -105,13 +106,13 @@ function tipText(kind) {
 }
 
 /* ---------------- 渲染（每 5 题一页） ----------------
- * 为什么要分页：SCL-90 是 90 题、MBTI 是 93 题，一屏一次性排下来等于让人
- * 滚一条几百屏的长表，答到一半就不知道自己在第几题、还剩多少。
- * 每页 5 题 + 「第 3 / 19 页」，一屏看得完，也知道尽头在哪。
- *
- * ⚠️ `data-i` 一律用**全局题号**，不是页内序号 —— 答案数组是按全局下标存的，
- *    用页内序号会让第二页的答案盖掉第一页。
- */
+ 为什么要分页：SCL-90 是 90 题、MBTI 是 93 题，一屏一次性排下来等于让人
+ 滚一条几百屏的长表，答到一半就不知道自己在第几题、还剩多少。
+ 每页 5 题 + 「第 3 / 19 页」，一屏看得完，也知道尽头在哪。
+
+ `data-i` 一律用**全局题号**，不是页内序号 —— 答案数组是按全局下标存的，
+    用页内序号会让第二页的答案盖掉第一页。
+*/
 const PAGE_SIZE = 5;
 let page = 0;
 
@@ -326,7 +327,7 @@ function updateProgress() {
   const { done, total } = quizProgress(SCALE_ID, answers);
   document.getElementById("quiz-count").textContent = String(done);
   document.getElementById("quiz-bar").style.width = (total ? (done / total) * 100 : 0) + "%";
-  // ★ 不再禁用提交按钮：禁用只是「点了没反应」，用户不知道还差几题、
+  // 不再禁用提交按钮：禁用只是「点了没反应」，用户不知道还差几题、
   //   也不知道差在哪。现在按钮一直可点，点了没答完就弹提示并自动翻到那一页。
   const btn = document.getElementById("btn-submit");
   if (btn) btn.classList.toggle("is-ready", done >= total);
@@ -385,7 +386,7 @@ function renderMissing(show) {
 
 /* ---------------- 提交 ---------------- */
 async function submit() {
-  if (submitting) return;                 // 第二次点击直接丢掉，别写第二条记录
+  if (submitting) return;                 // 第二次点击直接丢掉，不要写第二条记录
 
   const { done, total } = quizProgress(SCALE_ID, answers);
   if (done < total) {
@@ -401,7 +402,7 @@ async function submit() {
     return;
   }
 
-  // ★ 确认态要在请求**之前**落地：先 await 再禁用，等待的这几百毫秒里按钮
+  // 确认态要在请求**之前**落地：先 await 再禁用，等待的这几百毫秒里按钮
   //   还是可点的，连点两次就是两条记录。
   submitting = true;
   const btn = document.getElementById("btn-submit");
@@ -430,8 +431,9 @@ async function submit() {
   }
 }
 
-/** DISC 的答案是对象，后端只收数字数组 → 转成「每题 chosen 数」没有意义，
- *  因此 DISC 不上传（它本来也不进趋势曲线）。 */
+/*DISC 的答案是对象，后端只收数字数组 → 转成「每题 chosen 数」没有意义，
+  所以 DISC 直接不上传（它本来也不进趋势曲线）。
+*/
 function normalizeAnswers() {
   if (SCALE.kind === "disc") return [];
   return answers.map((v) => Number(v) || 0);

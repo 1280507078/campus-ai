@@ -3,18 +3,20 @@ rem ============================================================================
 rem  check-lan.bat -- LAN / phone-access diagnostics
 rem ============================================================================
 rem
-rem Purpose:
-rem   A phone that shows "this page cannot reach the server" has three possible
-rem   causes, indistinguishable from the phone itself:
-rem     (a) the launcher picked the wrong network adapter (virtual NIC etc.)
+rem WHY THIS EXISTS:
+rem   When the phone shows "this page cannot reach the server", the user is stuck
+rem   guessing. There are three very different causes and they all look identical
+rem   from the phone:
+rem     (a) the launcher picked the WRONG network adapter (virtual NIC etc.)
 rem     (b) Windows Firewall is blocking inbound connections
-rem     (c) the phone is not on the same network
-rem   This script lists every adapter and IPv4 with its kind, marks which one the
-rem   launcher would pick, and states the next step for each case.
+rem     (c) the phone is not actually on the same network
+rem   This script shows every adapter and every IPv4 with its kind, marks which
+rem   one the launcher would pick, and tells the user plainly what to do next --
+rem   instead of leaving them staring at a black console window.
 rem
-rem Keep this file pure ASCII: cmd garbles non-ASCII text.
-rem The adapter-kind rules here must match start-windows.bat section 6 and
-rem tools\test_lan_ip.py. Change one, change all three.
+rem !! Keep this file pure ASCII: cmd garbles non-ASCII text. !!
+rem !! The adapter-kind rules here must match start-windows.bat section 6 and
+rem !! tools\test_lan_ip.py. Change one, change all three.
 
 setlocal enabledelayedexpansion
 title CampusAI - LAN check
@@ -38,11 +40,12 @@ set "NIC_NAME="
 
 rem Show the raw adapter headings plus the IPv4 lines, then classify.
 rem
-rem TRAP: do not rebuild the line as "%%a %%b" and split it again.
-rem for /f with delims=: CONSUMES the colon, so the rebuilt string has no colon
-rem left and a second `tokens=2 delims=:` yields an empty value. The result is a
-rem URL such as http://:5500/login.html, which cannot be opened at all.
-rem Read the IP straight from %%b -- it already holds everything after the colon.
+rem !! TRAP: do NOT rebuild the line as "%%a %%b" and split it again.
+rem !! for /f with delims=: CONSUMES the colon, so the rebuilt string has no colon
+rem !! left and a second `tokens=2 delims=:` yields an empty value. That is exactly
+rem !! how the launcher once ended up opening http://:5500/login.html (browser
+rem !! showed "%20=:5500/login.html", NXDOMAIN) and nothing could be opened at all.
+rem !! Read the IP straight from %%b -- it already holds everything after the colon.
 for /f "usebackq tokens=1,* delims=:" %%a in (`ipconfig ^| findstr /i /c:"adapter" /c:"IPv4" /c:"WLAN" /c:"Wi-Fi"`) do (
   set "LINE=%%a"
 

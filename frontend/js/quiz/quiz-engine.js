@@ -1,10 +1,10 @@
 // @ts-check
-/* 测评引擎：把两种量表抹平成同一套「取题 → 渲染 → 记答案 → 计分」。
+/* 测评引擎：把五种量表抹平成同一套「取题 → 渲染 → 记答案 → 计分」。
  *
  * ## 为什么要有这一层
- * 两种量表的交互不同：PHQ 是 4 级单选、SCL-90 是 5 级。如果每个页面各写一套，
- * 加一种量表就要改三个文件。这里只做「统一形状」，具体长什么样交给渲染层按
- * `kind` 分支。
+ * 五种量表的交互差得很远：PHQ 是 4 级单选、大五是 5 级、MBTI 是二选一、
+ * DISC 是每组选两个词。如果每个页面各写一套，加一种量表就要改三个文件。
+ * 这里只做「统一形状」，具体长什么样交给渲染层按 `kind` 分支。
  *
  * ## 答案的两种形状
  *   普通量表：`answers[i] = 分值 / 选项 key`（number | string）
@@ -23,6 +23,9 @@ function quizPlan(scaleId) {
   let items = [];
   if (scaleId === "phq-lite" || scaleId === "phq-full") items = phqItems(scaleId);
   else if (scaleId === "scl90") items = SCL_ITEMS;
+  else if (scaleId === "mbti") items = MBTI_ITEMS;
+  else if (scaleId === "disc") items = DISC_SETS;
+  else if (scaleId === "big5") items = BIG5_ITEMS;
   return { items, count: items.length, kind: s.kind };
 }
 
@@ -60,13 +63,16 @@ function quizProgress(scaleId, answers) {
 function quizScore(scaleId, answers) {
   if (scaleId === "phq-lite" || scaleId === "phq-full") return scorePhq(scaleId, answers);
   if (scaleId === "scl90") return scoreScl90(answers);
+  if (scaleId === "mbti") return scoreMbti(answers);
+  if (scaleId === "disc") return scoreDisc(answers);
+  if (scaleId === "big5") return scoreBig5(answers);
   throw new Error("未知的量表：" + scaleId);
 }
 
 /**
- * 存结果：**每个量表各存一份**，不使用单一 key 覆盖。
- * 否则完成完整版后再查看精简版，结果页只剩最后一次记录。
- * 键名沿用 emotion_assess_result，以保持「上次结果」可用。
+ * 存结果：**每个量表各存一份**，不像旧的单键覆盖。
+ * 否则做完 MBTI 再去做 PHQ，结果页只剩 MBTI，用户会以为「刚才那次白做了」。
+ * 键名保留旧值（emotion_assess_result）供「上次结果」继续可用。
  */
 const QUIZ_STORE_PREFIX = "emotion_assess_result";
 

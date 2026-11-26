@@ -1,26 +1,28 @@
-/* 「时间表」术语契约测试（纯 Node，不启动浏览器）
- *
- * 跑法：node tools/test_term_timetable.mjs
- *
- * 目标：三个子页的**界面文案统一为「时间表」**，不使用「课表」。
- *   文案改动缺少类型保护，出错时不影响运行，只会造成页面间口径不一致。
- *
- * 边界：仅修改**面向用户的文案**，**不改代码中的标识符**。
- *   变量 / 函数 / localStorage key / DOM id / 后端接口 / Agent 工具名
- *   继续使用 timetable / courses —— 改动会破坏调用链。
- *   因此本文件同时做正向断言（新词存在）与反向守卫（旧词不再出现、内部名未改）。
- *
- * ⚠️ 源码注释中出现「课表」属正常（用于说明内部机制与术语差异），
- *    因此 HTML 先剥离注释再断言；JS 使用「精确旧文案」匹配而非全文扫描，
- *    避免把正确实现判为失败。
- */
+/* 「时间表」术语契约测试（纯 Node，不开浏览器）
+
+ 跑法：node tools/test_term_timetable.mjs
+
+ 为什么要有这个文件：
+   需求：学习规划三个子页里，**界面上这个功能一律叫「时间表」**，
+   不再叫「课表」。这个改动天生容易被"顺手改回去"——它只是文案，
+   没有类型保护，改错了不会报错，只会让页面之间口径打架。
+
+ 更要紧的是**边界**：只改「给人看的字」，**不许碰代码里的名字**。
+   变量 / 函数 / localStorage key / DOM id / 后端接口 / Agent 工具名，
+   继续叫 timetable / courses —— 这些是链条，改一个就断一片。
+   所以本文件既做正向断言（新词在），也做反向守卫（旧词没了、内部名没动）。
+
+ 源码注释里出现「课表」是**故意的**（它们在讲历史与内部机制），
+    所以 HTML 一律先剥掉注释再断言；JS 用「精确旧文案」而不是全文扫，
+    否则会把正确实现判成失败（这个问题在 test_plan_chat.mjs 上已经出现过一次）。
+*/
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
-/** HTML 注释中可能提到旧称，断言前需剥离注释。 */
+/** HTML 注释里写着"以前叫课表"，断言前必须剥掉。 */
 const stripHtmlComments = s => s.replace(/<!--[\s\S]*?-->/g, "");
 
 const PAGE_TIMETABLE = "frontend/planner.html";
@@ -67,38 +69,41 @@ check("★ 标题是「我的时间表」", html[PAGE_TIMETABLE].includes("我�
 check("★ 按钮是「导入时间表」", html[PAGE_TIMETABLE].includes("导入时间表"));
 check("★ 按钮是「保存时间表」", html[PAGE_TIMETABLE].includes("保存时间表"));
 check("★ 导入按钮的 title 提示也同步了", html[PAGE_TIMETABLE].includes("支持时间表截图"));
-check("★ 识别进度弹窗标题为统一文案", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
-check("★ 日程提醒页加载文案为统一口径", html[PAGE_REMINDER].includes("正在读取你的时间表"));
-check("★ 学业规划页副标题为统一口径", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
+check("★ 识别进度弹窗标题已同步", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
+check("★ 日程提醒页加载文案已同步", html[PAGE_REMINDER].includes("正在读取你的时间表"));
+check("★ 学业规划页副标题已同步", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
 
 console.log("\n--- ④ JS 里给人看的文案 ---");
-check("planner-core 三条 toast 为统一口径",
+check("planner-core 三条 toast 已改",
   js[JS_CORE].includes('"已从账号读取你的时间表"')
   && js[JS_CORE].includes('"已读取本地时间表（未连接后端）"')
   && js[JS_CORE].includes('"时间表已保存到你的账号"'));
-// 「保存时间表」在本文件共 5 处：改 / 新增 / 删 / 导入 / 让老课本周也上。
-// ⚠️ 断言跟着功能走，不是为了凑数：5 处必须一个不少。
-check("★ 「保存时间表」在 planner-timetable 里出现 5 次（改/新增/删/导入/让老课本周也上）",
-  countIn(js[JS_TIMETABLE], "「保存时间表」") === 5,
+// ：「沿用上周」整条链路已删（前端函数 + 后端接口），
+//   所以「保存时间表」的提示少一处 —— 5 处变 4 处（改/新增/删/导入）。
+check("★ 「保存时间表」在 planner-timetable 里出现 4 次（改/新增/删/导入 四处提示）",
+  countIn(js[JS_TIMETABLE], "「保存时间表」") === 4,
   `实际 ${countIn(js[JS_TIMETABLE], "「保存时间表」")} 次`);
-check("planner-reminder 空态文案为统一口径",
+check("planner-reminder 空态文案已改",
   js[JS_REMINDER].includes('"还没有时间表数据"')
   && js[JS_REMINDER].includes("先去「时间表」页导入或手动添加课程")
   && js[JS_REMINDER].includes('"去添加时间表"')
   && js[JS_REMINDER].includes("你的时间表里还没有安排"));
-check("plan 页 Agent 工具名（给人看的说法）为统一口径",
+check("plan 页 Agent 工具名（给人看的说法）已改",
   js[JS_PLAN].includes('get_timetable: "读取我的时间表"'));
-check("plan 页开场白 / 页脚提示为统一口径",
-  js[JS_PLAN].includes("我会先读你的时间表、算出这期间的空档")
+// 开场白在 build f 改过一次（压到 3 行以内，下面要接「今天」简报；
+//   顺带把「想排几天直接说」搬进开场白）。改文案就得同步改这里 —— 文案和断言是一对。
+check("plan 页开场白 / 页脚提示已改",
+  js[JS_PLAN].includes("我会先查你的时间表和空档再排")
+  && js[JS_PLAN].includes("想排几天直接说")
   && js[JS_PLAN].includes("条时间表安排")
   && js[JS_PLAN].includes("当前时间表为空也没关系")
   && js[JS_PLAN].includes("先回时间表页导入"));
-check("plan 页三条等待语为统一口径",
+check("plan 页三条等待语已改",
   js[JS_PLAN].includes('"我在查你的时间表和空闲时段，先看清楚再动笔。"')
   && js[JS_PLAN].includes('"正在翻你这几天的时间表，看看哪些时段是空的。"')
   && js[JS_PLAN].includes('"先把你的时间表和你说的目标对一遍，马上开始排。"'));
 
-console.log("\n--- ⑤ 负向守卫：旧文案不得复现 ---");
+console.log("\n--- ⑤ 负向守卫：旧文案一个字都不许回来 ---");
 const OLD = [
   ["planner-core", JS_CORE, '"已从账号读取你的课表"'],
   ["planner-core", JS_CORE, '"已读取本地课表（未连接后端）"'],
@@ -124,7 +129,7 @@ for (const [label, file, lit] of OLD) {
   check(`旧文案已消失：${label} · ${lit}`, n === 0, `实际 ${n} 次`);
 }
 
-console.log("\n--- ⑥ 反向守卫：代码中的名称不得修改 ---");
+console.log("\n--- ⑥ 反向守卫：代码里的名字一个都不许动 ---");
 check("★ localStorage key 仍是 timetable_local",
   js[JS_CORE].includes('const LOCAL_KEY = "timetable_local"'));
 check("★ 函数名 loadTimetable / saveTimetable 未改",
@@ -136,7 +141,9 @@ check("★ 页面脚本函数名未改（importTimetable / handleImport）",
 check("★ 后端接口路径未改：/planner/timetable · /planner/import-sheet · /planner/plan",
   js[JS_CORE].includes('api("/planner/timetable"')
   && js[JS_TIMETABLE].includes('api("/planner/import-sheet"')
-  && js[JS_PLAN].includes('api("/planner/plan"'));
+  // 计划页 换成流式接口（同一个路径 + /stream），守卫跟着认它
+  && (js[JS_PLAN].includes('apiStream("/planner/plan/stream"')
+      || js[JS_PLAN].includes('api("/planner/plan"')));
 check("★ DOM 锚点未改：#tt / #tt-body / #file-import / #plan-chat",
   html[PAGE_TIMETABLE].includes('id="tt"')
   && html[PAGE_TIMETABLE].includes('id="tt-body"')
@@ -154,22 +161,46 @@ check("★ Excel 解析里识别工作表名的关键词未改（要匹配真实
   backendExcel.includes('for kw in ("模版", "模板", "课表", "课程表")'));
 
 console.log("\n--- ⑦ 后端展示给用户的文案 ---");
-check("★ 沿用上周的失败提示为统一口径",
-  backendPlanner.includes("如果上周时间表还没点过「保存时间表」"));
-check("★ 兜底计划的说明已改",
-  // 这条守卫的是术语：一律叫「时间表」，不叫「课表 / 日程表」。
-  // 具体措辞可能调整，断言的落点是**术语**与"课表为空"这个分支，
-  // 不是整句话。
-  backendPlanner.includes("按你的时间表空档排一份框架")
-  && backendPlanner.includes("你的时间表还是空的"));
-check("★ 表格导入的失败提示为统一口径",
+// 「沿用上周的失败提示」已随该功能一起删除，不再断言。
+// 只查**代码**，不查注释：注释里会拿旧文案当对照说明（「原来写的是…」），
+//   连注释一起查的话，写清楚"为什么改"反而会把断言弄红。
+const plannerCode = backendPlanner.replace(/#.*$/gm, "");
+check("★ 兜底计划的说明已改（说人话，不露「AI 未配置」这种实现词）",
+  plannerCode.includes("这次没能一次生成完整计划")
+  && plannerCode.includes("你的时间表还是空的")
+  && !plannerCode.includes("未接入 AI")
+  && !plannerCode.includes("AI 服务未配置"));
+check("★ 表格导入的失败提示已改",
   backendExcel.includes("没在这张表里找到「星期一~日」的时间表格子")
   && backendExcel.includes("如果时间表在别的工作表里"));
-check("★ 截图导入的失败提示为统一口径",
+check("★ 截图导入的失败提示已改",
   backendPlanner.includes("请换一张更清晰的时间表截图重试"));
 check("★ Agent 提示词里的用词已改（模型会照着措辞写正文）",
   backendAgent.includes("基于这名学生的**真实时间表**")
   && backendAgent.includes("不要凭印象编造学生的时间表"));
+
+/* ---------- 离开确认：只有真有改动才拦 ----------
+   需求原文：「系统想要的是时间表有变动才提示注意保存，现在系统只查看或者点
+   其他子页也会弹提示。」根因是拿 `JSON.stringify(courses)` 直接当基线：
+   `_id` / `_uncertain` 这类前端标记与键顺序都会让它对不上，于是永远「脏」。
+   这组断言钉住「比的是落库字段 + 站内跳转有三分支对话框」。
+*/
+const coreCode = js[JS_CORE];
+check("★ 脏判定走 courseFingerprint（只比落库字段，忽略 _ 开头的前端标记）",
+  coreCode.includes("function courseFingerprint()")
+  && coreCode.includes('if (!k.startsWith("_")) o[k] = c[k];')
+  && /function isDirty\(\) \{ return courseFingerprint\(\) !== savedSnapshot; \}/.test(coreCode));
+check("★ 空课表也算干净（基线初值是 \"[]\"，不是空串）",
+  coreCode.includes('let savedSnapshot = "[]"'));
+check("★ 站内跳转只在 isDirty() 时拦，且给三个选择",
+  /if \(!isDirty\(\)\) return;\s+\/\/ 没有改动就正常跳/.test(coreCode)
+  && coreCode.includes('data-act="save"') && coreCode.includes('data-act="drop"')
+  && coreCode.includes('data-act="stay"'));
+check("★ 选「不保存直接走」后不再弹浏览器原生框",
+  coreCode.includes("leaveByChoice = true")
+  && coreCode.includes("if (leaveByChoice || !isDirty()) return;"));
+check("  「保存并离开」保存失败就留在原地（不许假装跳走）",
+  coreCode.includes('toast("没保存成功，先留在这页再试一次", "error")'));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

@@ -1,27 +1,28 @@
-"""管理后台：全站数据统计 + 反馈列表 + 回复反馈。
+"""管理后台：全站数据统计 + 反馈列表。
 
 ## 为什么统计口径都放后端算
 前端逐个拉列表再自己 count，看着简单，但会被 `limit` 截断 —— 用户表里
 200 个人，前端只拿到一页 50 条，统计就永远是 50。所以计数一律在库里算。
 
-## 为什么这个文件里没有任何「写用户数据」的接口
-管理员在这里只做两件事：**看数字**、**回反馈**。不提供改课表、删账号、
-看某个人情绪记录的能力 —— 统计页里连用户名都只在反馈列表出现，
-因为反馈是用户主动递给管理员的，看它不算越权；课表和情绪记录不是。
+## 为什么这里**没有任何写用户数据的接口**
+2026-11-18 曾加过一版「账号管理」（列表 / 重置密码 / 注销），同日晚按用户
+要求**整体删除**（原话：「账号管理页面不要了」）。理由是它和这个后台的定位
+不符：管理员来这里是为了「看全站怎么样、把学生的问题回掉」，不是为了逐个
+操作账号；重置密码本质上是代替本人改密码，一旦点到别人身上就是越权。
 
-## 为什么看板只有这几组数字
-看板上的每个数都必须能在库里指到出处。曾考虑再加两组 ——「伴学对话」与
-「待办完成率」，但前者存在浏览器 localStorage、后者没有对应的表，库里查不到，
-要显示就只能编。与其编一个数上大屏，不如不显示：一个查不到出处的数字，
-比少一个数字更糟。
+现在这个文件只有两件事：**看数字**、**回反馈与审核失物**。统计里连用户名
+都只在反馈列表出现 —— 反馈是用户主动递给管理员的，看它不算越权；
+课表和情绪记录不是。
 """
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models.orm import User, Course, Assessment, ChatSession, Feedback
+from models.orm import (User, Course, PlanChat, Assessment, ChatSession,
+                        Todo, Feedback, Mood)
 from models.schemas import FeedbackOut, FeedbackReplyIn
 from routers.auth import get_admin_user
 from routers.feedback import feedback_to_out, iso_utc, kind_label, FEEDBACK_KINDS
@@ -49,17 +50,24 @@ def _count(db: Session, model, *criteria) -> int:
 def _only_users(q, model, admin_ids):
     """把**管理员自己的记录**排掉。
 
-    统计数据只计普通用户，不计管理员本人。仅把「注册用户 /
-    活跃 / 有课表」三处排掉是不够的 —— 课程条数、测评、情绪对话、反馈、
-    每日走势**仍包含管理员本人操作产生的数据**。看板显示「反馈 5 条」时，
-    其中 4 条可能是管理员为测试所提交，该数字不可信。因此统一在此排除：
-    凡是带 user_id 的表，一律只算普通用户。
+    需求：「数据不要识别管理员，识别的是用户的数据」。
+    原来只把「注册用户 / 活跃 / 有课表」三处排掉了 admin，其余（课程条数、
+    伴学对话、测评、待办、反馈、每日走势）**还带着管理员自己点出来的数据** ——
+    答辩时上面写着「伴学对话 5 次」，其实 4 次是自己点着试的，数字不可信。
+    所以统一在这里排：凡是带 user_id 的表，一律只算普通用户。
 
     ⚠️ `admin_ids` 为空时**不能**拼 `NOT IN ()`：SQLAlchemy 会渲染成
        `NOT IN (NULL)`，整个结果集变空 —— 一个管理员都没建时看板全 0。
        所以判空后原样返回。
     """
-    if admin_ids and hasattr(model, "user_id"):
+    if not admin_ids:
+        return q
+    if model is User:
+        # User 表的主键叫 id，没有 user_id：原先只判
+        #   hasattr(model, "user_id")，于是「近 7 天新增用户」那条曲线**没排掉
+        #   管理员**，而同一屏的 users.total 排掉了 —— 两个数字对不上。
+        return q.filter(~User.id.in_(admin_ids))
+    if hasattr(model, "user_id"):
         return q.filter(~model.user_id.in_(admin_ids))
     return q
 
@@ -67,10 +75,10 @@ def _only_users(q, model, admin_ids):
 def _users_of(db: Session, model, since=None, col=None, exclude=None) -> set:
     """某一类记录里出现过的**去重用户**。
 
-    ⚠️ 时间列不能默认写 `model.created_at`：有些表可能没有 created_at
-       （比如「一人一条、原地覆盖」的表只有 updated_at）。按
-       「created_at → updated_at」顺序找，找不到才报错 —— 默认值在函数开头
-       求值，即使 not since 也会先 AttributeError，统计接口直接 500。
+    ⚠️ 时间列不能默认写 `model.created_at`：`PlanChat` 是「一人一条、原地覆盖」，
+       根本没有 created_at（只有 updated_at）。出现过一次 —— 默认值在函数开头求值，
+       即使 not since（不用时间列）也会先 `AttributeError`，统计接口直接 500。
+       所以这里按「created_at → updated_at」顺序找，找不到才报错。
     """
     if col is None:
         col = getattr(model, "created_at", None) or getattr(model, "updated_at", None)
@@ -100,25 +108,26 @@ def _daily_buckets(db: Session, model, col, since, exclude=None) -> dict:
 def stats(db: Session = Depends(get_db)):
     """全站概览。数字全部是**真实库里的**，没有演示用的假数据。
 
-    按 users / courses / emotion / feedback 四组组织：
-    分组后可直接对应「有多少人用」「有多少真实数据」「AI 是否被使用」，
-    平铺十几个数字反而难以阅读。
+    为什么分成 users / courses / plans / emotion / todos / feedback 六组：
+    答辩时最常被问的三个问题是「有多少人用」「有多少真实数据」「AI 真被用了吗」，
+    分组之后一眼能答；平铺十几个数字反而没人看。
 
-    ⚠️ `active7d` 的口径写清楚：近 7 天**产生过动作**（测评 / 情绪对话 /
-    反馈）的去重用户数。它不等于「打开过页面」——
-    项目没有埋点，也刻意不做（埋点会记 IP 和停留时长，对学生项目没必要）。
+    ⚠️ `active7d` 的口径写清楚：近 7 天**产生过动作**（测评 / 伴学对话 /
+    反馈 / 情绪对话 / 待办）的去重用户数。它不等于「打开过页面」——
+    项目没有埋点，也刻意不做（埋点会记 IP 和停留时长，对一个学生项目没必要）。
     """
     now = datetime.utcnow()
     since7 = now - timedelta(days=DAILY_DAYS)
     since30 = now - timedelta(days=30)
 
-    # ★ 统计**不含管理员账号**：admin 是系统内置的，把它算进「注册用户」
-    #   会让看板永远多 1 个人，对外说明「有 1 个真实用户」时与数字不符。
+    # 统计**不含管理员账号**：admin 是系统内置的，把它算进「注册用户」
+    #   会让看板永远多 1 个人，答辩时说「有 1 个真实用户」对不上数字。
     #   活跃用户也要扣掉 —— 管理员自己进来看看板不该算「有人在用」。
     admin_ids = {int(i) for (i,) in
                  db.query(User.id).filter(User.is_admin == True).all()}   # noqa: E712
 
-    # ★★ **所有**计数统一排掉管理员自己的记录（见 _only_users）。
+    # **所有**计数统一排掉管理员自己的记录（见 _only_users）。
+    #   下面一律走 cnt()，不再直接写 _count(db, X) —— 漏一处就是"自己点着玩"的数字上了看板。
     from sqlalchemy import func
 
     def cnt(model, *criteria) -> int:
@@ -136,14 +145,21 @@ def stats(db: Session = Depends(get_db)):
     active |= _users_of(db, Assessment, since7, exclude=admin_ids)
     active |= _users_of(db, Feedback, since7, exclude=admin_ids)
     active |= _users_of(db, ChatSession, since7, exclude=admin_ids)
+    active |= _users_of(db, Todo, since7, exclude=admin_ids)
+    # 记心情也算「产生过动作」。漏了这一条，只用心情日历
+    #   （不写待办、不做测评）的人就永远不算活跃用户。
+    active |= _users_of(db, Mood, since7, exclude=admin_ids)
+    # 伴学对话是「一人一条、原地覆盖」，没有 created_at，用 updated_at
+    active |= _users_of(db, PlanChat, since7, col=PlanChat.updated_at, exclude=admin_ids)
 
     course_users = {int(uid) for (uid,) in db.query(Course.user_id).distinct().all() if uid}
     course_users -= admin_ids
 
     # ---- 情绪：近 30 天的两个维度均值（只陈述数字，不做判断）----
-    # ★★★ 只统计**带 depression 字段**的记录（phq-lite / phq-full）。
-    #   SCL-90 结果不含这两个字段，其因子分为 1~5 的均分，与 PHQ 的 0~27
-    #   量纲不同。若用 `or 0` 按 0 分计入，一次 SCL-90 即会显著拉低均值。
+    # 只收**带 depression 字段**的记录（phq-lite / phq-full）。
+    #   SCL-90 与趣味测评（MBTI / DISC / 大五）的结果里没有这两个字段，
+    #   原先用 `or 0` 一律当 0 分塞进均值 —— 做一次 SCL-90 就能把
+    #   「抑郁维度均值」硬生生拉低一半。
     recent = _only_users(db.query(Assessment), Assessment, admin_ids) \
         .filter(Assessment.created_at >= since30).all()
     phq_recent = [r for r in recent if "depression" in (r.result or {})]
@@ -151,18 +167,21 @@ def stats(db: Session = Depends(get_db)):
     anx = [int((r.result or {}).get("anxiety") or 0) for r in phq_recent]
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else 0
 
-    # 纵轴满分取记录自带 max 的最大值（8 题版 12 / 16 题版 27），**不写死**：
-    # 固定为「满分 12」在 16 题版下不成立。
+    # 纵轴满分按记录自带的 max 取最大（8 题版 12 / 16 题版 27），不写死 ——
+    # 前端趋势图也是这个口径（emotion-chart.js 的 trendCuts），两边别各写各的。
     emo_max = max([int((r.result or {}).get("max") or 0) for r in phq_recent] or [0]) or 27
 
-    # ---- 各量表各做过几次 ----
-    # 按量表分桶，可直接看出各量表的实际使用次数与结构。
-    # ⚠️ result 是 JSON 列，按内部字段 group by 各家数据库写法不同；
-    #    这个接口只有管理员会调、表也就几百行，直接遍历分桶最省事也可移植。
+    # ---- 各量表各做过几次（答辩要能答「五种测评都有人用」）----
+    # result 是 JSON 列，按里面的字段 group by 各家数据库写法都不同
+    #    （SQLite / Postgres 不通），这个接口又只有管理员会调、表也就几百行，
+    #    所以直接遍历分桶，省事也可移植。
     SCALE_LABELS = [
         ("phq-full", "精简 16 题"),
         ("scl90", "完整 SCL-90"),
-        ("phq-lite", "历史 8 题"),
+        ("mbti", "MBTI"),
+        ("disc", "DISC"),
+        ("big5", "大五"),
+        ("phq-lite", "旧版 8 题"),
     ]
     scale_counts: dict = {}
     for r in _only_users(db.query(Assessment), Assessment, admin_ids).all():
@@ -171,29 +190,13 @@ def stats(db: Session = Depends(get_db)):
     by_scale = [{"scale": k, "label": lab, "count": scale_counts.get(k, 0)}
                 for k, lab in SCALE_LABELS]
 
-    # ---- 完整版 SCL-90：GSI 与十项因子（看板可切换查看）----
-    # 与 PHQ 分开聚合：GSI 为 1~5 的均分，与 0~27 的抑郁分量纲不同。
-    # 无 factors 字段的历史记录只计入次数与 GSI。
-    from routers.emotion import SCL_FACTORS
-    scl_recent = [r for r in recent if (r.result or {}).get("kind") == "scl90"]
-    scl_gsi = [float((r.result or {}).get("gsi") or 0) for r in scl_recent
-               if (r.result or {}).get("gsi") is not None]
-    f_sum: dict = {}
-    f_n: dict = {}
-    for r in scl_recent:
-        for k, v in ((r.result or {}).get("factors") or {}).items():
-            f_sum[k] = f_sum.get(k, 0.0) + float(v)
-            f_n[k] = f_n.get(k, 0) + 1
-    scl_factors = [{"key": k, "label": lab,
-                    "value": round(f_sum[k] / f_n[k], 2) if f_n.get(k) else 0,
-                    "n": f_n.get(k, 0)}
-                   for k, lab, _a, _b in SCL_FACTORS]
-    scl = {
-        "count30d": len(scl_recent),
-        "gsi": avg(scl_gsi),
-        "max": 5,
-        "factors": scl_factors,
-    }
+    # ---- 心情日历----
+    # 「今天」按服务器本地日期算，与 /emotion/moods 里 day 的存法一致
+    today_str = (datetime.utcnow() + _OFFSET).date().isoformat()
+    moods_total = cnt(Mood)
+    moods_users = len(_users_of(db, Mood, exclude=admin_ids))
+    moods_today = int(_only_users(db.query(func.count(Mood.id)), Mood, admin_ids)
+                      .filter(Mood.day == today_str).scalar() or 0)
 
     # ---- 反馈：按类型分布 + 待回复数 ----
     by_kind = [{"kind": k, "label": v, "count": cnt(Feedback, Feedback.kind == k)}
@@ -201,8 +204,16 @@ def stats(db: Session = Depends(get_db)):
     unclassified = _only_users(db.query(func.count(Feedback.id)), Feedback, admin_ids) \
         .filter(~Feedback.kind.in_(list(FEEDBACK_KINDS.keys()))).scalar() or 0
     if unclassified:
-        by_kind.append({"kind": "other", "label": kind_label("other"),
-                        "count": by_kind[-1]["count"] + int(unclassified)})
+        # 要累加回已有的那一条：FEEDBACK_KINDS 里本来就有
+        #   other，原先 append 一条新记录 → byKind 里两个 "other"，前端多一行
+        #   合计也对不上。
+        for _row in by_kind:
+            if _row["kind"] == "other":
+                _row["count"] = int(_row.get("count") or 0) + int(unclassified)
+                break
+        else:                                  # 词表里哪天删了 other 才走这里
+            by_kind.append({"kind": "other", "label": kind_label("other"),
+                            "count": int(unclassified)})
 
     fb_total = cnt(Feedback)
     fb_replied = int(_only_users(db.query(func.count(Feedback.id)), Feedback, admin_ids)
@@ -210,9 +221,9 @@ def stats(db: Session = Depends(get_db)):
 
     # ---- 近 7 天每日走势 ----
     d_users = _daily_buckets(db, User, User.created_at, since7, exclude=admin_ids)
+    d_plans = _daily_buckets(db, PlanChat, PlanChat.updated_at, since7, exclude=admin_ids)
     d_assess = _daily_buckets(db, Assessment, Assessment.created_at, since7, exclude=admin_ids)
     d_fb = _daily_buckets(db, Feedback, Feedback.created_at, since7, exclude=admin_ids)
-    d_chats = _daily_buckets(db, ChatSession, ChatSession.created_at, since7, exclude=admin_ids)
     daily = []
     for i in range(DAILY_DAYS - 1, -1, -1):
         day = (now + _OFFSET) - timedelta(days=i)
@@ -221,9 +232,9 @@ def stats(db: Session = Depends(get_db)):
             "date": key,
             "label": f"{day.month}/{day.day}",
             "users": d_users.get(key, 0),
+            "plans": d_plans.get(key, 0),
             "assessments": d_assess.get(key, 0),
             "feedback": d_fb.get(key, 0),
-            "chats": d_chats.get(key, 0),
         })
 
     return {
@@ -238,18 +249,33 @@ def stats(db: Session = Depends(get_db)):
             "total": cnt(Course),
             "users": len(course_users),
         },
+        "plans": {
+            "chats": cnt(PlanChat),
+            "users": len(_users_of(db, PlanChat, exclude=admin_ids)),
+            "updated7d": cnt(PlanChat, PlanChat.updated_at >= since7),
+        },
         "emotion": {
             "assessments": cnt(Assessment),
             "users": len(_users_of(db, Assessment, exclude=admin_ids)),
             "chats": cnt(ChatSession),
             "avgDepression30d": avg(dep),
             "avgAnxiety30d": avg(anx),
-            # 近 30 天**有抑郁/焦虑分**的测评次数（不含 SCL-90），
-            # 均值和纵轴上限都按这一批算 —— 别把两种尺子混在一个分母里
+            # 近 30 天**有抑郁/焦虑分**的测评次数（不含 SCL-90 与趣味测评），
+            # 均值和纵轴上限都按这一批算，不要把两种尺子混着一个分母
             "assessed30d": len(phq_recent),
             "maxScore": emo_max,
             "byScale": by_scale,
-            "scl": scl,
+        },
+        "moods": {
+            "total": moods_total,
+            "users": moods_users,
+            "today": moods_today,
+        },
+        "todos": {
+            "total": cnt(Todo),
+            "done": cnt(Todo, Todo.done == True),             # noqa: E712
+            "placed": int(_only_users(db.query(func.count(Todo.id)), Todo, admin_ids)
+                          .filter(Todo.course_id.isnot(None)).scalar() or 0),
         },
         "feedback": {
             "total": fb_total,
@@ -295,7 +321,7 @@ def reply_feedback(fid: int, data: FeedbackReplyIn,
     ★ `replied_by` 记的是管理员 id：出问题时能查到是谁回的，
       但页面上不显示（对用户没有意义）。
     """
-    row = db.query(Feedback).get(fid)
+    row = db.get(Feedback, int(fid))       # Query.get 在 2.1 会移除
     if not row:
         raise HTTPException(status_code=404, detail="这条反馈不存在，可能已被删除")
 
@@ -317,6 +343,6 @@ def reply_feedback(fid: int, data: FeedbackReplyIn,
 
     uname = ""
     if row.user_id:
-        u = db.query(User).get(int(row.user_id))
+        u = db.get(User, int(row.user_id))
         uname = (u.username if u else "")
     return feedback_to_out(row, uname)

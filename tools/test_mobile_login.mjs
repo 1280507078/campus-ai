@@ -9,17 +9,13 @@
  *   B. 单端口（后端 8000 /app）：更稳的推荐方式
  */
 import pw from 'playwright';
+import { chromePath } from './_chrome_path.mjs';
 const { chromium } = pw;
 /* 沙箱/离线机上的 Chromium 是**预先下载好的固定版本**，而 playwright npm 包
    如果升过版，会去找一个更新的 build 号（比如 chromium_headless_shell-1243），
-   机器上没有，直接报 “Executable doesn't exist”。这里显式指向已下载的那份。 */
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
-const CHROME = process.env.CHROME_PATH || undefined;
+   机器上没有，直接报 “Executable doesn't exist”。这里显式指向已下载的那份；
+   路径解析见 `_chrome_path.mjs`（Windows / Linux 都认）。 */
+const CHROME = chromePath();
 // 用法: node tools/test_mobile_login.mjs <局域网IP>   或设 CAMPUS_LAN
 const LAN = process.argv[2] || process.env.CAMPUS_LAN;
 

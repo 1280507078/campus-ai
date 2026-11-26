@@ -3,13 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>情绪测评 · 校园 AI 助手</title>
-  <meta name="description" content="校园 AI 助手：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261115o" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261115o" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261115o" />
-  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
-       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。 -->
+  <title>情绪测评 · 小Y同学</title>
+  <meta name="description" content="小Y同学：常规测评（PHQ-9 / GAD-7 精简 16 题、SCL-90 完整 90 题）与趣味测评（MBTI / DISC / 大五人格），以及历次测评的分数曲线。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。 -->
   <script>
     (function () {
       try {
@@ -21,22 +20,22 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261115o" />
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
 </head>
 <body>
   <main id="main" class="container">
     <div class="page-head">
       <div>
         <h1><span class="h-ico" data-icon="target" data-icon-size="22"></span>情绪测评</h1>
-        <p class="muted">两种筛查量表：<b>精简</b>（PHQ-9 + GAD-7，16 题）看近两周的抑郁/焦虑两个维度；<b>完整</b>（SCL-90，90 题）出十项因子的剖面。<b>两套结果不通用</b>，按各自的分档读。作答时按最近两周的实际情况选。</p>
+        <p class="muted">常规测评看近两周的状态，趣味测评看性格。<b>两套结果不通用</b>，精简版才进下面的趋势曲线。</p>
       </div>
       <div class="row tight">
         <a class="btn ghost" href="emotion-result.html">上次结果</a>
       </div>
     </div>
 
-    <!-- 与聊天页同一排页签：这一排只有聊天与测评两项，不含日历视图 -->
     <div class="subnav-row">
+      <a class="subnav-pill" href="emotion-trend.html">心情日历</a>
       <a class="subnav-pill" href="emotion-chat.html">情绪陪伴</a>
       <a class="subnav-pill active" href="emotion-quiz.html">情绪测评</a>
     </div>
@@ -48,17 +47,60 @@
       <div class="skel-line w40"></div>
     </div>
 
-    <p class="muted" style="margin-top:18px; font-size:12.5px;">
-      题目按公开描述改编，不是官方量表；结果仅供自我参考，不作为医学诊断。
-      结果只存在这台设备的浏览器与你的账号里，换设备看不到本机那份。
+    <!-- 系统的测评记录：**精简 / 完整**两栏 + 时间范围
+         两栏不能合成一条曲线：精简是 PHQ 的 0~27，完整是 SCL-90 的总分 90~450 / GSI 1~5，
+         尺子不同，混在一根纵轴上会被读成「分数腰斩 = 好了一半」。
+-->
+    <div class="card" style="margin-top:24px;">
+      <h2 class="acc-title">我的测评记录</h2>
+      <div class="tr-filters">
+        <div class="tr-group">
+          <span class="tr-label">类型</span>
+          <div class="ad-filters" id="tr-kinds" role="group" aria-label="测评类型">
+            <button class="btn ghost sm btn-on" data-kind="lite" type="button">精简</button>
+            <button class="btn ghost sm" data-kind="full" type="button">完整</button>
+          </div>
+        </div>
+        <div class="tr-group">
+          <span class="tr-label">范围</span>
+          <div class="ad-filters" id="tr-ranges" role="group" aria-label="时间范围">
+            <button class="btn ghost sm" data-days="7" type="button">7 天</button>
+            <button class="btn ghost sm btn-on" data-days="30" type="button">30 天</button>
+            <button class="btn ghost sm" data-days="90" type="button">90 天</button>
+            <button class="btn ghost sm" data-days="180" type="button">半年</button>
+          </div>
+        </div>
+      </div>
+      <div id="tr-body">
+        <div class="skel-line w60"></div>
+        <div class="skel-line w40"></div>
+      </div>
+    </div>
+
+    <section class="card" id="tr-list-card">
+      <h2 class="acc-title">测评明细</h2>
+      <div id="tr-list"></div>
+    </section>
+
+    <p class="muted" style="font-size:12.5px;margin:16px 0 0;">
+      常规测评是筛查量表（PHQ-9 / GAD-7 / SCL-90），分数高低不等于诊断；趣味测评是自我了解工具，
+      MBTI 是商标、其余也各有出处，这里的题目都是按公开描述改编的，<b>不是官方版本</b>。
+      如果最近状态让你难受，可以联系学校心理中心，或者找信任的人聊聊。
     </p>
   </main>
 
-  <script src="js/config.js?v=20261115o"></script>
-  <script src="js/icons.js?v=20261115o"></script>
-  <script src="js/common.js?v=20261115o"></script>
-  <script src="js/quiz/scales.js?v=20261115o"></script>
-  <script src="js/quiz/quiz-engine.js?v=20261115o"></script>
-  <script src="js/quiz/quiz-center.js?v=20261115o"></script>
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/quiz/scales.js?v=20261126a"></script>
+  <!-- 题库清单：quiz-engine 的 quizPlan 会按 id 去取题库，缺一份就会抛错 -->
+  <script src="js/quiz/scale-scl90.js?v=20261126a"></script>
+  <script src="js/quiz/quiz-engine.js?v=20261126a"></script>
+  <!-- 画图零件（纯函数）：曲线与明细共用 -->
+  <script src="js/emotion-chart.js?v=20261126a"></script>
+  <script src="js/quiz/quiz-history.js?v=20261126a"></script>
+  <script src="js/quiz/quiz-center.js?v=20261126a"></script>
 </body>
 </html>

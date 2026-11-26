@@ -1,31 +1,27 @@
 /* 课表 Excel（.xls / .xlsx）导入 —— 端到端回归测试。
- *
- * 覆盖范围：
- *   教务系统导出的 .xls 为二进制格式，若按文本读取（readAsText）会产生乱码。
- *   本测试覆盖该链路，防止 handleImport 的分支判断在后续修改中失效。
- *
- * 断言四项：
- *   ① 文件选择框的 accept 含 .xls/.xlsx（否则无法选中该文件）
- *   ② 同一 .xls 完成导入后，核对弹窗出现 24 条记录
- *   ③ 日期/节次/课程名/教室与源表格一致（抽查硬编码期望值）
- *   ④ 确认导入后能落库；「同格无法容纳两门课」时如实报出课名
- *
- * ⚠️ 依赖样例表格。文件不存在时**跳过**而非失败：
- *    缺失测试样本不应导致 CI 失败。
- *
- * 跑法：先启动后端（8000）与前端静态服务（5500），再
- *   node tools/test_xls_import.mjs
- */
+
+ 为什么要单独一个测试：
+   问题：「照片不好识别」，改用教务系统导出的 .xls。原先的导入只认
+   图片和 JSON/CSV，.xls 会被当文本读（readAsText on binary -> 乱码 -> 报错）。
+   本测试守住这条链路，避免以后有人改 handleImport 的分支判断时又把它弄坏。
+
+ 断言四件事：
+   ① 文件选择框的 accept 含 .xls/.xlsx（否则用户根本选不到这个文件）
+   ② 同一个 .xls 走完导入 -> 核对弹窗出现 24 条（不再报「没有解析到有效内容」）
+   ③ 日期/节次/课程名/教室 与源表格一致（抽查几条硬编码的期望值）
+   ④ 确认导入后能落库，且「同格放不下两门课」时如实报出课名（不是谎称"重复"）
+
+ 依赖用户上传的那份样例表格。文件不在时**跳过**而不是失败 ——
+    测试不该因为缺一份真实样本就把 CI 判红。
+
+ 跑法：先起后端（8000）与前端静态服务（5500），再
+   node tools/test_xls_import.mjs
+*/
 import pw from 'playwright';
 import fs from 'fs';
+import { chromePath } from './_chrome_path.mjs';
 
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
-const CHROME = process.env.CHROME_PATH || undefined;
+const CHROME = chromePath();
 const P = process.env.CAMPUS_WEB_PORT || '5500';
 const WEB = `http://127.0.0.1:${P}`;
 const API = process.env.CAMPUS_BASE || `http://127.0.0.1:${process.env.CAMPUS_API_PORT || '8000'}`;
@@ -107,11 +103,13 @@ if (!XLS) {
 
   res.shown ? ok('核对弹窗弹出（不再是报错）') : bad('核对弹窗没弹出');
   !res.scanStuck ? ok('进度遮罩没有卡住') : bad('进度遮罩卡住了（会挡住页面）');
-  /* ⚠️ 条数为 48 而非 24 属预期结果。
-     该样例采用「一大节两行」模板（课名行 + 教室行，课程单元格上下合并），
-     表格中的「1」实际占第 1-2 小节。按真实跨度展开后，
-     每个大节生成 2 条记录（相邻节次），条数因此翻倍。
-     断言不写死 48，而断言「偶数条 + 全部成对出现」，更换样例仍然成立。 */
+  /* 条数从 24 变 48 是**预期的**，不是回归。
+     这份样例是「一大节两行」模板（课名行 + 教室行，课程单元格上下合并），
+     表格里写「1」实际占第 1-2 小节。改成按真实跨度展开后，
+     每一大节都会生成 2 条（相邻节次），所以条数翻倍 —— 这是「课都是两节的」
+     这个用户反馈的修复本身。
+     断言不写死 48，而是断言「偶数条 + 全是成对出现」，这样换了样例也成立。
+*/
   const n1 = res.items.length;
   n1 >= 24 && n1 % 2 === 0
     ? ok(`解析出 ${n1} 条（大节模板展开成对）  ${res.count}`)
@@ -135,7 +133,7 @@ if (!XLS) {
       ? ok(`${day} 第${slot}节 = ${name} @ ${loc}`)
       : bad(`${day} 第${slot}节 期望「${name} @ ${loc}」，实际「${hit.name} @ ${hit.location}」`);
   }
-  /* 教室串不能被截断（截断会只剩 "306)" 这类残值） */
+  /* 教室串不能被截断（历史 bug：楼名被从中间切走，只剩 "306)"） */
   const truncated = res.items.filter(x => /^[0-9]+[)）]?$/.test(String(x.location).trim()));
   truncated.length === 0
     ? ok('教室字段没有被截断（无 "306)" 这类残值）')
@@ -201,14 +199,16 @@ console.log('\n--- ⑤ 选到坏文件时的兜底 ---');
   await ctx.close();
 }
 
-/* ---------------- ⑤·二 兜底文案必须包含「问题类型」 ----------------
- *
- * 仅输出「这个表格读不了」时，真实异常只存在于服务器日志，
- * 用户无法提供有效信息，排查只能依赖反复推测。
- *
- * 因此文案末尾附 `（问题类型：XXX）`，使截图即包含诊断信息。
- * 本节确保该信息在后续重构中不被移除。
- */
+/* ---------------- ⑤·二 兜底文案必须带上「问题类型」 ----------------
+
+ 为什么专门测这个：
+   「这个表格读不了」这句兜底文案原先三次让排查陷进死胡同 ——
+   用户截图只有这一句，而真实异常只写在服务器日志里，用户拿不到。
+   结果双方只能反复猜「是不是文件坏了」「是不是你用的旧版本」。
+
+   现在文案末尾会带 `（问题类型：XXX）`，用户一截图就把真凶带过来了。
+   这一节确保这个诊断信息**不会被以后的重构弄丢**。
+*/
 console.log('\n--- ⑤·二 兜底文案带上问题类型（便于远程排查）---');
 {
   const { ctx, token } = await loginCtx();
@@ -234,7 +234,7 @@ console.log('\n--- ⑤·二 兜底文案带上问题类型（便于远程排查�
   await ctx.close();
 }
 
-/* ---------------- ⑤·三 后端要自报版本（判断新旧版本的唯一依据）----------------
+/* ---------------- ⑤·三 后端要自报版本（用户判断新旧版的唯一依据）----------------
  *
  * 交付方式是「发压缩包、用户解压覆盖」，用户很难确认自己是否真的换成了新版。
  * /api/ping 自报 build + features 后，登录页会显示「后端构建 …」，
@@ -245,7 +245,7 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   const res = await fetch(`${API}/api/ping`);
   const j = await res.json().catch(() => ({}));
   res.ok ? ok('/api/ping 可访问') : bad(`/api/ping 状态 ${res.status}`);
-  j.build ? ok(`后端自报构建标记  ${j.build}`) : bad('后端未自报 build（无法判断版本）');
+  j.build ? ok(`后端自报构建标记  ${j.build}`) : bad('后端没自报 build（用户无法判断新旧版）');
   Array.isArray(j.features) && j.features.includes('weeks')
     ? ok('后端自报支持周次（weeks）')
     : bad(`后端 features 缺 weeks: ${JSON.stringify(j.features)}`);
@@ -255,9 +255,9 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
 
   /* 构建标记必须来自 backend/build.txt 这**唯一**来源，且格式正确。
    *
-   * 单独断言的原因：该编号的唯一用途是让用户判断当前运行的代码版本。
-   * 该值曾硬编码于 main.py，与包内标记文件不一致 ——
-   * 用户为确认换包是否成功，反而因两个互相矛盾的编号更难判断。
+   * 为什么值得单独断言：这个号的唯一用途就是让用户判断「我跑的到底是哪份代码」。
+   * 以前它是硬编码在 main.py 里的字符串，和包里的标记文件各说各话 ——
+   * 用户为了确认自己换包成功，反而被两个互相矛盾的号搞得更糊涂。
    * 现在接口和文件必须**逐字一致**，对不上就说明有人又加了第二个来源。
    */
   const { readFileSync } = await import('node:fs');
@@ -271,9 +271,10 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   onDisk
     ? ok(`backend/build.txt 存在：${onDisk}`)
     : bad('读不到 backend/build.txt（构建号失去了唯一来源）');
-  /^\d{4}-\d{2}-\d{2}-[a-z][a-z0-9]?$/.test(j.build || '')
-    ? ok('构建号格式正确（YYYY-MM-DD-x，可带序号）')
-    : bad(`构建号格式异常：${JSON.stringify(j.build)}，期望形如 2026-10-22-c 或 2026-10-22-c2`);
+  /* ⚠️ 后缀是 1~2 个字母：2026-11-16-z 之后是 aa、ab…（26 个字母当天用完） */
+  /^\d{4}-\d{2}-\d{2}-[a-z]{1,2}$/.test(j.build || '')
+    ? ok('构建号格式正确（YYYY-MM-DD-x / -xx）')
+    : bad(`构建号格式异常：${JSON.stringify(j.build)}，期望形如 2026-11-16-ag`);
   j.build === onDisk
     ? ok('接口自报构建号与 build.txt 完全一致')
     : bad(`接口自报 ${JSON.stringify(j.build)} 与 build.txt ${JSON.stringify(onDisk)} 不一致 —— 说明存在第二个来源`);
@@ -351,15 +352,15 @@ print(json.dumps({
 
 /* ---------------- ⑥ 节次 / 星期表头的各种写法 ----------------
  *
- * 判据要求：
- *   `_PERIOD_TO_ORDER.get(int(period))` 仅接受纯数字节次，
- *   非数字取值会抛出 ValueError 并被最外层兜底捕获，
- *   用户收到「这个表格读不了，可能是文件损坏或格式太特殊」——
- *   文件本身正常，提示却指向文件损坏。
- *   星期表头若只接受单字（一/二/…），写作「星期一」时整表无法识别。
+ * 注意（问题记录：「xls不能识别」）：
+ *   原来的路由层写的是 `_PERIOD_TO_ORDER.get(int(period))`，只要节次格不是**纯数字**
+ *   就抛 ValueError，被最外层兜底 except 抓住 -> 用户看到
+ *   「这个表格读不了，可能是文件损坏或格式太特殊」。
+ *   文件实际是好的，用户却被告知文件坏了，完全无从下手。
+ *   与此同时星期表头只认「正好是一个字」（一/二/…），写「星期一」整张表就找不到。
  *
- * 本节以 API 为黑盒：不同写法输入均须落到正确节次，
- * 且**不得**出现「这个表格读不了」这句兜底文案。
+ * 这一节直接把 API 当黑盒打：不同写法喂进去，必须都能正确落到对应节次，
+ * 且**绝不能**再出现「这个表格读不了」这句兜底文案。
  */
 console.log('\n--- ⑥ 节次/星期表头各种写法都不该崩 ---');
 {
@@ -432,7 +433,7 @@ wb.save(sys.argv[3])
       : bad(`「第5节」映射错误: ${JSON.stringify(os)}`);
     db && db.weekday === 1 ? ok('「星期一」-> weekday 1')
       : bad(`「星期一」映射错误: ${JSON.stringify(db)}`);
-    /* 教室必须还在（节次解析失败时教室容易整片丢失） */
+    /* 教室必须还在（历史上节次解析失败时教室会整片丢失） */
     db && db.location === '启智楼306' ? ok('教室没丢  启智楼306')
       : bad(`教室丢了: ${JSON.stringify(db && db.location)}`);
   }
@@ -471,12 +472,12 @@ wb.save(sys.argv[3])
 /* ---------------- ⑦ 周次（weeks）必须一路透传到落库 ---------------- */
 console.log('\n--- ⑦ 上课周次透传（导入 -> 核对 -> 落库）---');
 if (!XLS) {
-  /* 未提供样例 .xls 时必须**明确跳过**，不得继续执行。
-     若直接调用 setInputFiles(XLS) 且 XLS 为 undefined，
-     playwright 内部会抛出
+  /* 没有样例 .xls 时必须**明确跳过**，不能就这么往下跑。
+     注意点：这里曾经直接 setInputFiles(XLS)，而 XLS 是 undefined ——
+     playwright 收到 undefined 会在自己的 coreBundle 里抛
      「TypeError: Cannot read properties of undefined (reading 'buffer')」，
-     整个脚本中断，此前已通过的用例结果一并丢失，
-     且报错无法定位到「缺少样例文件」这一实际原因。 */
+     整个测试脚本当场崩掉，前面几十条 PASS 也一起没了。报错还完全指不到
+     「少了个样例文件」这个真正的原因 —— 一个可选输入缺失，不该把整轮验收打断。 */
   sk('没找到样例 .xls，跳过「周次透传」一节（设 CAMPUS_XLS 或放到 /root/uploads）');
 } else {
   const { ctx, token } = await loginCtx();
@@ -521,7 +522,7 @@ if (!XLS) {
       : bad(`计算机网络 周次不对：${JSON.stringify(r.items.filter(x => x.name === '计算机网络').map(x => x.weeks))}`);
 
   /* ⑦-4 落库时 weeks 不能被 confirmImport 的白名单漏掉 ——
-     漏了不报错、不提示，但导入的课全变「每周都上」。 */
+     这是最容易忽略的问题：漏了不报错、不提示，但导入的课全变「每周都上」。 */
   const btn = await p.$('#review-body button:has-text("确认导入")');
   if (!btn) { bad('找不到「确认导入」按钮'); }
   else {
@@ -541,7 +542,7 @@ if (!XLS) {
     /* ⚠️ 别拿「计算机网络」抽查落库 —— 它在源表格里有两条同格冲突
        （周三第1节既是「计算机组成原理[实践学时]」又是「计算机网络」），
        confirmImport 只保留一条，所以它的 1周 版本可能根本不在落库结果里。
-       断言「这些周次串都完整保留、没被截断」更稳。 */
+       改成断言「这些周次串都完整保留、没被截断」更稳。 */
     const netWeeks = list.filter(c => c.name === '计算机网络').map(c => c.weeks);
     netWeeks.length && netWeeks.every(w => /周/.test(w || ''))
       ? ok(`落库的 计算机网络 周次完整  ${JSON.stringify(netWeeks)}`)
@@ -572,29 +573,31 @@ if (!XLS) {
 
 /* ---------------- ⑧ 没有 pandas 也要能用（降级路径）----------------
  *
- * 失败形态：requirements.txt 漏写 pandas、启动脚本也未探测它，
- * 于是依赖永远装不上，一导入表格就 ModuleNotFoundError，
- * 还被兜底文案说成「文件损坏」；反复重装也无效 ——
- * 探测语句未通过就不会触发安装。
+ * 真实事故：requirements.txt 漏写 pandas、启动脚本也没探测它，
+ * 结果用户机器上永远装不上，一导入表格就 ModuleNotFoundError，
+ * 还被兜底文案说成「文件损坏」。而用户重装多少次都没用 ——
+ * 因为探测语句没通过就不会触发安装。
  *
- * 治本做法：pandas 在该功能中只是「打开工作簿、遍历单元格」的包装，
- * 真正的引擎是 xlrd / openpyxl。因此有 pandas 就用、没有就自行读取，
+ * 治本做法：pandas 在这个功能里只是「打开工作簿、遍历单元格」的包装，
+ * 真正的引擎是 xlrd / openpyxl。所以现在有 pandas 就用、没有就自己读，
  * 两条路产出必须**完全一致**。
  *
  * 这一节在**屏蔽 pandas 的子进程**里跑，验证：
  *   1) .xls 能解析（走 xlrd）
  *   2) .xlsx 能解析（走 openpyxl）
- *   3) 两条路结果逐字段一致（关键约束：否则修复一处会破坏另一处）
+ *   3) 两条路结果逐字段一致（关键！否则修好一个用户、弄坏另一个）
  *   4) 坏文件仍给人话
  */
 console.log('\n--- ⑧ 缺 pandas 时自动降级（不依赖它也能导入）---');
 {
   const { execFileSync } = await import('child_process');
-  /* ⚠️ 样例 .xls 为**可选输入**（不存在时跳过），不得写死 Linux 路径。
-     硬编码 '/root/uploads/xxx-学生课表.xls' 会使其机器上出现 4 条 FAIL，
-     报错为 FileNotFoundError，表现为导入功能异常，实际原因是缺少测试素材。
-     当前统一通过 SAMPLES 探测，缺失时明确 SKIP；
-     不依赖样例的「坏文件仍返回可读提示」断言继续执行。 */
+  /* ⚠️ 样例 .xls 是**可选输入**（这台机器上没有就跳过），绝不能写死 Linux 路径。
+     注意点：这一节原来把 '/root/uploads/xxx-学生课表.xls' 硬编码在注入的
+     python 里，于是没有那两份样例的机器上必然 4 条 FAIL，报的却是
+     「FileNotFoundError」—— 看着像导入功能坏了，其实只是缺测试素材。
+     同一个问题在 ⑦ 也有一份（那里更糟：XLS 是 undefined，直接把 playwright 打崩）。
+     现在统一走 SAMPLES 探测，没有就明确 SKIP，并把「坏文件仍给人话」那条
+     不依赖样例的断言留下来继续跑。 */
   const sampleList = SAMPLES.filter((p) => { try { return fs.existsSync(p); } catch { return false; } })
     .map((p) => p.replace(/\\/g, '/'));
   if (!sampleList.length) {
@@ -678,7 +681,7 @@ print('JSON>>>' + json.dumps({'files': out, 'bad': bad_res}, ensure_ascii=False)
       : bad(`缺 pandas 时空文件提示异常: ${b.empty}`);
   }
 
-  /* 两条路（有/无 pandas）必须逐字段一致 —— 这是解析器的核心不变量。
+  /* 两条路（有/无 pandas）必须逐字段一致 —— 这是本次改造的核心不变量。
      不一致就意味着「修好了一个用户的环境、弄坏了另一个」。
      同样依赖样例 .xls，没有就跳过。 */
   const cmp = sampleList.length ? `

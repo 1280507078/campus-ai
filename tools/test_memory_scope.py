@@ -5,8 +5,8 @@
 
 ## 为什么需要这组测试
 
-注销账号后若 Qdrant 里的向量没删掉，新注册的账号（昵称完全不同）
-第一次情绪对话就会"记得"前一个人的内容。根因有两条：
+线上出过一次事故：注销账号后 Qdrant 里的向量没删掉，新注册的账号
+（昵称完全不同）第一次情绪对话就"记得"前一个人的内容。根因有两条：
 
   1. 注销时的云端删除失败被「失败不阻塞注销」吞掉；
   2. 向量按 `users.id` 隔离，而 `users.id` 没有 AUTOINCREMENT，
@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 
-# ★ 先改环境再 import backend 模块（settings 在导入时就实例化）
+# 先改环境再 import backend 模块（settings 在导入时就实例化）
 _TMP_DB = Path(tempfile.gettempdir()) / "campus_ai_scope_test.db"
 if _TMP_DB.exists():
     _TMP_DB.unlink()
@@ -123,15 +124,29 @@ check("注销不再吞异常放行",
 print("\n③ Qdrant：按 scope 隔离，没有 scope 就 fail-closed")
 # ---------------------------------------------------------------------------
 q_src = read(BACKEND / "services" / "qdrant.py")
+# 只截 `delete_user_memory_sync` 的函数体：`key="memory_scope"` 在检索里也有一处，
+# 拿全文匹配的话，「删除那段漏了 scope」照样会通过。
+_del_src = q_src.split("def delete_user_memory_sync")[1].split("\nasync def ")[0]
 check("写入时带 memory_scope", '"memory_scope": scope' in q_src)
 check("检索过滤 memory_scope", 'key="memory_scope"' in q_src)
 check("无 scope 时检索直接返回空",
       'if not query or not scope or not is_configured():' in q_src, "fail-closed")
 check("无 scope 时不写入记忆",
       'if not text or not scope or not is_configured():' in q_src)
-check("删除同时按 scope 与 user_id 兜底",
-      "filters.append" in q_src and "user_id" in q_src and "memory_scope" in q_src)
-check("删除后逐条 count 验证", "remaining += int(getattr(res" in q_src)
+# 两把过滤器必须是 should（并集）。写成 must 就成了「且」——
+#   只有 user_id、没有 scope 的老向量一条都删不掉，而那正是这个兜底存在的理由。
+check("删除同时按 scope 与 user_id 兜底（并集）",
+      "Filter(should=conds)" in _del_src
+      and 'key="memory_scope"' in _del_src and 'key="user_id"' in _del_src)
+# 只 count 一次并集。分开数再相加时，同一条向量（payload 里两个字段都匹配）
+#   会被数两遍：报「还剩 6 条」只有 3 条，残留判定永远不通过
+#   最坏白重试 3 轮（每轮两个跨洲往返，验证 0.84s/次）。
+check("删除后只 count 一次（并集去重，不相加）",
+      'remaining = int(getattr(res, "count", 0) or 0)' in _del_src
+      and "remaining += " not in _del_src)
+# 集合探测也是一个跨洲往返，注册热路径不能每次都探
+check("集合存在性有缓存（注册热路径少一次往返）",
+      "COLLECTION not in _alive" in _del_src)
 check("给 memory_scope 建 payload 索引",
       '"memory_scope", PayloadSchemaType.KEYWORD' in q_src)
 
@@ -149,13 +164,20 @@ except Exception as e:  # noqa: BLE001
 print("\n④ 情绪对话：检索/写入都传当前账号的 scope")
 # ---------------------------------------------------------------------------
 emo_src = read(BACKEND / "routers" / "emotion.py")
-check("检索传 scope", "search_memory(user.id, data.message, dim=EMBED_DIM," in emo_src
-                      and "scope=user.memory_scope" in emo_src)
-check("写入传 scope", emo_src.count("scope=user.memory_scope") >= 3,
-      f"出现 {emo_src.count('scope=user.memory_scope')} 次")
+# 判据是「每一处调用都带 scope」，不是数某个字面量出现几次。
+#   现在有两条路径（普通 / SSE 流式），传的值不同（user.memory_scope / 局部 scope），
+#   钉死字面量既会在重构后误报，也漏得掉「新加第三条路径忘了传」。
+_search_calls = re.findall(r"search_memory\([^)]*\)", emo_src, re.S)
+_add_calls = re.findall(r"add_memory\([^)]*\)", emo_src, re.S)
+check("检索都传 scope",
+      bool(_search_calls) and all("scope=" in c for c in _search_calls),
+      f"{len(_search_calls)} 处调用")
+check("写入都传 scope",
+      bool(_add_calls) and all("scope=" in c for c in _add_calls),
+      f"{len(_add_calls)} 处调用")
 
 # ---------------------------------------------------------------------------
-print("\n⑤ 前端：注销/换号后学业规划缓存也要清")
+print("\n⑤ 前端：注销/换号后 学业规划缓存也要清")
 # ---------------------------------------------------------------------------
 js = read(FRONTEND / "js" / "common.js")
 check("清理前缀包含 plan_", 'startsWith("plan_")' in js)

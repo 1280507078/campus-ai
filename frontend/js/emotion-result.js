@@ -57,7 +57,7 @@ function scoreBar(opt) {
   return `
     <div class="pd-row">
       <span class="pd-side">${escapeHtml(opt.left)}</span>
-      <div class="pd-bar"><i style="width:${pct}%; background:${opt.color || "var(--brand-fill)"}"></i></div>
+      <div class="pd-bar"><i style="width:${pct}%; background:${opt.color || "var(--brand)"}"></i></div>
       <span class="pd-side">${escapeHtml(opt.right || "")}</span>
     </div>
     <div class="pd-meta"><span>${escapeHtml(opt.metaLeft)}</span><span>${escapeHtml(opt.metaRight)}</span></div>`;
@@ -137,7 +137,7 @@ function renderScl(r) {
     </div>
 
     <div class="card" style="margin-bottom:20px;">
-      <h3 class="acc-title">十项因子剖面</h3>
+      <h2 class="acc-title">十项因子剖面</h2>
       <div class="scl-list">
         ${r.factors.map(sclRow).join("")}
       </div>
@@ -148,16 +148,17 @@ function renderScl(r) {
     </div>
 
     <div class="card" style="margin-bottom:20px;">
-      <h3 style="display:flex; align-items:center; margin-top:0;">
+      <h2 style="display:flex; align-items:center; margin-top:0;">
         <span class="h-ico" data-icon="sparkle" data-icon-size="20"></span>接下来可以做的三件小事
-      </h3>
+      </h2>
       <div>${sclActions(r).map((a, i) => `
         <div class="action-row"><span class="action-no">${i + 1}</span><span>${escapeHtml(a)}</span></div>`).join("")}</div>
     </div>`;
 
-  /* 三条档位，别只写「有/没有预警」：
+  /* 三条档位，不要只写「有/没有预警」：
      GSI 2.11 + 6 个因子 >2 的情况，如果只给一条绿色的「都没超参考线」，
-     会与上面那张「6 个因子均分 >2」的卡互相矛盾。 */
+     和上面那张「6 个因子均分 >2」的卡直接打架。
+*/
   const helpBox = document.getElementById("result-help");
   if (sclNeedHelp(r)) {
     helpBox.innerHTML = `<div class="alert error">
@@ -245,9 +246,9 @@ function renderPhq(r) {
     </div>
 
     <div class="card" style="margin-bottom:20px;">
-      <h3 style="display:flex; align-items:center; margin-top:0;">
+      <h2 style="display:flex; align-items:center; margin-top:0;">
         <span class="h-ico" data-icon="sparkle" data-icon-size="20"></span>接下来可以做的三件小事
-      </h3>
+      </h2>
       <div>${phqActions(r).map((a, i) => `
         <div class="action-row"><span class="action-no">${i + 1}</span><span>${escapeHtml(a)}</span></div>`).join("")}</div>
     </div>`;
@@ -283,7 +284,7 @@ function renderMbti(r) {
 
   document.getElementById("result-body").innerHTML = `
     <div class="card" style="margin-bottom:20px;">
-      <h3 class="acc-title">四个维度</h3>
+      <h2 class="acc-title">四个维度</h2>
       ${r.dims.map(versusBar).join("")}
       <p class="muted" style="margin:14px 0 0; font-size:12.5px;">
         条越长的那一侧，是你更常用的方式。${r.even.length ? `其中 ${r.even.join(" / ")} 打平了，说明两个方向你都用得差不多，别把它当定论。` : ""}
@@ -315,7 +316,7 @@ function renderDisc(r) {
 
   document.getElementById("result-body").innerHTML = `
     <div class="card" style="margin-bottom:20px;">
-      <h3 class="acc-title">四种风格的相对高低</h3>
+      <h2 class="acc-title">四种风格的相对高低</h2>
       ${dims.map((d) => scoreBar({
         left: d.key,
         right: "",
@@ -323,7 +324,7 @@ function renderDisc(r) {
         metaLeft: `${d.name} ${d.en}`,
         metaRight: `原始分 ${d.score}`,
         // 并列第一的都要高亮，不能只给数组里的第一个上色
-        color: d.score === r.scores[r.top] ? "var(--brand-fill)" : "var(--line)",
+        color: d.score === r.scores[r.top] ? "var(--brand)" : "var(--line)",
       })).join("")}
       <p class="muted" style="margin:14px 0 0; font-size:12.5px;">
         每组选「最像」记 +2、「最不像」记 −1，所以原始分可能为负 —— 负数只表示
@@ -348,7 +349,7 @@ function renderBig5(r) {
 
   document.getElementById("result-body").innerHTML = `
     <div class="card" style="margin-bottom:20px;">
-      <h3 class="acc-title">五个维度</h3>
+      <h2 class="acc-title">五个维度</h2>
       ${dims.map((d) => scoreBar({
         left: d.name,
         right: "",
@@ -374,15 +375,8 @@ function render() {
   if (!all.length) {
     document.getElementById("empty-card").hidden = false;
     document.getElementById("result-main").hidden = true;
-    // 空态：时间戳留空（CSS 的 :empty 会整行不渲染），
-    // 「换个测评」也收掉 —— 页内已有「去选一个测评」这个主入口，两个按钮做同一件事。
-    document.getElementById("result-time").textContent = "";
-    const sw = document.getElementById("btn-switch");
-    if (sw) sw.hidden = true;
     return;
   }
-  const sw2 = document.getElementById("btn-switch");
-  if (sw2) sw2.hidden = false;
 
   current = (wantScale && loadQuizResult(wantScale)) || all[0];
   document.getElementById("empty-card").hidden = true;
@@ -401,6 +395,8 @@ function render() {
   renderOthers(all, current);
   hydrateIcons();
 
+  // 常规测评才画趋势（趣味测评没有抑郁/焦虑分数）
+  if (current.kind === "phq") renderTrend();
 }
 
 /** 其他量表的结果入口：一个设备上做过几份就列几个 */
@@ -410,12 +406,12 @@ function renderOthers(all, cur) {
   if (!rest.length) { box.hidden = true; return; }
   box.hidden = false;
   box.innerHTML = `
-    <h3 class="acc-title">这台设备上的其他结果</h3>
+    <h2 class="acc-title">这台设备上的其他结果</h2>
     <div class="row" style="gap:8px; flex-wrap:wrap;">
       ${rest.map((r) => {
         const s = quizScale(r.scale);
-        // 标签需给出可区分的信息：类型字母 / 主导风格 / 分数。
-        // 统一使用量表名会出现「情绪状态 · 精简 · 情绪状态 · 精简」这类重复。
+        // 标签要给出「一眼能区分」的东西：类型字母 / 主导风格 / 分数。
+        // 之前统一用量表名，phq 会显示成「情绪状态 · 精简 · 情绪状态 · 精简」。
         const label = r.kind === "mbti" ? r.type
           : r.kind === "disc" ? r.top
           : r.kind === "big5" ? "五维"
@@ -429,6 +425,34 @@ function renderOthers(all, cur) {
     <p class="muted" style="margin:10px 0 0; font-size:12.5px;">
       结果只存在这台设备的浏览器里；换设备看不到。
     </p>`;
+}
+
+/** 30 天趋势（只有常规测评有） */
+async function renderTrend() {
+  const card = document.getElementById("trend-card");
+  if (!card) return;
+  card.hidden = false;
+  card.innerHTML = `<h2 class="acc-title">最近 30 天的常规测评</h2><div class="skel-line w60"></div>`;
+  try {
+    const res = await api("/emotion/trend?days=30");
+    const points = (res && res.points) || [];
+    const maxScore = Number((res && res.maxScore) || 12);
+    if (!points.length) {
+      card.innerHTML = `<h2 class="acc-title">最近 30 天的常规测评</h2>
+        <p class="muted" style="margin:0;">这 30 天只有这一次记录，多做几次就能看到曲线。</p>`;
+      return;
+    }
+    card.innerHTML = `
+      <h2 class="acc-title">最近 30 天的常规测评</h2>
+      <div class="trend-chart">${buildTrendChart(points, maxScore, 30)}</div>
+      <p class="muted" style="margin:10px 0 0; font-size:12.5px;">
+        共 ${points.length} 次。虚线是量表的「中等 / 偏高」参考线，不是诊断线。
+        完整的曲线和明细在 <a href="emotion-quiz.html">测评页</a>。
+      </p>`;
+  } catch {
+    card.innerHTML = `<h2 class="acc-title">最近 30 天的常规测评</h2>
+      <p class="muted" style="margin:0;">趋势暂时取不到。</p>`;
+  }
 }
 
 render();

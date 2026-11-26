@@ -16,7 +16,7 @@ RAG 这套东西最阴险的地方是：**它永远都能给出一个看起来�
   A. **语料本身**：抓空了、抓到旧学年、头部丢了原文链接，都要当场失败。
      语料是这套功能的**地基**，地基坏了上面全白搭，而且从接口层面看不出来。
   B. **切块**：不能丢字、不能切出超长块（embedding 截断会让后半段查不到）。
-  C. **检索判据**：假命中必须被拦截，真实答案不得被截断 —— 两者需同时满足，
+  C. **检索判据**：假命中必须被拦住，真答案不能被顺手切掉 —— 这两条互相拉扯，
      改任何一边都可能弄坏另一边，所以两个方向都要断言。
   D. **拒答**：检索为空时**不许调模型**。这是从机制上保证"不知道就说不知道"，
      一旦有人为了"体验更顺"把那次模型调用加回来，这条会立刻失败。
@@ -36,8 +36,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 
-# ★ 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）。
-#   该测试本身不使用数据库，但 study_agent -> config 链路会创建库文件；
+# 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）。
+#   这个测试用不到数据库，但 study_agent -> config 这条链会建库文件；
 #   让 backend/campus_ai.db 冒出来是部署事故（会被原样推上线上覆盖真实数据）。
 _TMP_DB = Path(tempfile.gettempdir()) / "campus_ai_rag_test.db"
 if _TMP_DB.exists():
@@ -48,7 +48,9 @@ sys.path.insert(0, str(BACKEND))
 
 from services import rag_docs as R                          # noqa: E402
 from services import qdrant as Q                             # noqa: E402
+from services import refusals as RF                          # noqa: E402
 from services import study_agent as A                        # noqa: E402
+from models import schemas as S                              # noqa: E402
 
 _passed = 0
 _failed = 0
@@ -87,14 +89,23 @@ check("语料目录能被读到", bool(DOCS), f"{len(DOCS)} 篇")
 check("语料篇数够用（>= 10 篇）", len(DOCS) >= 10, f"实际 {len(DOCS)} 篇")
 
 # 每篇都要能追溯回官网：没有原文链接的语料，等于让学生无从核对
+#
+# 例外：食堂档口那份是**本项目自己生成**的（`gen_canteen_docs.py` ←
+#    `canteens.json`），没有官网原文可指。给它编一个 ygu.edu.cn 链接才是造假，
+#    所以这类"生成型语料"改判**同源标记**（必须写明取自哪个文件）。
+GENERATED_DOCS = {"食堂与档口一览"}
 no_src, no_url = [], []
 for d in DOCS:
     body = d["text"]
     if "来源：" not in body[:400]:
         no_src.append(d["name"])
-    # ★ 出处校验范围覆盖全部语料来源（教务处 + 图书馆 + 后勤 + 信息化中心）。
-    #   若固定为 `jwc.ygu.edu.cn`，图书馆等新增文档会被判为「无出处」。
-    #   判据不变：**必须能回到学校官方站点核对**，任意链接不计。
+    # 放宽：语料从「只有教务处」扩到「教务处 + 图书馆 + 后勤 + 信息化中心」，
+    #   原先写死 `jwc.ygu.edu.cn` 会把新增的 15 篇全判成「无出处」。
+    #   要求没变：**必须能回到学校官方站点上核对**，不是随便一个链接都算。
+    if d["name"] in GENERATED_DOCS:
+        if "canteens.json" not in body[:600]:
+            no_url.append(d["name"] + "(缺同源标记)")
+        continue
     if not re.search(r"https?://(?:[a-z0-9\-]+\.)?ygu\.edu\.cn/", body[:600]):
         no_url.append(d["name"])
 
@@ -103,7 +114,7 @@ for d in DOCS:
 # 真正该拦的是**只有图片占位、没有任何可执行信息**的页面 —— 那种留下只会
 # 让检索命中一段废话，模型照样答不出，还占掉 top_k 名额。
 #
-# ★ 扩表：前一组是教务处语料的词（办事流程），后一组是生活服务类语料的词
+# 扩表：前一组是教务处语料的词（办事流程），后一组是生活服务类语料的词
 #   （图书馆/校园卡/校园网）。不分成两张表，是因为判据只有一条 ——
 #   **这段正文里有没有一句能直接照做的信息**。
 _SUBSTANCE = ("申请路径", "流程", "材料", "条件", "时间", "地点", "办公室",
@@ -113,7 +124,7 @@ _SUBSTANCE = ("申请路径", "流程", "材料", "条件", "时间", "地点", 
               "步骤", "点击", "输入", "登录", "电话", "咨询", "报修", "账号", "系统")
 
 # 允许留着的「薄页」—— 官网原文就这么短，但**不是抓空**，逐篇写上理由。
-# 条目入选条件：该段正文须能独立回答一个问题，否则不列入。
+# 条目前先问自己：这段正文能独立回答一个问题吗？不能就别列进来。
 _THIN_OK = {
     # 全文就是「新教务系统已上线 X/Y/Z 模块，其他陆续更新，具体请查看附件」。
     # 它回答不了「怎么操作」，但能回答「新教务系统有哪些功能」——
@@ -146,7 +157,7 @@ xl = [d["name"] for d in DOCS if "校历" in d["name"]]
 check("★ 校历只剩当前学年一份（往年校历会答错日期）", len(xl) == 1, "、".join(xl) or "一份都没有")
 check("当前校历标的是 2026-2027 学年", any("2026-2027" in n for n in xl), "、".join(xl))
 
-# 语料头部可能残留「官网发布：时间：2023-05-23」这类抓取字段
+# 抓取脚本原先把「官网发布：时间：」这种残缺字段留在头部
 bad_meta = [d["name"] for d in DOCS if "官网发布：时间：" in d["text"][:400]]
 check("语料头部没有「官网发布：时间：」这种残缺字段", not bad_meta, "、".join(bad_meta))
 
@@ -204,13 +215,13 @@ check("DOCS_STRONG_SCORE 落在 0.4~0.7 之间（太低会放过假命中）",
 for w in ("申请", "办理", "流程", "材料", "怎么", "什么"):
     check(f"停用词含「{w}」（泛词当锚点等于没锚点）", w in Q._LEX_STOP)
 
-# ★ 典型假命中：校园卡补办 vs 毕业证明补办
+# 真出现过的假命中：校园卡补办 vs 毕业证明补办
 FALSE_HIT = ("毕业、学位证明书办理流程。学生遗失毕业证书或学位证书，"
              "可申请补办证明书，需提交申请表、身份证复印件。")
 check("★ 假命中被拦：「校园卡丢了怎么补」不应锚定到毕业证明",
       not Q._lex_anchored("校园卡丢了怎么补", FALSE_HIT))
 
-# ★ 真实答案不得被截断：寒假条目的向量分为 0.44，低于强阈值
+# 真答案不能被顺便切掉：寒假那条向量分只有 0.44，低于强阈值
 TRUE_HIT = ("第 20 周为期末考试周，寒假自 2027 年 1 月 21 日起放假。"
             "学生应在寒假开始前完成宿舍清退。")
 check("★ 真答案留得住：「什么时候放寒假」应有字面锚点",
@@ -221,8 +232,74 @@ check("锚点对完全无关的内容为假",
 check("问句为空时不做锚定（返回 False，由调用方决定拒答）",
       Q._lex_anchored("", TRUE_HIT) is False)
 
+# ===========================================================================
+# C2. 混合排序
+#     锚点原先只当开关用，命中的几段仍纯按余弦排序 —— 最相关的那段可能被挤掉。
+# ===========================================================================
+section("C2. 混合排序：余弦 + 字面覆盖")
+
+check("字面覆盖：问句的词有一半落在文里（≥0.4）",
+      Q._lex_cov("什么时候放寒假", "寒假自 2027 年 1 月 21 日起放寒假。") >= 0.4,
+      f"{Q._lex_cov('什么时候放寒假', '寒假自 2027 年 1 月 21 日起放寒假。'):.3f}")
+check("字面覆盖：文里一个词都没有 → 0",
+      Q._lex_cov("什么时候放寒假", "食堂二楼 11:00 开饭。") == 0.0)
+check("字面覆盖：空问句 → 0（不除零）", Q._lex_cov("", TRUE_HIT) == 0.0)
+
+
+class _Pt:
+    def __init__(self, text, score, section=""):
+        self.payload = {"text": text, "source": "测试文档", "section": section}
+        self.score = score
+
+
+class _Client:
+    def __init__(self, pts):
+        self._pts = pts
+
+    def query_points(self, **_kw):
+        class _R:
+            points = self._pts
+        return _R()
+
+
+# 余弦高但跑题（食堂）vs 余弦低但就是答案（寒假）：升级后前者不许再排前面
+_pts = [_Pt("食堂二楼营业时间 11:00-13:00。", 0.55),
+        _Pt("第 20 周为期末考试周，寒假自 2027 年 1 月 21 日起放寒假。", 0.44)]
+_orig_get, _orig_ensure = Q.get_qdrant, Q._ensure_collection
+_orig_cfg = Q.is_configured
+import services.glm as _glm_mod
+_orig_embed = _glm_mod.glm_embed
+try:
+    # 断言针对的是排序逻辑，不依赖真的配了向量库；CI 里 QDRANT_URL 为空，
+    # 不放开这道开关的话 search_docs 会直接返回 []，测的就不是排序了。
+    Q.is_configured = lambda: True
+    Q.get_qdrant = lambda: _Client(_pts)
+    Q._ensure_collection = lambda dim, name: True
+
+    async def _fake_embed(texts, **_kw):
+        return [[0.0] * 8 for _ in texts]
+
+    _glm_mod.glm_embed = _fake_embed
+    _hits = _run(Q.search_docs("什么时候放寒假", top_k=2, dim=8))
+finally:
+    Q.get_qdrant, Q._ensure_collection = _orig_get, _orig_ensure
+    Q.is_configured = _orig_cfg
+    _glm_mod.glm_embed = _orig_embed
+
+check("★ 余弦低但字面贴的排在余弦高但跑题的前面",
+      bool(_hits) and "寒假" in _hits[0]["text"], str(_hits[:1])[:110])
+check("★ 排序分是混合分，原始余弦单独留在 cos 里",
+      bool(_hits) and {"score", "cos", "lex"} <= set(_hits[0])
+      and _hits[0]["cos"] == 0.44
+      and _hits[0]["score"] > Q.DOCS_RANK_VEC * _hits[0]["cos"],
+      str(_hits[0])[:130] if _hits else "")
+check("★ 门槛仍只看余弦：0.44 靠字面锚点过关，不因为排序分高就跳过判据",
+      0.40 <= 0.44 < Q.DOCS_STRONG_SCORE,
+      f"strong={Q.DOCS_STRONG_SCORE}")
+
+
 # 空问题 / 未配置都不能抛异常，必须返回 []（调用方靠它决定拒答）
-# ★ 不能靠「本机没配 QDRANT_URL」来测：开发机的 .env 里是有真实 Qdrant 的，
+# 不能靠「本机没配 QDRANT_URL」来测：开发机的 .env 里是有真实 Qdrant 的，
 #   那种写法在别人机器上会走去查真库、结果不可预期。直接钉住 is_configured。
 _orig_conf = Q.is_configured
 try:
@@ -234,7 +311,7 @@ finally:
 check("空问题直接返回 []（连 embedding 都不算）",
       _run(Q.search_docs("")) == [])
 
-# ★ 公共知识库不许按 user_id 过滤（它是公共知识，不是隐私）
+# 公共知识库不许按 user_id 过滤（它是公共知识，不是隐私）
 src_qdrant = (BACKEND / "services" / "qdrant.py").read_text(encoding="utf-8")
 i_search = src_qdrant.find("async def search_docs")
 i_clear = src_qdrant.find("def clear_docs")
@@ -247,9 +324,9 @@ check("★ search_docs 的代码里没有 user_id 过滤（文档是公共知识
       bool(seg_code) and "user_id" not in seg_code,
       f"代码段 {len(seg_code)} 字符")
 
-# ★ 清库流程（clear_all_memory）只许删 emotion_memory。
+# 清库流程（clear_all_memory）只许删 emotion_memory。
 #   把 campus_docs 一起删掉的话，AI 立刻答不出任何办事流程，而且下次启动
-#   **不会自动重建**（要手工跑 rag_docs.ingest）—— 表现为手册问答突然全部落空。
+#   **不会自动重建**（要手工跑 rag_docs.ingest）—— 线上表现为"RAG 突然哑了"。
 i_clr = src_qdrant.find("def clear_all_memory")
 clr_body = src_qdrant[i_clr:src_qdrant.find("\ndef ", i_clr + 10)] if i_clr > 0 else ""
 check("★ clear_all_memory 不删 campus_docs",
@@ -284,7 +361,8 @@ async def _empty_search(*a, **kw):
 try:
     A.glm_chat = _fake_chat
     Q.search_docs = _empty_search
-    ans = _run(A.ask_docs("校园卡丢了怎么补")) or ""
+    ans, ans_tr = _run(A.ask_docs("校园卡丢了怎么补"))
+    ans = ans or ""
 finally:
     A.glm_chat = _orig_chat
     Q.search_docs = _orig_search
@@ -292,8 +370,20 @@ finally:
 check("★ 检索为空时不调模型（调了就说明「不编」全靠模型自觉）",
       _calls["n"] == 0, f"模型被调用了 {_calls['n']} 次")
 check("★ 拒答口径明说「没有写」", "没有写" in ans, ans[:40])
-check("拒答口径给出教务处电话（让学生有下一步）", "0591-83969194" in ans)
+# 校园卡/一卡通归一站式与后勤，**不是**教务处（补卡跑的是服务中心窗口，
+# 打到教务处只会被再转一次）。号码取 refusals 里的常量，不要在这里写死数字。
+check("拒答口径给出该找谁的电话（让学生有下一步）",
+      RF.PHONE_LOGISTICS in ans, ans[-36:])
 check("拒答时不假装有出处（没有「来源：《」）", "来源：《" not in ans)
+
+# 三态里的「查过、没有」：ok=True（跑通了）+ hit=False（没这一条）。
+#   画成绿勾等于告诉学生手册里有，拒答就成了敷衍。
+check("★ 拒答的 trace 是「查过、没有」：ok=True、hit=False",
+      bool(ans_tr) and ans_tr[0]["tool"] == "search_campus_docs"
+      and ans_tr[0]["ok"] is True and ans_tr[0]["hit"] is False,
+      str(ans_tr)[:90])
+check("拒答不带依据片段（没查到就没有原文可展开）",
+      bool(ans_tr) and ans_tr[0]["snippets"] == [])
 
 # 反过来：检索有结果时**必须**调模型，否则就是把功能做坏了
 _calls["n"] = 0
@@ -307,13 +397,30 @@ async def _fake_search(*a, **kw):
 try:
     A.glm_chat = _fake_chat
     Q.search_docs = _fake_search
-    ans2 = _run(A.ask_docs("什么时候放寒假")) or ""
+    ans2, ans2_tr = _run(A.ask_docs("什么时候放寒假"))
+    ans2 = ans2 or ""
 finally:
     A.glm_chat = _orig_chat
     Q.search_docs = _orig_search
 
 check("检索有结果时确实调用了模型", _calls["n"] == 1, f"{_calls['n']} 次")
 check("检索有结果时把答案透传出来", "教务处" in ans2, ans2[:40])
+
+check("★ 命中时 trace 附原文片段（前端折成「查看依据」）",
+      bool(ans2_tr) and ans2_tr[0]["hit"] is True
+      and len(ans2_tr[0]["snippets"]) == 1, str(ans2_tr)[:100])
+_sn = (ans2_tr[0]["snippets"] or [{}])[0]
+check("依据片段带出处与章节",
+      _sn.get("source") == "阳光学院2026-2027学年校历" and _sn.get("section") == "寒假",
+      str(_sn)[:80])
+check("依据正文截断到 180 字（避免一次响应多出几 KB）",
+      len(_sn.get("text") or "") <= 180, f"{len(_sn.get('text') or '')} 字")
+
+# AgentStep 是白名单：hit / snippets 必须真的活到响应体里。
+#   上一版 `hit` 没声明，pydantic 静默丢掉 —— 前端画不出灰点，还查不出原因。
+_dumped = S.PlanResponse(plan="x", trace=ans2_tr).model_dump()["trace"][0]
+check("hit 与 snippets 都在 AgentStep 白名单里（不会被 pydantic 丢掉）",
+      "hit" in _dumped and "snippets" in _dumped, str(sorted(_dumped))[:100])
 
 # 模型挂了要降级成原文摘录，不能抛、也不能空手
 _boom_called = {"n": 0}
@@ -327,7 +434,8 @@ async def _boom_chat(*a, **kw):
 try:
     A.glm_chat = _boom_chat
     Q.search_docs = _fake_search
-    ans3 = _run(A.ask_docs("什么时候放寒假")) or ""
+    ans3, ans3_tr = _run(A.ask_docs("什么时候放寒假"))
+    ans3 = ans3 or ""
 finally:
     A.glm_chat = _orig_chat
     Q.search_docs = _orig_search
@@ -360,7 +468,7 @@ if route_of:
         ("帮我排三天计划", "plan", "排表"),
         ("我该怎么复习高数", "explain", "学习教练"),
         ("周六18-19点上钢琴课", "schedule_add", "往时间表加一条（星期几 + 起止钟点 + 一件事）"),
-        # ★ 边界：只说了起点、没有终点 —— 没法算课时，不能塞进时间表，
+        # 边界：只说了起点、没有终点 —— 没法算课时，不能塞进时间表，
         #   退回 plan 让 Agent 问一句「到几点」。这条挡的是"半句就硬加课"。
         ("周六下午三点加一节钢琴课", "plan", "只有起点没有终点，不该硬加"),
     ]
@@ -368,9 +476,9 @@ if route_of:
         got = route_of(q)
         check(f"路由「{q}」-> {want}（{why}）", got == want, f"实际 {got}")
 
-    # ★★★ 寒暄短路：纯寒暄不许进 Agent。
-    #   若「你好」进入 Agent，会耗时数十秒、消耗上万 token、调用两次排表工具，
-    #   最后只回一句「你好」。判据必须**极窄**：
+    # 寒暄短路：纯寒暄不许进 Agent。
+    #   在线评测出现过代价 —— 「你好」进 Agent 后要 34 秒、1 万 token、
+    #   调用两次排表工具，最后回一句「你好」。判据必须**极窄**：
     #   带着任务的句子（「你好，帮我排个计划」）要照常进 Agent。
     from routers.planner import small_talk
 
@@ -384,12 +492,12 @@ if route_of:
               small_talk(q) or "")
 
     # -----------------------------------------------------------------
-    # ★★★ 「同主题的另一件事」：
-    #   语料包含《校园一卡通线上充值指南》，询问「校园卡丢了怎么补」时，
-    #   检索会命中这份**充值**指南（均含「校园卡」），模型可能据此生成
-    #   **补办**流程并标注出处，而内容与原文无关。
-    #   这不是检索分数问题，而是"同主题 ≠ 同动作"。
-    #   处理：计算问句动作在片段中缺失的部分，并显式告知模型。
+    # 「同主题的另一件事」：扩语料时最容易漏的一类。
+    #   语料加进《校园一卡通线上充值指南》之后，问「校园卡丢了怎么补」，
+    #   检索命中了这份**充值**指南（都有「校园卡」），模型就照着编了一套
+    #   **补办**流程 ——「去校园卡服务中心、带学生证、交补办费」，还标了出处。
+    #   三句话没有一句是真的。这不是检索分数的问题，是"同主题 ≠ 同动作"。
+    #   修法：把「问句里的动作在片段里没出现」算出来，直接告诉模型。
     section("G. 同主题不同动作（防「拿充值指南答补办」）")
 
     from services.study_agent import _missing_actions
@@ -402,15 +510,15 @@ if route_of:
     check("★ 「怎么充值」不误报（片段讲的就是充值）",
           _missing_actions("校园卡怎么充值", fake_recharge) == [],
           str(_missing_actions("校园卡怎么充值", fake_recharge)))
-    # ⚠️ 反向：不能把「报修」也判成缺失，否则本来答得对的题会答成不知道
+    # 反向：不能把「报修」也判成缺失，否则本来答得对的题会答成不知道
     fake_repair = [{"text": "校园报修系统使用指南。进入报修系统，填写报修内容并提交。"}]
     check("★ 「怎么报修」不误报（片段里真有「报修」）",
           _missing_actions("宿舍坏了怎么报修", fake_repair) == [],
           str(_missing_actions("宿舍坏了怎么报修", fake_repair)))
 
     # -----------------------------------------------------------------
-    # ★★★ 启动自检：语料没进库时，系统必须**自己补**，不能等人手工跑命令。
-    #   对应的失败形态：
+    # 启动自检：语料没进库时，系统必须**自己补**，不能等人手工跑命令。
+    #   防的是这个真实事故形态：
     #   换 Qdrant 实例部署后集合是空的，检索返回空 → 走「手册里没写」拒答口径。
     #   学生看到「手册里没写」，运维看到「一切正常」——不报错的错最难查。
     # -----------------------------------------------------------------
@@ -458,9 +566,10 @@ if route_of:
               "docs_fingerprint" in dockerignore or "data/.*" in dockerignore,
               "（.dockerignore 里没显式排除）")
     else:
-        # 没有容器产物的环境不会有 .dockerignore，此时该规则无对象可查。
-        # 报 SKIP 而不是 FAIL —— 假失败比不查更糟，会让真正的失败淹没在噪声里。
-        print("  [SKIP] 没有 .dockerignore（未启用容器交付），跳过镜像排除检查")
+        # 开发树暂时不带容器产物（Dockerfile / .dockerignore 是竞赛树的工程化交付），
+        # 没这个文件就没这条规则可查 —— 报 SKIP 而不是 FAIL，
+        # 免得「本树根本没有的东西」被算成失败（假失败比不查更糟）。
+        print("  [SKIP] 本树没有 .dockerignore（无容器产物），跳过镜像排除检查")
     check("★ 包内结构清单也不统计它",
           "docs_fingerprint" in gen_src,
           "（清单脚本没排除，会出现在 包内结构.txt 里）")

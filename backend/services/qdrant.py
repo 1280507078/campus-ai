@@ -11,7 +11,7 @@
   2. **按用户隔离**：所有向量都带 payload.memory_scope（注册时生成的随机串），
      检索时强制按它过滤，保证 A 同学的情绪记录绝不会被 B 同学检索到。
      ⚠️ **不要退回按 users.id 隔离**：id 没有 AUTOINCREMENT，注销后会被新用户
-     复用；一旦云端删除失败，新用户就会检索到前一个人的隐私数据。
+     复用；一旦云端删除失败，新用户就会检索到前一个人的隐私（线上出过事故）。
      随机 scope 由数据库持久化，注销后不会再次出现，天然免疫 id 复用。
      ⚠️ 注销账号时**必须**调 `delete_user_memory()`：scope 不重复只能保证
      「不串号」，删不掉的数据仍然留在库里，属于没有履行的删除承诺。
@@ -20,6 +20,7 @@
      建好后若维度不符会重建（开发期常见，避免卡住）。
   4. 客户端是**单例**，避免每次请求都新建连接。
 """
+import asyncio
 import logging
 import re
 import time
@@ -32,15 +33,17 @@ logger = logging.getLogger(__name__)
 COLLECTION = "emotion_memory"        # 用户情绪记忆：按 payload.user_id 隔离
 DOCS_COLLECTION = "campus_docs"      # 校园公共文档：全库检索，不带 user_id
 
-# embedding 模型 -> 向量维度（与 services/glm.py 的候选顺序保持一致）
-EMBED_DIMS = {"embedding-3": 2048, "embedding-2": 1024}
-
 _client = None
 _client_failed = False      # 连不上就别每次请求都重试，省点时间
 # 每个集合分别记录「已确认的维度」。
-# ⚠️ 不要退回成一个全局布尔量：两个集合的维度可能不同（换过 embedding 模型时），
+# 不要退回成一个全局布尔量：两个集合的维度可能不同（换过 embedding 模型时），
 #    共用一个结论会让后建的集合跳过真正的校验，检索时静默返回 0 条。
 _dim_state: dict = {}
+# 只记「探测过、确认存在」的集合名，不涉及维度。
+# 为什么不直接用 `_dim_state`：它的值是向量维度，注销/注册路径并不知道维度，
+#   往里面塞一个占位值会让 `_ensure_collection` 的判断失去意义。
+#   这里只回答一个问题：「这个集合还在吗」—— 每次探测都是一个跨洲往返，值得记住。
+_alive: set = set()
 
 
 def is_configured() -> bool:
@@ -109,6 +112,7 @@ def _ensure_collection(dim: int, collection: str = COLLECTION) -> bool:
 
         if existing == dim:
             _dim_state[collection] = dim
+            _alive.add(collection)
             if collection == COLLECTION:
                 _ensure_user_index(client, collection)  # 老集合可能缺索引，补建
             return True
@@ -125,6 +129,7 @@ def _ensure_collection(dim: int, collection: str = COLLECTION) -> bool:
         )
         logger.info("Qdrant 集合 %s 已就绪（维度 %s）。", collection, dim)
         _dim_state[collection] = dim
+        _alive.add(collection)
         if collection == COLLECTION:
             _ensure_user_index(client, collection)
         return True
@@ -164,6 +169,11 @@ def clear_all_memory() -> dict:
         except Exception:
             pass                      # 集合本来就不存在，不算错
         client.delete_collection(COLLECTION)
+        # 必须把「已确认存在」一起清掉，否则下面的 `_ensure_collection`
+        #   会看到缓存的维度直接 return True —— 集合根本没被重建，
+        #   之后每次记忆读写都 404，而且静默返回空（体验上就是"AI 突然记不住事了"）。
+        _dim_state.pop(COLLECTION, None)
+        _alive.discard(COLLECTION)
         logger.info("已清空 Qdrant 集合 %s（原有向量 %s 条）。", COLLECTION, before)
         # 立刻重建一个空集合，省得下一次对话时因为"集合不存在"报一次 warning
         _ensure_collection(2048)
@@ -182,8 +192,11 @@ def _ensure_user_index(client, collection: str = COLLECTION) -> None:
     """
     from qdrant_client.models import PayloadSchemaType
 
+    # role 也要索引：情绪对话检索时只取「用户自己说过的」，见 search_memory(role=)。
+    #   没有这个索引，云端会直接 400，表现为「记忆永远为空」—— 很难查。
     for field, schema in (("user_id", PayloadSchemaType.INTEGER),
-                          ("memory_scope", PayloadSchemaType.KEYWORD)):
+                          ("memory_scope", PayloadSchemaType.KEYWORD),
+                          ("role", PayloadSchemaType.KEYWORD)):
         try:
             client.create_payload_index(
                 collection_name=collection,
@@ -216,18 +229,38 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
 
     try:
         vecs = await glm_embed([text])
-        if not vecs or len(vecs[0]) != dim:
+        if not vecs:
+            # 「没拿到向量」（余额不足 / 网络失败）与「维度不对」（模型降级）
+            # 是两件事，日志必须分开：原先都报「维度不符」，排查时会被引到
+            # embedding-2 降级上去，而真实原因是 429 余额不足。
+            logger.info("记忆没写入：embedding 不可用，本轮跳过（对话不受影响）。")
+            return False
+        if len(vecs[0]) != dim:
+            # 必须留日志：embedding-3 失败会自动退到
+            #   embedding-2（1024 维），而集合是按 2048 建好的 —— 于是每条记忆
+            #   都静默写不进去，用户只会觉得「AI 突然不记得我说过什么」，
+            #   日志里一条线索都没有。宁可吵一点，也要能查出是模型降级了。
+            logger.warning(
+                "记忆没写入：向量维度不符（期望 %s，实际 %s）。"
+                "通常是 embedding-3 降级到了 embedding-2。",
+                dim, len(vecs[0]),
+            )
             return False
         from qdrant_client.models import PointStruct
 
-        client.upsert(
+        # 同步客户端不能在 async 函数里直接调：
+        #   qdrant-client 是阻塞 IO，网络抖一下就是 0.8~15 秒，**整个事件循环**
+        #   都停住 —— 同一时间其他人的对话、地图、课表请求全部排队。
+        #   同文件的 delete_user_memory 早就用 to_thread 了，这两处漏了。
+        await asyncio.to_thread(
+            client.upsert,
             collection_name=COLLECTION,
             points=[PointStruct(
                 id=str(uuid.uuid4()),
                 vector=vecs[0],
                 payload={
                     "user_id": int(user_id),        # 仅用于审计/导出，不作为隔离依据
-                    "memory_scope": scope,          # ★ 隔离键：随机、永不复用
+                    "memory_scope": scope,          # 隔离键：随机、永不复用
                     "text": text[:500],
                     "role": role,
                     "ts": int(time.time()),
@@ -242,12 +275,16 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
 
 async def search_memory(user_id: int, query: str, top_k: int = 3,
                         min_score: float = 0.35, dim: int = 2048,
-                        scope: str = "") -> list:
+                        scope: str = "", role: str = "") -> list:
     """按语义检索该用户的历史记忆。
 
     ★★ **fail-closed**：没有 `scope` 就返回空，绝不退回按 `user_id` 查。
        `users.id` 会被复用（没有 AUTOINCREMENT），按 id 检索正是
-       「新账号继承旧记忆」的路径；宁可这次没有记忆，也不能串号。
+       「新账号继承旧记忆」那条事故路径；宁可这次没有记忆，也不能串号。
+
+    ★ `role="user"` 时只取**用户自己说过的话**。情绪对话必须这么用：
+      以前连 AI 的回话一起检索，「记忆」里就混进了 AI 自己的安慰句，
+       模型拿到后会把那当成「用户说过的事」。回话不是关于用户的证据。
 
     Returns:
         相关片段文本列表（0~top_k 条）。任何异常都返回 []，不影响对话。
@@ -264,7 +301,17 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
 
     try:
         vecs = await glm_embed([query])
-        if not vecs or len(vecs[0]) != dim:
+        if not vecs:
+            # 与「维度不符」分开：这是 embedding 调用失败（常见于余额不足）。
+            # 冷却期内每轮都会走到这里，所以用 info 不刷 warning。
+            logger.info("记忆检索跳过：embedding 不可用，本轮无历史记忆。")
+            return []
+        if len(vecs[0]) != dim:
+            logger.warning(
+                "记忆检索跳过：向量维度不符（期望 %s，实际 %s）。"
+                "通常是 embedding-3 降级到了 embedding-2。",
+                dim, len(vecs[0]),
+            )
             return []
 
         from qdrant_client.models import Filter, FieldCondition, MatchValue
@@ -272,13 +319,19 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
         user_filter = Filter(must=[
             FieldCondition(key="memory_scope", match=MatchValue(value=scope))
         ])
+        if role:
+            user_filter.must.append(
+                FieldCondition(key="role", match=MatchValue(value=role))
+            )
 
         # 兼容不同版本的 qdrant-client：
         #   1.19+ 移除了 client.search()，改用 client.query_points()（返回 .points）。
         #   在历史版本上则回退到 search()。两条路都试，避免版本差异导致检索静默失效。
         hits = None
         if hasattr(client, "query_points"):
-            resp = client.query_points(
+            # 同样要 to_thread：检索是每次情绪对话的必经之路，阻塞代价最大。
+            resp = await asyncio.to_thread(
+                client.query_points,
                 collection_name=COLLECTION,
                 query=vecs[0],
                 limit=top_k,
@@ -287,7 +340,8 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
             )
             hits = getattr(resp, "points", resp)
         else:  # pragma: no cover - 历史版本兼容
-            hits = client.search(
+            hits = await asyncio.to_thread(
+                client.search,
                 collection_name=COLLECTION,
                 query_vector=vecs[0],
                 limit=top_k,
@@ -306,6 +360,18 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
         return []
 
 
+def _is_missing_collection(e: Exception) -> bool:
+    """这个异常是不是「集合不存在」。
+
+    Qdrant 对不存在的集合返回 404，`qdrant_client` 抛 `UnexpectedResponse`
+    并把状态码挂在 `status_code` 上；老版本只把 404 写进消息里，所以两条都认。
+    """
+    if getattr(e, "status_code", None) == 404:
+        return True
+    text = str(e).lower()
+    return "not found" in text and "collection" in text
+
+
 def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> bool:
     """删除某个用户的**全部**向量记忆（同步核心，可重试、删完验证）。
 
@@ -318,10 +384,15 @@ def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> 
       **"AI 没说出来" ≠ "数据不在"** —— 提示词约束只能限制输出，挡不住库，
       必须在存储层真删。
 
-    ★ 两把过滤器都删（`memory_scope` + `user_id`）：
+    ★ 两把过滤器（`memory_scope` + `user_id`）用 `should` 合成**一个**条件：
       · memory_scope 是当前隔离键，正常账号的向量都在它名下；
       · user_id 兜底早期（还没有 scope 字段时）写入的老向量。
-      两把都删完、都 count 到 0 才算成功；只删一把会留下另一把的残留。
+      只删一把会留下另一把的残留，但**不代表要发两次请求** —— `should` 就是并集。
+      ★★ 一个往返 0.84 秒（跨洲，实测），注册按钮上原本等着 5 个：
+        get_collection + 2×delete + 2×count ≈ 4~5 秒。合成后是 2 个 ≈ 1.9 秒。
+      ★★ 分开 count 再相加还有个数错了的问题：同一条向量 payload 里 scope 和
+        user_id 都匹配，两遍都数到它 —— 「还剩 6 条」其实只有 3 条，
+        而残留判定永远不通过，会白重试满 3 轮（那是 15 秒）。并集 count 才是真数。
 
     ★ 语义（调用方**必须**区分两种 False）：
       · 集合不存在 / 删后确认 0 条  -> True（清干净了）
@@ -329,8 +400,8 @@ def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> 
       · 删了但**验证仍有残留**      -> False（绝不能当作成功）
 
     ★ 为什么删完还要 count 一遍：Qdrant 的 delete 返回 acknowledged，
-      只代表「收到了指令」，不代表「删完了」。只看 acknowledged 就当成清干净，
-      网络半途失败时向量仍留在库里 —— 不验证就会把失败当成功。
+      只代表「收到了指令」，不代表「删完了」。线上实测出现过调用方以为
+      清干净、实际向量还在的情况 —— 不验证就会把网络半途失败当成成功。
 
     Returns:
         True 表示确认清干净（可能本来 0 条也算成功）；False 表示未配置/失败。
@@ -343,53 +414,64 @@ def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> 
 
     from qdrant_client.models import Filter, FieldCondition, MatchValue, FilterSelector
 
-    # 集合不存在 = 本来就干净，直接成功（否则下面的 count 会把「没集合」误判成失败）
-    try:
-        client.get_collection(COLLECTION)
-    except Exception:
-        return True
-
     scope = (scope or "").strip()
-    filters = []
+    conds = [FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))]
     if scope:
-        filters.append(("memory_scope=%s" % scope[:8], Filter(must=[
-            FieldCondition(key="memory_scope", match=MatchValue(value=scope))
-        ])))
-    filters.append(("user_id=%s" % user_id, Filter(must=[
-        FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
-    ])))
+        conds.insert(0, FieldCondition(key="memory_scope", match=MatchValue(value=scope)))
+    # 只有一把时用 must（等价且更好读）；两把时 must 会成为「且」，必须用 should
+    flt = Filter(should=conds) if len(conds) > 1 else Filter(must=conds)
 
+    # 集合不存在 = 本来就干净，直接成功（否则下面的 count 会把「没集合」误判成失败）。
+    # 已经确认过集合在线就跳过这次探测 —— 它同样是一个 0.84 秒的跨洲往返。
+    # 注册路径只删不写，而 `_dim_state` 是检索/写入时才填的，所以那条路永远
+    #   等不到它。必须自己记到 `_alive`，否则每次注册都多探一次（验证 2.4s → 1.8s）。
+    if COLLECTION not in _alive and COLLECTION not in _dim_state:
+        try:
+            client.get_collection(COLLECTION)
+            _alive.add(COLLECTION)
+        except Exception:
+            return True
+
+    # 从这里开始计时：下面每一步都是**串行**的跨洲往返，也正好是调用方卡住的时间
+    _t0 = time.monotonic()
     last_err = None
     for attempt in range(retries + 1):
         try:
-            for _label, flt in filters:
-                client.delete(
-                    collection_name=COLLECTION,
-                    points_selector=FilterSelector(filter=flt),
-                )
+            client.delete(
+                collection_name=COLLECTION,
+                points_selector=FilterSelector(filter=flt),
+            )
         except Exception as e:
+            if _is_missing_collection(e):
+                _alive.discard(COLLECTION)
+                return True      # 探测之后、删除之前集合被删掉了，同样算干净
             last_err = e
             logger.warning("删除 user_id=%s 的向量失败（第 %s 次）：%s: %s",
                            user_id, attempt + 1, type(e).__name__, e)
             continue
         try:
-            remaining = 0
-            for _label, flt in filters:
-                res = client.count(collection_name=COLLECTION, count_filter=flt, exact=True)
-                remaining += int(getattr(res, "count", 0) or 0)
+            res = client.count(collection_name=COLLECTION, count_filter=flt, exact=True)
+            remaining = int(getattr(res, "count", 0) or 0)
             if remaining == 0:
                 if attempt:
-                    logger.info("user_id=%s 的向量已确认清空（第 %s 次尝试）。",
-                                user_id, attempt + 1)
+                    logger.info("user_id=%s 的向量已确认清空（第 %s 次尝试，%.1fs）。",
+                                user_id, attempt + 1, time.monotonic() - _t0)
                 return True
             last_err = RuntimeError("删除后仍有 %s 条残留" % remaining)
             logger.warning("user_id=%s 删除后仍有 %s 条残留（第 %s 次尝试）。",
                            user_id, remaining, attempt + 1)
         except Exception as e:
+            if _is_missing_collection(e):
+                _alive.discard(COLLECTION)
+                return True
             last_err = e
             logger.warning("验证 user_id=%s 残留数失败（第 %s 次）：%s: %s",
                            user_id, attempt + 1, type(e).__name__, e)
-    logger.warning("user_id=%s 的向量清理未确认：%s", user_id, last_err)
+    # 带上轮数与总耗时：这段是**同步**跑的，调用方（注册）就卡在这里等。
+    #   只写「清理未确认」看不出慢在哪 —— 挂 15 秒和挂 3 秒长得一样，
+    #   而排查时第一件想知道的就是「到底等了几轮、等了多久」。
+    logger.warning("user_id=%s 的向量清理未确认（%s 轮，%.1fs）：%s",
+                   user_id, retries + 1, time.monotonic() - _t0, last_err)
     return False
 
 
@@ -417,23 +499,30 @@ async def count_user_memory(user_id: int, scope: str = "") -> int | None:
     try:
         from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-        flts = [Filter(must=[
+        by_id = Filter(must=[
             FieldCondition(key="user_id", match=MatchValue(value=int(user_id)))
-        ])]
+        ])
         scope = (scope or "").strip()
         if scope:
-            flts.append(Filter(must=[
-                FieldCondition(key="memory_scope", match=MatchValue(value=scope))
-            ]))
-        total = 0
-        for flt in flts:
-            res = client.count(
-                collection_name=COLLECTION,
-                count_filter=flt,
-                exact=True,
-            )
-            total += int(getattr(res, "count", 0) or 0)
-        return total
+            # 两把过滤器要合成**一次** count（should = 并集），不能分别数再相加
+            #   ：新向量的 payload 同时带 user_id 和 memory_scope，
+            #   两次 count 都会数到它，注销页的「已删除 N 条记忆」直接翻倍。
+            #   delete_user_memory_sync 里用的就是 should，这里对齐。
+            flt = Filter(should=[
+                by_id,
+                Filter(must=[
+                    FieldCondition(key="memory_scope", match=MatchValue(value=scope))
+                ]),
+            ])
+        else:
+            flt = by_id
+        res = await asyncio.to_thread(
+            client.count,
+            collection_name=COLLECTION,
+            count_filter=flt,
+            exact=True,
+        )
+        return int(getattr(res, "count", 0) or 0)
     except Exception as e:
         logger.warning("统计 user_id=%s 的向量条数失败：%s: %s", user_id, type(e).__name__, e)
         return None
@@ -485,7 +574,9 @@ def docs_stats() -> dict:
 async def add_docs(chunks: list, dim: int = 2048, batch: int = 12) -> int:
     """把切好的文档块写入 campus_docs，返回实际写入条数。
 
-    每块形如 `{"text": ..., "source": ..., "section": ...}`。
+    每块形如 `{"text": ..., "source": ..., "section": ..., "embed_text": ...}`。
+    `text` 存进 payload（给模型/用户看），`embed_text` 只用来算向量 ——
+    它带「《文档名》·小节 + 一句话结论」的上下文头，短查询靠它命中。
 
     ★ 点 id 用 **uuid5(source|section|text)** 而不是随机 uuid4：
       这样重复导入同一份语料是**覆盖**而不是叠加，不会越导越多、也不会
@@ -505,7 +596,7 @@ async def add_docs(chunks: list, dim: int = 2048, batch: int = 12) -> int:
     for i in range(0, len(chunks), batch):
         part = chunks[i:i + batch]
         try:
-            vecs = await glm_embed([c["text"] for c in part])
+            vecs = await glm_embed([(c.get("embed_text") or c["text"]) for c in part])
         except Exception as e:
             logger.warning("文档块向量化失败（第 %s 批）：%s: %s", i // batch + 1, type(e).__name__, e)
             continue
@@ -568,6 +659,50 @@ def _lex_anchored(query: str, text: str) -> bool:
     return bool(qb and (qb & _bigrams(text)))
 
 
+def _lex_cov(query: str, text: str) -> float:
+    """问句的二字词有多大比例出现在这段文字里（0~1）。
+
+    ★ 2026-11-24 检索升级：字面锚点原来只当**开关**用（有/没有），
+      命中的那几段仍然纯按向量分数排序。于是「寒假放到几号」查到的三段里，
+      含「寒假」「放假」的段落和只沾「时间」二字的段落谁排前面全看余弦分，
+      模型读到的前 4 段可能把最相关的那段挤掉。
+      这里把覆盖度算成一个**分数**参与排序，字面越贴越靠前。
+    """
+    qb = _bigrams(query)
+    if not qb:
+        return 0.0
+    return len(qb & _bigrams(text)) / len(qb)
+
+
+# 混合排序权重：向量为主（语义），字面为辅（专有名词、办事名称）
+DOCS_RANK_VEC = 0.72
+DOCS_RANK_LEX = 0.28
+
+
+def _bm25_hits(query: str, top_k: int, mode: str = "hybrid") -> list:
+    """把 BM25 结果整成与向量命中同构的 dict（见 `services/bm25_docs.py`）。
+
+    ★ 分数映射到同一量纲只是为了**展示与排序**的统一，不代表它等于余弦。
+      哪一条能进候选仍由各自通道的门槛决定：向量看余弦，字面看覆盖度。
+    """
+    from services import bm25_docs
+
+    out = []
+    for r in bm25_docs.search(query, top_k=top_k):
+        out.append({
+            "text": r["text"],
+            "source": r["source"],
+            "section": r["section"],
+            "score": round(DOCS_RANK_VEC * min(1.0, r["bm25"] / 12.0)
+                           + DOCS_RANK_LEX * r["lex"], 4),
+            "cos": 0.0,
+            "lex": r["lex"],
+            "bm25": r["bm25"],
+            "mode": mode,
+        })
+    return out
+
+
 async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
                      dim: int = 2048) -> list:
     """检索校园文档。
@@ -601,11 +736,28 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
         return []
 
     from services.glm import glm_embed
+    # 口语词 -> 文档用词的查询扩展（只给检索用，判路由/展示仍用原句）。
+    #   「饭卡没钱了怎么充」原句里没有「一卡通」，embedding 拉不到充值那篇；
+    #   补上「一卡通」之后才落在同一片语义里。
+    from services.docs_lexicon import expand_query
+
+    _expanded = expand_query(query)
 
     try:
-        vecs = await glm_embed([query])
-        if not vecs or len(vecs[0]) != dim:
-            return []
+        vecs = await glm_embed([_expanded])
+    except Exception as e:                    # noqa: BLE001 —— glm_embed 自己会吞，双层保险
+        logger.warning("文档检索取向量失败：%s: %s", type(e).__name__, e)
+        vecs = []
+    if not vecs or len(vecs[0]) != dim:
+        # 向量通道不可用（额度不足 / 网络 / 模型降级）时**不能返回 []**：
+        #   47 篇语料全靠 embedding，等于「GLM 一停，校园问答全瘫」，只剩按
+        #   文件名匹配的粗兜底。改走字面通道 —— 召回差一点，但答得出来。
+        _lex_only = _bm25_hits(_expanded, top_k, mode="lexical")
+        if _lex_only:
+            logger.info("文档检索：向量不可用，改走字面检索（%d 条）", len(_lex_only))
+        return _lex_only
+
+    try:
 
         if hasattr(client, "query_points"):
             resp = client.query_points(
@@ -630,19 +782,44 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
             if not t or t in seen:
                 continue
             seen.add(t)
-            score = float(getattr(h, "score", 0.0) or 0.0)
-            if score < DOCS_STRONG_SCORE and not _lex_anchored(query, t):
-                logger.debug("丢弃无字面锚点的文档块（%.3f）：%s", score, t[:30])
+            cos = float(getattr(h, "score", 0.0) or 0.0)
+            # 锚点用**扩展后**的句子，不是原句。
+            #   原先用原句：「考研教室有吗」经词表补出「专座」，向量分 0.53
+            #   （落在 0.40~0.56 这段），而原句里没有「专座」二字 —— 命中的
+            #   《图书馆专座管理办法》因为没有字面锚点被丢掉，最后取到
+            #   《新教务系统操作指南》0.43，答成「教务系统里有教室借用模块」。
+            #   扩展词本来就是**文档侧的用词**，拿它当锚点是这一层的原意；
+            #   只有扩展后才可能锚定的情况，正是词表在起作用的那些句子。
+            if cos < DOCS_STRONG_SCORE and not _lex_anchored(_expanded, t):
+                logger.debug("丢弃无字面锚点的文档块（%.3f）：%s", cos, t[:30])
                 continue
+            # 门槛只看**余弦**（口径不变，答不出来的仍然答不出来），
+            #   排序用「余弦 + 字面覆盖」的混合分：同一批候选里，字面更贴的上来。
+            _sec = (p.get("section") or "").strip()
+            lex = _lex_cov(_expanded, f"{_sec} {t}")
             out.append({
                 "text": t,
                 "source": (p.get("source") or "").strip(),
-                "section": (p.get("section") or "").strip(),
-                "score": score,
+                "section": _sec,
+                "score": round(DOCS_RANK_VEC * cos + DOCS_RANK_LEX * lex, 4),
+                "cos": round(cos, 4),
+                "lex": round(lex, 3),
+                "mode": "vector",
             })
-            if len(out) >= top_k:
-                break
-        return out
+        out.sort(key=lambda x: x["score"], reverse=True)
+        # 向量没铺满 top_k 时用字面通道**填空位**（不改已有顺序）：
+        #   短查询（「校历」「一卡通怎么充」）向量经常只给 1~2 条，空着的位置
+        #   本来也浪费。只追加、不插队 —— 向量排序是逐条实际运行调出来的。
+        if len(out) < top_k:
+            _have = {h["text"] for h in out}
+            for _r in _bm25_hits(_expanded, top_k):
+                if _r["text"] in _have:
+                    continue
+                out.append(_r)
+                _have.add(_r["text"])
+                if len(out) >= top_k:
+                    break
+        return out[:top_k]
     except Exception as e:
         logger.warning("检索校园文档失败：%s: %s", type(e).__name__, e)
         return []

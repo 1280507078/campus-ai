@@ -56,7 +56,7 @@ def check(title: str, cond: bool, detail: str = "") -> None:
 
 
 # 前端（campus-graph.js::planCampusRoute）实算结果，作为基准。
-# ⚠️ 改坐标 / 改路网会让这张表全部失效 —— 重跑 gen_campus_data.py 后
+# 改坐标 / 改路网会让这张表全部失效 —— 重跑 gen_campus_data.py 后
 #    用 `python tools/test_campus_route.py --print-ref` 重新生成。
 EXPECT = [
     ("知行楼", "致远楼", 519),
@@ -186,7 +186,7 @@ def main() -> int:
           _via_line)
     check("说明与地图页同源", "校园地图" in txt)
 
-    # ★ 调用方没带 route 结果时 quick_answer 要自己算 ——
+    # 调用方没带 route 结果时 quick_answer 要自己算 ——
     #   否则会出现「端到端能算出 661 米，单测却说过没接进路网」这种两套行为。
     _self = quick_answer("route", {"from": "知行楼", "to": "博文楼"})
     check("★ 不带结果时自算（661 米）", "661" in _self, _self.splitlines()[0])
@@ -211,8 +211,8 @@ def main() -> int:
           f"骑 {CR.bike_minutes(661)} / 走 {CR.walk_minutes(661)}")
 
     print("\n== 7. 同物异名与最近设施 ==")
-    # ★ 学生说「东区食堂」，点位表里叫「东区餐厅」。不加这一步，
-    #   回的是「校内路网里没有『东区食堂』」—— 明明就在那儿。
+    # 学生说「东区食堂」，点位表里叫「东区餐厅」。不加这一步，
+    #   回的是「校内路网里没有『东区食堂』」—— 实际就在那儿。
     for raw, want in (("东区食堂", "东区餐厅"), ("六期食堂", "六期餐厅"),
                       ("五期食堂", "五期餐厅"), ("西区食堂", "西区餐厅")):
         got = CR.resolve_place(raw)
@@ -233,7 +233,7 @@ def main() -> int:
     check("宿舍类能算（5 个里挑最近）", bool(_dorm) and len(_dorm) >= 2, str(_dorm[:2]))
 
     print("\n== 8. 距离必须对称（正着问和反着问是同一个数）==")
-    # ★★★ 校验 `_slice_poly()` 的对称性：若仅实现正向循环，
+    # 校验 `_slice_poly()` 的对称性：若仅实现正向循环，
     #   起终点吸附到同一条边且段序相反时区间为空，切片退化为**直线**（短于沿边距离）。
     #   表现为致远楼→平远楼 199 米、反向 144 米，同一距离因问法不同而不一致。
     #   946 对中有 13 对存在该问题（1.4%），抽查难以覆盖。

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>失物招领管理 · 小Y同学</title>
+  <meta name="description" content="小Y同学管理后台：失物招领公告板审核。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+</head>
+<body>
+  <!--    管理员子页：
+        主页 / 数据 / 反馈 / 失物招领   ← 本页
+      这一页只做**审核**：
+      看学生发的启事 → 通过（上公告板）/ 撤回 / 删除。
+      与用户侧 lostfound.html 的区不要只有**看得到发布人和联系方式**
+      （后端 admin_view 才下发）。删除是硬删，所以按钮要点两次 —— 与学生侧一致。
+-->
+  <main id="main" class="container adm adm-narrow">
+    <header class="adm-head">
+      <div class="adm-head-main">
+        <h1 class="adm-title">失物招领管理</h1>
+        <p class="adm-sub">学生发的启事在这里审核 · 通过后才会上公告板 · 看得到发布人与联系方式</p>
+      </div>
+      <div class="adm-head-actions">
+        <span class="adm-live" id="adm-live" data-state="wait">
+          <i class="adm-dot" aria-hidden="true"></i>
+          <span id="adm-live-text">连接中…</span>
+        </span>
+        <button class="btn ghost sm" id="al-refresh" type="button">
+          <span class="h-ico" data-icon="compass" data-icon-size="15"></span> 立即刷新
+        </button>
+      </div>
+    </header>
+
+    <div class="card" id="ad-denied" hidden>
+      <h2 class="acc-title">没有访问权限</h2>
+      <p class="muted acc-note-top" id="ad-denied-msg">
+        这个页面只有管理员账号可以打开。
+      </p>
+      <a class="btn ghost sm" href="account.html">回到我的</a>
+    </div>
+
+    <section class="adm-block" id="al-body" hidden>
+      <!-- 筛选照放映测评记录页那一套：组标签 + 胶囊，选中 = 绿底
+           。
+           默认「未审核」：这一页的主要动作就是把待审的清掉。
+-->
+      <div class="tr-filters">
+        <div class="tr-group">
+          <span class="tr-label">审核</span>
+          <div class="ad-filters" id="al-review-filters" role="group" aria-label="按审核状态筛选">
+            <button class="btn ghost sm btn-on" data-review="pending" type="button">未审核</button>
+            <button class="btn ghost sm" data-review="approved" type="button">已审核</button>
+            <button class="btn ghost sm" data-review="all" type="button">全部</button>
+          </div>
+        </div>
+        <div class="tr-group">
+          <span class="tr-label">类型</span>
+          <div class="ad-filters" id="al-filters" role="group" aria-label="按类型筛选">
+            <button class="btn ghost sm btn-on" data-kind="" type="button">全部</button>
+            <button class="btn ghost sm" data-kind="lost" type="button">寻物</button>
+            <button class="btn ghost sm" data-kind="found" type="button">拾获</button>
+          </div>
+        </div>
+        <div class="tr-group">
+          <span class="tr-label">范围</span>
+          <div class="ad-filters">
+            <label class="btn ghost sm lf-closed-pill" for="al-show-closed">
+              <input type="checkbox" id="al-show-closed" />
+              <span>含已解决</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="lf-main">
+        <div id="al-list" tabindex="-1">
+          <div class="skel-line w60"></div>
+          <div class="skel-line w40"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 审核详情：
+       列表卡片是 64px 小图 + 截断的描述，审核时根本看不清「这是不是
+       该公开的东西」。点卡片（或「看详情」）打开这一层：原尺寸图、
+       完整描述、发布人与联系方式，底部直接审 / 关 / 删。
+       图片再点一次进灯箱（common.js 的 openLightbox）。
+-->
+  <div class="lf-dlg-mask" id="al-dlg" hidden>
+    <div class="lf-dlg al-dlg" role="dialog" aria-modal="true"
+         aria-labelledby="al-dlg-title" tabindex="-1">
+      <div class="lf-dlg-head">
+        <h2 class="lf-dlg-title" id="al-dlg-title">启事详情</h2>
+        <button class="lf-dlg-x" type="button" data-dlg-close aria-label="关闭详情">×</button>
+      </div>
+      <div class="lf-dlg-body" id="al-dlg-body"></div>
+    </div>
+  </div>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/admin-lostfound.js?v=20261126a"></script>
+</body>
+</html>

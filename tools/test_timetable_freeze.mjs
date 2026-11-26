@@ -1,51 +1,49 @@
 /* 课表「表头 + 节次列冻结」验收测试。
- *
- * 验收要求：
- *   · PC：向下滚动时星期表头保持可见
- *   · 手机：横向与纵向滚动时都能看到星期与节次
- *
- * 因此断言两件事在两个视口下都成立：
- *   1) 表头行（周几）纵向冻结 —— 上下滚动时位置不变
- *   2) 节次列（第几节）横向冻结 —— 左右滚动时位置不变
- *
- * ⚠️⚠️ 以下两处 CSS 行为会使冻结失效，测试必须覆盖：
 
- * 【约束 1】`overflow-x: auto` 会把另一轴的 `overflow-y: visible` **强制算成 auto**
- *   （规范如此），于是容器同时成了纵向滚动容器，表头 sticky 就锚在它身上、
- *   跟着页面一起滚走 —— 看起来「完全没固定」。
- *   项目里的解法是分两条分支：PC 用 `overflow-x: clip`（裁切、不建滚动容器），
- *   手机保留 `overflow: auto` + `max-height`。
+ 需求（第 6 轮）：
+   · PC：「网页版星期这行就算我往下拉也能看到，滑到最底下也能知道是周几的课」
+   · 手机：「星期和时间无论拉到最低还是最右都能看到是几点到几分的课程或者星期几的课」
 
- * 【约束 2】sticky 的 `top` 是相对**滚动祖先的顶边**算的，不是相对视口。
- *   手机端滚动发生在 .tt-wrap 内部，而 .tt-wrap 自己位于文档第 460px 处，
- *   所以表头钉住的位置 = 容器顶 + top。若写 `top: 0`，表头钉在 110px
- *   附近，而顶栏下沿 89.44px —— 只差 20px，很容易被顶栏压住；
- *   若写 `top: calc(var(--topbar-h) + 8px)` = 100px，100px 相对容器顶计算，
- *   表头会飘到屏幕中间，把表格上半部分盖住。
- *   正解是让**容器自己** sticky 到顶栏下沿（`.tt-wrap { position: sticky;
- *   top: var(--topbar-h) }`），容器内部再写 `top: 0`。
- *   所以本测试对手机端同时断言：
- *     a) 横向仍可滚（没被 clip 裁掉）      b) 表头纵向冻结不动
- *     c) 节次列横向冻结不动               d) **表头始终在顶栏下方、不被遮住**
- *     e) 表头下方紧接着的是表格内容（不是被表头盖住的空白/错行）
- *   d/e 即「星期被顶部导航栏挡住」的回归防线。
+ 所以断言两件事在两个视口下都成立：
+   1) 表头行（周几）纵向冻结 —— 上下滚动时位置不变
+   2) 节次列（第几节）横向冻结 —— 左右滚动时位置不变
 
- * 另外守一条：`--topbar-h` 必须 >= 顶栏实际高度。
- * 顶栏在窄屏会换行变高（641/361px 两个换行点，89.44 / 126.88px），
- * 变量若取较小值，窄屏下表头会被顶栏压住。
- * 修改顶栏的 padding / 字号 / 导航项数量后，这条断言会立即失败。
- *
- * 跑法：先起后端（8000）和前端静态服务（5500），再
- *   node tools/test_timetable_freeze.mjs
- */
+ 这里出现过两个 CSS 问题，写测试前必须知道，否则会以为"测过了没问题"：
+
+ 【问题 1】`overflow-x: auto` 会把另一轴的 `overflow-y: visible` **强制算成 auto**
+   （规范如此），于是容器同时成了纵向滚动容器，表头 sticky 就锚在它身上、
+   跟着页面一起滚走 —— 看起来「完全没固定」。
+   项目里的解法是分两条分支：PC 用 `overflow-x: clip`（裁切、不建滚动容器），
+   手机保留 `overflow: auto` + `max-height`。
+
+ 【问题 2】sticky 的 `top` 是相对**滚动祖先的顶边**算的，不是相对视口。
+   手机端滚动发生在 .tt-wrap 内部，而 .tt-wrap 自己位于文档第 460px 处，
+   所以表头钉住的位置 = 容器顶 + top。第一版写 `top: 0`，表头钉在 110px
+   附近，而顶栏底下沿 89.44px —— 只差 20px，很容易被顶栏压住；
+   第二版写 `top: calc(var(--topbar-h) + 8px)` = 100px，**反而更糟**：
+   100px 是相对容器顶算的，表头飘到屏幕中间，把表格上半部分盖住了
+   （截图里「第一节/第二节」跑到表头上面，像表格被打乱）。
+   正解是让**容器自己** sticky 到顶栏下沿（`.tt-wrap { position: sticky;
+   top: var(--topbar-h) }`），容器内部再写 `top: 0`。
+   所以本测试对手机端同时断言：
+     a) 横向仍可滚（没被 clip 裁掉）      b) 表头纵向冻结不动
+     c) 节次列横向冻结不动               d) **表头始终在顶栏下方、不被遮住**
+     e) 表头下方紧接着的是表格内容（不是被表头盖住的空白/错行）
+   d/e 就是这次问题：「星期被顶部导航栏挡住」的回归防线。
+
+ 另外还守一条：`--topbar-h` 必须 >= 顶栏****高度。
+ 顶栏在窄屏会换行变高（641/361px 两个换行点，89.44 / 126.88px），
+ 变量当初写死 64px 就是被这种情况到的。以后谁改了顶栏的 padding/字号/
+ 导航项数量，这条断言会立刻亮红。
+
+ 跑法：先起后端（8000）和前端静态服务（5500），再
+   node tools/test_timetable_freeze.mjs
+*/
 import pw from 'playwright';
 
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
+// 不写死浏览器路径：写死成某个 Linux 缓存目录后，换台机器（或 Windows）
+//    就是「测试跑不起来」，而不是「测试失败」—— 后者还能查，前者只会让人以为
+//    代码坏了。给 undefined 就交给 playwright 自己找。
 const CHROME = process.env.CHROME_PATH || undefined;
 const P = process.env.CAMPUS_WEB_PORT || '5500';
 const BASE = `http://127.0.0.1:${P}`;
@@ -72,9 +70,10 @@ async function loginCtx(w, h) {
     data: { username: 'tt' + Date.now() + Math.random().toString(36).slice(2, 6), password: 'test123456' },
   });
   const reg = await r.json();
-  /* ⚠️ 除 token 外还需写入 user：`renderTopbar()` 读取
-     `localStorage.user`，缺失时渲染为「登录」，`.user` 元素不存在，
-     顶栏入口相关断言无法测量。因此一并将 /auth/me 的返回值写入。 */
+  /* 只写 token 不写 user 是不够的：`renderTopbar()` 读的是
+     `localStorage.user`，缺了它就渲染成「登录」、`.user` 根本不存在，
+     顶栏入口相关的断言会全部量不到（出现过）。这里一并把 /auth/me 写进去。
+*/
   const me = await (await ctx.request.get(`${API}/api/auth/me`, {
     headers: { Authorization: `Bearer ${reg.access_token}` },
   })).json().catch(() => null);
@@ -145,12 +144,13 @@ console.log('\n--- 1. PC 1440×900：滚到页面最底，周几那行还在吗 
     : bad(`页面几乎没滚动（scrollY=${scrollTest.scrollY}），测试前提不成立`);
 
   /* 表头相对顶栏下沿的间隙。
-     ⚠️ **不能**断言"正好贴住"（如 |差| <= 4）：--topbar-h 为
-     "量测值 + 余量"（64 -> 68），本身比顶栏高 5px，用于吸收字体渲染差异
-     与文案长度变化，避免表头被顶栏覆盖。
-     因此判据为「表头 >= 顶栏底」（位于下方且未被遮挡），
-     而非「表头 == 顶栏底」。间隙上限取 24px，
-     超过说明变量余量过大，浪费纵向空间。 */
+     这里**不能**断言"正好贴住"（原为 |差| <= 4）：--topbar-h 是
+     "实测值 + 余量"（64 -> 68），本来就故意比顶栏高 5px，
+     为的是字体渲染差异 / 顶栏多一个字时不至于又钻到顶栏底下。
+     所以正确的判据是「表头 >= 顶栏底」（在下方、没被遮），
+     而不是「表头 == 顶栏底」。间隙也不该大得离谱 —— 上限给 24px，
+     超过说明变量给大了、白白浪费纵向空间。
+*/
   const gap = scrollTest.atBottom - scrollTest.topbarBottom;
   (gap >= 0 && gap <= 24)
     ? ok(`滚到最底时表头落在顶栏下沿之下 ${gap}px（表头 y=${scrollTest.atBottom}，顶栏底=${scrollTest.topbarBottom}）`)
@@ -166,8 +166,8 @@ console.log('\n--- 1. PC 1440×900：滚到页面最底，周几那行还在吗 
     varH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')),
   }));
   pcVar.varH >= pcVar.topbarH
-    ? ok(`PC 端 --topbar-h(${pcVar.varH}px) >= 顶栏实际高度(${pcVar.topbarH}px)`)
-    : bad(`PC 端 --topbar-h(${pcVar.varH}px) < 顶栏量测高度(${pcVar.topbarH}px)`);
+    ? ok(`PC 端 --topbar-h(${pcVar.varH}px) >= 顶栏实测高度(${pcVar.topbarH}px)`)
+    : bad(`PC 端 --topbar-h(${pcVar.varH}px) < 顶栏实测高度(${pcVar.topbarH}px)`);
   gap >= 0
     ? ok('PC 端表头落在顶栏**下沿之下**（不是压在上面）')
     : bad(`PC 端表头压到顶栏上了：表头 y=${scrollTest.atBottom} < 顶栏底=${scrollTest.topbarBottom}`);
@@ -227,8 +227,8 @@ console.log('\n--- 2. 手机 390×780：拉到最下 + 拉到最右 ---');
   /* 变量必须 >= 顶栏高度。这是「星期被顶栏挡住」的根因防线：
      顶栏窄屏换行会变高（89.44 / 126.88），变量写小就直接被遮。 */
   info.varH >= info.topbarH
-    ? ok(`--topbar-h(${info.varH}px) >= 顶栏量测高度(${info.topbarH}px)，表头不会钻进顶栏`)
-    : bad(`--topbar-h(${info.varH}px) < 顶栏量测高度(${info.topbarH}px)，表头会被顶栏压住`);
+    ? ok(`--topbar-h(${info.varH}px) >= 顶栏实测高度(${info.topbarH}px)，表头不会钻进顶栏`)
+    : bad(`--topbar-h(${info.varH}px) < 顶栏实测高度(${info.topbarH}px)，表头会被顶栏压住`);
 
   /* 手机端正解：容器自己 sticky 到顶栏下沿，表头锚在容器内 top:0。
      这里断言容器确实是 sticky（不是靠给表头写一个大 top 硬凑）。 */
@@ -258,7 +258,7 @@ console.log('\n--- 2. 手机 390×780：拉到最下 + 拉到最右 ---');
       },
       scrollTop: Math.round(wrap.scrollTop),
       scrollLeft: Math.round(wrap.scrollLeft),
-      // 节次列文字是否被裁（62px 宽时「南 10:55-11:45」会被截断）
+      // 节次列文字有没有被裁（原先的真实 bug：62px 宽时"南 10:55-11:45"被截）
       clipped: [...document.querySelectorAll('.slot-col b, .slot-col span')]
         .filter(e => e.scrollWidth > e.clientWidth + 1).length,
     };
@@ -282,16 +282,18 @@ console.log('\n--- 2. 手机 390×780：拉到最下 + 拉到最右 ---');
     : bad(`节次列有 ${stick.clipped} 处文字被裁切`);
 
   /* ==================================================================
-     回归重点：表头必须**始终**位于顶栏下方，且表头下方为真实表格内容
-     （不是被表头遮挡的错行或空白）。
+     本轮的回归重点：表头必须**始终**在顶栏下方，而且表头下面必须
+     真的是表格内容（不是被表头盖住的错行 / 空白）。
 
-     判据来源：--topbar-h 曾固定为 64px，而手机顶栏换行后的实际高度为
-     89.44px，表头 `sticky top` 计算偏上，会覆盖「周一 9/21」一行。
+     为什么要专门测这个：验证问题：「显示 星期还要低一点，顶部导航栏挡住了」。
+     查下来是 --topbar-h 写死 64px，而手机顶栏换行后验证 89.44px
+     表头 `sticky top` 算出来偏上，正好压住「周一 9/21」那行。
 
-     断言方式：将容器在纵向从 0 拉到最大，沿途采样多点，要求
-     (a) 表头 top 始终 >= 顶栏底 - 1px；(b) 表头 top 全程不变（冻结）；
-     (c) 表头正下方 20px 处 elementFromPoint 命中表格内元素。
-     ================================================================== */
+     断言方式：把容器在纵向从 0 拉到最大，沿途多采样几个点，
+     要求 (a) 表头 top 始终 >= 顶栏底 - 1px；(b) 表头 top 全程不变（冻住）；
+     (c) 表头正下方 20px 处 elementFromPoint 命中表格内的元素。
+     ==================================================================
+*/
   const sweep = await page.evaluate(async () => {
     const wrap = document.querySelector('.tt-wrap');
     const th = document.querySelector('.timetable thead th');
@@ -363,20 +365,22 @@ console.log('\n--- 3. 820×900：分界附近，表格既不能被裁也不该�
 /* ==================================================================
    四、顶栏「账号设置」入口的三态 + 窄屏不折行
    ==================================================================
-   若窄屏使用 `.topbar .user { display: none; }`，由于该入口为**全站唯一**
-   的账号入口，手机端将无法进入账号设置。
+   验证问题：「移动版没办法对账号进行设置」。根因是窄屏顶栏段里那句
+   `.topbar .user { display: none; }` —— 而它是**全站唯一**的账号入口，
+   藏掉等于手机端没有账号设置。
 
-   本节覆盖三项，缺一不可：
-     1) 账号入口在**每个**视口均可见可点（不被 display:none 隐藏）
+   这一节守三件事，缺一不可：
+     1) 账号入口在**每个**视口都可见可点（不再被 display:none 藏掉）
      2) 三态切换正确：PC 全名 / 手机「我的」 / 窄机圆形头像
-     3) 导航**不折成 3 行**：新增入口会占用宽度，390px 机型可能撑成 3 行，
-        顶栏由 92px 增至 127.7px，课表表头随之偏移。
-        需覆盖 360~430px 全区间，不能只测单一宽度。
+     3) 导航**不折成 3 行** —— 这是本轮的隐藏难点：加一个入口会占宽，
+        390px 这种最主流机型一度被撑成 3 行，顶栏从 92px 涨到 127.7px，
+        课表表头又会被顶偏。360~430px 一起扫，不要只测一个宽度。
 
-   ⚠️ 同时校验 --topbar-h：入口调整使窄机由 3 行回到 2 行后，变量须同步下调
-      （130 → 92），否则表头下方出现多余空白。断言「变量 >= 量测值」只能发现
-      取值偏小；量测高度一并记录，取值偏大需人工复核。
-   ================================================================== */
+   顺带守 --topbar-h：入口改动把窄机从 3 行压回 2 行后，变量必须
+      同步下调（130 → 92），否则表头被推到下方空白里。断言"变量 >= 实测"
+      只能查"给小了"，这里额外记下验证高度，给大了靠人眼复核。
+   ==================================================================
+*/
 console.log('\n--- 4. 顶栏账号入口：三态 + 窄屏不折成 3 行 ---');
 {
   const ctx = await loginCtx(1440, 900);
@@ -444,19 +448,20 @@ console.log('\n--- 4. 顶栏账号入口：三态 + 窄屏不折成 3 行 ---');
       ? ok(`${w}px 导航 ${r.rows} 行（没被多出来的入口撑破）`)
       : bad(`${w}px 导航折成 ${r.rows} 行，顶栏高 ${r.tbH}px —— 入口把导航挤破了`);
     r.varH >= r.tbH
-      ? ok(`${w}px --topbar-h(${r.varH}) >= 顶栏量测(${r.tbH})`)
-      : bad(`${w}px --topbar-h(${r.varH}) < 顶栏量测(${r.tbH})，表头会被顶栏压住`);
+      ? ok(`${w}px --topbar-h(${r.varH}) >= 顶栏实测(${r.tbH})`)
+      : bad(`${w}px --topbar-h(${r.varH}) < 顶栏实测(${r.tbH})，表头会被顶栏压住`);
     r.bars === 1 ? ok(`${w}px 顶栏只有一条（幂等没被破坏）`) : bad(`${w}px 顶栏有 ${r.bars} 条`);
 
-    /* 移动端账号设置须与「退出」相邻。
-       ⚠️ 这条专门守 `margin-left:auto` 加在**哪个**元素上。
-       若把 auto 加在 #logout 上，只有「退出」被推到最右、
-       「我的」留在导航项之后，两者之间会裂开一段**随屏宽变大**的空白：
+    /* 需求：「移动端账号设置放退出旁边」。
+       这条专门守 `margin-left:auto` 加在**哪个**元素上。
+       老写法把 auto 加在 #logout 上，结果只有「退出」被推到最右、
+       「我的」被留在导航项后面，两者之间裂开一段**随屏宽变大**的空白：
            390px -> 11px    412px -> 33px    430px -> 51px
        屏幕上就是两个不相干的控件，用户找不到账号设置在哪。
        正解：auto 加在**靠前的** .user 上，让「我的 + 退出」整组一起靠右，
        两者之间只隔一个 nav gap(=2px)，且**不随宽度变化**。
-       所以这里断言间距是个常数、并且整体贴住右边缘。 */
+       所以这里断言间距是个常数、并且整体贴住右边缘。
+*/
     if (r.mineRight !== null && r.logoutLeft !== null) {
       const gap = r.logoutLeft - r.mineRight;
       (gap >= 0 && gap <= 10)
@@ -472,9 +477,14 @@ console.log('\n--- 4. 顶栏账号入口：三态 + 窄屏不折成 3 行 ---');
 }
 
 /* ==================================================================
-   五、账号页布局：三张卡片、无横向溢出、可读
-   ================================================================== */
-console.log('\n--- 5. 账号页布局（PC 两栏 / 手机单栏）---');
+   五、账号页布局：设置行 + 小窗，无横向溢出、可读
+   ==================================================================
+   改版：原为七张卡片、三排常驻输入框（页面上要滚两屏）。
+   现在是「身份卡 + 4 张列表卡」，输入框都在点开的小窗里。
+   所以这里不能再按"页面上有没有 acc-nickname"来判 ——
+      要**点开那一行**，再断言窗里的控件。
+*/
+console.log('\n--- 5. 账号页布局（设置行 + 小窗）---');
 for (const w of [320, 390, 1440]) {
   const ctx = await loginCtx(w, 900);
   const page = await ctx.newPage();
@@ -482,34 +492,97 @@ for (const w of [320, 390, 1440]) {
   page.on('pageerror', e => errs.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto(`${BASE}/account.html`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(700);
 
   const r = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll('.card.acc-card')];
     const doc = document.documentElement;
     return {
-      cards: cards.filter((c) => !c.hidden).length,   // 只数**可见**的：管理员视角卡对普通用户 hidden
+      cards: document.querySelectorAll('.card.acc-card').length,
+      hero: !!document.querySelector('.card.acc-hero'),
+      rows: document.querySelectorAll('.acc-row').length,
       overflowX: doc.scrollWidth > window.innerWidth + 1,
-      inline: document.querySelectorAll('.acc-card[style], .card.acc-card [style]').length,
-      nick: !!document.getElementById('acc-nickname'),
-      oldp: !!document.getElementById('acc-old-pwd'),
-      del: !!document.getElementById('btn-delete'),
-      /* 危险区文案不该出现"右上角" —— 手机上「退出」在第二行右侧，
-         方位说法不成立。 */
+      /* 页面上不应该再有常驻文本框：平时没人改密码，摆着只是挡路。
+         两个开关是 checkbox，不算。 */
+      textInputs: document.querySelectorAll('#main input:not([type=checkbox])').length,
+      rows_ok: !!(document.getElementById('row-nick')
+        && document.getElementById('row-pwd')
+        && document.getElementById('btn-delete')),
+      guide: !!document.getElementById('btn-replay-guide'),
+      feedback: !!document.getElementById('card-feedback'),
+      view: !!document.getElementById('card-view'),
+      /* 危险区文案不该再出现"右上角" —— 手机上「退出」在第二行右侧。 */
       dangerMentionsTopRight: /右上角/.test(document.querySelector('.card.danger-zone')?.innerText || ''),
     };
   });
 
-  /* ★ 账号页含五张卡片（个人 / 安全 / 使用引导 / 意见反馈 / 注销；
-     管理员另见「切换视图」，该项对普通用户为 hidden，因此只计可见卡片）。
-     这里守的是「该有的卡都在、未被无关卡片撑开」，不是固定张数。 */
-  r.cards === 5 ? ok(`${w}px 账号页五张卡片齐全`)
-                : bad(`${w}px 可见卡片数 ${r.cards}，应为 5`);
+  /* 4 = 账号 / 偏好 / 更多 / 危险区（身份卡是 .acc-hero，不算列表卡）。
+     以后增删分组必须同步改这里，否则这条会一直红。
+*/
+  r.cards === 4
+    ? ok(`${w}px 账号页四张列表卡齐全`)
+    : bad(`${w}px 列表卡 ${r.cards} 张，应为 4（账号/偏好/更多/危险区）`);
+  r.hero ? ok(`${w}px 身份卡在`) : bad(`${w}px 身份卡缺失`);
+  r.rows_ok ? ok(`${w}px 昵称 / 密码 / 注销三行都在`) : bad(`${w}px 关键设置行缺失`);
+  r.textInputs === 0
+    ? ok(`${w}px 页面上没有常驻输入框（都在小窗里）`)
+    : bad(`${w}px 页面上还有 ${r.textInputs} 个输入框`);
+  (r.feedback && r.view) ? ok(`${w}px 反馈 / 视图两行都在`) : bad(`${w}px 反馈或视图行缺失`);
   !r.overflowX ? ok(`${w}px 无横向溢出`) : bad(`${w}px 出现横向溢出`);
-  (r.nick && r.oldp && r.del) ? ok(`${w}px 关键控件齐全（昵称/原密码/注销）`) : bad(`${w}px 关键控件缺失`);
+  r.guide ? ok(`${w}px 「新手引导」入口在`) : bad(`${w}px 引导重播入口缺失`);
   !r.dangerMentionsTopRight
-    ? ok(`${w}px 注销卡文案不再写「右上角」（方位描述已修正）`)
-    : bad(`${w}px 注销卡仍在说「右上角」，手机上方位不对`);
+    ? ok(`${w}px 注销文案不再写「右上角」`)
+    : bad(`${w}px 注销文案仍在说「右上角」，手机上方位不对`);
+
+  /* ---- 小窗：点「昵称」和「登录密码」各开一次 ---- */
+  await page.click('#row-nick');
+  await page.waitForTimeout(320);
+  const nickDlg = await page.evaluate(() => ({
+    open: !document.getElementById('dlg').hidden,
+    input: !!document.getElementById('acc-nickname'),
+    focused: document.activeElement.id,
+    save: !!document.getElementById('btn-save-nick'),
+    dialogRole: document.querySelector('#dlg .dlg')?.getAttribute('role'),
+    modal: document.querySelector('#dlg .dlg')?.getAttribute('aria-modal'),
+  }));
+  nickDlg.open && nickDlg.input && nickDlg.save
+    ? ok(`${w}px 改昵称：点行开窗，窗里有输入框与保存`)
+    : bad(`${w}px 改昵称小窗不完整 ${JSON.stringify(nickDlg)}`);
+  nickDlg.focused === 'acc-nickname'
+    ? ok(`${w}px 改昵称：打开就把焦点放进输入框`)
+    : bad(`${w}px 改昵称：焦点在 ${nickDlg.focused}，不在输入框`);
+  (nickDlg.dialogRole === 'dialog' && nickDlg.modal === 'true')
+    ? ok(`${w}px 小窗有 role=dialog / aria-modal`)
+    : bad(`${w}px 小窗缺 role 或 aria-modal`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const escaped = await page.evaluate(() => ({
+    closed: document.getElementById('dlg').hidden,
+    back: document.activeElement.id,
+  }));
+  escaped.closed ? ok(`${w}px Esc 能关窗`) : bad(`${w}px Esc 关不掉小窗`);
+  escaped.back === 'row-nick'
+    ? ok(`${w}px 关窗后焦点回到那一行`)
+    : bad(`${w}px 关窗后焦点在 ${escaped.back}，没回到 row-nick`);
+
+  await page.click('#row-pwd');
+  await page.waitForTimeout(320);
+  const pwdDlg = await page.evaluate(() => ({
+    inputs: document.querySelectorAll('#dlg .dlg-input').length,
+    oldp: !!document.getElementById('acc-old-pwd'),
+    save: !!document.getElementById('btn-save-pwd'),
+    /* 密码框默认必须是密文 */
+    type: document.getElementById('acc-old-pwd')?.type,
+    eyes: document.querySelectorAll('#dlg .dlg-eye').length,
+  }));
+  (pwdDlg.inputs === 3 && pwdDlg.oldp && pwdDlg.save)
+    ? ok(`${w}px 改密码：三个框 + 保存都在窗里`)
+    : bad(`${w}px 改密码小窗不完整 ${JSON.stringify(pwdDlg)}`);
+  pwdDlg.type === 'password'
+    ? ok(`${w}px 密码框默认密文`)
+    : bad(`${w}px 密码框类型是 ${pwdDlg.type}`);
+  pwdDlg.eyes === 3 ? ok(`${w}px 每个密码框都有显示/隐藏`) : bad(`${w}px 显示按钮数 ${pwdDlg.eyes}`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(260);
 
   const real = errs.filter(isRealError);
   real.length === 0 ? ok(`${w}px 账号页无 JS 异常`) : bad(`${w}px 账号页有 ${real.length} 条错误: ${real.slice(0, 3)}`);
@@ -517,12 +590,15 @@ for (const w of [320, 390, 1440]) {
 }
 
 /* ==================================================================
-   六、学期周次锚点：第 1 周固定为 9/7
+   六、学期周次锚点：第 1 周必须固定在 9/7
    ==================================================================
-   weekOffset 以「本周」为基准（0 = 本周）时，「第 1 周」不对应固定日期，
-   不同时间打开会得到不同的起始日。课表中的「第几周」为绝对概念
-   （教学进度与考试周次均以其为准），存在漂移即不可用。
-   因此锚点固定为开学日，并由本用例锁定。
+   需求：「第一周周一改为九月 7 号」。
+
+   为什么值得单独立一条回归：
+     早期实现的 weekOffset 是「相对本周」的（0 = 本周），于是「第 1 周」
+     **根本不是一个固定日期** —— 今天打开是 8/25，下周打开就变成 9/1。
+     课表里的「第几周」是学校给的绝对概念（进度、考试周都按它说），
+     会漂就没法用了。所以锚点改成写死的开学日，这里把它钉住。
    ------------------------------------------------------------------ */
 console.log('\n--- 6. 学期周次锚点（第 1 周 = 2026-09-07） ---');
 {
@@ -592,7 +668,7 @@ console.log('\n--- 6. 学期周次锚点（第 1 周 = 2026-09-07） ---');
    为什么单独测这一节：
      实训导出的课表里每门课都标了「第几周上」（如「计算机网络 1周(全部)」）。
      如果只做「过滤」不做「归位」，会出现两类相反的 bug：
-       · 不过滤  -> 每周都显示全部课（用户在第 3 周看到全部 24 门课，实际大部分无课）
+       · 不过滤 -> 每周都显示全部课（用户看到第 3 周 24 门课全在，大部分没课）
        · 不归位  -> 只看课程存的那个日期，翻到下一周「每周都上」的课就消失了
      这两种都很难自查，必须锁住。
 */
@@ -654,7 +730,8 @@ console.log('\n--- 8. 按周显示（第 1/2/5 周各该显示什么）---');
     ? ok(`「1周(全部)」-> ${JSON.stringify(pw.single.weeks)}`) : bad(`单词解析错: ${JSON.stringify(pw.single)}`);
   JSON.stringify(pw.ranges.weeks) === '[2,3,6,7,8,19]'
     ? ok(`连周+多段 解析正确  ${JSON.stringify(pw.ranges.weeks)}`) : bad(`连周解析错: ${JSON.stringify(pw.ranges.weeks)}`);
-  /* ⚠️ 「14-15周 2-3,6,10,12-13周」应含 2,3,6,7,8,10,11,12,13,14,15（没有 9、19） */
+  /* 「14-15周 2-3,6,10,12-13周」应含 2,3,6,7,8,10,11,12,13,14,15（没有 9、19）
+*/
   [2, 3, 6, 12, 13, 14, 15].every(w => pw.multi.weeks.includes(w)) && !pw.multi.weeks.includes(9)
     ? ok(`多段并集解析正确  ${JSON.stringify(pw.multi.weeks)}`) : bad(`多段解析错: ${JSON.stringify(pw.multi.weeks)}`);
   /* 兜底：空串 / 认不出的串都必须 all=true（宁可不隐藏，也不要误隐藏） */
@@ -786,7 +863,7 @@ console.log('\n--- 9. 真实 .xls 逐周渲染（导入 -> 入库 -> 刷新 -> �
       ? ok(`.xls 解析出 ${pendingN} 条（核对弹窗已打开）`)
       : bad(`.xls 没解析出课（pendingImport=${pendingN}）`);
 
-    // ⚠️ 关键断言：解析结果里**每一条都带了 weeks**（或者本来就没有周次列）。
+    // 关键断言：解析结果里**每一条都带了 weeks**（或者本来就没有周次列）。
     //    后端这条路一直是好的，锁住它，防止有人「优化」掉。
     const withWeeks = pendingWeeks.filter(w => String(w).trim()).length;
     withWeeks > 0
@@ -855,8 +932,8 @@ console.log('\n--- 9. 真实 .xls 逐周渲染（导入 -> 入库 -> 刷新 -> �
       ? ok(`真实课表逐周数量全对（第 1-6 周，共 ${back.length} 条课）`)
       : bad(`逐周数量不符 -> ${weekBad.join('；')}`);
 
-    /* 反向断言：第 4 周样例课表**无课程**，该周必须显示「＋」占位，
-       不得将第 3 周的课程顺延展示。 */
+    /* 反向断言：第 4 周样例课表里**确实没课**，那这周必须一眼看到「＋」占位，
+       而不是把第 3 周的课挪过来展示（用户反馈的正是「都填入这个周」）。 */
     await page.click('#week-scroll .week-chip[data-off="3"]');
     await page.waitForTimeout(420);
     const w4 = await page.$$eval('.course-chip', els => els.length);
@@ -872,18 +949,20 @@ console.log('\n--- 9. 真实 .xls 逐周渲染（导入 -> 入库 -> 刷新 -> �
       ? ok('真实 .xls 链路无 JS 异常')
       : bad(`真实 .xls 链路 JS 异常: ${errs.filter(isRealError).join(' | ')}`);
 
-    /* ---- ⑨-x 连堂：表格一个大节 = 库中相邻两小节，渲染时合并为一张卡片 ----
-       教务表格的课程单元格为**上下合并**（课名行 + 教室行），节次列标注 1..12，
-       但课名只出现在 1、3、5、7 等**大节起始小节**上。对应关系：
-         · 表格「1」=> 库中 order_no 3 与 4（第一、第二节）
-         · 表格「3」=> 库中 order_no 5 与 6（第三、第四节）
-       若按「表格一行 = 库中一格」导入，课程会落在第一、三、五…节，
-       界面表现为「每格只有一节、隔一格才有课」。
+    /* ---- ⑨-x 连堂：表格一大节 = 库里相邻两小节，且渲染时合并成一张卡片 ----
+       原句：「课都是两节的，例如1、2，3、4这样子，这些都只有一节」。
 
-       本用例同时校验两层：
-         a) 数据层：每门课的记录成对，且两条 order_no 相邻；
-         b) 渲染层：连堂课合并为一张卡片（span-first/span-last 成对），
-            而不是上下两格各一张。
+       教务表格的课程单元格是**上下合并**的（课名行 + 教室行），节次列写 1..12
+       但课名只落在 1、3、5、7 这些**大节的起始小节**上。所以：
+         · 表格写「1」=> 库里 order_no 3 和 4（第一 + 第二节）
+         · 表格写「3」=> 库里 order_no 5 和 6（第三 + 第四节）
+       如果按「表格一行 = 库里一格」导入，课会落到第一、三、五…节上，
+       界面上就是「每格只有一节、隔一格才有课」—— 正是用户反馈的现象。
+
+       这里同时守两层：
+         a) 数据层：导入结果里每门课都成对，且两条 order_no 相邻
+         b) 渲染层：连堂课在课表里合并成一张卡片（span-first/span-last 成对），
+            而不是上下两格各一张
     */
     const pairCheck = await page.evaluate(() => {
       const g = {};
@@ -894,7 +973,7 @@ console.log('\n--- 9. 真实 .xls 逐周渲染（导入 -> 入库 -> 刷新 -> �
       const bad = [];
       Object.entries(g).forEach(([k, arr]) => {
         const s = [...arr].sort((x, y) => x - y);
-        // ⚠️ 不能断言「每组只能两条」—— 同一门课一天上两大节是**正常的**
+        // 不能断言「每组只能两条」—— 同一门课一天上两大节是**正常的**
         //    （样例里周一「数据库原理与应用」就占了第 1-2 节和第 3-4 节，
         //      即 order_no 3,4,5,6）。所以正确的判据是：
         //    组内节次必须能**两两配成相邻对**（偶数个，且 (2k,2k+1) 相邻）。

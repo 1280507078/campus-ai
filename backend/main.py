@@ -13,8 +13,8 @@
 3. **启动端口可被环境变量覆盖**（CAMPUS_API_PORT），
    启动脚本检测到 8000 被占用时会换端口，并把实际端口注入前端。
 """
-import asyncio
 import logging
+import asyncio
 import os
 import socket
 import sys
@@ -26,16 +26,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from routers import auth, planner, emotion, map_weather, canteen, feedback, admin
+from routers import (auth, planner, emotion, map_weather, canteen, todo,
+                     feedback, admin, lostfound)
 
 # ---- 日志配置 ----
-# 未调用 basicConfig 时，各模块的 logger.info / logger.warning 不会输出
-# （root logger 默认等级为 WARNING，且未配置 handler），
-# 「AI 识别失败」等问题在后端无日志可查。
+# 原先整个项目没有 basicConfig，导致各模块里已经写好的 logger.info / logger.warning
+# **一条都打不出来**（默认 root logger 等级是 WARNING，且没配 handler）。
+# 结果是「AI 识别失败」这类问题发生时后端一片安静，只能靠前端猜，非常难排查。
 #
-# 此处统一设为 INFO。**不加 force=True**：uvicorn 自身也会配置 logging，
-# force=True 会覆盖其 handler，导致访问日志消失。
-# 仅为 root 补充 handler，uvicorn 的配置仍然生效。
+# 这里统一开 INFO。刻意**不加 force=True**：uvicorn 自己也会配 logging，
+# force=True 会把它的 handler 一起冲掉，反而让访问日志消失。
+# 只补一个 handler 给 root，uvicorn 的配置仍然生效。
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -60,13 +61,13 @@ def _api_port() -> int:
       · CAMPUS_API_PORT 是**本项目自己**的覆盖手段，由 start-windows.bat 在
         8000 被占用时写入。它排第一，本机「双击即用」的行为就一个字都不会变。
 
-      · PORT 是**云平台 / 容器沙箱的通用约定**。
+      · PORT 是**云平台 / 容器沙箱的通用约定**（新增，2026-10-14 build o）。
         这类环境里 CAMPUS_API_PORT 根本不存在，所以走不到第一条，正好落到
         这里。不认它的后果不是「端口差一点」而是**致命**：服务会听在一个
         平台没开放的口子上，外部一律连不上，整站打不开 —— 而本机怎么试都
         是好的（本机永远命中第一条），最难排查的那种。
 
-      · API_PORT 为兼容旧启动脚本保留。
+      · API_PORT 是更早的历史名字，留着兼容。
     """
     for key in ("CAMPUS_API_PORT", "PORT", "API_PORT"):
         raw = os.environ.get(key, "").strip()
@@ -79,13 +80,14 @@ async def _warm_docs() -> None:
     """启动自检：学校文档语料没进向量库就补进去。
 
     ★★★ 为什么必须有这一步：
-      语料导入若只有手工命令（`cd backend && python -m services.rag_docs`），
-      新机器或新 Qdrant 实例部署时集合是空的，而系统**不报任何错**：
-      检索返回空 → 走「手册里没写」的拒答口径 → 学生看到「手册里没写」，
-      运维看到「一切正常」。启动自检因此不可省略。
+      语料导入原本是个**手工**命令（`cd backend && python -m services.rag_docs`）。
+      于是换一台机器、或者换一个 Qdrant 实例部署时，集合是空的 ——
+      而系统**不会报任何错**：检索返回空 → 走「手册里没写」的拒答口径 →
+      学生看到「手册里没写」，运维看到「一切正常」。
+      这种错比直接崩掉难查一百倍（崩了至少知道要看日志），所以改成启动自检。
 
     ★ 为什么放后台任务、不用 await：
-      `ingest()` 要调 embedding，29 篇 91 块要十几秒。启动时 await 它，
+      `ingest()` 要调 embedding，47 篇 175 块要十几秒。启动时 await 它，
       健康检查（Dockerfile 里 30 秒一次）会连着超时，容器被判不健康。
       放后台先能服务，导完自然会好。
 
@@ -122,7 +124,7 @@ async def lifespan(app: FastAPI):
     from config import settings
     from database import init_db
 
-    # 启动时顺手清理过期的审计导出（注销/换包前的 JSON 含用户原文）。
+    # 启动时顺便清理过期的审计导出（注销/换包前的 JSON 含用户原文）。
     try:
         from services import data_export
         data_export.purge_expired()
@@ -156,9 +158,9 @@ async def lifespan(app: FastAPI):
     if (FRONTEND_DIR / "login.html").exists():
         print(f"           网页入口: http://127.0.0.1:{port}/app/login.html")
 
-    # ★ 文档库自检：后台跑，不 await（理由见 _warm_docs 的注释）
+    # 文档库自检：后台跑，不 await（理由见 _warm_docs 的注释）
     _docs_task = asyncio.create_task(_warm_docs())
-    # 任务引用要留着，否则可能被 GC 回收；回调中捕获异常，避免
+    # 任务引用要留着，否则可能被 GC 回收；回调里把异常吃掉，避免
     # 「Task exception was never retrieved」刷满日志。
     _BG_TASKS.add(_docs_task)
     _docs_task.add_done_callback(_BG_TASKS.discard)
@@ -169,7 +171,7 @@ async def lifespan(app: FastAPI):
 _BG_TASKS: set = set()
 
 
-app = FastAPI(title="校园 AI 助手", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="小Y同学", version="0.1.0", lifespan=lifespan)
 
 # 统一异常处理：把 Pydantic 的英文校验报错、未捕获异常都转成中文
 from errors import register_exception_handlers  # noqa: E402
@@ -205,25 +207,35 @@ app.include_router(emotion.router, prefix="/api/emotion", tags=["emotion"])
 app.include_router(map_weather.router, prefix="/api/map", tags=["map"])
 # 食堂档口是公开参考数据，与 /api/map 一样不要求登录（见 routers/canteen.py 顶部说明）
 app.include_router(canteen.router, prefix="/api/canteen", tags=["canteen"])
-# 意见反馈：用户提一条、看自己提过的（含管理员回复）。
+app.include_router(todo.router, prefix="/api/todo", tags=["todo"])
+# 意见反馈：登录用户提交 / 查看自己的记录；管理员的回复接口在 /api/admin 下
 app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
-# 管理后台：数据统计 + 反馈列表 + 回复。整个 router 挂 get_admin_user，
-# 所以这里不需要再逐条加依赖 —— 少写一处就少一个漏权限的口子。
+# 失物招领：登录用户看公告板 / 发一条 / 关自己的；
+# 管理员的列表（含联系方式）、代发、删除在 /api/admin/lostfound 下。
+# 两条前缀不同，但权限都只由路由器上的依赖决定：
+#   用户侧 get_current_user，管理员侧 get_admin_user。
+app.include_router(lostfound.router, prefix="/api/lostfound", tags=["lostfound"])
+app.include_router(lostfound.admin_router, prefix="/api/admin/lostfound", tags=["admin"])
+# 管理后台：全站统计 + 反馈列表 + 回复。**整个路由器都挂 get_admin_user**，
+# 所以这里的每个接口都必须是 admin 才能调（不要在单个路由里漏掉依赖）。
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 
 
-# ---- 构建标记：只从单一来源读取 ----
+# ---- 构建标记：只从「一个地方」读，不再硬编码 ----
 #
-# 构建号若硬编码在本文件，同时另存于构建标记文件与启动横幅，即出现多个来源；
-# 打包时遗漏其一会导致「横幅与接口返回不一致」。构建号用于**判断实际运行的代码版本**，
-# 多来源会使其失去意义。
+# 为什么要这么绕：原先构建号是**硬编码在这个文件里**的字符串，同时包里还有一个
+# 构建标记文件，启动脚本也会把它印在横幅上。于是同一件事有两个来源，打包时改了
+# 一个忘了另一个，就会出现「横幅说 h、接口说 g」—— 而构建号的全部意义就是
+# **判断到底跑的哪份代码**，它自己都对不上就毫无意义了。
 #
-# ⚠️ 不使用 .package_marker：该文件用于另一用途，由 database.py 在每次启动时
-#    以「核心源码最新 mtime」**自动覆写**，用于检测换包并清库。
-#    该文件必须保持机器生成，人工写入的版本号会在下次启动时被覆盖。
-#    展示用版本号单独存放于 build.txt，仅由打包脚本写入。
+# 为什么不用 .package_marker：那个文件是**另一个用途**，由 database.py 在每次
+#    启动时用「核心源码最新 mtime」**自动覆写**，用来检测「换了新包」并清库。
+#    它必须保持机器生成，人工往里写版本号会在下次启动就被冲掉（易错点：
+#    手写的 "-h" 启动后被覆写成时间戳 "1790492747"）。
+#    所以展示用的版本号另放一个文件：build.txt，只由打包脚本写。
 #
-# 读取失败时返回显眼的 UNKNOWN，不回落旧号：避免给出看似正常但实际错误的版本号。
+# 读不到时给一个显眼的 UNKNOWN，而不是悄悄回落到旧号 —— 宁可显眼地报未知，
+# 也不要给出一个「看起来正常但可能是错的」版本号。
 def _build_tag() -> str:
     build = Path(__file__).resolve().parent / "build.txt"
     try:
@@ -236,18 +248,19 @@ def _build_tag() -> str:
 
 @app.get("/", include_in_schema=False)
 def root():
-    """根路径：把访问者送到登录页，而不是返回一段 JSON。
+    """根路径：把人直接送到登录页，而不是甩一段 JSON。
 
-    根路径是分享链接的入口。返回 `{"msg": ..., "web": ...}` 这类 JSON 适合
-    本机调试，但公网访问者看到后容易误以为服务异常。
+    本机双端口开发时，返回 `{"msg": ..., "web": ...}` 那种 JSON 是够用的
+    （本来就是给开发者看的）。但**公网部署之后，分享出去的链接就是域名根**，
+    队友 / 评委点开看到一坨 JSON，第一反应是「这站点坏了」。
 
-    因此：只要前端目录存在，就 302 到 /app/login.html；前端不存在时
-    （仅把后端当 API 运行时）仍回落成 JSON，不给死链。
+    所以：只要前端目录在，就 302 到 /app/login.html；前端不存在时
+    （有人想只把后端当 API 跑）仍旧回落成 JSON，不给死链。
     """
     if (FRONTEND_DIR / "login.html").exists():
         return RedirectResponse("/app/login.html", status_code=302)
     return {
-        "msg": "校园 AI 助手后端正在运行",
+        "msg": "小Y同学后端正在运行",
         "docs": "/docs",
         "web": f"http://127.0.0.1:{_api_port()}/app/login.html",
     }
@@ -255,15 +268,16 @@ def root():
 
 @app.get("/api/ping")
 def ping():
-    """前端的「查找后端」探针：无需登录，必定返回 200。
+    """前端的「找后端」探针：无需登录、必定 200。
 
-    不使用 /api/auth/me 探测：未登录时返回 401，控制台会出现红色报错，
-    虽功能正常但易被误认为异常。该公开端点无副作用；
-    静态文件服务器不存在 /api/ping，仍可区分前后端。
+    以前前端用 /api/auth/me 探测，未登录时返回 401，浏览器控制台会留一条红色
+    报错（虽然功能正常，但演示时容易被误认为出错）。改用这个公开端点后，
+    探测既准确又干净。静态文件服务器不会有 /api/ping，仍能区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
-    前端与运维可据此确认后端是否支持「宽容节次」「周次」等特性，
-    排查「某个能力不生效」时不必靠猜。
+    新旧代码从外部**看不出区别**：用户反馈「表格还是不能识别」时，
+    仅凭界面无法判断后端是否支持「宽容节次」「周次」这些特性。
+    请求一次 /api/ping 即可看到后端实际支持的能力，不需要靠猜。
     """
     return {
         "ok": True,
@@ -271,8 +285,10 @@ def ping():
         "port": _api_port(),
         # 构建标记：与前端 login.html 页脚的「构建 20xx-xx-xx-x」对齐
         "build": _build_tag(),
-        # 后端具备的关键能力，供前端按特性分支（缺键即视为不具备该能力）
-        "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks"],
+        # 后端具备的关键能力，用来区分新旧版本（老版本没有这些键）
+        "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks",
+                     # 反馈通道 + 管理后台（统计/回复）
+                     "feedback", "admin-stats"],
     }
 
 
@@ -321,8 +337,9 @@ def system_lan_ip():
     ## 为什么需要这个接口
 
     电脑上的浏览器地址栏是 `http://127.0.0.1:端口`，但登录页的二维码**不能**
-    就是这个地址 —— 手机扫到之后连的是**手机自己**，必然打不开。所以电脑端
-    在生成二维码时，需要知道本机的**局域网 IP** 来替换掉 127.0.0.1。
+    就是这个地址 —— 手机扫到之后连的是**手机自己**，必然打不开（这是线上真实
+    故障，见 tools/test_launcher_url.py 的说明）。所以电脑端在生成二维码时，
+    需要知道本机的**局域网 IP** 来替换掉 127.0.0.1。
 
     前端在浏览器里没有别的途径知道这件事（WebRTC 那套既不可靠又要额外权限），
     而后端本来就跑在同一台机器上，直接问它最省事 —— 也就有了这个接口。
@@ -338,14 +355,18 @@ def system_lan_ip():
 # ---- 托管前端静态文件（放在所有 API 路由之后，避免抢占 /api 前缀）----
 # 这样后端一个端口就能提供完整网站，是「双击即用」的重要兜底。
 if FRONTEND_DIR.is_dir():
-    # ⚠️ 静态文件统一 no-cache，而不是让浏览器长期缓存。
+    # 给静态文件加 no-cache，而不是让它缓存。
     #
-    # 前端资源虽带 ?v= 版本号，但手动打开页面或经 file:// 打开时，版本参数
-    # 可能不参与请求；此时浏览器会继续使用旧的 js/css，表现为「代码已修改、
-    # 页面未变化」。
+    # 为什么：改完前端（campus.js / planner.js / style.css…）后，浏览器常常
+    # 还拿着旧的 js/css 跑，表现就是「代码实际改了、页面上却没变化」——
+    # 排查半天最后发现只是缓存。这个项目前端资源都带 ?v= 版本号，本来可以
+    # 靠版本号破缓存，但**用户手动打开、或直接用 file:// 打开时版本号可能没走对**，
+    # 于是又回到缓存问题。
     #
-    # 单机与演示部署下，「每次都拿最新的」比「省几 KB 流量」重要，因此统一
-    # no-cache：浏览器仍会缓存，但每次带 If-None-Match 回源，文件没变则 304。
+    # 开发/演示场景下（本项目就是这个场景）「每次都拿最新的」远比
+    # 「省那几 KB 流量」重要，所以统一 no-cache：
+    # 浏览器仍会缓存，但每次都会带 If-None-Match 回来问一句，
+    # 文件没变就 304（省流量），变了就立刻拿新的（不会跑旧代码）。
     @app.middleware("http")
     async def _no_cache_static(request, call_next):
         resp = await call_next(request)
@@ -357,13 +378,20 @@ if FRONTEND_DIR.is_dir():
 
     app.mount("/app", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
 
+# ---- 用户上传的图片（失物招领）----
+# 放在 /app 之后、API 路由之前都没关系：前缀不同，不会抢 /api。
+# 目录必须自己建：全新解压的包里没有 uploads/，不建的话 StaticFiles 启动就报错。
+UPLOAD_DIR = BACKEND_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+
 
 if __name__ == "__main__":
     import uvicorn
 
     # 直接 `python backend/main.py` 就能起服务（本机习惯，也是云平台的启动入口）。
     #
-    # ★ 热重载只在**本机**开，被云平台用 PORT 拉起时关掉：
+    # 热重载只在**本机**开，被云平台用 PORT 拉起时关掉：
     #   · 线上没人改文件，watchfiles 白白常驻 + 扫目录，纯浪费；
     #   · 更重要的原因见下 —— 走这条路时端口由 _api_port() 从环境变量读，
     #     **不依赖 shell 展开 $PORT**，比 `uvicorn ... --port $PORT` 稳

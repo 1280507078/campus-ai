@@ -9,18 +9,16 @@
     # ② 端到端：真跑 /api/planner/plan，量工具序列、P50/P95 延迟、token 与成本
     python tools/eval_agent.py --live --base http://127.0.0.1:8000
 
-用例：`backend/eval/agent_cases.json`（85 条）、`agent_cases_holdout.json`（21 条留出集）。
-
 为什么分两种：
   路由是**规则**判的（`routers/planner.py::route_of`），规则对不对不需要模型参与，
-  85 条一遍跑完不到 1 秒；把它和「真调模型」混在一起，每改一个正则都要等几分钟、
+  70 条一遍跑完不到 1 秒；把它和「真调模型」混在一起，每改一个正则都要等几分钟、
   还要烧 token，最后就没人愿意跑了。评测只有足够便宜，才会真的被用起来。
 
 输出：
   reports/agent_eval_<时间戳>.json  —— 全量结果，含每条失败样例
   控制台打一张汇总表
 
-⚠️ 报告里的数字只能来自实跑。没跑到的项就写「未测」，不要填 0 或估算值。
+⚠️ 报告里的数字只能来自。没跑到的项就写「未测」，不要填 0 或估算值。
 """
 from __future__ import annotations
 
@@ -35,7 +33,7 @@ import urllib.error
 from datetime import date, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                       # 项目根目录
+ROOT = os.path.dirname(HERE)                       # campus-ai-h/
 BACKEND = os.path.join(ROOT, "backend")
 CASES = os.path.join(BACKEND, "eval", "agent_cases.json")
 HOLDOUT = os.path.join(BACKEND, "eval", "agent_cases_holdout.json")

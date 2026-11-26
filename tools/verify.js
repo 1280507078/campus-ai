@@ -19,13 +19,18 @@ function checkSyntax(file, code) {
 }
 
 console.log("\n[1] 语法检查");
-["js/campus.js", "js/nav.js", "js/types.js", "js/common.js", "js/icons.js"].forEach((f) => {
+["js/campus.js", "js/nav.js", "js/types.js", "js/common.js", "js/icons.js",
+ "js/canteen.js", "js/weather.js", "js/today-card.js", "js/todo.js",
+ "js/today-deck.js", "js/mood-data.js", "js/mood-calendar.js",
+ "js/quiz/scales.js", "js/quiz/scale-phq.js", "js/quiz/scale-mbti.js",
+ "js/quiz/scale-disc.js", "js/quiz/scale-big5.js", "js/quiz/quiz-engine.js",
+ "js/quiz/quiz-run.js", "js/quiz/quiz-center.js", "js/quiz/quiz-history.js"].forEach((f) => {
   const p = path.join(dir, f);
   if (fs.existsSync(p)) checkSyntax(f, fs.readFileSync(p, "utf8"));
 });
 
-// index.html / nav.html 的内联脚本
-["index.html", "nav.html"].forEach((f) => {
+// index.html / nav.html / canteen.html 的内联脚本
+["index.html", "nav.html", "canteen.html"].forEach((f) => {
   const html = fs.readFileSync(path.join(dir, f), "utf8");
   const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
   blocks.forEach((m, i) => checkSyntax(`${f} 内联脚本#${i + 1}`, m[1]));

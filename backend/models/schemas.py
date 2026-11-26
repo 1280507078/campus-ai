@@ -1,6 +1,30 @@
 """Pydantic 请求/响应模型。"""
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Any
+from datetime import date as ddate
+
+
+def norm_date(v: str) -> str:
+    """把用户传来的日期规范成 "YYYY-MM-DD"；**不合法就返回空串**（= 没有日期）。
+
+    为什么不抛异常：待办的截止日期是个**可空**字段，前端可以留空。
+    为了一个填错的日期让整个请求 422，用户体验比"这个日期没存上"更差。
+    空串在下游一律解释成「没有截止日期」，不会变成 0001-01-01 这种假日期。
+    """
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    parts = s.split("-")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return ""
+    y, m, d = parts
+    if len(y) != 4 or len(m) != 2 or len(d) != 2:
+        return ""
+    try:
+        ddate(int(y), int(m), int(d))
+    except ValueError:
+        return ""
+    return s
 
 
 class UserCreate(BaseModel):
@@ -10,7 +34,9 @@ class UserCreate(BaseModel):
     """
     username: str = Field(..., min_length=2, max_length=32)
     password: str = Field(..., min_length=6, max_length=64)
-    nickname: Optional[str] = ""
+    # 与 users.nickname（String(64)）对齐：注册接口不展示昵称输入框，
+    # 但接口本身可被直接调用，超长昵称在 MySQL 上同样会 500。
+    nickname: Optional[str] = Field("", max_length=64)
 
 
 class UserLogin(BaseModel):
@@ -31,6 +57,29 @@ class ProfileUpdate(BaseModel):
 class PasswordChange(BaseModel):
     """改密码：必须验证旧密码。"""
     old_password: str = Field(..., min_length=1, max_length=64)
+    new_password: str = Field(..., min_length=6, max_length=64)
+
+
+class EmailIn(BaseModel):
+    """绑定邮箱 / 找回密码时填的邮箱。长度上限与 users.email 一致。"""
+    email: str = Field("", max_length=128)
+
+
+class EmailBindIn(EmailIn):
+    """绑定 / 修改找回密码的邮箱：**要当前密码**。
+
+    ★ 2026-11-20 审计：这条原来是只给邮箱就改，于是「改密码要旧密码」这道门
+      可以绕过去 —— 拿到一枚 token 的人先绑自己的邮箱，再走「忘记密码」收码
+      重设，全程不需要旧密码。邮箱是**账号的找回凭据**，改它必须和改密码同级：
+      都要求证明「你是本人」。
+    """
+    password: str = Field("", max_length=64)
+
+
+class ResetPasswordIn(BaseModel):
+    """凭邮箱验证码重设密码。两次新密码由前端比，后端只收一次。"""
+    email: str = Field("", max_length=128)
+    code: str = Field("", max_length=16)
     new_password: str = Field(..., min_length=6, max_length=64)
 
 
@@ -79,19 +128,39 @@ class CourseIn(BaseModel):
     所以这里**丢掉一个坏坐标比让整批保存失败要好得多**。
     """
     date: str = Field(..., description="YYYY-MM-DD")
-    type: str = "course"              # course=课程 / activity=活动
+    type: str = Field("course", max_length=8)   # course=课程 / activity=活动
     slot_order: Optional[int] = 0     # 对应 time_slots.order_no；活动可为 0
-    start: str = ""                   # "08:10"
-    end: str = ""                     # "08:55"
-    name: str
-    teacher: str = ""
-    location: str = ""                # 教室，如 "博文楼-301"
-    building: str = ""                # 教学楼，如 "博文楼"
+    start: str = Field("", max_length=8)        # "08:10"
+    end: str = Field("", max_length=8)          # "08:55"
+    # 这些 max_length 必须与 `models/orm.py::Course` 的列宽一致。
+    #   SQLite 不校验 VARCHAR 长度，写 300 字的课名也能成功；换到 MySQL 就是
+    #   `1406 Data too long for column 'name'` → 500，而且整批课表都存不进去。
+    #   在入口挡住，两种库的行为才一致。
+    name: str = Field(..., max_length=64)
+    teacher: str = Field("", max_length=32)
+    location: str = Field("", max_length=64)    # 教室，如 "博文楼-301"
+    building: str = Field("", max_length=32)    # 教学楼，如 "博文楼"
     # 上课周次原始串（如 "2-3,6-8周(全部)"）。**空 = 每周都上**。
     # 与 ImportedCourse.weeks 同名同义，前端导入/保存时原样来回带。
-    weeks: str = ""
+    weeks: str = Field("", max_length=128)
     lng: Optional[float] = None       # 教学楼经度（由前端按教学楼自动带出）
     lat: Optional[float] = None       # 教学楼纬度
+
+    @field_validator("date")
+    @classmethod
+    def _valid_date(cls, v):
+        """上课日期必须是 YYYY-MM-DD。
+
+        ★ 原来这一格完全不校验：`{"date": "2026-13-40"}` 也能存进库。
+          后果是**静默**的 —— 前端 `weekdayOf()` 算出 NaN，那一条在页面上
+          永远不出现（等于课丢了），而「沿用上周」读它时会
+          `date.fromisoformat` 抛 ValueError，整个接口 500。
+          在入口挡住，错误才落在提交那一刻、还能指名是哪一条。
+        """
+        s = norm_date(v)
+        if not s:
+            raise ValueError("上课日期格式应为 YYYY-MM-DD")
+        return s
 
     @field_validator("lng", "lat", mode="before")
     @classmethod
@@ -133,7 +202,22 @@ class CourseIn(BaseModel):
 
 
 class TimetableUpdate(BaseModel):
-    courses: List[CourseIn]
+    """整表保存：`start`/`end` 是这次提交**覆盖**的日期区间。
+
+    ★ 为什么不能只靠 courses 推区间：用户把某天最后一门课
+      删掉之后，提交里就没有那天的日期了 —— 推出来的区间不含它，服务端不会删，
+      刷新后那门课又回来了；把**整段都删空**时更直接：courses=[] → 一天都推不出来
+      → 一个字节都不会删。前端本来就知道自己在看哪一段（整个学期），由它说清楚。
+     不传时仍按老口径（用课程里最小/最大日期）兜底，老客户端不受影响。
+    """
+    courses: List[CourseIn] = []
+    start: str = ""
+    end: str = ""
+
+    @field_validator("start", "end")
+    @classmethod
+    def _span(cls, v):
+        return v if v is None else norm_date(v)
 
 
 class ImportImageIn(BaseModel):
@@ -168,7 +252,7 @@ class ImportedCourse(BaseModel):
     #   ① 每行一个小节（数字 1..12 连续，每个数字都可能出现课）
     #      -> span = 1
     #   ② 「一大节两行」（课名行 + 教室行，课程单元格上下合并）
-    #      -> 节次列的 1、2 属于同一大节的两个小节，课程占 2 格，span = 2
+    #      -> 节次列的 1、2 是同一大节的两个小节，课实际占 2 格，span = 2
     #
     #   模板 ② 如果按 1 导入，课会落到第一、三、五…节上，用户看到的是
     #   「每格只有一节、隔一格才有课」，与课表上「连堂两节」的观感不符。
@@ -211,19 +295,6 @@ class ImportSheetOut(BaseModel):
     slots: List[int] = []             # 表格里出现的节次数
 
 
-class TimetableImportIn(BaseModel):
-    """确认导入：前端把（用户已补全的）识别结果落库。"""
-    courses: List[CourseIn]
-
-
-class InheritRequest(BaseModel):
-    """「沿用上周」：把 source 区间（上周一~上周日）的课程+活动复制到 target 区间。"""
-    source_start: str                 # 上周一 YYYY-MM-DD
-    source_end: str                   # 上周日 YYYY-MM-DD
-    target_start: str                 # 目标周一 YYYY-MM-DD
-    target_end: str                   # 目标周日 YYYY-MM-DD
-
-
 class TimeSlotOut(BaseModel):
     order_no: int
     label: str
@@ -238,19 +309,33 @@ class TimeSlotOut(BaseModel):
 
 
 class PlanCourse(BaseModel):
-    """前端传来的单条课表记录（只带生成计划需要的字段）。"""
+    """前端传来的单条课表记录（只带生成计划需要的字段）。
+
+    ★★★ **planner.py 里读到的每个字段都必须在这里声明**。
+      这条规则已经出现过两次，每次都是同一个形状：
+        · 2026-10-20 漏了 `weeks` → `_course_on_date` 读不到周次，
+          「下周六有没有钢琴课」答错；
+        · 2026-10-23 漏了 `teacher` → `_quick_reply` 读 `c.teacher` 直接
+          AttributeError → **500**（只要前端带上课程列表就必现）。
+      根因是「Pydantic 模型不会因为多了个属性就报错，只会因为**少了**属性
+      在你读它的时候炸」。所以加字段的标准只有一个：
+      **planner.py 里出现过 `c.xxx` 就加一个 `xxx`**。
+    """
     date: str = ""
     type: str = "course"
     start: str = ""
     end: str = ""
     name: str = ""
+    # 任课教师：`quick_answer("course")` 答「谁教」要用。
+    #   前端不带就是空串（答案是"课表里没登记任课教师"，属实）。
+    teacher: str = ""
     building: str = ""
     location: str = ""
-    # ★ 上课周次的**原始串**（"2-3,6-8周(全部)"，空 = 每周都上）。
-    #   必须传上来：课表里的课是「每周重复」的 —— 库里一条 date=9/8 的课，
-    #   weeks 说明的那几周**每周二都要上**。后端算空档时如果只按 date 相等判断，
-    #   就会认为「9/8 之后全天空闲」，于是把上课时间当自习时间排进计划
-    #   （例如排出 14:50-15:35「预习计算机组成原理」，而那正是上课时段）。
+    # 周次：课「哪几周上」全在这一个字段里（date 只提供星期几）。
+    #   前端不传不报错，但漏了它 `_course_on_date` 会把这条当成"每周都上"，
+    #   问「下周六有没有钢琴课」就会答错。
+    #   这个字段与 planner.py 里的 `c.weeks` 是**一对**：那边照读、这边不声明，
+    #   只要前端带课表上来就 AttributeError → 500。
     weeks: str = ""
 
 
@@ -260,16 +345,17 @@ class PlanRequest(BaseModel):
     # 学生画像：让计划贴合「大学生」而不是泛泛而谈
     major: str = ""          # 专业
     grade: str = ""          # 年级（大一/大二…）
-    # ⚠️ 关键字段：前端**主动上传当前课表**。
-    #    该字段为空时后端只能读取 Course 表；若用户刚导入/编辑尚未保存，
-    #    或仅临时生成一次，数据库中无数据，模型会回答「你还没有添加任何课程」。
-    #    因此以「前端传入的课表」为准，数据库仅作兜底（前端未传时读取）。
+    # 关键字段：前端**主动把课表传上来**。
+    #    早期这里是空的，后端只能去数据库读 Course 表 —— 结果是
+    #    「用户刚导入/刚编辑、还没点保存」或「只想临时生成一次」时，
+    #    数据库里没数据，AI 看到的是空课表，于是回答「你还没有添加任何课程」。
+    #    现在改为「前端传什么就用什么」，数据库只作为兜底（前端没传时才读）。
     courses: List[PlanCourse] = []
-    # ★ 学业规划页为**对话式**，因此需要"此前说了什么"。
+    # 学业规划页改成**对话式**，于是有了"原先说了什么"。
     #   形如 `[{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]`，
     #   由前端把**当前这条之前**的消息发上来（当前这条在 goal 里，别重复发）。
-    #   ⚠️ 后端只用其中的 **user 原话**（见 routers/planner.py 的说明）：
-    #      计划正文动辄两三千字，把此前的 assistant 全文回灌既贵又没用。
+    #   后端只用其中的 **user 原话**（见 routers/planner.py 的说明）：
+    #      计划正文动辄两三千字，把原先的 assistant 全文回灌既贵又没用。
     history: List[dict] = []
 
 
@@ -277,62 +363,45 @@ class AgentStep(BaseModel):
     """Agent 的一次工具调用（用于在前端展示「它到底干了什么」）。
 
     Agent 和「黑盒问答」最直观的区别就在这里：调用过程对用户可见 ——
-    「先查课表 → 再算这 7 天空档 → 查看天气 → 生成计划」。
-
-    ⚠️ **这里是白名单，不是说明**：后端往 trace 里塞的每个键都必须在这里声明，
-    否则 pydantic 会静默丢掉（响应体里看不见，也不报错）。
+    「先查了你的课表 → 又算了这 7 天的空档 → 顺手看了下天气 → 才动笔」。
     """
     tool: str                       # 工具名，如 find_free_slots
     args: dict = {}                 # 模型传进来的参数
-    ok: bool = True                 # 工具是否执行成功
+    ok: bool = True                 # 是否执行成功
     summary: str = ""               # 一句话结果摘要（给人看，不是原始 JSON）
     # 检索类工具专用：`ok` 说的是「跑通没有」，`hit` 说的是「有没有这一条」。
     # 两者必须分开 —— 查过但没收录也是成功执行，可它不该画成绿勾。
     hit: bool = True
     # 命中的原文片段（source / section / text），前端折进「查看依据」，
     # 让学生能核对答案出自哪一段，而不是只看一句「命中 2 篇」。
+    #
+    # 这里是白名单：往 trace 里塞的键必须在这声明，pydantic 会静默丢掉其余字段
+    #    （`hit` 原先就是这样丢的 —— 前端画不出灰点，拒答和查到长得一样）。
     snippets: List[dict] = []
-
-
-class PlanAction(BaseModel):
-    """回答下面那一个可点的去处（不是「继续问」的胶囊，是真的跳页）。
-
-    ★ 为什么不让模型自己写 Markdown 链接：模型写 `[去情绪陪伴](emotion-chat.html)`
-      会出现三种毛病 —— 链接地址瞎编（写个不存在的页面）、文案一版一个样、
-      而且 `.plan-text` 只认 `**加粗**`，链接根本渲染不出可点的效果。
-      因此由后端给结构化字段、前端按同一套样式渲染。
-
-    ⚠️ 与 `AgentStep` 同理：**这里是白名单**，多塞的键会被 pydantic 静默丢掉。
-    """
-    # 按钮上的字，如「去「情绪陪伴」聊聊」
-    label: str
-    # 站内相对地址（可带 query），如 `emotion-chat.html?ask=...`
-    href: str
-    # 按钮下面那行小字：说清点过去会发生什么，别让用户猜
-    hint: str = ""
 
 
 class PlanResponse(BaseModel):
     plan: str
-    # ⚠️ 默认空列表：AI 不可用、降级到本地规则计划时这里就是空的，
+    # 默认空列表：AI 不可用、降级到本地规则计划时这里就是空的，
     #    前端据此决定要不要渲染「Agent 调用记录」那一段（空的不该显示一个空框）。
     trace: List[AgentStep] = []
-    # ★ 本次对话的 token 用量与折算成本（见 services/usage.py）。
-    #   默认 None —— 降级路径（没调模型）就是没有，前端不该显示「消耗 0 token」。
-    #   前端不读它也不影响任何东西，纯附加信息；评测脚本靠它拿到真实成本。
-    usage: Optional[Dict[str, Any]] = None
-    # ★ 回答下面的跳转按钮（目前只有情绪类回答会带）。
-    #   默认 None —— 绝大多数回答没有"下一步该去哪个页面"，硬给一个只会分散注意力。
-    action: Optional[PlanAction] = None
 
 
 class ChatIn(BaseModel):
     message: str
     history: List[dict] = []
+    # 「换一句」时带上用户觉得没接住的那条回复。**只在它确实出现在 history 里时才生效**
+    # （见 emotion.py 的 _safe_avoid）—— 否则这就是一个能把任意文字塞进系统提示词的入口。
+    avoid: str = ""
 
 
 class ChatOut(BaseModel):
     reply: str
+    # 危机档位（"" / high / ideation / third_party）。前端据此渲染求助卡，
+    #   把热线做成可点的 tel: 按钮 —— 这类信息必须能被一眼看到，不能埋在正文里。
+    #   这两个字段是白名单：不在这里声明，pydantic 会静默丢掉。
+    crisis: str = ""
+    resources: List[dict] = []
 
 
 class AssessIn(BaseModel):
@@ -342,45 +411,105 @@ class AssessIn(BaseModel):
        分数由后端按量表重新算，否则改一下请求体就能伪造「我很健康」。
     """
     scale: str = "phq-lite"
-    answers: List[int] = []          # 各题分值
+    answers: List[int] = []          # 各题分值（DISC 的答案是"选哪两个词"，不入库）
 
 
 class AssessOut(BaseModel):
     result: dict
 
 
+# ---- 心情日历 --------------------------------------------------------
+# 这份白名单是**前后端唯一口径**：前端 js/mood-data.js 的 MOOD_KEYS 必须一字不差。
+# 为什么不让前端随便传字符串：心情是有限集合，自由文本会让「按月统计开心天数」
+# 这类事做不了，而且前端一旦改了 key（比如 happy -> joy），老数据就读不出来了。
+MOOD_KEYS = ("happy", "excited", "grateful", "calm", "meh", "bored",
+             "tired", "shy", "confused", "sad", "anxious", "angry")
+
+
+class MoodIn(BaseModel):
+    """记录某一天的心情。day 是**本地日期**（前端算好），不是时间戳。"""
+    day: str
+    mood: str
+
+    @field_validator("day")
+    @classmethod
+    def _day(cls, v: str) -> str:
+        s = norm_date(v)
+        if not s:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        return s
+
+    @field_validator("mood")
+    @classmethod
+    def _mood(cls, v: str) -> str:
+        s = str(v or "").strip().lower()
+        if s not in MOOD_KEYS:
+            raise ValueError("未知的心情")
+        return s
+
+
+class MoodOut(BaseModel):
+    day: str
+    mood: str
+
+
+class MoodListOut(BaseModel):
+    days: int
+    count: int
+    items: List[MoodOut]
+
+
+# ---- 心情记录（每天一段话） ------------------------------------------
+# 上限 500 字：长于一屏就没人读了，而且这一栏的用法是"记两笔"，
+# 不是写日记。前端 textarea 的 maxlength 与这里必须是同一个数。
+NOTE_MAX_LEN = 500
+
+
+class MoodNoteIn(BaseModel):
+    """写某一天的心情记录。day 与 MoodIn 同口径（本地日期字符串）。"""
+    day: str
+    text: str
+
+    @field_validator("day")
+    @classmethod
+    def _day(cls, v: str) -> str:
+        s = norm_date(v)
+        if not s:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        return s
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        s = str(v or "").strip()
+        if not s:
+            raise ValueError("内容不能为空")
+        if len(s) > NOTE_MAX_LEN:
+            raise ValueError(f"最多 {NOTE_MAX_LEN} 字")
+        return s
+
+
+class MoodNoteOut(BaseModel):
+    day: str
+    text: str
+    updated_at: str = ""
+
+
+class MoodNoteListOut(BaseModel):
+    count: int
+    items: List[MoodNoteOut]
+    # 有记录的**所有日期**（升序，只有日期不带正文）。
+    # 列表本身只给最近 N 条；但心情日历能翻到很久原先，点那一天时要能知道
+    # 「这天写过没有」—— 否则旧记录一律显示成空白，用户会以为丢了。
+    days: List[str] = []
+
+
 class NavIn(BaseModel):
     origin: str                      # "lng,lat"
     destination: str                 # "lng,lat"
 
-class FeedbackIn(BaseModel):
-    kind: str = "suggest"        # suggest / bug / ux / other（未知值回落成 other）
-    content: str = ""
-    contact: str = ""            # 可选
-    page: str = ""               # 页面标识（account / emotion / plan …），不传完整 URL
 
-
-class FeedbackOut(BaseModel):
-    id: int
-    kind: str = "other"
-    kindLabel: str = ""
-    content: str = ""
-    contact: str = ""
-    page: str = ""
-    createdAt: str = ""          # ISO8601（UTC，带 Z）
-    username: str = ""           # 仅管理员列表里有值
-    # 管理员回复：空串 = 还没回复。前端据此决定是否显示「已回复」标记 ——
-    # 不额外传 status，避免"有回复但状态还是待处理"这种对不上的情况。
-    reply: str = ""
-    repliedAt: str = ""
-
-
-class FeedbackReplyIn(BaseModel):
-    """管理员回复。允许空串 = **撤回回复**（改回未回复状态）。"""
-    reply: str = ""
-
-
-# ---- 食堂档口（公开只读参考数据）--------------------------------------
+# ---- 食堂档口（参考数据，公开只读）----------------------------------
 
 class StallOut(BaseModel):
     id: int
@@ -402,7 +531,7 @@ class CanteenBrief(BaseModel):
     stallCount: int = 0
     # 列表页要「一眼看出这个食堂有什么」，两样都从档口表里取，不做新采集：
     #   covers = 前三个档口照片（卡片版式拼一张封面；没有照片时是空列表）
-    #   top    = 前三个档口名（列表版式下面那行）
+    #   top    = 前三个档口名（列表版式下面那行「馋小玥 · 水果超人 · …」）
     covers: List[str] = []
     top: List[str] = []
 
@@ -418,3 +547,320 @@ class CanteenDetailOut(BaseModel):
     floors: int = 1
     note: str = ""
     stalls: List[StallOut] = []
+
+
+# ---- 情绪趋势 --------------------------------------------------------
+
+class TrendPoint(BaseModel):
+    at: str                          # ISO8601（UTC，带 Z；前端转本地时区显示）
+    depression: int                  # 抑郁维度 0..12
+    anxiety: int                     # 焦虑维度 0..12
+    overall: int                     # = max(depression, anxiety)，与前端口径一致
+
+
+class TrendOut(BaseModel):
+    days: int
+    maxScore: int = 12
+    count: int = 0
+    points: List[TrendPoint] = []
+
+
+# ---- 测评记录（按量表取历史，SCL-90 用）----------------------------------
+#
+# 为什么不在 TrendPoint 上扩展：SCL-90 是 1~5 的均分 + 十项因子，和 PHQ 的
+# 0~27 总分不是一把尺子，硬塞进同一条曲线只会误导。所以另给一个「纯记录」的口子：
+# 只回每次测评自己那几个数（总分 / GSI / 阳性项目 / 等级），前端按量表分栏展示。
+
+class AssessHistoryItem(BaseModel):
+    at: str                          # ISO8601（UTC，带 Z）
+    scale: str
+    total: int = 0                   # SCL-90 总分 90~450
+    gsi: float = 0                   # 总均分 1~5
+    positive: int = 0                # 阳性项目数（≥2 分的题）
+    level: str = ""                  # 平稳 / 轻度 / 中度 / 偏重
+    max: int = 450
+
+
+class AssessHistoryOut(BaseModel):
+    scale: str
+    days: int
+    count: int = 0
+    items: List[AssessHistoryItem] = []
+
+
+# ---- 首页「一句」（AI 生成的短句）--------------------------------------
+# 一次给几条、前端排队展示 —— 每点一次「换一句」就调一次模型太贵，
+# 生成的这批用完了再取下一批。
+
+class QuoteOut(BaseModel):
+    quotes: List[str] = []
+    source: str = "local"            # ai = 模型生成；local = 兜底文案
+
+
+# ---- 待办 ------------------------------------------------------------
+#
+# 待办 = **没有时间点**的一件事。一旦定了日期 + 节次，它就「放进时间表」
+# 变成一条 activity（见 routers/todo.py），这里用 placed / placed_label 回显那次转化。
+# 刻意**没有** priority / 逾期 / 连续天数 这类字段 —— 那是待办 App 的标准套路，
+#    但会把"没做完"变成压力源，和情绪陪伴的定位打架。
+
+class TodoIn(BaseModel):
+    """新建待办。
+
+    ⚠️ **没有 source 字段**：这个接口只服务前端，写进去的一律是 `source="user"`。
+    `source="agent"` 由 学业规划的工具直接落库（见 services/study_agent.py）——
+    让客户端自己声称「这条是 AI 建的」是在往数据里写谎话。
+    """
+    title: str = Field(..., max_length=128)
+    note: str = Field("", max_length=500)
+    due_date: str = ""              # "YYYY-MM-DD"，空 = 没有截止
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s:
+            raise ValueError("待办内容不能为空")
+        return s
+
+    @field_validator("due_date")
+    @classmethod
+    def _due(cls, v: str) -> str:
+        return norm_date(v)
+
+
+class TodoPatchIn(BaseModel):
+    """局部更新：**只改传上来的字段**（None = 不动）。
+
+    ⚠️ 长度上限必须和 `TodoIn` 一致：原来只写了
+       `Optional[str]`，POST 会被 422 挡住、PATCH 却能把 10 万字写进库；
+       换成 MySQL 就是 `1406 Data too long` → 500。
+    """
+    title: Optional[str] = Field(None, max_length=128)
+    note: Optional[str] = Field(None, max_length=500)
+    due_date: Optional[str] = None
+    done: Optional[bool] = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_blank(cls, v):
+        if v is None:
+            return v
+        s = v.strip()
+        if not s:
+            raise ValueError("待办内容不能为空")
+        return s
+
+    @field_validator("due_date")
+    @classmethod
+    def _due(cls, v):
+        return v if v is None else norm_date(v)
+
+
+class TodoPlaceIn(BaseModel):
+    """「放进时间表」：定了日期与节次，待办就变成时间表里的一条活动。"""
+    date: str
+    slot_order: int
+
+    @field_validator("date")
+    @classmethod
+    def _d(cls, v: str) -> str:
+        s = norm_date(v)
+        if not s:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+        return s
+
+
+class TodoOut(BaseModel):
+    id: int
+    title: str
+    note: str = ""
+    due_date: str = ""
+    done: bool = False
+    done_at: str = ""
+    source: str = "user"
+    placed: bool = False            # 是否已放进时间表（时间表里那条被删了就回到 False）
+    placed_label: str = ""          # 形如「10-20 第 3 节 08:10-08:55」
+    created_at: str = ""
+
+
+class TodoSuggestOut(BaseModel):
+    """给「放进时间表」用的建议时段。
+
+    `reason` 是给人看的一句话，说明为什么建议这个时段（**必须能解释**，
+    不能只给一个数字 —— 用户凭什么信它）。
+    """
+    date: str = ""
+    slot_order: int = 0
+    slot_label: str = ""
+    start: str = ""
+    end: str = ""
+    free_minutes: int = 0
+    reason: str = ""
+    free: List[dict] = []
+
+
+class PlanChatIn(BaseModel):
+    """学业规划对话的**整体覆盖写**。
+
+    只收一屏对话的完整快照，不做逐条增删 —— 对话是有序的，
+    逐条同步要处理乱序到达、重复写入、中间删除，成本远大于收益。
+
+    ⚠️ 元素类型写成 `Any` 而不是 `dict`：这份数据来自 localStorage，
+       是可以被 F12 改坏的。写成 `dict` 的话，混进一个字符串就整单 422，
+       而 `_clean_plan_messages()` 本来就会把不像样的条目逐条丢掉。
+       与 `norm_date()` 同一个取舍：**脏条目丢掉，比整个请求失败友好**。
+    """
+    messages: List[Any] = []
+
+
+class PlanChatOut(BaseModel):
+    messages: List[dict] = []
+
+# ---- 意见反馈 ---------------------------------------------------------
+#
+# 为什么 `content` 在 schema 里写 `max_length=1000`、同时在路由里再 strip 一次：
+#   前端 textarea 的 maxlength 只是提示，F12 能改掉；真正的边界必须在后端。
+#   留 1000 字：够写清一个问题，又不至于让人把整篇日记贴进来
+#   （这是反馈通道，不是情绪记录的第二个入口）。
+#
+# 为什么 `kind` 不做 Literal 枚举：新增一个类型（比如「内容不适」）时，
+#   Literal 会让老前端直接 422；路由里做白名单回落成 "other" 更宽容。
+
+class FeedbackIn(BaseModel):
+    # 长度必须与 orm.Feedback 的列宽一致（content 是 Text，其余是 VARCHAR）。
+    #   `content` 的 1000 在注释里写了两轮、实现里一直没加：
+    #   SQLite 收 10 万字没问题，MySQL 上是 `1406 Data too long` → 500。
+    kind: str = Field("suggest", max_length=16)   # suggest / bug / ux / other
+    content: str = Field("", max_length=1000)
+    contact: str = Field("", max_length=64)       # 可选
+    page: str = Field("", max_length=32)          # 页面标识，不传完整 URL
+
+
+class FeedbackOut(BaseModel):
+    id: int
+    kind: str = "other"
+    kindLabel: str = ""
+    content: str = ""
+    contact: str = ""
+    page: str = ""
+    createdAt: str = ""          # ISO8601（UTC，带 Z）
+    username: str = ""           # 仅管理员列表里有值
+    # 管理员回复：空串 = 还没回复。前端据此决定是否显示「已回复」标记 ——
+    # 不额外传 status，避免"有回复但状态还是待处理"这种对不上的情况。
+    reply: str = ""
+    repliedAt: str = ""
+
+
+class FeedbackReplyIn(BaseModel):
+    """管理员回复。允许空串 = **撤回回复**（改回未回复状态）。"""
+    reply: str = Field("", max_length=1000)
+
+
+# ---- 失物招领 ---------------------------------------------------------
+#
+# 和反馈同一条取舍：`kind` 不用 Literal，未知值在路由里回落 —— 老前端
+# 不会因为后端多了一个类型就 422。
+
+class LostItemIn(BaseModel):
+    kind: str = "lost"           # lost（寻物）/ found（拾获）
+    title: str = ""
+    detail: str = ""
+    place: str = ""              # 地点（自由文本，「图书馆三楼」也收）
+    contact: str = ""            # 可选；只在本人与管理员视角返回
+    images: List[str] = []       # 上传接口返回的相对 URL，最多 3 个
+
+
+class LostStatusIn(BaseModel):
+    """0/1 两态：open = 还在找 / 还没被领走，closed = 已解决。"""
+    status: str = "closed"
+
+
+class LostRecognizeIn(BaseModel):
+    """识别一张已上传的图片（只传相对 URL，不重复传图片本体）。"""
+    url: str = ""
+
+
+class LostRecognizeOut(BaseModel):
+    ok: bool = False
+    title: str = ""
+    detail: str = ""
+    reason: str = ""          # ok=false 时给用户看的原因（说人话）
+
+
+class LostReviewIn(BaseModel):
+    """管理员审核。approved = 通过并公开；pending = 撤回审核（重新藏起来）。"""
+    review: str = "approved"
+
+
+class LostItemOut(BaseModel):
+    id: int
+    kind: str = "lost"
+    kindLabel: str = ""
+    title: str = ""
+    detail: str = ""
+    place: str = ""
+    # contact 只有「本人 + 管理员」看得到：公共列表里恒为空，
+    # 前端据此显示「联系方式仅本人与管理员可见」。
+    contact: str = ""
+    contactVisible: bool = False
+    status: str = "open"
+    # 审核状态：pending 未审核 / approved 已审核（用户侧只在「我的发布」里有意义）
+    reviewStatus: str = "approved"
+    reviewLabel: str = "已审核"
+    images: List[str] = []
+    mine: bool = False
+    byAdmin: bool = False
+    username: str = ""           # 仅管理员列表里有值
+    createdAt: str = ""          # ISO8601（UTC，带 Z）
+    closedAt: str = ""
+    # 「我对这条的认领申请到了哪一步」："" / applied / accepted / rejected。
+    # 公告板卡片据此显示「已申请，等对方确认」「已通过，联系方式见下」。
+    myClaim: str = ""
+    # 系统那份申请的 id。撤回 / 在小窗里展示状态要用 —— 只有 itemId 的话
+    # 前端还得再查一遍 /my-claims 才能拿到 claim_id。
+    myClaimId: int = 0
+    # 有几个人在等发布者确认。只有发布者与管理员看得到（别人恒为 0）。
+    claimCount: int = 0
+    # 已经处理过（通过/婉拒）的份数。角标只数待处理，但处理完的不能就此消失 ——
+    # 否则发布者婉拒完会看到「还没有人申请」，申请人却显示「被婉拒」。
+    handledCount: int = 0
+
+
+class LostClaimIn(BaseModel):
+    """提交认领申请：一句线索 + 自己的联系方式。
+
+    ★ 联系方式是**必填**的：这套机制的全部意义就是让发布者能找到申请人，
+      不填等于发了一条「我想认领」却让人无法回复。
+    """
+    message: str = ""
+    contact: str = ""
+
+
+class LostClaimStatusIn(BaseModel):
+    """发布者处理申请：accepted = 是我的 / rejected = 不是我的。"""
+    status: str = ""
+
+
+class LostClaimOut(BaseModel):
+    """一条认领申请。
+
+    contact / ownerContact 的可见性由路由决定，这里只是载体：
+      · 申请人的 `contact`：发布者、管理员、申请人自己看得到；
+      · 发布者的 `ownerContact`：只在 accepted 之后发给申请人。
+    """
+    id: int
+    itemId: int
+    itemTitle: str = ""
+    itemKind: str = "lost"
+    itemPlace: str = ""
+    message: str = ""
+    contact: str = ""
+    status: str = "applied"
+    statusLabel: str = ""
+    mine: bool = False            # 这条申请是系统发出的
+    owner: bool = False           # 系统是这条启事的发布者（前端据此显示 通过/婉拒）
+    username: str = ""            # 申请人名字：只给发布者与管理员
+    ownerContact: str = ""        # 发布者的联系方式：accepted 后才下发
+    createdAt: str = ""
+    handledAt: str = ""

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>管理主页 · 小Y同学</title>
+  <meta name="description" content="小Y同学管理后台主页：全站概览与数据 / 反馈 / 失物招领入口。">
+  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+</head>
+<body>
+  <!--    管理员主页。
+      为什么需要它：此前管理员一登录直接落在数据大屏上 —— 那里只有数字
+      要回反馈或审核启事得从顶栏找。主页给的是「进门先看一眼」：
+      四个数字 + 三张入口卡，和用户主页一个节奏。
+
+    账号管理已整体删除（原话「账号管理页面不要了」），这一页只有
+      数据 / 反馈 / 失物招领三件事。
+
+    这一页是**管理视角**：顶栏第一项「主页」高亮；管理员点「进入用户视图」
+      落的是 index.html?view=user，那一边的「返回主页」才回用户主页。
+
+    第二轮（「优化一下管理员主页」）改的是「一眼能不能看完」：
+      时段问候 + 今天几号、入口卡挂待办数、数字滚一次、底部补近 7 天趋势
+      —— 此前首页下半屏空着一大片，四个存量数字也答不了「最近有没有人在用」。
+-->
+  <main id="main" class="container adm adm-home">
+    <header class="adm-head">
+      <div class="adm-head-main">
+        <p class="ah-eyebrow" id="ah-date">今天</p>
+        <h1 class="adm-title"><span id="ah-greet">你好</span>，<span id="ah-name">管理员</span></h1>
+        <p class="adm-sub" id="ah-sub">管理后台：全站数据、学生反馈、失物招领审核，都从这里进。</p>
+      </div>
+      <div class="adm-head-actions">
+        <span class="adm-live" id="adm-live" data-state="wait">
+          <i class="adm-dot" aria-hidden="true"></i>
+          <span id="adm-live-text">连接中…</span>
+        </span>
+        <a class="btn ghost sm" href="index.html?view=user">
+          <span class="h-ico" data-icon="user" data-icon-size="15"></span> 进入用户视图
+        </a>
+      </div>
+    </header>
+
+    <div class="card" id="ad-denied" hidden>
+      <h2 class="acc-title">没有访问权限</h2>
+      <p class="muted acc-note-top" id="ad-denied-msg">这个页面只有管理员账号可以打开。</p>
+      <a class="btn ghost sm" href="index.html">回到主页</a>
+    </div>
+
+    <div id="ah-body" hidden>
+      <!-- 四个数字：能一眼回答「有多少人在用、今天有没有事要做」。
+           第三、四项是**待办量**，不是总量 —— 管理员进门关心的是
+              「还有几条没处理」，累计总量在数据大屏里看。
+-->
+      <section class="stats stats-4" id="ah-stats" aria-label="全站概览">
+        <div class="stat">
+          <div class="s-ico" data-icon="user" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-users">—</div>
+            <div class="s-label">注册用户</div>
+            <div class="s-sub" id="ah-users-sub">全站学生账号</div>
+          </div>
+        </div>
+        <div class="stat">
+          <div class="s-ico" data-icon="sparkle" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-new">—</div>
+            <div class="s-label">近 7 天新增用户</div>
+            <div class="s-sub" id="ah-new-sub">按注册时间算</div>
+          </div>
+        </div>
+        <div class="stat">
+          <div class="s-ico" data-icon="chat" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-feedback">—</div>
+            <div class="s-label">反馈待回复</div>
+            <div class="s-sub" id="ah-feedback-sub">收到的意见还没回</div>
+          </div>
+        </div>
+        <div class="stat">
+          <div class="s-ico" data-icon="inbox" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-review">—</div>
+            <div class="s-label">启事待审核</div>
+            <div class="s-sub" id="ah-review-sub">通过后才上公告板</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 入口卡是 <a> 而不是 div+onclick：右键新开一页、中键、读屏的
+           「链接列表」都直接能用，不用再补 role/tabindex/键盘事件。
+           三张卡**同一个配色**（品牌靛蓝），不再一卡一色 —— 后台是干活的地方，
+           三色并排（靛蓝/琥珀/青绿）看着像三个入口来自三个系统。
+-->
+      <section class="features" aria-label="管理功能">
+        <a class="card feature admin" href="admin.html">
+          <div class="ico" data-icon="target" data-icon-size="26"></div>
+          <h2>实时数据</h2>
+          <p>用户、时间表、测评、反馈的全站曲线，每 15 秒自己刷新。</p>
+          <div class="go">进入 <span aria-hidden="true">→</span></div>
+          <span class="fnum" aria-hidden="true">01</span>
+        </a>
+
+        <a class="card feature admin" href="admin-feedback.html">
+          <div class="ico" data-icon="chat" data-icon-size="26"></div>
+          <h2>用户反馈</h2>
+          <p>学生提交的意见与问题，一条条回复掉，回复后对方能看到。</p>
+          <div class="go">进入 <span aria-hidden="true">→</span></div>
+          <span class="ah-badge" id="ah-badge-fb" hidden></span>
+          <span class="fnum" aria-hidden="true">02</span>
+        </a>
+
+        <a class="card feature admin" href="admin-lostfound.html">
+          <div class="ico" data-icon="inbox" data-icon-size="26"></div>
+          <h2>失物招领</h2>
+          <p>学生发的寻物 / 拾获启事，审核通过后才上公告板。</p>
+          <div class="go">进入 <span aria-hidden="true">→</span></div>
+          <span class="ah-badge" id="ah-badge-lf" hidden></span>
+          <span class="fnum" aria-hidden="true">03</span>
+        </a>
+      </section>
+
+      <!-- 近 7 天：数据大屏里有完整曲线，这里只要「有没有人在用」这一层。
+           三条线各按自己的峰值归一 —— 三条共用一根纵轴的话，注册量几十、
+           测评量个位数，后两条会被压成一条平线，看着像「没人做测评」。 -->
+      <section class="card ah-trend" id="ah-trend" aria-labelledby="ah-trend-h" hidden>
+        <div class="ah-trend-head">
+          <div>
+            <h2 id="ah-trend-h">近 7 天</h2>
+            <p class="ah-trend-sub" id="ah-trend-range">每天新增与使用量</p>
+          </div>
+          <a class="ah-more" href="admin.html">完整数据 <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="ah-sparks">
+          <div class="ah-spark" data-key="users">
+            <div class="ah-spark-top">
+              <span class="ah-spark-t">新增用户</span>
+              <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
+            </div>
+            <div class="ah-bars" role="img" aria-label="近 7 天新增用户"></div>
+            <div class="ah-days" aria-hidden="true"></div>
+          </div>
+          <div class="ah-spark" data-key="plans">
+            <div class="ah-spark-top">
+              <span class="ah-spark-t">学业规划对话</span>
+              <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
+            </div>
+            <div class="ah-bars" role="img" aria-label="近 7 天学业规划对话"></div>
+            <div class="ah-days" aria-hidden="true"></div>
+          </div>
+          <div class="ah-spark" data-key="assess">
+            <div class="ah-spark-top">
+              <span class="ah-spark-t">测评完成</span>
+              <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
+            </div>
+            <div class="ah-bars" role="img" aria-label="近 7 天测评完成"></div>
+            <div class="ah-days" aria-hidden="true"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261126a"></script>
+  <script src="js/icons.js?v=20261126a"></script>
+  <script src="js/common.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script src="js/admin-home.js?v=20261126a"></script>
+</body>
+</html>

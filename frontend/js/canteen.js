@@ -45,8 +45,9 @@ const switchEl = document.getElementById("view-switch");
    数据里只有 signature 这一个可靠字段，所以只认它。
    顺序就是优先级 —— 「卤肉饭」先命中「饭」，「烧腊饭」也是饭；
    「烧腊」没有饭字才落到卤味。写反了不会报错，只会把类别分得莫名其妙。
-   ⚠️ 「面」要排除「面包」：包子和面包是两回事。
-   ============================================================ */
+   「面」要排除「面包」：包子和面包是两回事。
+   ============================================================
+*/
 const CATS = [
   { key: "hot", label: "麻辣烫", re: /麻辣烫|香锅|火锅|冒菜|猪肚鸡/ },
   { key: "burger", label: "汉堡炸鸡", re: /汉堡|炸鸡|鸡排/ },
@@ -95,11 +96,24 @@ function skeletonHtml() {
   return `<div class="canteen-list">${row.repeat(5)}</div>`;
 }
 
+/*拼进 CSS `url('...')` 的地址。
+
+ 只在 HTML 层转义是不够的：`escapeHtml` 把 ' 变成 &#39;，
+   而浏览器解析属性时会**先解码实体**，交给 CSS 的仍然是单引号 —— 足以提前
+   闭合 `url('`。所以这里再把引号和括号百分号编码（URL 里本来就该编码）。
+   现在的值来自静态 canteens.json 没有引号，但这是"数据一改就中招"的写法。
+*/
+function cssUrl(u) {
+  return escapeHtml(String(u || ""))
+    .replace(/'/g, "%27").replace(/"/g, "%22")
+    .replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
 /** 一行用的封面（没有照片时退回同尺寸图标块，两种占位一样高，列表不会错位） */
 function coverHtml(c, cls) {
   const covers = Array.isArray(c.covers) ? c.covers : [];
   if (covers.length) {
-    return `<span class="${cls}" style="background-image:url('${escapeHtml(covers[0])}')"
+    return `<span class="${cls}" style="background-image:url('${cssUrl(covers[0])}')"
       role="img" aria-label="${escapeHtml(c.name)}档口照片"></span>`;
   }
   return `<span class="cc-ico" aria-hidden="true">${icon("food", 20)}</span>`;
@@ -148,7 +162,7 @@ function wallHtml() {
   const rest = LIST.filter((c) => c !== feat);
   const covers = (Array.isArray(feat.covers) ? feat.covers : []).slice(0, 3);
   const shots = covers.length
-    ? covers.map((src) => `<span class="cw-shot" style="background-image:url('${escapeHtml(src)}')"></span>`).join("")
+    ? covers.map((src) => `<span class="cw-shot" style="background-image:url('${cssUrl(src)}')"></span>`).join("")
     : `<span class="cw-shot cw-shot-empty" aria-hidden="true">${icon("food", 28)}</span>`;
   const top = (Array.isArray(feat.top) ? feat.top : []).filter(Boolean);
   const fn = Number(feat.stallCount) || 0;
@@ -189,7 +203,7 @@ function stallCard(s) {
   // ⚠️ 照片走 CSS 背景，**不做 <img>**：全站约定（图片都是装饰性背景，
   //    没有 <img> 就没有 alt 的适用场景，见 test_theme_guide.mjs 的反向守卫）
   const photo = s.photo
-    ? `<span class="stall-photo" style="background-image:url('${escapeHtml(s.photo)}')" role="img" aria-label="${escapeHtml(s.name)}门店照片"></span>`
+    ? `<span class="stall-photo" style="background-image:url('${cssUrl(s.photo)}')" role="img" aria-label="${escapeHtml(s.name)}门店照片"></span>`
     : `<span class="stall-photo is-empty" aria-hidden="true">${icon("food", 22)}</span>`;
 
   // 卡片上只有「门店名 + 主营品类」两行字。
@@ -215,7 +229,7 @@ function chipsHtml(floorStalls) {
     const k = catOf(s.signature);
     counts[k] = (counts[k] || 0) + 1;
   }
-  const items = [{ key: "", label: "本层全部", n: floorStalls.length }];
+  const items = [{ key: "", label: "全部", n: floorStalls.length }];
   for (const c of CATS) if (counts[c.key]) items.push({ key: c.key, label: c.label, n: counts[c.key] });
   if (counts.other) items.push({ key: "other", label: "其他", n: counts.other });
 
@@ -251,7 +265,7 @@ function renderDetail() {
     : "";
 
   const floorStalls = multi ? all.filter((s) => (Number(s.floor) || 1) === curFloor) : all;
-  // 切换楼层后，先前选中的品类可能在新楼层不存在，此时静默回到「全部」，
+  // 换了楼层后，原来选的品类可能在新楼层一个都没有 —— 静默回到「全部」，
   // 否则用户会看到一个空页面，还找不到是哪个筛选在生效。
   if (curCat && !floorStalls.some((s) => catOf(s.signature) === curCat)) curCat = "";
 
@@ -360,7 +374,7 @@ function fillLastRow() {
   // 有照片就拿它当底：空位越大越不能放一块白板，照片 + 压暗渐变能把
   // 「1 张卡 + 3 格空白」变成一个像样的入口。
   el.innerHTML = `${g.photo
-    ? `<span class="sg-bg" style="background-image:url('${escapeHtml(g.photo)}')" aria-hidden="true"></span>`
+    ? `<span class="sg-bg" style="background-image:url('${cssUrl(g.photo)}')" aria-hidden="true"></span>`
     : ""}<span class="sg-body">
       <span class="sg-t">${escapeHtml(g.title)} ${icon("arrow", 15)}</span>
       <span class="sg-s">${escapeHtml(g.sub)}</span>
@@ -401,7 +415,7 @@ async function showDetail(key) {
     // 最常见的就是地址里手改了一个不存在的 key：别停在空白页，回列表并说明原因
     toast(/** @type {Error} */ (e).message || "没有这个食堂", "error");
     await showList();
-    // 同时清除地址中的无效 key，避免刷新后重复弹出同一错误
+    // 顺手把地址里那个坏 key 抹掉：不然每次刷新都会再弹一次同样的报错
     try { history.replaceState(null, "", "canteen.html"); } catch (err) { /* 隐私模式下可能不让改 */ }
     return;
   }

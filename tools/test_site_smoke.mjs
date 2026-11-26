@@ -2,31 +2,36 @@
  * 用 addInitScript 预置 token，保证受保护页面能正常渲染。
  */
 import pw from 'playwright';
+import { chromePath } from './_chrome_path.mjs';
 const { chromium } = pw;
 
 /* 后端地址：默认 8000，但解包后用别的端口验证时（CAMPUS_API_PORT=8200）
    就不该写死 —— 否则测试自己连错地址、报 ECONNREFUSED，
-   表现为「页面异常」，实际是环境不匹配。 */
+   看着像"页面坏了"，是环境对不上。
+*/
 const API = process.env.CAMPUS_BASE || `http://127.0.0.1:${process.env.CAMPUS_API_PORT || '8000'}`;
 const BASE = API + '/app';
 /* 沙箱/离线机上的 Chromium 是**预先下载好的固定版本**，而 playwright npm 包
    如果升过版，会去找一个更新的 build 号（比如 chromium_headless_shell-1243），
-   机器上没有，直接报 “Executable doesn't exist”——表现为测试失败，实际是环境不匹配。
+   机器上没有，直接报 “Executable doesn't exist”——看着像测试挂了，是环境对不上。
    所以这里和其它测试脚本统一：显式指向已下载的那份浏览器，
-   找不到就退回让 playwright 自己找（用户本机 npx playwright install 过也能跑）。 */
-/* ★ CI 兼容：不写死浏览器路径。
-   写死 '/root/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome' 时，
-   GitHub runner 的 HOME 为 /home/runner，且浏览器目录名含版本号，
-   playwright 升级后即失效，报错表现为 Executable doesn't exist。
-   当前策略：仅读取 CHROME_PATH（本机由 run_all_tests.py 传入）；
-   未传入时交由 playwright 查找已安装的浏览器。 */
-const CHROME = process.env.CHROME_PATH || undefined;
-const PAGES = ['index.html','plan.html','planner.html','reminder.html','account.html',
-               'emotion-chat.html','emotion-quiz.html','emotion-quiz-run.html?scale=phq-full',
-               'emotion-result.html','canteen.html',
-               'login.html','scan-confirm.html','feedback.html'];
+   找不到就退回让 playwright 自己找（用户本机 npx playwright install 过也能跑）。
+   路径解析见 `_chrome_path.mjs`：Windows 上找系统 Chrome/Edge 或 playwright 缓存。
+*/
+const CHROME = chromePath();
+const PAGES = ['index.html','plan.html','planner.html','todo.html','reminder.html','account.html',
+               'canteen.html',
+               'emotion-chat.html','emotion-quiz.html','emotion-result.html',
+               'login.html','scan-confirm.html','forgot.html'];
 
-const noise = (t) => !/favicon|404 \(Not Found\)|Failed to load resource.*favicon/i.test(t);
+/* 控制台噪声过滤：
+   · favicon 404 是静态托管的正常现象；
+   · 「Transition was aborted」来自 CSS 的跨页 View Transition（@view-transition）：
+     本脚本连续 goto，上一页的过渡还没结束就被下一页打断，浏览器自己会打印这条
+     InvalidStateError。页面没有白屏、控制台之外也无副作用，属于测试节奏造成的
+     噪声，不是页面缺陷。 */
+const noise = (t) => !/favicon|404 \(Not Found\)|Failed to load resource.*favicon/i.test(t)
+  && !/Transition was aborted/i.test(t);
 
 // 先注册一个临时账号拿 token
 const uname = 'reg' + Date.now().toString().slice(-8);
@@ -39,7 +44,7 @@ console.log(`临时账号 ${uname} 注册成功，token 已获取\n`);
 
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-// ★ 必须在任何 newPage 之前注入，页面脚本才读得到
+// 必须在任何 newPage 之前注入，页面脚本才读得到
 await ctx.addInitScript((t) => { try { localStorage.setItem('token', t); } catch {} }, token);
 
 const results = [];

@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """启动脚本「开浏览器用哪个地址」的回归测试。
 
-## 为什么要钉死这个地址
+## 这段逻辑前后出现过两次问题，所以必须钉死
 
-登录页的二维码由**当前页面地址**（`location.origin`）推导。若启动脚本用
-`127.0.0.1` 打开浏览器，二维码里就是 `127.0.0.1`，手机扫到后连的是
-**手机自己**，必然打不开。反之若用 `http://局域网IP:端口` 打开，而该 IP
-恰好是 VMware / VirtualBox / WSL 的虚拟网卡，浏览器会停在一个永远打不开的
-页面上，启动第一屏就出错，容易被误判为程序损坏。
+**第一次（旧的问题）**：启动脚本用 `127.0.0.1` 开电脑浏览器。
+登录页的二维码是从**当前页面地址**（`location.origin`）推导的，于是二维码里
+就是 `127.0.0.1`；手机扫到后连的是**手机自己**，必然打不开。当时把「开浏览器
+必须用局域网 IP」写成了铁律。
+
+**第二次（上一个问题，现已随定位功能一起消失）**：曾经为了避免在局域网 IP 下
+电脑端定位被浏览器拒绝，改成开 `127.0.0.1`。现在定位功能已整体删除，
+谁也不再依赖切换地址，但**开 127.0.0.1 这个结论保留** ——
+理由是：`127.0.0.1` 永远能解析、不受「选到虚拟网卡」影响；如果开的是
+`http://局域网IP:端口` 而那个 IP 恰好是 VMware / VirtualBox / WSL 的虚拟网卡，
+浏览器会停在一个永远打不开的页面上，启动第一屏就出错，很容易被误判成程序坏了。
 
 **现在的契约**（两边同时成立，缺一不可）：
   1. 电脑浏览器开 **`http://127.0.0.1:端口`** —— 与虚拟网卡无关，必然能打开；
@@ -18,7 +24,7 @@
   3. 横幅里给手机看的地址**必须继续打印局域网 IP**，那是用户在手机上敲的东西。
 
 所以本测试同时检查 .bat（第 1、3 条）和 login.js（第 2 条）——
-它们是一条链上的两个环，只改一头就会使第 1、2 条互相冲突。
+它们是一条链上的两个环，只改一头就会悄悄退回第一次的问题。
 
 ## 测什么
 
@@ -26,7 +32,8 @@
 2. 开浏览器**不能**再用 `!LANIP!`（选到虚拟网卡时首屏就白页）；
 3. 横幅必须保留手机用的局域网地址（`http://!LANIP!:!APIPORT!/app/login.html`）；
 4. login.js 必须存在「局域网 IP 兜底」逻辑（`/system/lan-ip` + 回环判断）；
-5. 括号必须配对（缺半个 if 块会使 cmd 直接失败）。
+5. 两份启动脚本（根目录 + 启动工具/）在这段逻辑上必须一致；
+6. 括号必须配对（早期同步漏掉半个 if 块，cmd 直接跑挂）。
 """
 import pathlib
 import re
@@ -34,6 +41,7 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 MAIN = BASE / "start-windows.bat"
+ALT = BASE / "启动工具" / "start.bat"
 LOGIN_JS = BASE / "frontend" / "js" / "login.js"
 
 results: list[tuple[str, bool, str]] = []
@@ -66,11 +74,15 @@ print("  启动脚本 · 开浏览器地址 回归测试")
 print("=" * 62)
 
 main_txt = read_ascii(MAIN)
+alt_txt = read_ascii(ALT)
+
 main_blk = browser_block(main_txt)
+alt_blk = browser_block(alt_txt)
 
-check("启动脚本里找得到「开浏览器」区块", bool(main_blk), f"{len(main_blk)} 字符")
+check("主脚本里找得到「开浏览器」区块", bool(main_blk), f"{len(main_blk)} 字符")
+check("启动工具脚本里找得到同样的区块", bool(alt_blk), f"{len(alt_blk)} 字符")
 
-if not main_blk:
+if not main_blk or not alt_blk:
     print("\n  [!!] 区块缺失，后面的断言无法进行")
     sys.exit(1)
 
@@ -80,13 +92,13 @@ check(
     'start "" "http://127.0.0.1:!WEBPORT!/login.html"' in main_blk,
 )
 
-# ── 2. 打开浏览器不得再使用局域网 IP（选中虚拟网卡时首屏空白）──
+# ── 2. 开浏览器不许再用局域网 IP（选到虚拟网卡时首屏就白页）──
 start_lines = [
     line.strip() for line in main_blk.splitlines()
     if line.strip().lower().startswith('start "" "http')
 ]
 check(
-    "★ 开浏览器使用 127.0.0.1（选到虚拟网卡会白页）",
+    "★ 开浏览器不再使用局域网 IP（选到虚拟网卡会白页）",
     all("!LANIP!" not in s for s in start_lines),
     f"start 行数={len(start_lines)}",
 )
@@ -116,7 +128,10 @@ check(
     "isLoopbackHost" in login_js and "127.0.0.1" in login_js and "localhost" in login_js,
 )
 
-# ── 6. 括号配对（同步遗漏会导致 cmd 执行失败）──────────────────
+# ── 5. 两份脚本这段必须一致 ─────────────────────────────────────
+check("两份启动脚本的该区块一致", main_blk.strip() == alt_blk.strip())
+
+# ── 6. 括号配对（早期同步漏半块 -> cmd 跑挂）──────────────────────
 def paren_balanced(text: str) -> tuple[bool, int]:
     """只看命令行的括号；rem 注释里的括号不算（注释里有 ^( 之类）。"""
     depth = 0
@@ -133,8 +148,9 @@ def paren_balanced(text: str) -> tuple[bool, int]:
     return depth == 0, depth
 
 
-ok, d = paren_balanced(main_txt)
-check("启动脚本括号配对", ok, f"结束时深度={d}")
+for label, txt in (("主脚本", main_txt), ("启动工具脚本", alt_txt)):
+    ok, d = paren_balanced(txt)
+    check(f"{label} 括号配对", ok, f"结束时深度={d}")
 
 print()
 print("=" * 62)

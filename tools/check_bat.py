@@ -14,11 +14,12 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 
-# ⚠️ 不使用**硬编码的文件清单**：清单式校验在新增文件时会静默跳过，
-#    导致检查全部通过但实际漏检（如新增 check-lan.bat 及 CRLF 问题）。
-#    此处自动发现项目内全部 .bat 文件。
+# 原先这里是一份**硬编码的文件清单**，结果新增 check-lan.bat 时
+#    检查器根本没扫到它（跑完全绿，漏检），同时它也漏掉了 CRLF 错误。
+#    「清单式」在任何自动化里都是隐患：忘记登记 = 静默跳过 = 假绿。
+#    改成自动发现项目里所有 .bat，就不会再有「忘了加进来」这回事。
 #
-#    排除 .git 等目录，避免扫描版本库内部文件。
+#    排除 .git 等目录，避免扫到版本库内部的东西。
 _EXCLUDE_DIRS = {".git", ".codebuddy", "node_modules", "__pycache__", "screenshots"}
 
 
@@ -107,24 +108,24 @@ def check(path: pathlib.Path) -> list[str]:
         cleaned = re.sub(r"\^[()]", "", s)
         depth += cleaned.count("(") - cleaned.count(")")
 
-    # 7. ★ 危险模式：把 for /f delims=: 的两段拼回去、再二次 delims=: 切分
+    # 7. 危险模式：把 for /f delims=: 的两段拼回去、再二次 delims=: 切分
     #
     # 为什么单独立一条：这个写法**语法完全合法**，静默产生空值，不报任何错。
-    # 后果：脚本算出空的 LANIP，打开 http://:5500/login.html，
-    # 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN，电脑与手机均无法打开，
-    # 现象类似网络故障，实际是字符串被吃掉了一个冒号。
+    # 真实事故：脚本因此算出空的 LANIP，打开 http://:5500/login.html，
+    # 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN —— 电脑和手机全都打不开，
+    # 看起来像网络故障，实际是字符串被吃掉了一个冒号。
     #
     # 原理：`for /f "tokens=1,* delims=:"` 的 %%a / %%b 是**去掉分隔符**之后的两段。
     # 拼成 "%%a %%b" 无法还原冒号，于是第二次 `tokens=2 delims=:` 什么都切不出来。
     # 正确做法：IP 就在 %%b 里，直接用。
     issues.extend(_check_rebuild_and_resplit(lines))
 
-    # 8. ★ 危险模式：`--dir "%%~dp0"` —— 结尾反斜杠吃掉引号
+    # 8. 危险模式：`--dir "%%~dp0"` —— 结尾反斜杠吃掉引号
     #
     # 为什么单独立一条：同样**语法合法、不报错**，只是运行时目录不存在。
-    # 现象：前端窗口一开即打印
-    #     [错误] 目录不存在：<项目目录>\frontend"
-    # 末尾多出的引号即为线索。
+    # 真实事故：前端窗口一开就打印
+    #     [错误] 目录不存在：C:\Users\z1280\my-web\frontend"
+    # 注意末尾那个孤零零的引号 —— 那就是线索。
     #
     # 原理：%%~dp0 展开后**自带结尾反斜杠**（...\frontend\）。
     # 于是 "--dir "%%~dp0"" 展开成  --dir "C:\...\frontend\"
@@ -139,9 +140,10 @@ def check(path: pathlib.Path) -> list[str]:
 
 # 匹配 `--dir "%%~dp0"` / `--dir "%~dp0"` 这类「把自带反斜杠的路径塞进引号」的写法
 #
-# ⚠️ 正则要写成 `%{1,2}~dp0`：字面是「一到两个百分号，然后一个波浪号」。
-#    若写成 `%~{1,2}dp0`，含义变成「一个百分号 + 一到两个波浪号」，
-#    永远匹配不上，检查形同虚设。量词必须挂在**百分号**上。
+# 正则要写成 `%{1,2}~dp0`：字面是「一到两个百分号，然后一个波浪号」。
+#    第一版写成了 `%~{1,2}dp0`，那是「一个百分号 + 一到两个波浪号」，
+#    永远匹配不上，检查形同虚设 —— 单测里重新引入 bug 却没报错才发现。
+#    量词必须挂在**百分号**上。
 _DIR_DP0 = re.compile(r'--dir\s+"%{1,2}~dp0\s*"', re.I)
 
 
@@ -183,7 +185,7 @@ def _check_rebuild_and_resplit(lines: list[str]) -> list[str]:
             concat_vars[m.group(1).lower()] = i
             continue
 
-        # 若后续再对该变量执行 tokens=... delims=: 切分，分隔符已被消耗，结果将为空
+        # 之后如果再对那个变量做 tokens=... delims=: 切分，就是出现同类问题了
         if "delims=:" not in s:
             continue
         for var, decl_line in concat_vars.items():
@@ -201,13 +203,15 @@ def _check_rebuild_and_resplit(lines: list[str]) -> list[str]:
 def check_dependency_sync() -> list[str]:
     """检查「依赖探测清单」是否覆盖了 requirements.txt 里的必需包。
 
-    ⚠️ 两个清单必须一致的原因：
+    ⚠️ 这个检查来自一次真实事故（问题记录：「xls 还是不能识别」）：
 
-      requirements.txt 与实际探测语句若各漏各的，会互相掩护 ——
-      缺某个包的机器被判定为「依赖齐全」，**连 pip install 都不会跑**，
-      重装多少次都没用，看到的仍是「这个表格读不了」。
+      requirements.txt 当初只列了 pandas 的**引擎**（xlrd / openpyxl），
+      忘了 pandas 本身；同时 start-windows.bat 的探测语句只 import
+      fastapi/uvicorn/sqlalchemy/jwt/pydantic_settings —— 于是缺 pandas
+      的机器被判定为「依赖齐全」，**连 pip install 都不会跑**。
+      用户重装多少次都没用，看到的还是「这个表格读不了」。
 
-    因此本检查把两者钉在一起：
+    两个清单各漏各的，还互相掩护。这个检查把它们钉在一起：
     凡 requirements.txt 里未注释的行，都必须出现在每个探测语句里。
     """
     issues: list[str] = []

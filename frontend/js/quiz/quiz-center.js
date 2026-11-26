@@ -13,9 +13,10 @@ requireAuth();
 renderTopbar("emotion");
 hydrateIcons();
 
-/** 只有一个分组（仅常规筛查量表）。
- *  只有一个分组时，「常规测评」这个分组标题和页头说的是同一件事，
- *  每张卡右上角的「常规」徽章也变成一排重复字 —— 都不渲染。 */
+/** 本树只有一个分组（竞赛包只有常规筛查量表）。
+ *  只有一个分组时，「常规测评」这个分组标题和页头说的是同一件事，不渲染。
+ *  卡片右上角不再挂「常规 / 趣味」徽章：分组标题就在正上方，五张卡再各喊一遍
+ *  是纯重复（徽章也没有颜色区分，只是把标题缩小贴了一遍）。 */
 const MULTI_GROUP = QUIZ_GROUPS.length > 1;
 
 /** @param {number} ts */
@@ -33,10 +34,7 @@ function scaleCard(s) {
   return `
     <article class="card scale-card">
       <div class="scale-head">
-        <h4>${escapeHtml(s.name)}</h4>
-        ${MULTI_GROUP ? `<span class="scale-badge ${s.group === "regular" ? "is-regular" : "is-fun"}">
-          ${s.group === "regular" ? "常规" : "趣味"}
-        </span>` : ""}
+        <h3>${escapeHtml(s.name)}</h3>
       </div>
       <p class="scale-sub">${escapeHtml(s.sub)}</p>
       <p class="scale-desc">${escapeHtml(s.desc)}</p>
@@ -57,10 +55,10 @@ function scaleCard(s) {
   box.innerHTML = QUIZ_GROUPS.map((g) => `
     <section class="quiz-group">
       ${MULTI_GROUP ? `<div class="quiz-group-head">
-        <h3>${escapeHtml(g.title)}</h3>
+        <h2>${escapeHtml(g.title)}</h2>
         <p class="muted">${g.lead}</p>
       </div>` : ""}
-      <div class="scale-grid">
+      <div class="scale-grid${g.key === "regular" ? " is-duo" : ""}">
         ${quizVisibleScales().filter((s) => s.group === g.key).map(scaleCard).join("")}
       </div>
     </section>`).join("");

@@ -1,17 +1,19 @@
 // @ts-check
-/* 管理员·用户反馈页：反馈列表 + 筛选 + 逐条回复。
- *
- * ## 与数据页分开
- *   admin.html 仅承载数据大屏，本页仅承载反馈列表，顶栏两项分别指向。
- *   若同页上下排列，页面过长且难以单独分享反馈列表。
- *
- * ## 口径
- *   1. **权限校验在后端**：此处请求 /auth/me 仅用于对普通用户隐藏界面，
- *      实际权限由 /api/admin/feedback 上的 get_admin_user 校验。
- *   2. **回复为单向**：管理员回复后，用户在「我的反馈」查看。
- *      不做来回对话（原因见 backend/routers/feedback.py）。
- *   3. **统计数字不在本页计算**：本页仅负责列表。
- */
+/* 管理员·用户反馈页：收到的反馈列表 + 筛选 + 逐条回复。
+
+ ## 为什么和数据分成两个页面
+   原句：「把数据和反馈分成两个页面，不要在一个页面」。
+   原先两块都塞在 admin.html 里（大屏在上、列表在下），点「反馈」只是滚下去 ——
+   一页又高又杂，也不好单独把反馈这一页发给别人看。
+   现在：admin.html = 数据；本页 = 反馈。顶栏两项各指向各的页面。
+
+ ## 口径（和之前一致）
+   1. **权限只在后端**：这里问一次 /auth/me 只是为了不要把界面摆给普通用户
+      真正的门是 /api/admin/feedback 上的 get_admin_user。
+   2. **回复是单向的**：管理员回一条，用户在「我的反馈」里看到。
+      不做来回对话（理由见 backend/routers/feedback.py）。
+   3. **统计数字不在这里算**：本页只关心列表。
+*/
 
 renderTopbar("feedback");
 hydrateIcons();
@@ -161,7 +163,7 @@ el("ad-filters").addEventListener("click", (ev) => {
   if (!btn) return;
   fbOnly = btn.getAttribute("data-only") || "";
   el("ad-filters").querySelectorAll("[data-only]").forEach((b) => {
-    b.classList.toggle("is-on", b === btn);
+    b.classList.toggle("btn-on", b === btn);
   });
   loadFeedback();
 });
@@ -173,10 +175,10 @@ el("fb-refresh").addEventListener("click", async () => {
 });
 
 /* ---------- 实时 ----------
- * ★ 刷新行为与数据页一致：操作后立即重新拉取。
- *   与 admin.js（数据页）用同一套：绿灯 + 最后刷新时间 + 每 10 秒自动拉，
- *   页面切到后台时暂停（省流量，回来也不会挤一堆过期请求）。
- */
+ 需求：「反馈的刷新改的跟数据一样，要立即刷新」。
+   所以这里跟 admin.js（数据页）用同一套：绿灯 + 最后刷新时间 + 每 10 秒自动拉，
+   页面切到后台时暂停（省流量，回来也不会挤大量过期请求）。
+*/
 const REFRESH_MS = 10000;
 let timer = null;
 
@@ -195,6 +197,14 @@ function setLive(state) {
 }
 
 async function tick() {
+  // 有人正在写回复时不要整表重绘：
+  //   renderFeedback() 是 `box.innerHTML = ...`，会把展开的回复框、光标、
+  //   已经打了一半的字一起冲掉 —— 10 秒一次，一条稍长的反馈根本写不完。
+  //   admin-lostfound.js 的 alDeleting 早就在轮询前跳过，这里漏了同一道保护。
+  //   只在「焦点真的在回复框里」时跳过，避免焦点停在按钮上导致永不刷新。
+  const ae = document.activeElement;
+  const typing = !!(ae && ae.tagName === "TEXTAREA" && ae.closest("#ad-feedback"));
+  if (typing) { setLive("ok"); return; }
   await loadFeedback();
   // loadFeedback 失败时会在列表里写一句"取不到"，灯就别装成功
   const bad = (el("ad-feedback").textContent || "").includes("取不到");

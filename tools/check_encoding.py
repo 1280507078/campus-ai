@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """编码守卫：防止「文件编码」引发的运行期崩溃。
 
-背景：中文 Windows 上，部分文件由不识别 UTF-8 的工具读取，编码不匹配会直接失败：
-  1. .bat 以 UTF-8 保存 -> cmd.exe 按 GBK 读 -> 乱码、goto 失效、闪退
-  2. requirements.txt 以 UTF-8 保存 -> pip 按 GBK 读 -> UnicodeDecodeError
+背景：本项目在中文 Windows 上开发/演示，出现过两次同类事故：
+  1. .bat 用 UTF-8 存 -> cmd.exe 按 GBK 读 -> 乱码、goto 失效、闪退
+  2. requirements.txt 用 UTF-8 存 -> pip 按 GBK 读 -> UnicodeDecodeError
 
 规则：
   A. 会被「非 Python 工具」读取的文件（bat/txt/sql/env/json...）
@@ -39,7 +39,7 @@ def walk():
 
 
 def looks_like_utf8_stored_as_gbk(data: bytes) -> bool:
-    """判断 data 是否「实际为 UTF-8，却会被当作 GBK 读取」。
+    """判断 data 是否「其实是 UTF-8，却会被当 GBK 读」。
 
     思路：先按 UTF-8 试解。若成功且解得有意义的中文（CJK 字符占比高），
     说明文件本身是 UTF-8；再按 GBK 解同一段字节，会得到乱码。
@@ -104,7 +104,7 @@ def main():
             # 2) 能被 GBK 解码 ≠ 内容是好的。
             #    UTF-8 中文按 GBK 读通常也能解码，但会变成「鏍″洯」这类乱码。
             #    判断方法：若能作为合法 UTF-8 解码，且解出的是有意义的中文，
-            #    则说明文件实际以 UTF-8 保存 —— 这会导致 pip/cmd 读取异常。
+            #    则说明文件是 UTF-8 存的 —— 这才会让 pip/cmd 读出错。
             if looks_like_utf8_stored_as_gbk(data):
                 errors.append(
                     f"{rel(path)}: 疑似 UTF-8 编码（含中文），"
