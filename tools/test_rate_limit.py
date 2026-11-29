@@ -143,7 +143,7 @@ for _ in range(5):
 check("用满 5 格后第 6 次被拦", not allow("feedback:7", 5, 60))
 forget_user(7, "alice")
 check("注销清空后同一 id 重新放行", allow("feedback:7", 5, 60))
-# 冒号分隔：:7 不能误伤 :77 / :112
+# 冒号分隔：7 不能误伤 :77 / :112
 reset()
 for _ in range(5):
     allow("feedback:77", 5, 60)

@@ -7,6 +7,11 @@ venv/
 env/
 *.db
 *.sqlite3
+# WAL 模式的旁文件（2026-11-29 起 SQLite 开 WAL）：
+#   *.db 只匹配以 .db 结尾的文件，campus_ai.db-wal / -shm 匹配不到 ——
+#   里面是**最近提交的用户数据**，跟着仓库或包发出去等于泄露。
+*.db-wal
+*.db-shm
 
 # ---- 环境变量 / 密钥 ----
 .env

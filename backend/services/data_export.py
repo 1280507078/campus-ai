@@ -7,13 +7,13 @@
 这两条路径正好对应两个**范围**：
 
     · **换包**（检测到新的压缩包）-> 范围 = **全部**
-    · **用户注销账号**           -> 范围 = **个人**（只那一个人）
+    · **用户注销账号** -> 范围 = **个人**（只那一个人）
 
 ## 为什么必须做
 
-这个项目最疼的一次事故就是**静默丢数据** —— 换了一份包，库被重建、账号全没了，
-而用户那边只表现为"登录不上"，查了半天才发现数据早就不在了。
-（后来 `_reset_if_stale_package()` 改成默认只备份不删，就是为了这个。）
+**静默丢数据**是这类工具最严重的一类故障：换一份包、库被重建、账号全没，
+而用户那边只表现为"登录不上"，要查很久才发现数据早就不在了。
+`_reset_if_stale_package()` 默认只备份不删，正是为了避免这一点。
 
 所以现在的原则是：**数据可以删，但不能悄悄删。**
 动手之前先把「有什么、有多少」输出出来：
@@ -26,7 +26,7 @@
   · 换包那条会打印**涉及哪些账号** —— 因为"清掉 3 个账号"和"清掉谁"是两件事；
   · 注销那条会打印**这个人名下的全部东西**：课表 / 情绪对话 / 测评 / 向量条数。
 
-## ⚠️ 三个必须遵守的约束
+## 三个必须遵守的约束
 
   1. **自己吞掉所有异常。** 这个模块是"记录"用的，绝不能因为导出失败就把
      注销 / 换包这些主流程带崩 —— 那等于用一个新故障换掉一个观测手段。
@@ -48,7 +48,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# 导出目录（backend/data_export/）。⚠️ 已在打包与清单两处排除，别往包里带。
+# 导出目录（backend/data_export/）。已在打包与清单两处排除，别往包里带。
 EXPORT_DIR = Path(__file__).resolve().parent.parent / "data_export"
 
 # 单次导出最多列几个账号名（免得库大了刷屏；完整名单在 JSON 里）
@@ -64,7 +64,7 @@ def _iso_now() -> str:
 def _plan_msgs(raw) -> list:
     """把 plan_chats.messages（JSON 字符串）解析成列表。
 
-    ★ 导出是**删除前**的最后一次机会，所以这里绝不能因为一条脏数据就整份导出失败：
+    导出是**删除前**的最后一次机会，所以这里绝不能因为一条脏数据就整份导出失败：
       解析不出来就当空列表，宁可在文件里少一段，也不能让注销流程卡死。
     """
     try:
@@ -100,9 +100,8 @@ def collect(user_id: int | None = None, username: str | None = None,
         "username": username,
         "generated_at": _iso_now(),
         # 后端方言名：报告标题按它写「SQLite（本地库）」还是「MySQL（远程库）」
-        #   原先标题**写死** SQLite，切到 MySQL 后导出报告仍说
-        #   「SQLite（本地库）」—— 用户拿这份清单核对"删了哪些数据"时会以为
-        #   程序看错了库。
+        #   标题**写死** SQLite 时，切到 MySQL 后导出报告仍说「SQLite（本地库）」——
+        #   拿这份清单核对「删了哪些数据」时会以为程序看错了库。
         "dialect": "sqlite",
         "sqlite": {},
         "vector": {},
@@ -137,8 +136,8 @@ def collect(user_id: int | None = None, username: str | None = None,
                     # 失物招领：发过的启事也属于个人内容，注销一并输出
                     "lost_items": db.query(LostItem).filter(LostItem.user_id == uid).count(),
                     # 认领申请单：申请人填的线索和自己的联系方式
-                    #   都在这张表里，是**用户自己写的内容**。原先清点漏了这张表 ——
-                    #   注销时它确实被删了（user_purge 自动发现带回 user_id 的表），
+                    #   都在这张表里，是**用户自己写的内容**。清点漏掉这张表时，
+                    #   注销时它仍会被删（user_purge 自动发现带 user_id 的表），
                     #   但导出里没有，等于「删掉了却没留档」，与本模块的原则相反。
                     "lost_claims": db.query(LostClaim).filter(LostClaim.user_id == uid).count(),
                     "user": ({"id": u.id, "username": u.username, "nickname": u.nickname,

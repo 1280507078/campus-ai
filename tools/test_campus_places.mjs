@@ -82,12 +82,12 @@ check("dorm = 5（学生公寓 / 西区宿舍 / 东区宿舍 / 五期宿舍 / �
   counts.dorm === 5, `实际 ${counts.dorm}：${namesOf("dorm").join("、")}`);
 check("food = 5（东区/西区/六期/五期餐厅 + 创四小镇）",
   counts.food === 5, `实际 ${counts.food}：${namesOf("food").join("、")}`);
-check("other = 4（图书馆 / 游泳馆 / 操场 / 7-ELEVEn）",
-  counts.other === 4, `实际 ${counts.other}：${namesOf("other").join("、")}`);
+check("other = 5（图书馆 / 游泳馆 / 校医院 / 操场 / 7-ELEVEn）",
+  counts.other === 5, `实际 ${counts.other}：${namesOf("other").join("、")}`);
 check("teaching = 10（就是 BUILDINGS 那 10 栋，一栋不多一栋不少）",
   counts.teaching === 10, `实际 ${counts.teaching}`);
-check("总点数 = 44（与后端 planner.py 注释、lookup_buildings.py 清单同步）",
-  PLACES.length === 44, `实际 ${PLACES.length}`);
+check("总点数 = 45（与后端 planner.py 注释、lookup_buildings.py 清单同步）",
+  PLACES.length === 45, `实际 ${PLACES.length}`);
 
 console.log("\n--- ④ 坐标必须是「校内」且是有限数 ---");
 // 校本部外围包围盒：比校园大一圈，但足以抓住"少写一位小数"（0.01° ≈ 1.1km）

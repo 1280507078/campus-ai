@@ -45,7 +45,7 @@ const CSS = read("frontend/css/style.css");
 console.log("\n--- ① 接线 ---");
 check("frontend/js/today-card.js 存在", fs.existsSync(path.join(ROOT, "frontend/js/today-card.js")));
 check("首页有 #today-card 容器", /id="today-card"/.test(INDEX));
-/* ：它不再是独立一张卡，而是「今日卡牌」三个面里的一个。
+/* 它不再是独立一张卡，而是「今日卡牌」三个面里的一个。
    整块不再 hidden —— 「一句」不需要登录，藏掉连鸡汤都没了（由 today-deck.js 管显示哪个面）。 */
 check("★ 它是「今日卡牌」#today-deck 里的一个面", /id="today-deck"[\s\S]{0,2500}id="today-card"/.test(INDEX));
 check("面板自己不再 hidden（由 today-deck.js 决定显示哪个面）", !/id="today-card"[^>]*hidden/.test(INDEX));
@@ -199,7 +199,7 @@ check("★ 只调这两个数据源，不额外发明接口",
 check("★ 课表与天气分开渲染：天气慢（后端要让 GLM 写建议）也不许拖住「几点出门」",
   /await coursesP/.test(S) && /weatherP\.then\(/.test(S) &&
   S.indexOf("await coursesP") < S.indexOf("weatherP.then("));
-// ★ 课表失败必须**记下来**（TODAY_FAILED），不能和「今天真没课」
+// 课表失败必须**记下来**（TODAY_FAILED），不能和「今天真没课」
 //   走同一条渲染路径 —— 那是一句肯定性的假事实，学生可能据此不去上课。
 check("课表失败只让课表部分为空、天气失败只少一条提醒（各自 catch）",
   /\.catch\(\(\) => \{ TODAY_FAILED = true; return \[\]; \}\)/.test(S) &&

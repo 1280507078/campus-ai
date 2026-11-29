@@ -59,7 +59,7 @@ def save(data: bytes) -> str:
 def normalize(urls: list) -> list[str]:
     """校验发布请求里的图片 URL 列表：最多 3 张、只认本模块生成的形状、去重。
 
-    ★ 超过 3 张直接报 400（不是静默截断）：截断会让用户以为第 4 张传上去了。
+    超过 3 张直接报 400（不是静默截断）：截断会让用户以为第 4 张传上去了。
     """
     if not isinstance(urls, list):
         return []
@@ -80,7 +80,7 @@ def normalize(urls: list) -> list[str]:
 def read(url: str) -> bytes:
     """按相对 URL 读回图片字节（识别用）。不合法 / 不存在抛 ValueError。
 
-    ★ 只认本模块生成的 URL 形状，且最终路径必须落在 UPLOAD_DIR 里 ——
+    只认本模块生成的 URL 形状，且最终路径必须落在 UPLOAD_DIR 里 ——
       两重判断是为了挡住 `../` 这类路径穿越。
     """
     if not _URL_RE.match(str(url or "")):
@@ -113,14 +113,14 @@ def delete_urls(urls: list[str]) -> None:
 def cleanup_orphans(db, min_age_hours: int = 24) -> int:
     """删掉「传上来了，但没有任何启事引用」的图片，返回删了几个。
 
-    ★ 为什么会有孤儿：
+    为什么会有孤儿：
       上传和发布是两个请求（先 POST /images，再 POST /lostfound）。用户传完图
       改了主意、或者发布校验失败（标题太短、地点没填），文件就永久留在磁盘上：
       删除启事和注销账号都只按 `LostItem.images` 找文件，找不到这些。
       单账号每分钟能传 30MB，慢速堆也能把盘堆满，而且这些文件是公开可访问的。
-    ★ 为什么留 24 小时：上传完立刻发布是正常流程，清理跑在启动时，
+    为什么留 24 小时：上传完立刻发布是正常流程，清理跑在启动时，
       不能把「刚刚传好、还没提交」的图删掉。1 天的余量足够覆盖慢慢填表的人。
-    ★ 失败一律吞掉：这是维护动作，不该影响启动。
+    失败一律吞掉：这是维护动作，不该影响启动。
     """
     import json
     import time
@@ -138,9 +138,9 @@ def cleanup_orphans(db, min_age_hours: int = 24) -> int:
                 arr = json.loads(raw or "[]")
             except (ValueError, TypeError):
                 # 一条解析不了就整轮不清理：
-                #   原先 continue 会让这条启事的图被当成"没人引用"，24 小时后
+                #   continue 会让这条启事的图被当成"没人引用"，24 小时后
                 #   被物理删除 —— 公告板上直接裂图，而且恢复不了。
-                #   与下面"查不到就当全都在用"同一个策略：宁可少删。
+                #   与下面"查不到就当全都在用"同一个策略：优先少删。
                 return 0
             if isinstance(arr, list):
                 used.update(x for x in arr if isinstance(x, str))

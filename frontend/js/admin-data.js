@@ -3,7 +3,7 @@
 
  ## 为什么只有「数据」和「反馈」
    需求：管理页只管这两件事，
-   「主页 / 学习规划 / 情绪陪伴 / 地图导航」那些是**用户界面**的入口，
+   「主页 / 学业规划 / 情绪陪伴 / 地图导航」那些是**用户界面**的入口，
    不挂在管理页上（所以本文件不再调 renderTopbar）。
 
  ## 四条口径
@@ -45,9 +45,9 @@ function hms(d) {
 /* 会话已经不可用（账号被注销 / token 过期）时的统一出口。
 
  为什么要单独处理：这一页每 10 秒轮询一次 /admin/stats，账号被注销之后
-   每次都是 401。原先 `api()` 会直接把人踹到登录页（连一句解释都没有）
-   留在这儿的话又只有「取数失败，一会儿自动重试」—— 用户以为看板坏了，
-   是账号已经不存在了。
+   每次都是 401。这时 `api()` 若直接把人踹到登录页，连一句解释都没有；
+   留在本页又只有「取数失败，一会儿自动重试」—— 两条路都看不出
+   「账号已经不存在了」。
 
  @param {boolean} deleted true=账号已注销；false=token 过期
  @returns {void}
@@ -115,8 +115,8 @@ function tokens() {
   const cs = getComputedStyle(document.documentElement);
   const v = (n, fb) => (cs.getPropertyValue(n) || "").trim() || fb;
   return {
-    brand: v("--brand", "#6366f1"),
-    brand2: v("--brand-2", "#8b5cf6"),
+    brand: v("--brand", "#0891b2"),
+    brand2: v("--brand-2", "#2563eb"),
     planner: v("--planner", "#3b82f6"),
     emotion: v("--emotion", "#ec4899"),
     map: v("--map", "#10b981"),
@@ -132,7 +132,7 @@ function tokens() {
 
 /* 折线图的四色。
 
- **刻意不用功能令牌**：--brand(紫 #6366f1) 与 --planner(蓝 #3b82f6) 色相只差 20°，
+ **刻意不用功能令牌**：--brand(青 #0891b2) 与 --planner(蓝 #3b82f6) 色相接近，
  --emotion(粉 #ec4899) 与 --danger(红 #ef4444) 只差 25°，四条线叠在一起根本分不清
  哪条是哪条。
  这里换成色相间隔 ≥45° 的一组：蓝 220° / 青绿 175° / 琥珀 38° / 玫红 330°。
@@ -156,20 +156,38 @@ function kpiList(s) {
     return hit ? hit.count : 0;
   };
   const m = s.moods || {};
+  // 失物招领：补进看板 —— 审核队列和「待回复反馈」是同一类事，
+  //   只挂在列表页的话，看板上会唯独缺这一件事。
+  const lf = s.lostfound || {};
   return [
     { label: "注册用户", value: n(s.users.total), sub: `近 7 天 +${n(s.users.new7d)}` },
-    { label: "7 天活跃", value: n(s.users.active7d), sub: "测评 / 心情 / 伴学 / 反馈 / 待办" },
+    { label: "7 天活跃", value: n(s.users.active7d), sub: "测评 / 心情 / 学业规划 / 反馈 / 待办" },
     { label: "有课表的人", value: n(s.users.withCourses), sub: `课程 ${n(s.courses.total)} 条` },
-    { label: "伴学对话", value: n(s.plans.chats), sub: `覆盖 ${n(s.plans.users)} 人 · 近 7 天 ${n(s.plans.updated7d)}` },
+    { label: "学业规划对话", value: n(s.plans.chats), sub: `覆盖 ${n(s.plans.users)} 人 · 近 7 天 ${n(s.plans.updated7d)}` },
     // 情绪测评下面把「完整版」单独点出来 —— 五种量表里
     //   只有它会出十维剖面，答辩最常被追问「完整版真的有人做完 90 题吗」。
     { label: "情绪测评", value: n(s.emotion.assessments), sub: `覆盖 ${n(s.emotion.users)} 人 · SCL-90 ${n(scaleCount("scl90"))} 次` },
     // 叫「打卡」不叫「记录」：文字那一栏（mood_notes）才是「记录」，
     // 这一格数的是日历上点过的表情，两个词混用会让人以为同一个数。
     { label: "心情打卡", value: n(m.total), sub: `覆盖 ${n(m.users)} 人 · 今天 ${n(m.today)} 条` },
-    { label: "情绪对话", value: n(s.emotion.chats), sub: "已保存的会话" },
+    // 文字记录（mood_notes）单开一格：它是「只写字不点表情也能发」的另一条路径，
+    //   混进「心情打卡」会让那个数变成两种东西相加。凑满 12 格 = 4 行，不留半行。
+    { label: "心情文字", value: n(m.notes), sub: "只写字、不点表情也能发" },
+    { label: "情绪陪伴对话", value: n(s.emotion.chats), sub: "已保存的会话" },
     { label: "待办", value: n(s.todos.total), sub: `已完成 ${n(s.todos.done)} 条` },
     { label: "待回复反馈", value: n(s.feedback.pending), sub: `共 ${n(s.feedback.total)} 条`, hot: Number(s.feedback.pending) > 0 },
+    {
+      label: "失物招领", value: n(lf.total),
+      sub: `待审 ${n(lf.pending)} · 板上在找 ${n(lf.onBoard)}`,
+      hot: Number(lf.pending) > 0,
+    },
+    // 认领申请是失物那条线的下一步（拾获人 → 失主），
+    //   只挂在列表页里就没人知道「有几个在等我确认」。
+    {
+      label: "失物认领", value: n(lf.claims),
+      sub: `待确认 ${n(lf.claimsPending)} 条`,
+      hot: Number(lf.claimsPending) > 0,
+    },
   ];
 }
 
@@ -236,7 +254,7 @@ function drawDaily(daily) {
   const pal = linePalette();
   const series = [
     { key: "users", label: "新用户", color: pal[0] },
-    { key: "plans", label: "伴学", color: pal[1] },
+    { key: "plans", label: "学业规划", color: pal[1] },
     { key: "assessments", label: "测评", color: pal[2] },
     { key: "feedback", label: "反馈", color: pal[3] },
   ];
@@ -413,9 +431,8 @@ function drawScales(byScale) {
   const t = tokens();
   const ch = chartOf("ch-scales");
   if (!ch) return;
-  const all = (byScale || []).filter((x) => x && x.label);
-  // 旧版 8 题只有老数据才有，一次都没做过就不画那一条（免得看板上出现一根 0）
-  const items = all.filter((x) => Number(x.count) > 0 || x.scale !== "phq-lite");
+  // 只画真的有人做过的量表：0 次的那几条不占一行，看板才读得清
+  const items = (byScale || []).filter((x) => x && x.label && Number(x.count) > 0);
   if (!items.length || items.every((x) => !Number(x.count))) {
     ch.setOption(EMPTY("还没有测评记录"), true);
     return;
@@ -443,6 +460,48 @@ function drawScales(byScale) {
   }, true);
 }
 
+/* ---- 4.7 失物招领状态（待审核 / 板上在找 / 已解决） ---- */
+/* 三块刻意能相加 = 总数：后端按「未审核」「已审核且 open」「已审核且 closed」
+   切的，饼心写总数时不会出现「三块加起来比总数多」的对不上账。
+   寻物 / 拾获的比例不单独占一张图 —— 它已经写在 KPI 的副标题里。 */
+function drawLost(lf) {
+  const t = tokens();
+  const ch = chartOf("ch-lost");
+  if (!ch) return;
+  const d = lf || {};
+  const total = Number(d.total) || 0;
+  if (!total) {
+    ch.setOption(EMPTY("还没有失物启事"), true);
+    return;
+  }
+  ch.setOption({
+    color: [t.warn, t.brand, t.map],
+    tooltip: {
+      trigger: "item", backgroundColor: t.card, borderColor: t.line,
+      textStyle: { color: t.ink, fontSize: 12 },
+      formatter: (p) => `${p.name}：${p.value} 条（${p.percent}%）`,
+    },
+    series: [{
+      type: "pie", radius: ["52%", "72%"], center: ["50%", "48%"],
+      itemStyle: { borderColor: t.card, borderWidth: 2 },
+      label: {
+        show: true, position: "center", formatter: `${total}\n条启事`,
+        color: t.ink, fontSize: 13, lineHeight: 18, fontWeight: 700,
+      },
+      emphasis: { label: { show: true } },
+      data: [
+        { name: "待审核", value: Number(d.pending) || 0 },
+        { name: "板上在找", value: Number(d.onBoard) || 0 },
+        { name: "已解决", value: Number(d.closed) || 0 },
+      ],
+    }],
+    legend: {
+      bottom: 0, icon: "circle", itemWidth: 8, itemHeight: 8,
+      textStyle: { color: t.soft, fontSize: 11.5 },
+    },
+  }, true);
+}
+
 function drawAll(s) {
   drawDaily(s.daily);
   drawFbKind(s.feedback);
@@ -450,6 +509,7 @@ function drawAll(s) {
   drawTodo(s.todos);
   drawEmotion(s.emotion);
   drawScales(s.emotion.byScale);
+  drawLost(s.lostfound);
 }
 
 /* ============ 6. 数据加载 + 实时 ============ */

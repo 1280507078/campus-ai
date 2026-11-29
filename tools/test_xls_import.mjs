@@ -1,8 +1,8 @@
 /* 课表 Excel（.xls / .xlsx）导入 —— 端到端回归测试。
 
  为什么要单独一个测试：
-   问题：「照片不好识别」，改用教务系统导出的 .xls。原先的导入只认
-   图片和 JSON/CSV，.xls 会被当文本读（readAsText on binary -> 乱码 -> 报错）。
+   问题：「照片不好识别」，改用教务系统导出的 .xls。导入只认
+   图片和 JSON/CSV 时，.xls 会被当文本读（readAsText on binary -> 乱码 -> 报错）。
    本测试守住这条链路，避免以后有人改 handleImport 的分支判断时又把它弄坏。
 
  断言四件事：
@@ -105,7 +105,7 @@ if (!XLS) {
   !res.scanStuck ? ok('进度遮罩没有卡住') : bad('进度遮罩卡住了（会挡住页面）');
   /* 条数从 24 变 48 是**预期的**，不是回归。
      这份样例是「一大节两行」模板（课名行 + 教室行，课程单元格上下合并），
-     表格里写「1」实际占第 1-2 小节。改成按真实跨度展开后，
+     表格里写「1」实际占第 1-2 小节。按真实跨度展开时，
      每一大节都会生成 2 条（相邻节次），所以条数翻倍 —— 这是「课都是两节的」
      这个用户反馈的修复本身。
      断言不写死 48，而是断言「偶数条 + 全是成对出现」，这样换了样例也成立。
@@ -202,9 +202,9 @@ console.log('\n--- ⑤ 选到坏文件时的兜底 ---');
 /* ---------------- ⑤·二 兜底文案必须带上「问题类型」 ----------------
 
  为什么专门测这个：
-   「这个表格读不了」这句兜底文案原先三次让排查陷进死胡同 ——
-   用户截图只有这一句，而真实异常只写在服务器日志里，用户拿不到。
-   结果双方只能反复猜「是不是文件坏了」「是不是你用的旧版本」。
+   「这个表格读不了」这句兜底文案会让排查陷进死胡同 ——
+   截图只有这一句，而真实异常只写在服务器日志里，拿不到。
+   结果只能反复猜「是不是文件坏了」「是不是版本不对」。
 
    现在文案末尾会带 `（问题类型：XXX）`，用户一截图就把真凶带过来了。
    这一节确保这个诊断信息**不会被以后的重构弄丢**。
@@ -256,7 +256,7 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   /* 构建标记必须来自 backend/build.txt 这**唯一**来源，且格式正确。
    *
    * 为什么值得单独断言：这个号的唯一用途就是让用户判断「我跑的到底是哪份代码」。
-   * 以前它是硬编码在 main.py 里的字符串，和包里的标记文件各说各话 ——
+   * 它若硬编码在 main.py 里，会和包里的标记文件各说各话 ——
    * 用户为了确认自己换包成功，反而被两个互相矛盾的号搞得更糊涂。
    * 现在接口和文件必须**逐字一致**，对不上就说明有人又加了第二个来源。
    */
@@ -271,7 +271,7 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
   onDisk
     ? ok(`backend/build.txt 存在：${onDisk}`)
     : bad('读不到 backend/build.txt（构建号失去了唯一来源）');
-  /* ⚠️ 后缀是 1~2 个字母：2026-11-16-z 之后是 aa、ab…（26 个字母当天用完） */
+  /* 后缀是 1~2 个字母：-z 之后是 aa、ab…（26 个字母当天用完） */
   /^\d{4}-\d{2}-\d{2}-[a-z]{1,2}$/.test(j.build || '')
     ? ok('构建号格式正确（YYYY-MM-DD-x / -xx）')
     : bad(`构建号格式异常：${JSON.stringify(j.build)}，期望形如 2026-11-16-ag`);
@@ -296,14 +296,14 @@ console.log('\n--- ⑤·三 后端自报构建标记与能力 ---');
  * 否则同一栋楼在库里既有「商教」又有「商德楼」两种写法，
  * 以后按楼查数据、统计、导航都要处理两套口径。
  *
- * ⚠️ 替换必须是**串内替换**而不是整体赋值：
+ * 替换必须是**串内替换**而不是整体赋值：
  *    「商教514」里「商教」是楼、「514」是教室号，
  *    整体赋值会把教室号丢掉，用户就不知道去哪个教室了。
  */
 console.log('\n--- ⑤·四 教学楼简称 -> 正式楼名 ---');
 {
   const { execFileSync } = await import('node:child_process');
-  /* ⚠️ 子进程的路径必须用 fileURLToPath / process.cwd() 拿，不能用
+  /* 子进程的路径必须用 fileURLToPath / process.cwd() 拿，不能用
      `new URL('..', import.meta.url).pathname` —— 后者在 Windows 上给出的是
      `/C:/Users/...` 这种**带前导斜杠的盘符路径**，既不是合法的 cwd，
      `sys.path.insert(0, 'backend')` 也跟着失效。结果子进程直接起不来，
@@ -344,7 +344,7 @@ print(json.dumps({
   d.known && d.known.includes('商德楼')
     ? ok('「商德楼」在教学楼白名单里（能导航）')
     : bad('商德楼不在 KNOWN_BUILDINGS，替换完仍然无法导航');
-  // ⚠️ 别名表的**值**必须是正式楼名，否则替换完还是认不出，等于白换
+  // 别名表的**值**必须是正式楼名，否则替换完还是认不出，等于白换
   d.aliases && Object.values(d.aliases).every(v => (d.known || []).includes(v))
     ? ok('别名表的每个值都是正式楼名')
     : bad(`别名表的值不是正式楼名: ${JSON.stringify(d.aliases)}`);
@@ -353,7 +353,7 @@ print(json.dumps({
 /* ---------------- ⑥ 节次 / 星期表头的各种写法 ----------------
  *
  * 注意（问题记录：「xls不能识别」）：
- *   原来的路由层写的是 `_PERIOD_TO_ORDER.get(int(period))`，只要节次格不是**纯数字**
+ *   路由层写 `_PERIOD_TO_ORDER.get(int(period))` 时，只要节次格不是**纯数字**
  *   就抛 ValueError，被最外层兜底 except 抓住 -> 用户看到
  *   「这个表格读不了，可能是文件损坏或格式太特殊」。
  *   文件实际是好的，用户却被告知文件坏了，完全无从下手。
@@ -410,7 +410,7 @@ wb.save(sys.argv[3])
     !/这个表格读不了/.test(detail) ? ok('没有出现「文件损坏」兜底文案')
       : bad(`又出现兜底文案: ${detail}`);
     const cs = body.courses || [];
-    /* ⚠️ 4 门课 -> 8 条是**预期的**（大节模板把每门课展开成相邻两小节）。
+    /* 4 门课 -> 8 条是**预期的**（大节模板把每门课展开成相邻两小节）。
        真正要守的不变量是「每门课都成对落到相邻节次上」，而不是条数本身。
        所以这里断言：条数翻倍、且每一对（2k, 2k+1）都相邻。 */
     const stages = {};
@@ -473,7 +473,7 @@ wb.save(sys.argv[3])
 console.log('\n--- ⑦ 上课周次透传（导入 -> 核对 -> 落库）---');
 if (!XLS) {
   /* 没有样例 .xls 时必须**明确跳过**，不能就这么往下跑。
-     注意点：这里曾经直接 setInputFiles(XLS)，而 XLS 是 undefined ——
+     注意点：直接 setInputFiles(XLS) 时 XLS 是 undefined ——
      playwright 收到 undefined 会在自己的 coreBundle 里抛
      「TypeError: Cannot read properties of undefined (reading 'buffer')」，
      整个测试脚本当场崩掉，前面几十条 PASS 也一起没了。报错还完全指不到
@@ -539,17 +539,17 @@ if (!XLS) {
       ? ok(`周次已随课程落库（${savedWithWeeks.length}/${list.length} 条带周次）`)
       : bad('落库后周次全空了（confirmImport 或 CourseIn 漏了 weeks）');
 
-    /* ⚠️ 别拿「计算机网络」抽查落库 —— 它在源表格里有两条同格冲突
+    /* 不要拿「计算机网络」抽查落库 —— 它在源表格里有两条同格冲突
        （周三第1节既是「计算机组成原理[实践学时]」又是「计算机网络」），
        confirmImport 只保留一条，所以它的 1周 版本可能根本不在落库结果里。
-       改成断言「这些周次串都完整保留、没被截断」更稳。 */
+       断言「这些周次串都完整保留、没被截断」更稳。 */
     const netWeeks = list.filter(c => c.name === '计算机网络').map(c => c.weeks);
     netWeeks.length && netWeeks.every(w => /周/.test(w || ''))
       ? ok(`落库的 计算机网络 周次完整  ${JSON.stringify(netWeeks)}`)
       : bad(`落库的 计算机网络 周次异常：${JSON.stringify(netWeeks)}`);
 
     /* ⑦-5 刷新页面后周次还在（走 loadTimetable + 渲染全链路）。
-       ⚠️ 顶层 `let courses` 不会挂到 window 上，得用兜底写法拿到它。 */
+       顶层 `let courses` 不会挂到 window 上，得用兜底写法拿到它。 */
     await p.reload();
     await p.waitForTimeout(2500);
     const after = await p.evaluate(() => {
@@ -591,8 +591,8 @@ if (!XLS) {
 console.log('\n--- ⑧ 缺 pandas 时自动降级（不依赖它也能导入）---');
 {
   const { execFileSync } = await import('child_process');
-  /* ⚠️ 样例 .xls 是**可选输入**（这台机器上没有就跳过），绝不能写死 Linux 路径。
-     注意点：这一节原来把 '/root/uploads/xxx-学生课表.xls' 硬编码在注入的
+  /* 样例 .xls 是**可选输入**（这台机器上没有就跳过），绝不能写死 Linux 路径。
+     注意点：不要把 '/root/uploads/xxx-学生课表.xls' 硬编码在注入的
      python 里，于是没有那两份样例的机器上必然 4 条 FAIL，报的却是
      「FileNotFoundError」—— 看着像导入功能坏了，其实只是缺测试素材。
      同一个问题在 ⑦ 也有一份（那里更糟：XLS 是 undefined，直接把 playwright 打崩）。

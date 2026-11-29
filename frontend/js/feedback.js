@@ -179,7 +179,7 @@ form.addEventListener("submit", async (ev) => {
     // 提交完把视线带到「我的反馈」，让用户确认真的进去了
     document.getElementById("fb-history")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) {
-    // 后端的原话（比如「再多写几个字吧」）比前端编一句更有用
+    // 后端的原文（比如「再多写几个字吧」）比前端编一句更有用
     toast(/** @type {Error} */ (e).message || "提交失败，请稍后重试", "error");
   } finally {
     btn.disabled = false;

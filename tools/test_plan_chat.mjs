@@ -11,7 +11,7 @@
    所以这里把三件事钉死：
      ① **旧样式必须真的没了**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
      ② **天数只能从话里认**（下拉框撤掉之后，这是天数的唯一来源）；
-     ③ 那条被真金白银换来的不变量 —— 发送时**必须带上课表**，别改回去。
+     ③ 发送时**必须带上课表** —— 漏了它，AI 会答「你还没有添加任何课程」。
 
    本文件不需要浏览器，秒级完成，适合放进每次改动的自检链。
 */
@@ -76,7 +76,7 @@ check("上限 30（与后端 max(1, min(30, days)) 对齐，别一边 30 一边 
 // 暂时性死区（TDZ）防护：`let planDays = DAYS_DEFAULT;` 若排在
 //   `const DAYS_DEFAULT = 7;` **前面**，脚本顶层就抛 ReferenceError，
 //   后果是**整页全哑**（后面的函数都没定义、按钮点了没反应），
-//   而语法检查和小白读代码都看不出来 —— 这是真浏览器 e2e 抓到的第一版 bug。
+//   而语法检查和小白读代码都看不出来 —— 这个 bug 是真浏览器 e2e 抓到的。
 const iDaysDefault = JS.indexOf("const DAYS_DEFAULT");
 const iPlanDays = JS.indexOf("let planDays");
 check("★ DAYS_DEFAULT 的声明排在用到它的 let planDays 之前（否则整页 TDZ 全哑）",
@@ -95,7 +95,7 @@ if (typeof detectDays === "function") {
     // 上限/下限：说 60 天不能真的排 60 天（后端也只有 30 天数据）
     ["排 60 天", undefined, 30],
     ["排 0 天", undefined, 1],
-    // 认不出来的必须**沿用原先**：追问「再细一点」时跳回 7 天是最烦人的
+    // 认不出来的必须**沿用上一次**：追问「再细一点」时跳回 7 天是最烦人的
     ["再细一点", 3, 3],
     ["期末数据结构冲 90 分，顺便把六级过了", undefined, 7],
     // 「周末」「周一」不是天数，不能被当成 14 天
@@ -201,7 +201,7 @@ console.log("\n--- ① c 追问胶囊 ---");
   check("最多 3 个（多了会喧宾夺主）", c1.length <= 3, String(c1.length));
 
   // 真跑出来的计划**都带 find_free_slots 的 trace**，走的是 traceChips 而不是
-  //   textChips。这一条原先没覆盖，于是「记成待办」在真实对话里从没出现过。
+  //   textChips。这一条若没覆盖，「记成待办」在真实对话里就不会出现。
   const fp1 = followupChips({
     content: "2026-11-16（周一）：\n- 09:00-10:05 复习高等数学",
     trace: [{ tool: "find_free_slots", ok: true, summary: "算出 7 天共 31.5 小时空档" }],
@@ -343,7 +343,7 @@ check("★ 没有裸的 <select>（天数不再是下拉框选的）", !/<select
 check("引入了 planner-plan.js", /src="js\/planner-plan\.js\?v=/.test(HTML));
 
 /* ===========================================================================
-   ② b 快捷命令胶囊（用户 2026-10-17：「显示一些快捷命令在输入框上」）
+   ② b 快捷命令胶囊（用户 ：「显示一些快捷命令在输入框上」）
    ---------------------------------------------------------------------------
    这一排最容易出现的两种退化，都**不会报错**，所以只能用断言钉住：
      · 胶囊越加越多、或者混进一个后端根本没有工具支持的问法
@@ -356,7 +356,7 @@ console.log("\n--- ② b plan.html：快捷命令胶囊 ---");
 const CHIP_ROW = /class="chip-row" id="plan-chips"/.test(HTML);
 check("有快捷命令行 #plan-chips", CHIP_ROW);
 
-// 2026-11-16 用户截图：「这些像竞赛包一样放在这个（开场白）下面」。
+// 用户截图：「这些像竞赛包一样放在这个（开场白）下面」。
 // 于是它住进 <template>，由 renderPlanChat() 搬进开场白；**不能**再留成输入框
 // 上方那条独立行 —— 那种排法看着像"发送设置"的一部分，而不是开场白的例子。
 check("★ 胶囊有模板 #plan-chips-tpl（加载时不渲染）",
@@ -378,7 +378,7 @@ check("★ 克隆后补一次图标注入（template 里的元素扫不到，否
   /if \(greetChips\) hydrateIcons\(\);/.test(JS));
 check("★ 开场白最后那句「下面的常用问法」只在胶囊真显示时才出现",
   /greetChips \? "\\n" \+ GREET_CHIPS_LINE : ""/.test(JS));
-// 2026-11-16 用户截图：「手机端就留『你有什么功能』，要不然放不下」——
+// 用户截图：「手机端就留『你有什么功能』，要不然放不下」——
 // 5 颗在 390px 上折成 4~5 行，开场白被顶得老高。
 check("★ 手机端只留第一颗胶囊（display:none，不留空位也不进 Tab 序列）",
   /@media \(max-width: 620px\) \{[\s\S]*?\.msg\.ai \.stack \.chip-row \.chip:nth-child\(n \+ 2\) \{ display: none; \}/.test(CSS));
@@ -386,8 +386,8 @@ check("★ 开场白那句不写「几个」（手机端只有一颗，写「几
   !/下面有几个常用问法/.test(JS));
 
 const CHIP_TAGS = HTML_NO_COMMENT.match(/<button[^>]*class="chip"[^>]*>/g) || [];
-// ★ 首屏固定 5 条（需求原话：「默认的气泡就要我写的这几个」）：
-//   你有什么功能 / 我记了哪些事 / 随机推荐一家档口 / 明天天气怎么样 / 什么时候放寒假。
+// 首屏固定 5 条（需求原文：「默认的气泡就要我写的这几个」）：
+//   用户有什么功能 / 我记了哪些事 / 随机推荐一家档口 / 明天天气怎么样 / 什么时候放寒假。
 //   其余能力（空档、排计划、写待办）不再占首屏，改由**追问气泡**按上下文出现。
 check("★ 首屏胶囊是 5 个（只放任何账号都用得上的问法）",
   CHIP_TAGS.length === 5, `实际 ${CHIP_TAGS.length} 个`);
@@ -414,7 +414,7 @@ check("★ data-ask 都以问号或句号收尾（是话，不是关键词）",
     ["读待办", /待办/, "list_todos"],
     ["档口", /档口/, "_canteen_reply"],
     ["天气", /天气/, "get_weather"],
-    /* ★ 这一条守的是「有一个问学期时间的胶囊 -> search_campus_docs」。
+    /* 这一条守的是「有一个问学期时间的胶囊 -> search_campus_docs」。
        它容易悄悄失效 —— 校历能不能被检索到取决于 `docs_fallback.py` 的别名表
        （寒假/开学/放假 -> 《…学年校历》），所以那儿还有一条守卫
        （tools/test_docs_fallback.py）。 */
@@ -454,10 +454,27 @@ for (const fn of ["sendPlan", "clearPlanChat", "renderPlanChat", "pushPlanMsg",
   check(`定义了 ${fn}()`, new RegExp(`function ${fn}\\s*\\(`).test(JS));
 }
 
+// ---- 这一轮「优化学业规划」的三条契约 ----
+// ① 单步调用记录不再摆「标题 + N 步」那套盒子：手机上它占掉近三分之一屏，
+//    而里面只有「读了一次课表」。压成一行，答案就能在首屏里看见。
+check("★ 单步调用记录压成一行（.at-one，不摆标题+计数）",
+  /if \(steps\.length === 1\)/.test(JS) && /at-one/.test(JS));
+check("单步那块样式真的存在（.at-one 隐藏标题）",
+  /\.at-one \{/.test(CSS) && /\.at-one \.at-head \{ display: none; \}/.test(CSS));
+// ② 课表为空时，开场白劝用户「去时间表导入」却没有入口 —— 补一条直达链接。
+//    放在 .chip-row 之外：窄屏那条规则只显示第一颗胶囊，塞进去会被一起藏掉。
+check("★ 课表为空时给「去导入课程」直达链接",
+  /plan-empty-link/.test(JS) && /href="planner.html"/.test(JS));
+check("它不塞进 .chip-row（否则窄屏只剩第一颗时会被藏掉）",
+  JS.indexOf('class="plan-empty-link"') > JS.indexOf("return html"));
+// ③ 清空对话不可撤销（本地 + 云端一起清），先问一句 —— 和情绪对话/删除课程同一套。
+check("清空对话前有确认",
+  /function clearPlanChat\(\)[\s\S]{0,260}?confirm\(/.test(JS));
+
 // ---- 快捷命令的行为契约----
 {
   const SEND = JS.slice(JS.indexOf("async function sendPlan"), JS.indexOf("function clearPlanChat"));
-  // ★ 这条是**真 bug 的守卫**：按钮 disabled 挡不住回车 ——
+  // 这条是**真 bug 的守卫**：按钮 disabled 挡不住回车 ——
   //   输入框的 onkeydown 是内联的，disabled 状态照样调 sendPlan()。
   //   用户发完又问一句、再按回车，就会并发跑两轮 Agent（各 4 轮工具调用，都烧额度）。
   check("★ sendPlan 一进来就挡重入（否则回车能并发开出两轮请求）",
@@ -477,7 +494,7 @@ for (const fn of ["sendPlan", "clearPlanChat", "renderPlanChat", "pushPlanMsg",
     /input\.value = ask;\s*[\r\n]+\s*autoGrowPlanInput\(input\);\s*[\r\n]+\s*sendPlan\(\);/.test(ASK)
     || /input\.value = ask;[\s\S]{0,80}sendPlan\(\);/.test(ASK));
 
-  // ★ 回车键的三条边界：
+  // 回车键的三条边界：
   //   textarea 里回车默认是**换行**，所以必须 preventDefault，否则会插进一个空行；
   //   Shift+Enter 要留给用户换行；输入法选字时的回车绝不能当发送
   //   （中文打「高数」按回车选词，漏判就会把半截拼音发出去）。
@@ -494,8 +511,8 @@ for (const fn of ["sendPlan", "clearPlanChat", "renderPlanChat", "pushPlanMsg",
     /getAttribute\("data-ask"\)/.test(ASK));
 }
 
-// ★ 调用记录要挂在 **AI 自己那条消息**里。旧版是单独一块 div，飘在表单下面 ——
-//   那正是"看起来不像 Agent"的根源，所以这条要钉住。
+// 调用记录要挂在 **AI 自己那条消息**里。单独一块 div 飘在表单下面，
+//   正是"看起来不像 Agent"的根源，所以这条要钉住。
 check("★ 工具调用记录由 traceHtml() 渲染，且挂在 AI 消息内部（不是独立区块）",
   /function planMsgHtml/.test(JS)
   && /traceHtml\(m\.trace\)/.test(JS)
@@ -506,7 +523,7 @@ check("★ 工具调用记录由 traceHtml() 渲染，且挂在 AI 消息内部�
 check("★ 开场白带 greeting 类（e2e 靠它把开场白和真回答分开）",
   /class="bubble plan-text greeting"/.test(JS));
 
-// ★ 计划正文带一点点排版（**小标题**），但**必须先转义再替换** ——
+// 计划正文带一点点排版（**小标题**），但**必须先转义再替换** ——
 //   顺序反了就是给自己开一个 XSS 口子（正文里可能有任意用户输入）。
 {
   const seg = JS.slice(JS.indexOf("function planTextHtml"), JS.indexOf("function planMsgHtml"));
@@ -516,19 +533,19 @@ check("★ 开场白带 greeting 类（e2e 靠它把开场白和真回答分开�
     iEsc > 0 && iRep > iEsc, `escapeHtml@${iEsc} replace@${iRep}`);
 }
 
-// ★ core 里那句 `callIfDefined("...")` 是**按名字**找函数的：找不到就静默跳过。
+// core 里那句 `callIfDefined("...")` 是**按名字**找函数的：找不到就静默跳过。
 //   所以页面里的函数一改名，这里不改**不会报任何错**，只是"课表变了页脚提示不刷新"。
 //   这类静默失效只能靠断言钉住。
 check("★ planner-core 刷新时叫的是页面上真实存在的函数名（updatePlanTip）",
   /callIfDefined\("updatePlanTip"\)/.test(CORE) && !/callIfDefined\("renderPlanHint"\)/.test(CORE));
 
-// ★ 防回归：「AI 看到空课表」是出现过的真问题（用户刚导入还没保存时库里是空的）
+// 防回归：「AI 看到空课表」是出现过的真问题（用户刚导入还没保存时库里是空的）
 check("★ 发送时带上当前课表（别改回只发 goal/days）",
   /courses:\s*\(typeof courses/.test(JS) && /\.map\(stripLocal\)/.test(JS));
 check("★ 发送时带上对话上下文 history（多轮追问才接得住）",
   /history,/.test(JS) || /history:/.test(JS));
 
-// ★ 顺序守卫：history 必须在 push 当前这条**之前**取。
+// 顺序守卫：history 必须在 push 当前这条**之前**取。
 //   反了的话，同一句话会既在 history 里、又作为 goal 发一次（提示词里说两遍）。
 const iHistory = JS.indexOf("const history = planMessages");
 const iPush = JS.indexOf('pushPlanMsg({ role: "user"');
@@ -536,12 +553,12 @@ check("★ history 在 push 用户消息之前取（否则同一句话会发两�
   iHistory > 0 && iPush > 0 && iHistory < iPush,
   `history@${iHistory} push@${iPush}`);
 
-// 等待体验：这三条是用户 2026-10-14 定的口径，学业规划页照搬
+// 等待体验：这三条是用户 定的口径，学业规划页照搬
 const WAIT_BLOCK = JS.slice(JS.indexOf("const WAIT_LINES"), JS.indexOf("function pickOne"));
 check("★ 等待文案**不含省略号**（用户明确否掉的写法）",
   !/[…]{1}|\.\.\.|。。。/.test(WAIT_BLOCK));
 check("★ 超出预估后不报负数秒数（改用安抚语）", /left > 1\s*\?/.test(JS));
-// 2026-11-16 用户截图：问「什么时候放寒假」，等待气泡里却是"在算未来几天的空档，
+// 用户截图：问「什么时候放寒假」，等待气泡里却是"在算未来几天的空档，
 // 算完就给用户排每天的安排" —— 答的是校历，提示却在说排计划，看着像答错了题。
 check("★ 等待文案按问句分三套（plan / docs / quick）",
   /const WAIT_LINES = \{/.test(JS) && /\n  plan: \[/.test(JS)
@@ -696,7 +713,7 @@ check("普通任务不带课标签",
   String((CLS_LINE.match(/is-class/g) || []).length));
 
 // 作息计划（早睡早起）每行只有一个钟点：「- 23:30 上床 —— …」。
-//   没有区间的行原先落进 plan-note，时间不进左列 —— 整张作息表看着像几段说明。
+//   没有区间的行若落进 plan-note，时间不进左列 —— 整张作息表看着像几段说明。
 const HABIT_LINE = planTextHtml(
   `· 第 1 天（${isoPlus(0)} 周${wdOf(0)}）\n`
   + "    - 23:30 上床 —— 比目标晚半小时\n"

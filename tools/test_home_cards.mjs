@@ -36,7 +36,7 @@ const titles = [...featureBlock.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1].
 
 check(titles.length === 3, `首页功能卡共 3 张（实际 ${titles.length}：${titles.join(" / ")}）`);
 check(
-  // 叫法只有三个：学业规划 / 情绪陪伴 / 情绪测评（旧名「学业规划助手」已废弃）
+  // 叫法只有三个：学业规划 / 情绪陪伴 / 情绪测评（不叫「学业规划助手」）
   JSON.stringify(titles) === JSON.stringify(["学业规划", "天气地图导航", "情绪陪伴"]),
   "卡片顺序 = 规划 / 导航 / 情绪"
 );
@@ -90,11 +90,11 @@ check(!/card\.hidden\s*=\s*false/.test(todayCard), "today-card.js 不碰面板�
 console.log("\n--- ③ 每日鸡汤 ---");
 const q = read("js/daily-quote.js");
 check(/dayIndexToday\s*\(/.test(q) && /86400000/.test(q), "首屏按「距 1970 的天数」取句，不是 Math.random");
-// ⚠️ 先剥注释再查：文件头正好写着「Math.random」，直接 grep 会误判
+// 先剥注释再查：文件头正好写着「Math.random」，直接 grep 会误判
 const qCode = q.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "$1");
-// ★ 口径变了：首屏仍是「每天固定一句」，但「换一句」改成先取模型写的，
-//   本地清单只在兜底时随机取（且必须跳过当前这句）。所以「文件里不许出现 Math.random」
-//   这条老断言不再成立，改成钉住这三件事。
+// 口径：首屏是「每天固定一句」，「换一句」先取模型写的，
+//   本地清单只在兜底时随机取（且必须跳过当前这句）。所以不查「文件里有没有
+//   Math.random」—— 兜底本来就要用 —— 而是钉住这三件事。
 check(/api\(`\/emotion\/quote/.test(qCode), "换一句走 /emotion/quote（接情绪陪伴的模型）");
 check(/queue\.(shift|push)/.test(qCode), "模型给的句子排队用，不是每次点一下都请求");
 check(/s === shown|=== shown/.test(qCode), "本地兜底随机取句时跳过当前这句（连点两次不会还是原句）");
@@ -140,7 +140,7 @@ check(
   "登录页 / 找回密码页 / 自己的主页不注入（前两页点「返回主页」会被门禁弹回登录）"
 );
 // 用户纠正两次后的口径：返回目标跟着**视角**走，不跟着身份走。
-//   管理视角 -> admin.html；用户视角（管理员点了「进入用户视图」）-> 用户主页，
+//   管理视角 -> admin-data.html；用户视角（管理员点了「进入用户视图」）-> 用户主页，
 //   且必须带 ?view=user —— index.html 开头的 adminHome() 会把「管理员 + 无该参数」replace 回后台。
 check(
   /inUserView \? "index\.html\?view=user"/.test(common),
@@ -171,7 +171,7 @@ check(
   "文案统一「← 返回主页」（管理视角已经不注入，不再分叉）"
 );
 // 全站只能有一处「返回主页」的实现，页面里不许再写死 index.html
-// （account.html 页头原先就写死了一个，不带 ?view=user，管理员点了会被弹回数据大屏）
+// （account.html 页头若写死一个，不带 ?view=user，管理员点了会被弹回数据大屏）
 const allPages = fs.readdirSync(FE).filter((f) => f.endsWith(".html"));
 const hardCoded = allPages.filter((f) => /href="index\.html"[^>]*>\s*返回主页/.test(read(f)));
 check(
@@ -197,8 +197,9 @@ check(
   "手机端轮播层是 absolute 铺满整卡（不是卡片上方单独一条图）"
 );
 check(
-  /\.hero\s*\{[^}]*min-height[:]\s*300px/.test(mobileCss),
-  "手机端首屏有 300px 高度（没有高度，cover 出来的图会被压成一条）"
+  /\.hero\s*\{[^}]*min-height[:]\s*240px/.test(mobileCss),
+  "手机端首屏有 240px 高度（没有高度，cover 出来的图会被压成一条；" +
+  "也不能再矮 —— 240 是 460×300 裁图铺满且不横切石刻的临界值）"
 );
 check(
   /\.hero-slide--gate\s*\{[^}]*hero-gate-m\.jpg/.test(mobileCss),
@@ -235,6 +236,47 @@ for (const f of ["img/hero-gate-m.jpg", "img/hero-library-m.jpg"]) {
     `${f} 是 460 宽${sz ? `（实际 ${sz.w}×${sz.h}）` : "（读不到尺寸）"} —— 358 宽的容器铺满时正好不裁横向`
   );
 }
+
+/* ---------------- ⑧ 首屏大图延后加载（html.img-ready） ---------------- */
+// 限速实测（1.6 Mbps / 4× CPU）：首页 LCP 3.9 秒，而 LCP 元素就是左下角那张
+// 几乎看不见的装饰水印；两张实景照片（260 KB）藏在 opacity:0 的轮播层里，
+// 默认那张还是纯渐变 —— 首屏为一个"点了才看得到"的东西付了 370 KB 带宽。
+// 现在三张图统一挂在 html.img-ready 之后（load + 空闲），这条契约要钉住：
+//   · 基础规则里不能再出现 background-image（有就会提前下载）；
+//   · 图片只允许出现在带 html.img-ready 前缀的规则里，手机裁图也一样。
+console.log("\n--- ⑧ 首屏大图延后加载 ---");
+const ruleOf = (sel) => {
+  const i = css.indexOf(sel + " {");
+  if (i < 0) return "";
+  return css.slice(i, css.indexOf("}", i) + 1);
+};
+check(!/background(-image)?\s*:/.test(ruleOf(".campus-deco")),
+  "水印的基础规则里没有 background —— 不会提前下载");
+check(/campus-hill-art\.webp/.test(ruleOf("html.img-ready .campus-deco")),
+  "水印挂在 html.img-ready 之后");
+check(/html\[data-theme="dark"\]\.img-ready \.campus-deco/.test(css)
+  && /campus-hill-art-dark\.webp/.test(ruleOf("html[data-theme=\"dark\"].img-ready .campus-deco")),
+  "深色水印同样等 img-ready（不能让暗色主题走预加载）");
+check(!/background-image/.test(ruleOf(".hero-slide--gate"))
+  && !/background-image/.test(ruleOf(".hero-slide--library")),
+  "两张实景图的基础规则里没有 background-image");
+check(/hero-gate\.jpg/.test(ruleOf("html.img-ready .hero-slide--gate")),
+  "校门实景图挂在 img-ready 之后");
+check(/hero-library\.jpg/.test(ruleOf("html.img-ready .hero-slide--library")),
+  "图书馆实景图挂在 img-ready 之后");
+check(/html\.img-ready \.hero-slide--gate\s*\{[^}]*hero-gate-m\.jpg/.test(mobileCss),
+  "手机裁图同样等 img-ready（否则手机端又变回预加载）");
+check(/html\.img-ready \.hero-slide--library\s*\{[^}]*hero-library-m\.jpg/.test(mobileCss),
+  "图书馆手机裁图同样等 img-ready");
+
+const commonJs = read("js/common.js");
+check(/function scheduleHeavyArt/.test(commonJs), "common.js 里有 scheduleHeavyArt 调度函数");
+check(/requestIdleCallback/.test(commonJs) && /classList\.add\("img-ready"\)/.test(commonJs),
+  "调度走空闲回调，并且真的加上 img-ready");
+check(/addEventListener\("load", idle/.test(commonJs),
+  "等 load 之后再排（不跟 CSS / 首屏接口抢带宽）");
+check(/pointerdown/.test(commonJs),
+  "用户一交互就立即补图（点轮播时不会出现空图）");
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

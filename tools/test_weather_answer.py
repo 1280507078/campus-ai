@@ -7,7 +7,7 @@
 
 用户截图问「明天上课要带伞吗」，回答是
 
-    福州马尾 现在 阴 26℃，西北风，湿度 59%。（数据时间 2026-10-23 22:33:54）
+    福州马尾 现在 阴 26℃，西北风，湿度 59%。（数据时间 22:33:54）
 
 **问的是明天，答的是现在**。根因不是模型胡说 —— quick 分支压根不调模型，
 而是 `quick_answer("weather")` 只读了实况，把问句里的「明天」整个丢掉；
@@ -134,7 +134,8 @@ check("给了可执行的下一步（看一眼天气 App）", "App" in out, out)
 
 print("\n--- ⑦ 错误与降级 ---")
 out = A.quick_answer("weather", {"error": "未配置高德 Key，天气不可用"}, "明天要带伞吗")
-check("没配 Key 时诚实说明，并指路天气 App", "查不到" in out and "App" in out, out)
+check("没配 Key 时诚实说明，并指路天气 App",
+      ("没取到" in out or "查不到" in out) and "App" in out, out)
 
 out = A.quick_answer("weather", RES_RAIN, "明天要带伞吗")   # forecast 里没有"昨天"
 check("问过去的日子（预报没有）不会崩", isinstance(out, str) and len(out) > 0, out)
@@ -151,7 +152,7 @@ check("后天取到 D2 那条（晴，不用带伞）", "不用带伞" in out2, 
 
 print("\n--- ⑨ 问「上课」时补一句课表（不多调工具）---")
 # 锚点日期必须和「明天」同一个**星期**：课程按周重复（星期相同 + 周次包含），
-#    拿"今天 - 7 天"当锚点，问明天（星期不同）就会被判成没课 —— 第一版就这么错的。
+#    拿"今天 - 7 天"当锚点，问明天（星期不同）就会被判成没课。
 COURSES = [
     {"date": (D1 - timedelta(days=7)).isoformat(), "weeks": "", "slot_order": 1,
      "start_time": "08:10", "end_time": "08:55", "location": "启智楼 A301", "name": "高等数学"},

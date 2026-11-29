@@ -13,8 +13,8 @@
    选图后先上传（`POST /lostfound/images`），三张都传完再一起送模型
    （`POST /lostfound/recognize`，逐张串行）。结果**不自动写进输入框**，
    而是出卡片：「像是『一把黑伞』」+ ［填进表单］［系统自己写］，填了可撤销。
-   原先的「认完只填空格子」有个硬伤：先打了标题再传图的人，一个字都不变
-   看起来就像识别没生效。
+   「认完只填空格子」有个硬伤：先打了标题再传图的人，一个字都不变，
+   看起来像识别没生效。
    失败不报错，只说说为什么没认出来——这是省打字的功能，不是必需环节。
 
  ## 看图
@@ -169,10 +169,9 @@ function bindTabs() {
 
 /* 联系方式那一行。**五种状态，每种都要给出下一步。**
 
- 用户问：「失物招领只能本人和管理员看到联系方式，丢失的人
-   怎么联系捡到的人？」—— 原先这里对所有非本人只印一句
-   「仅本人与管理员可见」，那是一句**死胡同**：看完不知道能做什么。
-   现在改成按 `myClaim` 分流，卡片上就能看出「我申请过没有、对方通没通过」。
+ 对所有非本人只印一句「仅本人与管理员可见」是一句**死胡同**：
+   看完不知道能做什么。所以按 `myClaim` 分流，卡片上直接看出
+   「我申请过没有、对方通没通过」。
 */
 function lfContactLineHtml(x, cls = "lf-contact-line") {
   if (x.contactVisible && x.contact) {
@@ -420,8 +419,8 @@ function closeDetail() {
   document.body.style.overflow = lfDlgOverflow || "";
   const back = lfDlgFrom;
   lfDlgFrom = null;
-  // 弹窗开着时列表可能已经重渲染（提交申请后会 loadList），原先那张卡片
-  //   已经不在文档里，`focus()` 静默失败、焦点掉回 body。落到列表容器上，
+  // 弹窗开着时列表可能已经重渲染（提交申请后会 loadList），那张卡片
+  //   可能已经不在文档里，`focus()` 会静默失败、焦点掉回 body。落到列表容器上，
   //   键盘用户至少还在同一区域。
   if (back && back.isConnected && typeof back.focus === "function") {
     back.focus();
@@ -530,7 +529,7 @@ function lfClaimBoxHtml(x) {
     const n = Number(x.claimCount) || 0;
     const done = Number(x.handledCount) || 0;
     if (!n) {
-      // 处理完的申请不能"就此消失"：原先只数待处理
+      // 处理完的申请不能"就此消失"：只数待处理时
       //   婉拒完最后一份，发布者看到的是「还没有人申请」，而申请人那边
       //   实际写着「对方婉拒了」—— 两边对不上账。
       if (done) {
@@ -724,8 +723,8 @@ async function onClaimClick(ev) {
       loadMyClaims();
     } catch (e) {
       btn.disabled = false;
-      // 这里原先只调 announce()（.sr-only + aria-live），**屏幕上看不见**：
-      //   用户以为没点上，反复点。toast 内部已经播报，不要再调 announce。
+      // 只调 announce()（.sr-only + aria-live）时**屏幕上看不见**，
+      //   会以为没点上、反复点。toast 内部已经播报，不要再调 announce。
       toast("撤回失败：" + (/** @type {Error} */ (e).message || "请稍后重试"), "error");
     }
     return;
@@ -989,7 +988,7 @@ lfEl("lf-thumbs").addEventListener("click", (ev) => {
   const [gone] = lfImages.splice(i, 1);
   if (gone && gone.localUrl) URL.revokeObjectURL(gone.localUrl);
   // 图删光了：这轮识别作废，再把「自动认一次」的闸门打开
-  // （原先不复位，删掉重传的新图就不会自动认了）
+  // （不复位时，删掉重传的新图不会自动认）
   if (!lfImages.length) {
     lfAutoRecognized = false;
     lfRecog = null;
@@ -1001,11 +1000,11 @@ lfEl("lf-thumbs").addEventListener("click", (ev) => {
 
 /* ---------- AI 识别 ----------
 */
-/* ## 为什么不再「认完直接写进输入框」
- 需求原文：「识别了图片但还没有作用」。原因不在模型，在交互：
+/* ## 为什么不「认完直接写进输入框」
+ 原因不在模型，在交互：
    ① 只填空着的格子 —— 先打了标题再传图的人，认完一个字都不变；
    ② 认错了要手删，认对了也只是一行 12.5px 的灰字，看不出发生过什么。
- 现在改成一张卡片：AI 说像什么 + ［填进表单］［系统自己写］，填了还能撤销。
+ 所以用一张卡片：AI 说像什么 + ［填进表单］［我自己写］，填了还能撤销。
 
  ## 多图一起认
  三张图（全景 / 细节 / 标签）分别送模型，标题取第一张认出来的（主图），

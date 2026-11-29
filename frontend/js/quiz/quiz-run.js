@@ -2,12 +2,12 @@
 /* 答题页：按 `?scale=` 渲染对应量表，提交后计分、存本地、跳结果页。
  *
  * ## 五种交互形态
- *   scale4（PHQ）  4 个横排选项，一题一行
+ *   scale4（PHQ） 4 个横排选项，一题一行
  *   scl5（SCL-90） 5 个横排选项，从「从无」到「严重」，分值 1~5
  *   scale5（大五） 5 个横排选项（字更长，允许换行）
  *   binary（MBTI） 两段话上下排，整块可点 —— 二选一的选项是完整句子，
  *                  做成小胶囊会读不清
- *   disc（DISC）   每组 4 个词，每个词两个标记「最像 / 最不像」
+ *   disc（DISC） 每组 4 个词，每个词两个标记「最像 / 最不像」
  *
  * ## 一句提醒
  * 提交前必须**全部作答**，但 DISC 允许先只标「最像」——
@@ -20,7 +20,7 @@ renderTopbar("emotion");
 hydrateIcons();
 
 const runParams = new URLSearchParams(location.search);
-const SCALE_ID = runParams.get("scale") || "phq-lite";
+const SCALE_ID = runParams.get("scale") || "phq-full";
 const SCALE = quizScale(SCALE_ID);
 
 /* 变量声明必须在 boot() 之前：`let` 有暂时性死区，
@@ -31,7 +31,7 @@ const SCALE = quizScale(SCALE_ID);
 let answers = [];
 /** @type {any} */
 let plan = null;
-/** 提交是否在飞。★ 必须置位在第一个 await 之前：按钮 disabled 只挡鼠标，
+/** 提交是否在飞。必须置位在第一个 await 之前：按钮 disabled 只挡鼠标，
  *  回车/连点仍会再进来一次，一次测评就写两条记录（看板的测评数和趋势都会翻倍）。 */
 let submitting = false;
 

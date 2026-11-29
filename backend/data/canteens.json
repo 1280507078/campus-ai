@@ -109,6 +109,13 @@
           "order": 7
         },
         {
+          "floor": 4,
+          "name": "青麦 自选健康餐",
+          "signature": "自选健康餐",
+          "photo": "img/stalls/dongqu-4-08.webp",
+          "order": 8
+        },
+        {
           "floor": 5,
           "name": "南浦拌饭",
           "signature": "拌饭",
@@ -324,8 +331,8 @@
       "stalls": [
         {
           "floor": 1,
-          "name": "馋小玥",
-          "signature": "麻辣烫·麻辣香锅",
+          "name": "点蹄 滑蛋饭",
+          "signature": "滑蛋饭",
           "photo": "img/stalls/wuqi-1-01.webp",
           "order": 1
         },
@@ -356,6 +363,13 @@
           "signature": "沙县小吃",
           "photo": "img/stalls/wuqi-1-05.webp",
           "order": 5
+        },
+        {
+          "floor": 1,
+          "name": "馋小玥",
+          "signature": "麻辣烫·麻辣香锅",
+          "photo": "img/stalls/wuqi-1-06.webp",
+          "order": 6
         }
       ]
     },
@@ -493,6 +507,62 @@
           "signature": "零食·饮料",
           "photo": "img/stalls/chuangsi-1-10.webp",
           "order": 10
+        },
+        {
+          "floor": 1,
+          "name": "正新鸡排",
+          "signature": "炸鸡·汉堡",
+          "photo": "img/stalls/chuangsi-1-11.webp",
+          "order": 11
+        },
+        {
+          "floor": 1,
+          "name": "益禾堂",
+          "signature": "饮品",
+          "photo": "img/stalls/chuangsi-1-12.webp",
+          "order": 12
+        },
+        {
+          "floor": 1,
+          "name": "悦轻荷",
+          "signature": "自选轻餐",
+          "photo": "img/stalls/chuangsi-1-13.webp",
+          "order": 13
+        },
+        {
+          "floor": 1,
+          "name": "包一切",
+          "signature": "中国饼",
+          "photo": "img/stalls/chuangsi-1-14.webp",
+          "order": 14
+        },
+        {
+          "floor": 1,
+          "name": "小糖沙拉煎饼",
+          "signature": "沙拉煎饼",
+          "photo": "img/stalls/chuangsi-1-15.webp",
+          "order": 15
+        },
+        {
+          "floor": 1,
+          "name": "友佳烘焙",
+          "signature": "烘焙",
+          "photo": "img/stalls/chuangsi-1-16.webp",
+          "order": 16
+        },
+        {
+          "floor": 1,
+          "name": "燕姐闽南沙茶面",
+          "signature": "沙茶面",
+          "photo": "img/stalls/chuangsi-1-17.webp",
+          "order": 17
+        },
+        {
+          "floor": 1,
+          "name": "正中基",
+          "signature": "鸡公煲·烤鱼",
+          "photo": "img/stalls/chuangsi-1-18.webp",
+          "order": 18
         }
       ]
     }

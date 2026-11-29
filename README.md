@@ -4,9 +4,9 @@
 
 <p>
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
-  <img alt="tests" src="https://img.shields.io/badge/tests-62%20suites-2EA043">
+  <img alt="tests" src="https://img.shields.io/badge/tests-74%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--25--a-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--29--b-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -16,7 +16,7 @@
 | 在线演示 | https://campus-ai-assistant-61569.app.workbuddy.host/app/login.html?sharecode=QBTGQZYLQX |
 | 演示账号（学生） | `demo` / `demo123456` |
 | 管理员账号 | `admin` / `zrc666` |
-| 构建号 | 见登录页页脚（唯一来源 `backend/build.txt`；`tools/bump_build.py` 一处输入，22 个页面的 `?v=` 与页脚同步） |
+| 构建号 | 见登录页页脚（唯一来源 `backend/build.txt`；`tools/bump_build.py` 一处输入，23 个页面的 `?v=` 与页脚同步） |
 | 运行形态 | 单端口 Web 应用；Windows 双击即用，也可 Docker |
 
 ---
@@ -27,12 +27,12 @@
 
 本项目将这些入口收敛为一个：
 
-- **学业规划**——按周次渲染的时间表、Excel / CSV / 课表截图导入（含解析预览）、可调用工具读取真实数据的 AI 排程、待办清单与计划互转；
+- **学业规划**——按周次渲染的时间表、Excel / CSV 导入（含解析预览）、可调用工具读取真实数据的 AI 排程、待办清单与计划互转；
 - **学校事务问答**——将学校各部门公开的 47 篇办事指南、校历与校园生活说明（教务处 22、图书馆 11、后勤与信息化 5、学生工作处 6、校历作息食堂 3）构建为可检索知识库，回答时**标注原文出处**，未收录则明确说明；
-- **情绪陪伴**——心情日历、低门槛对话（流式回复、长期记忆、危机识别）、五种测评（两种筛查量表 + 三种趣味量表）；
+- **情绪陪伴**——心情日历、低门槛对话（流式回复、长期记忆、危机识别）、五种测评（两种筛查量表 + 三种趣味量表）；这一页只做陪伴，食堂 / 失物 / 课表 / 排计划这类事务问题固定转介到对应页面；
 - **天气地图导航**——高德底图叠加**自建校园步道路网**，给出校内实际步行路线与里程，附当日天气与实时行走；
-- **失物招领**——发布寻物 / 招领、管理员审核、认领申请单，双方联系方式在通过后才互相可见；
-- **管理端**——管理首页、数据看板（9 张指标卡 + 6 张图表）、反馈处理、失物审核。
+- **失物招领**——发布寻物 / 招领、管理员审核、认领申请单，双方联系方式在通过后才互相可见；也可以在学业规划里直接问「有没有人捡到我的伞」，只查**还没解决**的招领启事；
+- **管理端**——管理首页、数据看板（12 张指标卡 + 7 张图表）、反馈处理、失物审核。
 
 **需求来源**：2026 年 10 月面向本校学生发放匿名问卷（不收集姓名与账号），回收有效样本 53 份——**94.3%** 出门前需确认上课时间与楼栋，**81.1%** 需估算通行时长，**71.7%** 需查看天气；**49.1%** 曾因换课时间估算错误而迟到或险些迟到。
 
@@ -44,22 +44,24 @@
 
 | 模块 | 能力 | 页面 |
 |------|------|------|
-| 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / 图片导入（含预览确认）、按教学楼切换南北区作息、AI 生成计划（流式进度）、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
+| 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、按教学楼切换南北区作息、AI 生成计划（流式进度）、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
 | 学校事务问答 | 47 篇语料的双通道检索（向量 + BM25）、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | 心情日历（12 种心情）、情绪对话（流式、长期记忆、危机识别与求助卡）、五种测评（精简 16 题 / 完整 SCL-90 90 题 / MBTI / DISC / 大五）、结果分级与建议、趋势曲线 | `emotion-chat.html` `emotion-quiz.html` `emotion-quiz-run.html` `emotion-result.html` `emotion-trend.html` |
 | 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示、页内语音助手 | `nav.html` |
-| 食堂档口 | 5 个食堂 / 63 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
+| 食堂档口 | 5 个食堂 / 73 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
 | 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、管理员审核、认领申请单 | `lostfound.html` |
 | 账号 | 注册 / 登录 / 扫码登录、找回密码、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `forgot.html` `scan-confirm.html` |
 | 首次引导 | 新用户登录后 5 步聚光灯导览：指向页面真实控件、可跳过、看过时间记在服务端；管理员使用管理端步骤 | 全局（`js/common.js`） |
 | 反馈 | 学生提交反馈、查看历史与回复 | `feedback.html` |
-| 管理端 | 管理首页（4 个数字 + 三入口 + 近 7 天走势）、数据看板、反馈处理、失物审核 | `admin-home.html` `admin.html` `admin-feedback.html` `admin-lostfound.html` |
+| 管理端 | 管理首页（六项运行指标 + 三入口 + 近 24 小时走势）、数据看板、反馈处理、失物审核 | `admin-home.html` `admin-data.html` `admin-feedback.html` `admin-lostfound.html` |
+
+> 管理端四页统一按 `admin-*` 命名。数据页为 `admin-data.html`；`admin.html` 保留为一个跳板页，旧链接（含 `?sharecode=…`）会自动转到新地址。
 
 首页 `index.html` 为轮播、今日卡牌（今天 / 待办 / 一句）与三张功能卡。
 
 ### 界面预览
 
-下图为本地运行截图（`demo` 账号，浅色主题）：
+下图为本地运行截图（浅色主题）：
 
 **首页：功能卡与今日一览**
 
@@ -99,10 +101,10 @@
 
 | 层 | 组成 | 说明 |
 |----|------|------|
-| 表现层 | 22 个静态页面（原生 HTML / CSS / JS） | 零构建、零依赖；一套设计令牌支持浅色 / 黑夜 / 护眼三主题 |
+| 表现层 | 23 个静态页面（原生 HTML / CSS / JS） | 零构建、零依赖；一套设计令牌支持浅色 / 黑夜 / 护眼三主题 |
 | 接口层 | FastAPI 9 组路由：`auth` `planner` `todo` `emotion` `map_weather` `canteen` `feedback` `lostfound` `admin` | Pydantic 校验、JWT 鉴权、按用户限流 |
 | 服务层 | `study_agent`（8 工具 + 六类路由）、`rag_docs` + `bm25_docs`、`docs_lexicon`、`plan_review`、`emotion_guard`、`vision`、`timetable_excel`、`glm`、`qdrant`、`amap`、`lostfound_vision`、`user_purge` 等 | 外部服务全部可缺，缺则降级 |
-| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 15 张表；两个向量集合：`campus_docs` / `emotion_memory` |
+| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 16 张表；两个向量集合：`campus_docs` / `emotion_memory` |
 
 ### 3.2 技术栈与选型理由
 
@@ -126,7 +128,7 @@
 │   ├── config.py             # 全部配置（.env 优先）
 │   ├── database.py           # 引擎 / 建表 / 老库补列 / 启动初始化
 │   ├── seed.py               # 时间槽种子 + 管理员 + 演示账号
-│   ├── models/               # orm.py（15 张表）+ schemas.py（请求/响应模型）
+│   ├── models/               # orm.py（16 张表）+ schemas.py（请求/响应模型）
 │   ├── routers/              # auth / planner / todo / emotion / map_weather /
 │   │                         #   canteen / feedback / lostfound / admin
 │   ├── services/             # study_agent / rag_docs / bm25_docs / docs_lexicon /
@@ -134,15 +136,15 @@
 │   │                         #   glm / qdrant / amap / lostfound_vision / user_purge
 │   └── data/campus_docs/     # 47 篇校内文档语料（每篇带原文链接与抓取日期）
 ├── frontend/                 # 纯静态前端（零构建）
-│   ├── *.html                # 22 个页面
+│   ├── *.html                # 23 个页面
 │   ├── css/style.css         # 设计系统（令牌 + 三主题 + 响应式）
 │   ├── js/                   # 页面逻辑 + 公共模块
 │   │                         #   campus-graph.js：校园步道路网 + Dijkstra
 │   └── js/vendor/            # 本地第三方（ECharts），不依赖 CDN
-├── tools/                    # 69 个 test_* 脚本（Python 42 / Node 27）+ 构建与路网工具
+├── tools/                    # 81 个 test_* 脚本（Python 51 / Node 30）+ 构建与路网工具
 ├── Dockerfile                # 非 root 运行 + HEALTHCHECK
 ├── start-windows.bat         # Windows 一键启动（装依赖 + 挑局域网 IP + 自测）
-└── docs/                     # 技术文档（md / pdf）与配图
+└── docs/                     # 技术文档（md / pdf）、启动说明与配图
 ```
 
 ### 3.4 四个关键设计
@@ -217,6 +219,7 @@ cp backend/.env.example backend/.env        # Linux / macOS
 | `PLAN_MODEL` | 否 | 仅排学习计划使用的模型；留空跟随 `GLM_MODEL` | 与 `GLM_MODEL` 相同 |
 | `GLM_BASE_URL` | 否 | 模型服务地址（OpenAI 兼容，换供应商只改这一行） | 使用内置默认值 |
 | `GLM_VISION_MODEL` | 否 | 图片课表与失物识图的多模态模型，默认 `glm-4v-flash` | 使用默认值 |
+| `EMBED_BASE_URL` / `EMBED_API_KEY` / `EMBED_MODEL` / `EMBED_DIM` | 否 | 向量化服务（可与对话不同厂商）。全留空 = 走智谱 `embedding-3`→`embedding-2` | 降级：检索转字面通道 |
 | `QDRANT_URL` / `QDRANT_API_KEY` | 否 | 文档检索与情绪长期记忆 | 降级：无记忆；文档问答转字面通道 |
 | `AMAP_WEB_KEY` | 否 | 后端天气与地理编码 | 降级：天气与地理编码不可用 |
 | `DATABASE_URL` | 否 | 默认 SQLite；可填 MySQL | 使用 `backend/campus_ai.db` |
@@ -291,12 +294,12 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 | 目标 | 操作 |
 |---------|--------|
 | 查看本周时间表 | 顶栏「学业规划」→ 时间表视图，通过周次条切换周次 |
-| 导入课表 | 时间表页「导入」→ 上传教务系统导出的 Excel（.xls / .xlsx）、CSV 或课表截图，解析结果先预览、确认后写入 |
+| 导入课表 | 时间表页「导入」→ 上传教务系统导出的 Excel（.xls / .xlsx）或 CSV，解析结果先在核对表里预览、确认后写入 |
 | 询问「下周三下午有课吗」 | 顶栏「学业规划」→ 学业规划页直接提问；回答前展示工具轨迹 |
 | 询问「休学需要准备哪些材料」 | 学业规划直接提问；答案含原文出处，未覆盖时明确说明「手册未收录」 |
 | 生成复习计划 | 学业规划 → 说明目标与天数 → 计划按空档排布，避让上课时间 |
-| 管理待办 | 学业规划顶部胶囊条进入「待办」，可按日查看、完成、转为计划 |
-| 查询路线 | 顶栏「地图导航」→ 起点留空则先试当前位置，失败回落图书馆；终点可在地图或列表中选择 |
+| 管理待办 | 学业规划顶部胶囊条进入「待办」，可按日查看、加说明、搜索、批量完成 / 删除（6 秒内可撤销），再「放进时间表」转为课程安排 |
+| 查询路线 | 顶栏「地图导航」→ 起点留空则用当前位置；定位拿不到时给一个**显式**的「改用图书馆」入口，不会悄悄换起点。也可以直接在地图上点一下某处，就以那儿为起点 |
 | 记录心情 | 「情绪陪伴」→ 心情日历，每天选择一种心情并可写备注 |
 | 情绪疏导 | 「情绪陪伴」→ AI 对话 或 情绪测评（五种量表） |
 | 发布失物 | 「失物招领」→ 发布，上传图片可辅助填表，管理员审核后上公告板 |
@@ -306,8 +309,8 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 
 使用 `admin` 登录后进入独立视角（顶栏只保留「数据 | 反馈」）：
 
-- **管理首页**：学生账号、近 7 天新增、待回复反馈、待审核失物四个数字，附三个入口卡与近 7 天走势；
-- **数据看板**：9 张指标卡（注册用户、7 天活跃、有课表的人、伴学对话、情绪测评、心情打卡、情绪对话、待办、待回复反馈）+ 6 张图表（7 日走势、反馈类型、用户构成、待办完成率、情绪状态、测评类型分布），每 10 秒轮询；
+- **管理首页**：近 1 小时请求、P95 响应、流式首字、模型降级、检索空结果、计划质检失败六项运行指标，附三个入口卡与近 24 小时三条迷你趋势；
+- **数据看板**：9 张指标卡（注册用户、7 天活跃、有课表的人、学业规划对话、情绪测评、心情打卡、情绪对话、待办、待回复反馈）+ 6 张图表（7 日走势、反馈类型、用户构成、待办完成率、情绪状态、测评类型分布），每 10 秒轮询；
 - **反馈**：按状态筛选、查看与处理；
 - **失物审核**：通过、驳回、下架、删除；只审核，不代发。
 
@@ -317,26 +320,28 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 
 | 目标 | 命令 | 说明 |
 |------|------|------|
-| 全量回归 | `python tools/run_all_tests.py` | 62 项，Python 42 / Node 20，输出「N 通过 / M 失败」与退出码 |
-| 后端契约 | `python tools/test_study_agent.py` 等 | 42 个 Python 脚本，覆盖 Agent、RAG、鉴权、限流、导入、看板口径 |
+| 全量回归 | `python tools/run_all_tests.py` | 74 项，输出「N 通过 / M 失败」与退出码 |
+| 后端契约 | `python tools/test_study_agent.py` 等 | 50 个 Python 脚本，覆盖 Agent、RAG、鉴权、限流、导入、看板口径 |
 | 故障注入 | `python tools/test_hardening.py` | 本地假模型返回 429 / 500 / 坏 JSON / 空 choices，断言接口仍 200 且有降级文案 |
 | 并发与入参 | `python tools/test_backend_race.py` / `test_db_dialect.py` | 同名并发注册、`max_length` 与列宽一致、MySQL 方言边界 |
-| 前端纯逻辑 | `node tools/test_term_timetable.mjs` 等 | 27 个 Node 脚本，多数不起服务、不开浏览器 |
+| 前端纯逻辑 | `node tools/test_term_timetable.mjs` 等 | 30 个 Node 脚本，多数不起服务、不开浏览器 |
 | 全站 e2e | `node tools/test_site_smoke.mjs` | 逐页打开，断言无控制台错误、无白屏 |
-| 无障碍 | `node tools/audit_a11y.mjs` | axe-core 扫 WCAG 2.1 A/AA，浅色 + 黑夜两轮 |
+| 无障碍 | `node tools/audit_a11y.mjs` | axe-core 扫 WCAG 2.1 A/AA，浅色 / 护眼 / 黑夜三轮 |
 | 路网质量 | `python tools/qa_campus_graph.py` | 将路线投到底图道路像素上量距离；需 `numpy scipy pillow` |
 | Agent 路由评测 | `python tools/eval_agent.py` | 离线只跑路由函数；`--live` 走真实接口 |
+| 检索泛化 | `python tools/eval_docs_holdout.py` | 30 条 held-out 负样本 + 41 条边界问法；报拒答率与误拒率 |
+| 计划批量 | `python tools/eval_plan.py` | 5 套课表 × 30 组约束，核硬约束、天数、每日总量 |
 
-共 69 个 `test_*` 脚本（Python 42、Node 27），其中 62 项进入全量清单。CI 配置在 `.github/workflows/ci.yml`：后端契约与覆盖率、前端静态守卫、e2e 与无障碍、镜像构建与冒烟。
+共 81 个 `test_*` 脚本（Python 51、Node 30），其中 74 项进入全量清单。CI 配置在 `.github/workflows/ci.yml`：后端契约与覆盖率、前端静态守卫、e2e 与无障碍、镜像构建与冒烟。
 
 ---
 
 ## 八、工程规范
 
-- **构建号唯一来源**：`backend/build.txt`，由 `tools/bump_build.py` 一处输入、全站同步（22 个页面的 `?v=` 与页脚），`--check` 校验一致性；同日多版按 `YYYY-MM-DD-x2` 续号；
+- **构建号唯一来源**：`backend/build.txt`，由 `tools/bump_build.py` 一处输入、全站同步（23 个页面的 `?v=` 与页脚），`--check` 校验一致性；同日多版按 `YYYY-MM-DD-x2` 续号；
 - **提交粒度**：每次提交对应一个可运行的构建号，构建号与包内容一一对应；
 - **CI**：任何推送均执行后端契约、前端守卫、端到端与无障碍；被新提交取消的轮次标记为 cancelled，不计为失败；
-- **文档**：`docs/技术文档.pdf`（八章，含 AI 技术方案与创新点），源文件为同目录的 `技术文档.md`；启动与排查见本文「四、快速开始」。
+- **文档**：`docs/技术文档.pdf`（八章，含 AI 技术方案与创新点），源文件为同目录的 `技术文档.md`；启动与排查见本文「四、快速开始」与「五、环境配置」。
 
 ---
 

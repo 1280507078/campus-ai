@@ -4,12 +4,13 @@
 --------------------------------------------
 这份清单是**用户排查问题时的第一手资料**：它列了每个文件的大小、本包的构建号、
 以及「改了代码没生效时该看哪里」。它必须随每次打包更新，否则会误导用户
-（清单说构建 g、实际包是 h）。以前它是临时脚本 + 手工清单，容易漏。
+（清单说构建 g、实际包是 h）。临时脚本 + 手工清单容易漏，所以做成正式工具，
+清单按文件系统实际内容生成。
 
 用法：
-    python tools/gen_structure.py            # 按文件系统实际内容重建清单
+    python tools/gen_structure.py # 按文件系统实际内容重建清单
 
-⚠️ 编码选择（出现过问题，别改回去）：
+编码选择（出现过问题，别改回去）：
   最初用 UTF-8 + BOM（`utf-8-sig`）写这个文件，理由是「记事本需要 BOM」。
   但 tools/check_encoding.py 会**正确**地把它判为错误：
       .txt 这类会被 cmd / pip 等按系统 ANSI 编码（cp936）读取的文件里，
@@ -18,7 +19,7 @@
   本项目里中文字符全部在 GBK 范围内（已校验），所以直接写 **GBK + 无 BOM**：
   记事本、type、findstr 都能正常读，也和项目其它 .txt 保持一致。
 
-⚠️ 换行必须是 CRLF（记事本否则会显示成一大坨）。
+换行必须是 CRLF（记事本否则会显示成一大坨）。
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ EXCLUDE_DIRS = {
     ".git", ".codebuddy", "node_modules", "__pycache__", "screenshots",
     ".pytest_cache", ".mypy_cache", ".venv", "venv", "dist", "build",
     # backend/certs（自签证书）不再生成；该目录若仍留在工作区（含私钥），
-    # 也不应被打进交付包。⚠️ 要和 gtest/pack_zip.py 保持一致。
+    # 也不应被打进交付包。要和 gtest/pack_zip.py 保持一致。
     "certs",
     # 数据「输出」目录（services/data_export.py 写的 JSON）：里面是**真实用户数据**
     # （账号名、课表、情绪对话原文、向量统计）。打进交付包就是隐私事故。
@@ -45,7 +46,7 @@ EXCLUDE_DIRS = {
     # 两边的排除表是同一件事，改一处必须改另一处。
     "reports",
     # 用户上传的失物招领图片：真实用户内容，和 data_export 同理，
-    # 不能打进交付包。⚠️ 必须和 gtest/pack_zip.py 的 EXCLUDE_DIRS 保持一致。
+    # 不能打进交付包。必须和 gtest/pack_zip.py 的 EXCLUDE_DIRS 保持一致。
     "uploads",
 }
 EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
@@ -54,7 +55,7 @@ EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
 #    反而可能让新机器首次启动就误判「换过包」而清掉用户数据。
 #
 # backend/.env **要**打包。
-#    README 与「如何启动.md」一直承诺「压缩包里 backend/.env 已经填好全部 Key、
+#    README 一直承诺「压缩包里 backend/.env 已经填好全部 Key、
 #    开箱即用」，所以它必须真的在包里 —— 排除它会让人找不到启动说明，
 #    用户解压后就撞上「27 个接口全在、天气和 AI 却全是占位文案」。
 #    代价：交付包带着真实 Key，**不要转发给别人、不要上传到公开仓库**。
@@ -78,7 +79,7 @@ EXCLUDE_REL = {
     # 不属于「这个包里有什么」—— 列进去会让用户对照清单时找不到它。
     "backend/data/.docs_fingerprint",
 }
-# 还要按**前缀**排除：build q 起「换包」不再删库，而是把旧库另存成
+# 还要按**前缀**排除：「换包」不删库，而是把旧库另存成
 #    backend/campus_ai.db.bak-<旧标识>。名字带后缀，上面那个精确匹配逮不住 ——
 #    而那是**用户数据**（账号 / 课表 / 情绪记录），绝不能进包、也不该列进清单。
 #    包里**不带库**：干净解压 → 启动时建库并播种演示数据（seed.seed_demo_content）。
@@ -154,7 +155,6 @@ def main() -> int:
     L.append("")
     L.append("说明：本包零依赖即用，不需要 Node.js / npm / 构建。")
     L.append("      双击 start-windows.bat 即可（首次会自动装 Python 依赖）。")
-    L.append("      详见 docs/如何启动.md。")
     L.append("")
     L.append("本版要点：")
     L.append("  · 学业规划：Agent 走 8 个真实工具，流式进度 + 本地规则兜底。")

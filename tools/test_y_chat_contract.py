@@ -23,7 +23,7 @@
 7. **两个开关的键名两边一致**：yVoiceMode / yVoiceOn，account 页写、地图页读。
 8. **收起面板不能丢上下文**：只隐藏正文与输入区，DOM 里的对话一条都不能删。
 
-⚠️ 这是**静态契约**，不验证运行时行为；真正跑一遍靠 gtest 里的 e2e。
+这是**静态契约**，不验证运行时行为；真正跑一遍靠 gtest 里的 e2e。
 """
 from __future__ import annotations
 
@@ -79,6 +79,13 @@ def main() -> int:
         "opts.fromHere" in js and "fromHere:" in js)
     chk("要去的正好是上一轮起点时不沿用",
         "cur !== toName" in js)
+    # 语音助手要能按点选的位置导航：
+    #   点完位置只画箭头时，语音里的「我的位置」仍走 GPS，导航起点也仍去定位，
+    #   GPS 一失败就回「没能定位」——点选的意义就没了。
+    chk("★★ 语音的「我的/这里」先看手动点选的位置（manualFix）",
+        "manualFixUsable()" in js and "typeof manualFixUsable" in js)
+    chk("★ 点过位置后不沿用上一轮起点（否则「去图书馆」从旧起点出发）",
+        "!_mf" in js)
 
     # ---------- 4. 失败还原 ----------
     chk("导航失败会把起点写回输入框", "oEl.value = beforeFrom" in js)
@@ -289,7 +296,7 @@ def main() -> int:
         js.index("const nm = notMappedAnswer(q)") < js.index("const nav = await runMapSkill(q)"))
 
     # ---------- 6.25 回程 / 报位置 / 收线 ----------
-    # 「回去」三种口语说法走同一条反向分支：原先全掉兜底
+    # 「回去」三种口语说法走同一条反向分支：不认这些说法时全掉兜底
     # 其中「我要回去」更糟 —— 被 ⑤ 切成地名「去」，答「地图上没有「去」」。
     chk("「回去 / 往回走 / 怎么回去」都走反向那条",
         "原路返回|回去(?:一趟)?|往回走" in js)

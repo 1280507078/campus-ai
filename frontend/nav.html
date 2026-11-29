@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>天气地图导航 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
   <script>
     (function () {
@@ -20,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <main id="main" class="container">
@@ -31,7 +31,7 @@
       </div>
     </div>
 
-    <!-- 两个页签，和「学习规划」那一排同一个写法（时间表 / 待办 / 日程提醒 / 学业规划）：
+    <!-- 两个页签，和「学业规划」那一排同一个写法（时间表 / 待办 / 日程提醒 / 学业规划）：
          地图和食堂是同一件事的两个看法 —— 一个是「怎么走」，一个是「有什么吃的」。
          食堂档口是**开发包独有**的模块（竞赛包没有这块）。
 -->
@@ -58,11 +58,11 @@
 -->
         <div class="map-wrap">
           <div id="map"></div>
-          <!-- 定位不准时才出现（JS 控制 hidden）：直接点用户在哪一栋。
+          <!-- 定位不准 / 猜的楼可能错时才出现（JS 控制 hidden）：直接点用户在哪一栋。
                比"在地图上找到自己那栋楼再点一下"快得多，也不用先知道楼叫什么。
 -->
           <div class="where-pick" id="where-pick" hidden>
-            <span class="where-pick-t" id="where-pick-t">定位不准，你在哪？</span>
+            <span class="where-pick-t" id="where-pick-t">点一下你在哪：</span>
             <div class="where-pick-list" id="where-pick-list"><!-- JS 生成 --></div>
           </div>
         </div>
@@ -80,7 +80,7 @@
           <!-- 自动定位开关：进页面自动定位 + 吸附到最近点位。
                勾选状态记在 localStorage（关过一次就记住，别每次刷新都问）。 -->
           <!-- 和下面「小Y语音助手」用同一个滑动开关样式（.y-switch）：
-               此前这个是浏览器原生的方勾，旁边是紫色胶囊 —— 同一排两个开关
+               用浏览器原生方勾时，旁边是紫色胶囊 —— 同一排两个开关
                长得不一样，看着像一个是开关、一个是复选框。
 -->
           <span class="auto-locate y-switch">
@@ -109,9 +109,8 @@
       </div>
 
       <!-- 右栏：导航设置 + 路线 + 点位。
-           路线一出来这里会变很长，所以给**自己**一个滚动区（.side-pane），
-           让它内部滚而不是把整页往下顶 —— 页面高度锁在视口内，
-           地图和输入框始终停在原地，看路线不用来回滚。 -->
+           路线展开后卡片会变长，随整页滚动；左栏地图 sticky 吸顶，滚动时仍可见。
+           不建内部滚动区：卡片底边会把正文切在任意一行上。 -->
       <div class="card side-pane">
         <h2>导航设置</h2>
         <p class="muted" style="margin:-4px 0 12px;">
@@ -144,17 +143,15 @@
         </div>
 
         <!-- 实时行走面板：开始导航后出现。
-             箭头跟着人走（朝向 = 行进方向）、走过的线变灰、这里报「已走多少 / 还剩多少」。
-             定位不可用时（内网 http / 拒绝授权 / 精度太差）这里不出现，
-             只在 toast 里说清原因 —— 绝不假装在导航。
--->
+             箭头跟随行进方向、走过的线变灰，并显示已走 / 剩余距离。
+             定位不可用（内网 http、拒绝授权、精度过差）时不出现，
+             原因放在 toast 里说明。 -->
         <div id="walk-panel" class="walk-panel" hidden>
           <div class="walk-head">
             <span class="walk-led" aria-hidden="true"></span>
             <b id="walk-state">正在定位…</b>
             <span class="walk-acc" id="walk-acc"></span>
-            <!-- 定位到底按哪个点算的。之前只在 toast 里闪一下，
-                 用户看不出「是没吸附，还是吸附到了别的楼」。 -->
+            <!-- 本次进度所依据的点位（未吸附 / 吸附到别的楼） -->
             <span class="walk-acc" id="walk-src"></span>
           </div>
           <div class="walk-bar"><i id="walk-fill" style="width:0%"></i></div>
@@ -166,20 +163,22 @@
             <span id="walk-warn-text">你已偏离路线</span>
             <button class="btn ghost" type="button" onclick="rerouteFromHere()">从当前位置重新规划</button>
           </div>
-          <!-- 三颗按钮挤成一行时右边那颗会被顶出卡片（.btn 是 nowrap，压不下去），
-               所以交给 .walk-actions 换行：前两颗都是「校正我的位置」，同一件事。 -->
+          <!-- 三颗按钮在窄栏里一行放不下，交由 .walk-actions 换行；
+               前两颗都用于校正位置。 -->
           <div class="row walk-actions">
             <button class="btn ghost" type="button" onclick="locateMe()">定位到我</button>
-            <!-- 定位飘了就自己点一下：算法只能猜最近的点位，人点一下一定对 -->
+            <!-- 手动校正：算法取最近点位，用户点选优先 -->
             <button class="btn ghost" type="button" data-pickme onclick="togglePickMe()">自己点位置</button>
             <button class="btn ghost" type="button" onclick="stopWalk()">停止跟踪</button>
           </div>
-          <p class="walk-tip">走过的那段会变灰。箭头朝你正在走的方向，拐弯会跟着拐；
-          站着不动时靠手机指南针转向。走路时箭头会贴到路线线上，不飘在路边。
-          定位由浏览器提供：会连采几帧取最稳的点（挤在一起就提前出结果，不必等满），
-          箭头旁那个虚线圈就是当前精度范围。
-          只有落在圈里的楼才会说「你在哪栋」；飘出圈外就不猜了，改成让你点一下 ——
-          点「自己点位置」在地图上点，或在下方「你在哪」里点一栋，点过就记住。</p>
+          <!-- 长说明默认收起：行走面板本身信息密度已高，展开后会把分步指引挤出视口 -->
+          <details class="walk-tip">
+            <summary>使用说明</summary>
+            <p>走过的那段会变灰；箭头朝向行进方向，拐弯时跟随；静止时用手机指南针定向。
+            箭头会贴到路线线上。定位由浏览器提供，连续采样取最稳的点，箭头旁那个虚线圈就是当前精度圈。
+            只有落在精度圈内的楼才会报楼名，圈外改为手动点选：点「自己点位置」（或点地图上
+            那条「点一下你在哪」），再在地图上点一下你站的地方。选择只对本次显示生效。</p>
+          </details>
         </div>
 
         <!-- 分步路线指引（JS 填充） -->
@@ -283,20 +282,21 @@
     </form>
   </section>
 
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/campus.js?v=20261126a"></script>
-  <script src="js/campus-graph.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/campus.js?v=20261129b"></script>
+  <script src="js/campus-graph.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
   <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
-  <script src="js/weather.js?v=20261126a"></script>
+  <script src="js/weather.js?v=20261129b"></script>
   <!-- 行走几何（纯函数）必须在 nav.js 之前：nav.js 直接调 walkSplit/walkProgress 等
 -->
-  <script src="js/walk-nav.js?v=20261126a"></script>
-  <script src="js/nav.js?v=20261126a"></script>
+  <script src="js/walk-nav.js?v=20261129b"></script>
+  <script src="js/walk-filter.js?v=20261129b"></script>
+  <script src="js/nav.js?v=20261129b"></script>
   <!-- 小Y 悬浮对话：只依赖 common.js 的 api() / escapeHtml()，放最后不抢地图初始化 -->
-  <script src="js/y-chat.js?v=20261126a"></script>
+  <script src="js/y-chat.js?v=20261129b"></script>
 </body>
 </html>

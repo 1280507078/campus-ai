@@ -1,8 +1,8 @@
 // @ts-check
 /* 食堂档口页：**一页两态**。
  *
- *   不带参数      -> 第一态：列出 5 个食堂（档口数、封面、招牌档口名）
- *   ?key=dongqu  -> 第二态：这个食堂的档口，多层时先按楼层分组
+ *   不带参数 -> 第一态：列出 5 个食堂（档口数、封面、招牌档口名）
+ *   ?key=dongqu -> 第二态：这个食堂的档口，多层时先按楼层分组
  *
  * 为什么不分两个页面：「选食堂」和「看档口」是同一件事的两步，
  * 拆成两页会让「返回上一层」变成一次真实的页面跳转（白屏 + 重新拉接口）。
@@ -124,7 +124,7 @@ function coverHtml(c, cls) {
  * 为什么不做成卡片墙：5 个食堂排 2 列就是 2+2+1，最后一行右边空一大块。
  * 一行一个永远排满，宽度靠封面和那行档口名填，不靠收窄版心。
  *
- * ⚠️ **不渲染 note 字段**。那些句子（「多层餐厅，一楼至七楼都有档口」
+ * **不渲染 note 字段**。那些句子（「多层餐厅，一楼至七楼都有档口」
  *    /「单层餐厅」）对用户是废话：层数已经用徽章说了。
  */
 function rowHtml() {
@@ -200,14 +200,14 @@ function renderList() {
 
 /** 一张档口卡 */
 function stallCard(s) {
-  // ⚠️ 照片走 CSS 背景，**不做 <img>**：全站约定（图片都是装饰性背景，
+  // 照片走 CSS 背景，**不做 <img>**：全站约定（图片都是装饰性背景，
   //    没有 <img> 就没有 alt 的适用场景，见 test_theme_guide.mjs 的反向守卫）
   const photo = s.photo
     ? `<span class="stall-photo" style="background-image:url('${cssUrl(s.photo)}')" role="img" aria-label="${escapeHtml(s.name)}门店照片"></span>`
     : `<span class="stall-photo is-empty" aria-hidden="true">${icon("food", 22)}</span>`;
 
   // 卡片上只有「门店名 + 主营品类」两行字。
-  // ⚠️ 不显示价位（数据里也不采集，canteens.json 没有 price 键）、不显示营业时间
+  // 不显示价位（数据里也不采集，canteens.json 没有 price 键）、不显示营业时间
   //    （没逐档口采集，全填「待采集」会变成一排黄色警告盖住正事）。
   //    这两个字段后端仍然返回，真要加回来就在此处补一行，别去改数据结构。
   const meta = [];
@@ -247,7 +247,7 @@ function renderDetail() {
   const all = c.stalls || [];
 
   // 楼层条只列**真有档口**的楼层（数据里出现过的 floor 去重排序）。
-  // ⚠️ 不要用 Array.from({length: floors}) 生成 1..N：东区 1 楼没有档口，
+  // 不要用 Array.from({length: floors}) 生成 1..N：东区 1 楼没有档口，
   //    那样会多出一个点进去全是空页的页签，「共 7 层」也会和 6 个页签对不上。
   const floorList = [...new Set(all.map((s) => Number(s.floor) || 1))].sort((a, b) => a - b);
   if (!curFloor || floorList.indexOf(curFloor) < 0) curFloor = floorList[0] || 1;
@@ -358,7 +358,21 @@ function fillLastRow() {
   const cols = (getComputedStyle(list).gridTemplateColumns || "").trim().split(/\s+/).filter(Boolean).length;
   if (cols < 2) return;
   const rest = n % cols;
-  if (!rest) return;                       // 排满了就不加，别硬凑
+  if (!rest) {
+    // 排满整行时不**硬凑一张补位卡**（那张卡是填空用的），但楼层之间还要能走：
+    //   8 个档口刚好两行时，卡片会整个消失，用户会问「怎么没有去 5 楼了」。
+    //   这里只补一条**文字**入口，不占卡片的位置。
+    const g = guideTarget();
+    if (g.kind === "floor") {
+      const next = document.createElement("button");
+      next.type = "button";
+      next.className = "stall-next";
+      next.innerHTML = `去 ${g.floor} 楼看看 ${icon("arrow", 14)}`;
+      next.addEventListener("click", () => pickFloor(g.floor));
+      list.appendChild(next);
+    }
+    return;
+  }
 
   const span = cols - rest;
   const g = guideTarget();
@@ -399,7 +413,7 @@ async function showList() {
     view.innerHTML = `<div class="empty">
         <div class="e-ico">${icon("food", 40)}</div>
         <p>暂时没有食堂数据。</p>
-        <p class="muted">食堂清单放在后端的 data/canteens.json，补上再刷新即可。</p>
+        <p class="muted">食堂清单暂时没加载出来，刷新一次试试。</p>
       </div>`;
     return;
   }

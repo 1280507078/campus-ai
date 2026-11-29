@@ -4,9 +4,9 @@
    这里只放**真正跨页共用**的东西：日期换算、时间槽、课程读写、公共状态。
 
    渲染按页拆开，各自一个文件：
-     · planner-timetable.js  课表页（表格渲染 + 导入 + 核对弹窗 + 增删改）
-     · planner-reminder.js   日程提醒页（今天/明天清单 + 浏览器通知）
-     · planner-plan.js       学业规划页（生成学习计划）
+     · planner-timetable.js 课表页（表格渲染 + 导入 + 核对弹窗 + 增删改）
+     · planner-reminder.js 日程提醒页（今天/明天清单 + 浏览器通知）
+     · planner-plan.js 学业规划页（生成学习计划）
 
    三个页脚本都依赖本文件，所以每个 HTML 里都要**先引 core，再引自己的页脚本**。
 
@@ -19,9 +19,9 @@
    术语：**界面上这个功能一律叫「时间表」，不叫「课表」**。
    三个子页的胶囊标签 / 标题 / 按钮 / 提示文案 / Agent 工具名 全部已改。
    但下面这些**内部名字一律没动，也不许动**（改了会连锁断链）：
-     · 变量/函数名    courses / loadTimetable / saveTimetable / renderGrid …
-     · localStorage   `timetable_local`
-     · DOM id/class   `#tt` / `#tt-body` / `.timetable` / `#file-import` …
+     · 变量/函数名 courses / loadTimetable / saveTimetable / renderGrid …
+     · localStorage `timetable_local`
+     · DOM id/class `#tt` / `#tt-body` / `.timetable` / `#file-import` …
      · 后端接口与字段 `/planner/timetable`、工具名 `get_timetable`、表名 `courses`
    → 一句话：**「时间表」只活在给人看的文案里，代码里继续叫 timetable/courses。**
      源码注释里出现的「课表」是在讲历史与内部机制，不是界面文案，别去批量替换
@@ -81,18 +81,18 @@ function callIfDefined(name) {
 
 
 /* 学期周次范围。
-   原为「本周 -1 ~ +1」三个按钮，只能看三周；但课表类应用用户真正需要的是
-   「开学第几周」这个概念 —— 要能翻到学期末看结课周、翻回第 1 周看开学安排。
-   所以改成横向滚动的周次条，覆盖整学期。
+   用横向滚动的周次条，覆盖整学期：「本周 -1 ~ +1」只有三个按钮，只能看三周，
+   而课表类应用用户真正需要的是「开学第几周」这个概念 ——
+   要能翻到学期末看结课周、翻回第 1 周看开学安排。
 
    学期锚点 = 开学第 1 周的周一，写死在 SEMESTER_START。
-   早期这里把「本周」当锚点（weekOffset=0 = 本周），代价是**「第 1 周」根本不是
+   不能把「本周」当锚点（weekOffset=0 = 本周）：那样**「第 1 周」不是
    一个固定日期** —— 同一份课表，今天打开显示「第 1 周 = 8 月 25 号」，下周打开
    就变成「第 1 周 = 9 月 1 号」，一直在漂。课表上的「第几周」是学校给的绝对概念
-   （教务系统、教材进度、考试周次都按它说），会漂就没法用了。
-   所以改成以真实开学日为准，weekOffset 表示「相对第 1 周的偏移」：
-     weekOffset = 0        -> 第 1 周（开学那周）
-     weekOffset = 5        -> 第 6 周
+   （教务系统、教材进度、考试周次都按它说），会漂就没法用。
+   所以以真实开学日为准，weekOffset 表示「相对第 1 周的偏移」：
+     weekOffset = 0 -> 第 1 周（开学那周）
+     weekOffset = 5 -> 第 6 周
    本周落在学期里哪一周，由 mondayOfThisWeek() 现算，不再用作原点。
 
    三个学期常量（SEMESTER_START / SEM_WEEKS_BEFORE / SEM_WEEKS_AFTER）与
@@ -117,11 +117,10 @@ let savedSnapshot = "[]";      // 空数组的指纹：还没读到数据时也�
 
 /* 把 courses 归一成可比对的一串。
 
- 为什么不直接 `JSON.stringify(courses)`（需求原文：
-   「我想要的是时间表有变动才提示注意保存，现在我只查看或者点其他子页也会弹提示」）：
+ 为什么不直接 `JSON.stringify(courses)`：
    `_id` / `_uncertain` / `_renderDate` 这些是**纯前端标记**，渲染和「核对」流程
    会往里写；对象的键顺序也会随「重建对象」而变。只要碰上一次，基线就和当前
-   对不上，`isDirty()` 永久为真 —— 实际只翻了个周次、点了门课看详情，离开时也弹。
+   对不上，`isDirty()` 永久为真 —— 只翻了个周次、点了门课看详情，离开时也弹。
 
    这里只比**会写进后端**的字段（`_` 开头的一律不看），并按「日期 + 节次 + 课名」
    排序：数组顺序变了、键顺序变了都不算改动，改了一个字才算。
@@ -308,8 +307,8 @@ function weeksWith(raw, wk) {
 
 /**
  * 把周次数组压成给用户看的紧凑串（卡片角标、详情页用）。
- *   [1]          -> "1周"
- *   [14,15]      -> "14-15周"
+ *   [1] -> "1周"
+ *   [14,15] -> "14-15周"
  *   [2,3,6,7,8,19] -> "2-3,6-8,19周"
  *
  * 直接显示原始串太长（最长那条 60 字符），所以用解析结果重新生成。
@@ -361,8 +360,8 @@ function slotByOrder(order) { return slots.find(s => s.order_no === order); }
 
 /*整学期（周次条覆盖的全部周）的起止日期。
 
-  这里是和「周次条」联动的关键：原先数据只取「本周 ±1 周」
-  所以翻不到第 10 周 —— 就算界面给了入口，也拿不到那周的课。
+  这里是和「周次条」联动的关键：数据只取「本周 ±1 周」时
+  翻不到第 10 周 —— 就算界面给了入口，也拿不到那周的课。
   现在把范围放开到周次条同款区间，翻到哪周都有数据。
 
   一次拉整学期而不是「翻到哪周就拉哪周」：一个学期的课表也就几百条，
@@ -379,7 +378,7 @@ function semRange() {
  */
 async function loadTimetable(silent, opts) {
   // keepLocal=true：失败时**不要**退回 localStorage。给「保存后回读」用 ——
-  // localStorage 里存的是保存前的旧 _id，退回去等于把刚修好的问题又装回来。
+  // localStorage 里存的是保存前的旧 _id，退回去会指向已删除的记录。
   const keepLocal = !!(opts && opts.keepLocal);
   const sem = semRange();
   try {
@@ -388,7 +387,7 @@ async function loadTimetable(silent, opts) {
       ...c,
       _id: c.id ? String(c.id) : (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())),
       type: c.type || "course",
-      // 显式补 weeks：后端旧版本 / 离线 localStorage 的老数据可能没这个字段，
+      // 显式补 weeks：后端版本过旧 / 离线 localStorage 的旧数据可能没这个字段，
       // 补成空串 = 「每周都上」，与「读不到就当每周都上」的兜底一致。
       weeks: c.weeks || "",
       _uncertain: [],        // 从库里读回来的都已确认过，不存在存疑标记
@@ -459,7 +458,7 @@ async function saveTimetable(opts) {
     //   所以保存成功后立刻静默重读一次，把 `_id` 换成新主键。
     //
     // 这次重读失败时**不能**退到 localStorage（那是保存前的旧 id），
-    //   也不能 markClean：得让用户知道"已保存、但主键没对齐，先别再删课"。
+    //   也不能 markClean：得让用户知道"已保存、但主键没对齐，先不要再删课"。
     let reloaded = true;
     try {
       await loadTimetable(true, { keepLocal: true });
@@ -475,7 +474,7 @@ async function saveTimetable(opts) {
     }
     return reloaded;
   } catch (e) {
-    // 原先这里不接 `e`、一律说「未连接后端」。后端 400/422 的中文原因
+    // 不接 `e`、一律说「未连接后端」时，后端 400/422 的中文原因
     //   （哪门课有问题）被吞掉，用户去重启后端，越修越远。
     const msg = String((e && e.message) || "");
     const offline = /无法连接服务器/.test(msg);

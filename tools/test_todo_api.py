@@ -21,7 +21,7 @@
    这是最容易漏的一类：加了新表，忘了在 auth 的注销循环和 data_export 的
    清点里加上 —— 结果就是「注销成功但数据还在库里」。跨文件，静态看不出来。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
 """
 from __future__ import annotations
 
@@ -126,11 +126,19 @@ with TestClient(app) as client:
     check("★ source 记 user（不是客户端说了算）", t1["source"] == "user")
     check("还没放进时间表时 placed=False", t1["placed"] is False)
 
-    r = client.post("/api/todo", json={"title": "买牙膏", "due_date": "2026/13/45"},
-                    headers=A)
+    r = client.post("/api/todo", json={"title": "买牙膏"}, headers=A)
     t2 = r.json()
-    check("★ 坏日期被吞成空（不 422 崩掉整个请求）",
-          r.status_code == 200 and t2["due_date"] == "", str(t2["due_date"]))
+    check("建第二条（不带日期）-> 200", r.status_code == 200 and t2["due_date"] == "")
+    # 日期框写「」也能存进去：后端把坏日期**静默吞成空**时，
+    #   用户看到的是「保存成功，截止日期没了」。
+    #   接口层返回 422，并把「为什么」写进 detail。
+    bad = client.post("/api/todo", json={"title": "买牙膏2", "due_date": "2026-13-45"},
+                      headers=A)
+    check("★ 不存在的日期 -> 422（不再默默存成「没有截止」）",
+          bad.status_code == 422, str(bad.json())[:140])
+    check("★ 而且一条都没建进库（422 不该留下半个对象）",
+          all(x["title"] != "买牙膏2"
+              for x in client.get("/api/todo/list", headers=A).json()["todos"]))
     check("空标题 -> 422", client.post("/api/todo", json={"title": "   "},
                                     headers=A).status_code == 422)
     check("超长标题 -> 422",
@@ -149,6 +157,10 @@ with TestClient(app) as client:
           r["done"] is False and r["done_at"] == "")
     check("只看未完成 status=open",
           len(client.get("/api/todo/list?status=open", headers=A).json()["todos"]) == 2)
+    # 任意字符串都当 all 的话，调用方以为自己筛过了、实际拿到全量，
+    #   只有界面看着不对，最难查。写错就 422。
+    check("★ status 写错 -> 422（不静默退回 all）",
+          client.get("/api/todo/list?status=doing", headers=A).status_code == 422)
 
     # ---- 编辑（改内容 / 截止日期）----
     # 需求：「已经添加的可以改」。前端只发这两个字段，
@@ -169,11 +181,51 @@ with TestClient(app) as client:
     check("改内容为空 -> 422",
           client.patch(f"/api/todo/{t2['id']}", json={"title": "  "},
                        headers=A).status_code == 422)
-    check("编辑时给坏日期同样被吞成空",
+    check("编辑时给坏日期 -> 422（不是静悄悄把原来的截止日期清掉）",
           client.patch(f"/api/todo/{t2['id']}", json={"due_date": "10/25"},
-                       headers=A).json()["due_date"] == "")
+                       headers=A).status_code == 422)
     check("编辑不改完成状态（done 没传就不动）",
           client.get("/api/todo/list?status=done", headers=A).json()["todos"] == [])
+
+    # ---- 批量（勾几条一起处理）----
+    # 为什么不在前端循环 PATCH：中途失败会留下「一半完成一半没完成」，
+    #   用户看不出到底改到哪一条。后端一个事务、一个回执，前端只刷新一次。
+    b1 = client.post("/api/todo", json={"title": "批量一"}, headers=A).json()
+    b2 = client.post("/api/todo", json={"title": "批量二"}, headers=A).json()
+    r = client.post("/api/todo/batch",
+                    json={"ids": [b1["id"], b2["id"]], "action": "done"}, headers=A)
+    check("批量标记完成 -> 200 且回执说清改了几条",
+          r.status_code == 200 and r.json().get("count") == 2, str(r.json()))
+    done_now = [x["title"] for x in
+                client.get("/api/todo/list?status=done", headers=A).json()["todos"]]
+    check("★ 两条都真的变成已完成", sorted(done_now) == ["批量一", "批量二"], str(done_now))
+    r = client.post("/api/todo/batch",
+                    json={"ids": [b1["id"], b2["id"]], "action": "open"}, headers=A)
+    check("批量取消完成（撤销用）-> 200",
+          r.status_code == 200 and r.json().get("count") == 2, str(r.json()))
+    check("★ 两条又回到未完成",
+          {b1["id"], b2["id"]} <= {x["id"] for x in
+                                  client.get("/api/todo/list?status=open",
+                                             headers=A).json()["todos"]})
+    check("批量 action 乱写 -> 422（不是悄悄什么都不做）",
+          client.post("/api/todo/batch", json={"ids": [b1["id"]], "action": "炸"},
+                      headers=A).status_code == 422)
+    # 越权在批量接口里最容易漏：别人的 id 混进来只能是「没匹配到」
+    B0 = mkuser(client)
+    _bx = client.post("/api/todo", json={"title": "B 的一条"}, headers=B0).json()
+    r = client.post("/api/todo/batch", json={"ids": [_bx["id"]], "action": "delete"},
+                    headers=A)
+    check("★★ 批量删除别人的 id -> 一条也没删到", r.json().get("count") == 0, str(r.json()))
+    check("★★ 别人的那条还在", any(x["id"] == _bx["id"] for x in
+                              client.get("/api/todo/list", headers=B0).json()["todos"]))
+    r = client.post("/api/todo/batch",
+                    json={"ids": [b1["id"], b2["id"]], "action": "delete"}, headers=A)
+    check("批量删除 -> 200 且两条都没了",
+          r.status_code == 200 and r.json().get("count") == 2
+          and all(x["id"] not in (b1["id"], b2["id"])
+                  for x in client.get("/api/todo/list", headers=A).json()["todos"]))
+    check("未登录批量 -> 401",
+          client.post("/api/todo/batch", json={"ids": [1], "action": "delete"}).status_code == 401)
 
     # ---- 越权 ----
     B = mkuser(client)
@@ -208,8 +260,8 @@ with TestClient(app) as client:
           pl["todo"]["placed"] is True and slot3["label"] in pl["todo"]["placed_label"],
           f"{pl['todo']['placed_label']} vs {slot3['label']}")
 
-    # 实际运行：整点槽（06:00 / 07:00 / 18:00…）的 label **就是时间本身**
-    #   原先无条件拼进 placed_label，于是显示「已安排 11-26 18:00 18:00-19:00」——
+    # 实测：整点槽（06:00 / 07:00 / 18:00…）的 label **就是时间本身**
+    #   无条件拼进 placed_label 时，显示「已安排 11-26 18:00 18:00-19:00」——
     #   同一个时间印两遍，看着像放错了。label 与 start_time 相同时只留时间段。
     _hour_slot = next((s for s in slots
                        if (s.get("label") or "").strip() == s.get("start")), None)
@@ -373,6 +425,23 @@ try:
 
     res3, s3 = agent._SYNC_TOOLS["create_todo"](ctx, {"title": "编日期", "due_date": "下周"})
     check("★ 模型给出坏日期时被吞成空，不写进库", res3.get("due_date") == "", str(res3))
+
+    # 一句话里有好几件事（「记一下：周三交论文、周五交报告」）：
+    #   只能一条一条调时，模型经常只记下第一条就收尾。
+    #   现在 items 一次落完，空白标题跳过而不是整批失败。
+    res5, s5 = agent._SYNC_TOOLS["create_todo"](ctx, {"items": [
+        {"title": "交论文", "due_date": "2026-11-05"},
+        {"title": "交报告", "due_date": "2026-11-07"},
+        {"title": "   "},
+    ]})
+    check("★★ items 一次建多条（空白标题跳过，不整批失败）",
+          res5.get("count") == 2 and len(res5.get("todos") or []) == 2, str(res5)[:140])
+    check("★ 摘要把两条都说出来了（前端轨迹直接显示这句）",
+          s5.count("条") and "交论文" in s5 and "交报告" in s5, s5)
+    check("★ 超过 5 条时只建前 5 条（工具描述里的上限要真的生效）",
+          agent._SYNC_TOOLS["create_todo"](
+              ctx, {"items": [{"title": f"第{i}件"} for i in range(8)]}
+          )[0].get("count") == 5)
 
     _SYNC_TOOLS = agent._SYNC_TOOLS
     todo_id = res["id"]

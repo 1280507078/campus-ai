@@ -180,11 +180,11 @@ console.log('='.repeat(62));
 // ---- 9) 公网 https 部署------------------------
 //
 // 真实风险，值得单独守一节：
-//   config.js 原先一律拼 `http://${host}:8000`。**本机**（http）正好对
+//   config.js 一律拼 `http://${host}:8000` 时，**本机**（http）正好对
 //   但**公网部署后页面是 https**，用 https 页面去连 http 接口属于混合内容，
 //   浏览器**直接拦掉**；更糟的是探测一旦超时（后端冷启动那几秒），连兜底
-//   都会落到这个 http 地址上 —— 页面就这样白屏了，而且在本机怎么试都复现不出来。
-//   修复：https 页面一律返回**同源**地址，协议跟着页面走。
+//   都会落到这个 http 地址上 —— 页面就这样白屏，且在本机（http）复现不出来。
+//   做法：https 页面一律返回**同源**地址，协议跟着页面走。
 {
   const HOST = 'campus-ai-demo.workbuddy.link';
   const base = runConfig(`https://${HOST}/app/login.html`).API_BASE;
@@ -214,8 +214,8 @@ console.log('='.repeat(62));
 
      planner-timetable.js 里有好几处是**手工新建**一个课程对象
      （不是 spread 已有对象），比如
-       · toLocalCourse()   —— 后端解析结果 -> 前端课程
-       · importTextFile()  —— JSON/CSV 文本 -> 前端课程
+       · toLocalCourse() —— 后端解析结果 -> 前端课程
+       · importTextFile() —— JSON/CSV 文本 -> 前端课程
      confirmImport() 也一样，是白名单式挑字段。
 
      这种写法的问题在于：**少写一个字段既不报错也不警告**，字段就这么没了。
@@ -235,8 +235,8 @@ console.log('='.repeat(62));
 
   /*   抠出一个顶层函数的函数体（按大括号配平）。
 
-   不能天真地数字符 —— 第一版就是纯 `src[i] === '{'` 计数，
-      在 importTextFile() 上直接失败了。原因是函数体里到处是
+   不能天真地数字符 —— 纯 `src[i] === '{'` 计数会在 importTextFile() 上失败。
+      原因是函数体里到处是
       模板字面量（`${...}`）、正则量词（`\d{4}`）和注释里的花括号，
       全被当成了真的结构括号，配平早就偏了。
       所以这里必须**先跳过**字符串 / 模板字面量 / 注释再计数。

@@ -2,9 +2,9 @@
 /* 首页「今天怎么过」卡片：今天几节课 → 下一节在哪、**几点出门** → 有雨带伞。
 
  ## 数据全部来自真实来源，一个字都不编
-   课表   `/api/planner/timetable?start=今天&end=今天`（登录用户自己的课）
-   天气   `/api/map/weather`（后端高德 + GLM）；后端拿不到就退浏览器直查 Open-Meteo
-   步行   `campus-graph.js` 的 `planCampusRoute()`（自建路网 + Dijkstra，纯前端、不发请求）
+   课表 `/api/planner/timetable?start=今天&end=今天`（登录用户自己的课）
+   天气 `/api/map/weather`（后端高德 + GLM）；后端拿不到就退浏览器直查 Open-Meteo
+   步行 `campus-graph.js` 的 `planCampusRoute()`（自建路网 + Dijkstra，纯前端、不发请求）
 
  ## 三个刻意的取舍
  1. **不猜「你在哪」**：出发地是一个下拉（默认图书馆，和地图页的默认出发点一致），
@@ -211,7 +211,7 @@ function renderBody() {
   const nx = nextCourse(list, nowMin);
 
   // 实况天气（有就显示一行事实）+ 下雨提醒（只在真会下的时候出现）
-  // 天气挪到页头右侧，和「从…出发」同一行 —— 原先它单独占 body 第一行
+  // 天气放在页头右侧，和「从…出发」同一行 —— 单独占 body 第一行时
   //   上面那行只有起点、还靠右，两行各靠一边，中间空一大块。
   const chip = weatherChipHtml();
   const meta = document.getElementById("today-meta");

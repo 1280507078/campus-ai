@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = p => fs.readFileSync(path.join(ROOT, p), "utf8");
-/** HTML 注释里写着"以前叫课表"，断言前必须剥掉。 */
+/** 断言只针对可见文本，注释先剥掉（注释里会引用页面名）。 */
 const stripHtmlComments = s => s.replace(/<!--[\s\S]*?-->/g, "");
 
 const PAGE_TIMETABLE = "frontend/planner.html";
@@ -68,8 +68,10 @@ console.log("\n--- ③ 标题 / 按钮 / 提示 ---");
 check("★ 标题是「我的时间表」", html[PAGE_TIMETABLE].includes("我的时间表"));
 check("★ 按钮是「导入时间表」", html[PAGE_TIMETABLE].includes("导入时间表"));
 check("★ 按钮是「保存时间表」", html[PAGE_TIMETABLE].includes("保存时间表"));
-check("★ 导入按钮的 title 提示也同步了", html[PAGE_TIMETABLE].includes("支持时间表截图"));
-check("★ 识别进度弹窗标题已同步", html[PAGE_TIMETABLE].includes("正在识别时间表截图"));
+check("★ 导入按钮只提 Excel / JSON / CSV（截图识别已下线）",
+  html[PAGE_TIMETABLE].includes("支持 Excel 时间表")
+    && !html[PAGE_TIMETABLE].includes("时间表截图"));
+check("★ 解析进度弹窗标题已同步（不再是截图识别）", html[PAGE_TIMETABLE].includes("正在解析时间表"));
 check("★ 日程提醒页加载文案已同步", html[PAGE_REMINDER].includes("正在读取你的时间表"));
 check("★ 学业规划页副标题已同步", html[PAGE_PLAN].includes("我会先去查你的时间表和空档"));
 
@@ -78,7 +80,7 @@ check("planner-core 三条 toast 已改",
   js[JS_CORE].includes('"已从账号读取你的时间表"')
   && js[JS_CORE].includes('"已读取本地时间表（未连接后端）"')
   && js[JS_CORE].includes('"时间表已保存到你的账号"'));
-// ：「沿用上周」整条链路已删（前端函数 + 后端接口），
+// 「沿用上周」整条链路已删（前端函数 + 后端接口），
 //   所以「保存时间表」的提示少一处 —— 5 处变 4 处（改/新增/删/导入）。
 check("★ 「保存时间表」在 planner-timetable 里出现 4 次（改/新增/删/导入 四处提示）",
   countIn(js[JS_TIMETABLE], "「保存时间表」") === 4,
@@ -162,11 +164,11 @@ check("★ Excel 解析里识别工作表名的关键词未改（要匹配真实
 
 console.log("\n--- ⑦ 后端展示给用户的文案 ---");
 // 「沿用上周的失败提示」已随该功能一起删除，不再断言。
-// 只查**代码**，不查注释：注释里会拿旧文案当对照说明（「原来写的是…」），
+// 只查**代码**，不查注释：注释里会拿对照说明解释「为什么用这句」（「这里写成…会错」），
 //   连注释一起查的话，写清楚"为什么改"反而会把断言弄红。
 const plannerCode = backendPlanner.replace(/#.*$/gm, "");
 check("★ 兜底计划的说明已改（说人话，不露「AI 未配置」这种实现词）",
-  plannerCode.includes("这次没能一次生成完整计划")
+  plannerCode.includes("这次没能一次排到位")
   && plannerCode.includes("你的时间表还是空的")
   && !plannerCode.includes("未接入 AI")
   && !plannerCode.includes("AI 服务未配置"));

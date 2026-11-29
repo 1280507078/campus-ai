@@ -7,11 +7,11 @@
  这更接近真实：大多数人不是「外向」或「内向」，而是偏外向一点点。
 
  ## 五个维度
-   O 开放性 Openness      好奇、想象、愿意接受新观点
-   C 尽责性 Conscientiousness  有条理、守承诺、能坚持
-   E 外向性 Extraversion  社交能量、活跃、正情绪
+   O 开放性 Openness 好奇、想象、愿意接受新观点
+   C 尽责性 Conscientiousness 有条理、守承诺、能坚持
+   E 外向性 Extraversion 社交能量、活跃、正情绪
    A 宜人性 Agreeableness 体谅、合作、信任用户人
-   N 神经质 Neuroticism   情绪波动、紧张、易受影响（**分数低 = 情绪更稳**）
+   N 神经质 Neuroticism 情绪波动、紧张、易受影响（**分数低 = 情绪更稳**）
 
  ## 反向题
  每题带 `r: true` 表示反向计分（6 − 分值）。**必须有反向题**：

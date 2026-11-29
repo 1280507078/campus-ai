@@ -111,7 +111,7 @@ const T = ctx.__t;
 const total = T.SEM_WEEKS_BEFORE + T.SEM_WEEKS_AFTER + 1;
 check(`学期总周数是 ${total} 周`, total === 20, String(total));
 
-// 锚点核对：2026-09-07 是第 1 周周一 → 10-13 应是第 6 周周二
+// 锚点核对：是第 1 周周一 → 10-13 应是第 6 周周二
 check("weekNumberByDate('2026-10-13') === 6", T.weekNumberByDate("2026-10-13") === 6,
   String(T.weekNumberByDate("2026-10-13")));
 check("学期开始前算不出周次（返回 null）",
@@ -136,8 +136,8 @@ const oddRec = { name: "体育", date: "2026-09-08", start: "16:00", end: "17:40
 check("单周：第 7 周周二 10-20 要上", T.courseOnDate(oddRec, "2026-10-20") === true, "");
 check("单周：第 6 周周二 10-13 不上", T.courseOnDate(oddRec, "2026-10-13") === false, "");
 
-// ★★ 学期外：课表只覆盖第 1~20 周。原来 `weekNo == null` 时
-//    courseShownInWeek 返回 true（"保守显示"），于是 2027-03-01 这种日期会
+// 学期外：课表只覆盖第 1~20 周。`weekNo == null` 时
+//    courseShownInWeek 返回 true（"保守显示"），于是 这种日期会
 //    照搬周一的课表 —— 寒假里首页写「今天有 3 节课」，问答里也照答。
 check("★★ 学期外算不出周次：每周重复的课不再搬到那天（寒假不该有课）",
   T.courseOnDate(tueRec, "2027-03-01") === false, "");

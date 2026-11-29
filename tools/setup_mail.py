@@ -3,8 +3,8 @@
 
 跑法：
     python tools/setup_mail.py 你的邮箱@163.com 授权码
-    python tools/setup_mail.py 你的邮箱@163.com 授权码 --no-send   # 只写配置
-    python tools/setup_mail.py 你@qq.com 授权码 --env 备份.env      # 写到别的文件（自测用）
+    python tools/setup_mail.py 你的邮箱@163.com 授权码 --no-send # 只写配置
+    python tools/setup_mail.py 你@qq.com 授权码 --env 备份.env # 写到别的文件（自测用）
 
 ## 为什么要有这个脚本
 
@@ -61,7 +61,7 @@ def guess_host(email: str) -> tuple[str, int]:
 def upsert_env(text: str, values: dict[str, str]) -> str:
     """把 values 写进 .env 文本：已有的行就地替换，没有的追加到末尾。
 
-    ★ 只动这几个 KEY= 开头的行，注释与其他配置一律不碰 —— 这个文件里有
+    只动这几个 KEY= 开头的行，注释与其他配置一律不碰 —— 这个文件里有
       GLM / 高德的 Key，整份重写会丢东西。
     """
     lines = text.splitlines()

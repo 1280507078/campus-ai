@@ -5,22 +5,18 @@
 
 （一）扫码登录这条链是**四个文件一起**成立的，任何一个被改回旧写法都会悄悄退化：
 
-    start-windows.bat / 启动工具/start.bat   电脑浏览器开 127.0.0.1
+    start-windows.bat / 启动工具/start.bat 电脑浏览器开 127.0.0.1
             ↓
-    backend/main.py 的 /api/system/lan-ip    告诉前端本机局域网 IP
+    backend/main.py 的 /api/system/lan-ip 告诉前端本机局域网 IP
             ↓
-    frontend/js/login.js 的 scanHostPrefix   把局域网 IP 写进二维码（手机才扫得通）
+    frontend/js/login.js 的 scanHostPrefix 把局域网 IP 写进二维码（手机才扫得通）
             ↓
-    frontend/js/nav.js                       起点留空时先试「我的位置」，拿不到才回落图书馆
+    frontend/js/nav.js 起点留空时先试「我的位置」，拿不到才回落图书馆
 
 .bat 那一环由 tools/test_launcher_url.py 覆盖（只读文本，Linux/CI 上也能跑）。
 本文件覆盖**其余三环**，全部是纯文本断言，无需浏览器、无需联网。
 
-（二）★ 定位这条链的守卫**换过三次口径**，别按老的看。
-    按需求把「我的位置」整个删掉（定位不准），当时这里是
-    一组「标识符必须不存在」的负向守卫。2026-10-19 用户又要求做回来，
-    而且要「像正常导航那样，走过的线变灰、看得出自己走在路线哪儿」；
-    10-21 地图页回退竞赛版时又短暂下线，同日恢复。现在是**正向契约**：
+（二）定位这条链是**正向契约**：
     定位必须在，但要守几条口径（持续跟踪 + 坐标自检 + 丢精度差的点 +
     不安全上下文说实话 + 里程单调 + 清路线要停跟踪）。
     唯一保留的负向守卫是**自签 https 通道**——线上是 https 域名，
@@ -95,13 +91,18 @@ check("默认出发点函数在", "function defaultOrigin()" in nav_js)
 # 起点留空 = **先试「我的位置」，拿不到才回落到图书馆**（定的口径，
 #   10-21 恢复实时行走时一起回来）。不管走哪条，**结果都必须写回输入框** ——
 #   否则起点框空着、指引里却写「从图书馆出发」，用户会以为导航算错了。
-check("★ 起点留空先试「我的位置」", "const me = await locateOnce();" in nav_js)
+# 起点留空时，**点过位置就先按他点的**（manualFix），
+#   没点过才去定位。直接 `const me = await locateOnce();` 时，
+#   点选手势等于白做：GPS 一失败照样「没能定位」。
+check("★ 起点留空先试「我的位置」，点过位置则按他点的",
+      "const mf = manualFixUsable();" in nav_js
+      and "await locateOnce()" in nav_js)
 check(
     "★ 定位结果写回起点框", 'originEl.value = "我的位置";' in nav_js,
 )
-# 口径在 改成「**不自动**回落」：起点留空的语义就是"从我的位置出发"，
-#   悄悄换成图书馆再写回框里，用户会以为定位成功了（线上被当成算错路线）。
-#   现在定位失败只露出一个**显式**的「改用图书馆出发」，点了才写回。
+# 口径是「**不自动**回落」：起点留空的语义就是"从我的位置出发"，
+#   悄悄换成图书馆再写回框里，用户会以为定位成功了，随后把路线算错当成导航错。
+#   定位失败只露出一个**显式**的「改用图书馆出发」，点了才写回。
 check(
     "★ 定位失败不偷偷换起点，而是露出「改用图书馆出发」",
     "showOriginFallback(me.reason)" in nav_js,
@@ -134,11 +135,11 @@ check(
     and nav_html.index("js/walk-nav.js") < nav_html.index("js/nav.js"),
 )
 check("★ 持续跟踪（watchPosition）而不是只取一次点", "watchPosition(" in nav_js)
-# 「定位到我」不再用 getCurrentPosition 抽一帧就完事 ——
+# 「定位到我」不能用 getCurrentPosition 抽一帧：
 #   单帧在网络定位下等于抽签（这一帧偏 80 米、下一帧偏 600 米）。
-#   现在走 locateSamples：用 watchPosition 连采几帧再取中位。
+#   所以走 locateSamples：用 watchPosition 连采几帧再取中位。
 check(
-    "★ 单次定位（「定位到我」）改走多点采样，不再抽单帧",
+    "★ 单次定位（「定位到我」）走多点采样，不抽单帧",
     "function locateMe(" in nav_js and "locateSamples(" in nav_js
     and "getCurrentPosition(" not in nav_js,
 )
@@ -211,25 +212,21 @@ check(
     and "没贴到某栋楼" in nav_js,
 )
 check(
-    "★★ 记住位置：标过一次就沿用（localStorage: nav.mySpot）",
-    "MY_SPOT_KEY" in nav_js and "nav.mySpot" in nav_js
-    and "function loadMySpot(" in nav_js and "function saveMySpot(" in nav_js
-    and "saveMySpot(pos, nm)" in nav_js,
+    "★★ 点选位置只对当次生效（不写入本地存储、下次仍按实时定位）",
+    "MY_SPOT_KEY" not in nav_js and "loadMySpot" not in nav_js
+    and "saveMySpot" not in nav_js and "nav.mySpot" not in nav_js
+    and "下次定位不准就用它" not in nav_js,
 )
 check(
-    "★★ 「你在哪」快速选楼（定位不准时直接点一栋）",
-    'id="where-pick"' in nav_html and 'id="where-pick-list"' in nav_html
-    and "function syncWherePick(" in nav_js and "function pickWhere(" in nav_js
-    and "walkWhereCandidates(" in _walk_src,
+    "★★ 「你在哪」只给一颗「自己点位置」，点地图即定（不列楼名）",
+    'id="where-pick"' in nav_html
+    and "function syncWherePick(" in nav_js and "function pickWhere(" not in nav_js
+    and "where-chip" in nav_js and "自己点位置" in nav_js
+    and "function wherePickTypes(" not in nav_js,
 )
-check(
-    "★★ 备选楼只取地图上真会显示的类型（读 PLACE_TYPES 的 off，不另抄一份）",
-    "function wherePickTypes(" in nav_js and "PLACE_TYPES[k].off" in nav_js
-    and "types: wherePickTypes()" in nav_js,
-)
-# ── 第五修：箭头和路线起点必须同一套判据 ──────────────────
-# 上一版的 bug：箭头显示「学生公寓」，起点却走 pickCoordNoRoute 的宽吸附
-# （吸到南边那排教学楼）→ 路线第一段就是从错的地方算。问句：「那这样导航还准吗」。
+# ── 箭头和路线起点必须同一套判据 ──────────────────────────
+# 两套判据会怎样：箭头显示「学生公寓」，起点却走 pickCoordNoRoute 的宽吸附
+# （吸到南边那排教学楼）→ 路线第一段就是从错的地方算，看起来就是导航不准。
 check(
     "★★★ 显示位置与路线起点共用 resolveFix（一个判据，不许两套）",
     "function resolveFix(" in nav_js
@@ -237,9 +234,9 @@ check(
     and "const r = resolveFix(adj.pos, got.acc" in nav_js,   # locateOnce 里
 )
 check(
-    "★★★ 起点只有三种来源，且各有各的说法（place / spot / guess）",
-    'source === "spot"' in nav_js and 'source === "guess"' in nav_js
-    and "按你上次标的" in nav_js and "没敢替你选楼" in nav_js,
+    "★★★ 起点来源两档，各有各的说法（place / guess）",
+    'source === "guess"' in nav_js and "按你上次标的" not in nav_js
+    and "没敢替你选楼" in nav_js,
 )
 check(
     "★★ 没有可信起点时才退回宽吸附，而且带 guess 标记",
@@ -281,16 +278,16 @@ check(
     "function walkConverged(" in _walk_src and "walkConverged(fixes)" in nav_js,
 )
 check(
-    "★★★ 人标过的位置优先于算法吸附（人在宿舍被贴到食堂那次："
-    "宿舍和食堂同在 120 米误差圈里，算法掷硬币猜了食堂）",
-    "const trustM = Math.min(250" in nav_js
-    and 'source: "spot"' in nav_js,
+    "★★★ 不再沿用上次标的位置（箭头只按实时定位吸附，不确定就让人点）",
+    "const trustM = Math.min(250" not in nav_js
+    and 'source: "spot"' not in nav_js
+    and "usedSpot" not in nav_js,
 )
 check(
     "★★ 歧义检测：圈里不止一栋楼 / 精度差 >= 60 米 → guessy，"
-    "文案说「大概在…附近」并把「你在哪」摆出来",
+    "文案说「大概在…附近」并把点位置提示摆出来",
     "inCircle" in _walk_src and "guessy" in nav_js
-    and "大概在「" in nav_js and "贴错了？点你在哪：" in nav_js
+    and "大概在「" in nav_js and "点一下你在哪" in nav_js
     and 'id="where-pick-t"' in nav_html,
 )
 check(
@@ -301,13 +298,11 @@ check(
     and 'class="row map-actions"' in nav_html,
 )
 check(
-    "★★★ toast 跟着实际显示走：usedSpot 分支必须排在 fx0.snap 之前"
-    "（用户在宿舍时 toast 报「已贴到西区餐厅」就是顺序反了）",
-    (lambda tail: tail.find("} else if (r.usedSpot) {") == 0
-        and 0 < tail.find("else if (r.fx0.snap && r.guessy)")
+    "★★★ toast 跟着实际显示走：猜的在前、贴到的在后",
+    (lambda tail: 0 <= tail.find("else if (r.fx0.snap && r.guessy)")
         < tail.find("else if (r.fx0.snap) {"))(
-        nav_js[nav_js.find("} else if (r.usedSpot) {"):])
-    if "} else if (r.usedSpot) {" in nav_js else False,
+        nav_js[nav_js.find("} else if (r.fx0.snap && r.guessy) {"):])
+    if "} else if (r.fx0.snap && r.guessy) {" in nav_js else False,
 )
 check(
     "★★ 地图底图跟主题：data-theme=dark 时 amap dark 底图 + MutationObserver 跟随切换",
@@ -412,7 +407,7 @@ check(
     "[a-z]{1,2}" in login_js and "[a-z])/.exec" not in login_js,
 )
 
-# ── 汇总（这一段原先接在文件末尾，删定位那节时被一起切掉了，补回来）──
+# ── 汇总 ──
 print()
 print("=" * 62)
 bad = [r for r in results if not r[1]]

@@ -137,13 +137,13 @@ let notifiedKeys = null;   // Set，记录已提醒过的「课程+时间」，�
 
  浏览器权限是**站点级**的，一旦用户点了「允许」，它就是永久的 "granted"。
  所以「权限=已允许」≠「我现在想收提醒」—— 用户完全可能允许了权限、
- 但临时不想被打扰。原先只判断权限，导致：
+ 但临时不想被打扰。只判断权限时：
    · 想关掉的时候，点按钮只会又走一遍 startNotifyLoop()，
      文案还一直写「通知已开启」，**根本没有关掉的路径**；
    · 按钮看着像个开关，实际是个只能开的单向按钮。
 
  现在把「权限」和「开关意愿」拆成两件事：
-   权限 granted  = 浏览器允许发通知（用户点按钮时才申请）
+   权限 granted = 浏览器允许发通知（用户点按钮时才申请）
    notifyEnabled = 用户现在想不想要提醒（点按钮切换）
 */
 let notifyEnabled = false;
@@ -218,7 +218,7 @@ function startNotifyLoop() {
   notifyTimer = setInterval(checkUpcoming, 60 * 1000); // 每分钟检查
 }
 
-/** 停掉轮询。⚠️ 必须 clearInterval 并把句柄置空，
+/** 停掉轮询。必须 clearInterval 并把句柄置空，
  *  否则 notifyTimer 留着旧句柄，下次 startNotifyLoop 会因为
  *  `if (notifyTimer) return` 直接返回，**再也开不起来**。 */
 function stopNotifyLoop() {

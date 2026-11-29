@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>管理主页 · 小Y同学</title>
   <meta name="description" content="小Y同学管理后台主页：全站概览与数据 / 反馈 / 失物招领入口。">
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <script>
     (function () {
       try {
@@ -19,23 +19,21 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <!--    管理员主页。
-      为什么需要它：此前管理员一登录直接落在数据大屏上 —— 那里只有数字
-      要回反馈或审核启事得从顶栏找。主页给的是「进门先看一眼」：
-      四个数字 + 三张入口卡，和用户主页一个节奏。
+      为什么需要它：管理员登录后要能「进门先看一眼」—— 四个数字 + 三张入口卡，
+      和用户主页一个节奏。只做数字会让「要回反馈、要审启事」得先去顶栏找。
 
-    账号管理已整体删除（原话「账号管理页面不要了」），这一页只有
-      数据 / 反馈 / 失物招领三件事。
+    这一页只有数据 / 反馈 / 失物招领三件事，不提供账号管理：
+      管理员看的是「全站怎么样」，逐个操作账号（尤其重置密码）属于越权。
 
     这一页是**管理视角**：顶栏第一项「主页」高亮；管理员点「进入用户视图」
       落的是 index.html?view=user，那一边的「返回主页」才回用户主页。
 
-    第二轮（「优化一下管理员主页」）改的是「一眼能不能看完」：
-      时段问候 + 今天几号、入口卡挂待办数、数字滚一次、底部补近 7 天趋势
-      —— 此前首页下半屏空着一大片，四个存量数字也答不了「最近有没有人在用」。
+    首屏要「一眼能不能看完」：时段问候 + 今天几号、入口卡挂待办数、
+      数字滚一次、底部补近 7 天趋势 —— 四个存量数字答不了「最近有没有人在用」。
 -->
   <main id="main" class="container adm adm-home">
     <header class="adm-head">
@@ -62,41 +60,57 @@
     </div>
 
     <div id="ah-body" hidden>
-      <!-- 四个数字：能一眼回答「有多少人在用、今天有没有事要做」。
-           第三、四项是**待办量**，不是总量 —— 管理员进门关心的是
-              「还有几条没处理」，累计总量在数据大屏里看。
--->
-      <section class="stats stats-4" id="ah-stats" aria-label="全站概览">
+      <!-- 六项运行指标：回答「服务现在稳不稳」，而不是「有多少人注册」。
+           累计用户数与待办量仍在数据大屏、入口卡角标里，不在这页重复。
+           口径：请求量只算 /api 业务请求（不含探针），P95 取响应头就绪时间，
+           首字只算流式计划的第一段真实进度（心跳不算）。 -->
+      <section class="stats stats-6" id="ah-stats" aria-label="运行质量">
         <div class="stat">
-          <div class="s-ico" data-icon="user" data-icon-size="20"></div>
+          <div class="s-ico" data-icon="target" data-icon-size="20"></div>
           <div>
-            <div class="s-num" id="ah-users">—</div>
-            <div class="s-label">注册用户</div>
-            <div class="s-sub" id="ah-users-sub">全站学生账号</div>
+            <div class="s-num" id="ah-req">—</div>
+            <div class="s-label">近 1 小时请求</div>
+            <div class="s-sub" id="ah-req-sub">/api 业务请求</div>
+          </div>
+        </div>
+        <div class="stat">
+          <div class="s-ico" data-icon="clock" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-p95">—</div>
+            <div class="s-label">P95 响应</div>
+            <div class="s-sub" id="ah-p95-sub">95% 请求快于这个值</div>
           </div>
         </div>
         <div class="stat">
           <div class="s-ico" data-icon="sparkle" data-icon-size="20"></div>
           <div>
-            <div class="s-num" id="ah-new">—</div>
-            <div class="s-label">近 7 天新增用户</div>
-            <div class="s-sub" id="ah-new-sub">按注册时间算</div>
+            <div class="s-num" id="ah-ttft">—</div>
+            <div class="s-label">首字延迟</div>
+            <div class="s-sub" id="ah-ttft-sub">流式计划的第一段进度</div>
           </div>
         </div>
         <div class="stat">
-          <div class="s-ico" data-icon="chat" data-icon-size="20"></div>
+          <div class="s-ico" data-icon="alert" data-icon-size="20"></div>
           <div>
-            <div class="s-num" id="ah-feedback">—</div>
-            <div class="s-label">反馈待回复</div>
-            <div class="s-sub" id="ah-feedback-sub">收到的意见还没回</div>
+            <div class="s-num" id="ah-degraded">—</div>
+            <div class="s-label">模型降级</div>
+            <div class="s-sub" id="ah-degraded-sub">超时或配额不足时的占位</div>
           </div>
         </div>
         <div class="stat">
           <div class="s-ico" data-icon="inbox" data-icon-size="20"></div>
           <div>
-            <div class="s-num" id="ah-review">—</div>
-            <div class="s-label">启事待审核</div>
-            <div class="s-sub" id="ah-review-sub">通过后才上公告板</div>
+            <div class="s-num" id="ah-empty">—</div>
+            <div class="s-label">检索空结果率</div>
+            <div class="s-sub" id="ah-empty-sub">字面通道 0 命中的占比</div>
+          </div>
+        </div>
+        <div class="stat">
+          <div class="s-ico" data-icon="check" data-icon-size="20"></div>
+          <div>
+            <div class="s-num" id="ah-qc">—</div>
+            <div class="s-label">计划质检失败</div>
+            <div class="s-sub" id="ah-qc-sub">自检打回、重排一次</div>
           </div>
         </div>
       </section>
@@ -107,10 +121,10 @@
            三色并排（靛蓝/琥珀/青绿）看着像三个入口来自三个系统。
 -->
       <section class="features" aria-label="管理功能">
-        <a class="card feature admin" href="admin.html">
+        <a class="card feature admin" href="admin-data.html">
           <div class="ico" data-icon="target" data-icon-size="26"></div>
-          <h2>实时数据</h2>
-          <p>用户、时间表、测评、反馈的全站曲线，每 15 秒自己刷新。</p>
+          <h2>数据看板</h2>
+          <p>用户、时间表、测评、反馈的全站曲线，每 10 秒自己刷新。</p>
           <div class="go">进入 <span aria-hidden="true">→</span></div>
           <span class="fnum" aria-hidden="true">01</span>
         </a>
@@ -134,51 +148,72 @@
         </a>
       </section>
 
-      <!-- 近 7 天：数据大屏里有完整曲线，这里只要「有没有人在用」这一层。
-           三条线各按自己的峰值归一 —— 三条共用一根纵轴的话，注册量几十、
-           测评量个位数，后两条会被压成一条平线，看着像「没人做测评」。 -->
+      <!-- 近 24 小时：三条各按自己的峰值归一 —— 共用一根纵轴的话，
+           请求量上千、降级个位数，后两条会被压成一条平线。 -->
       <section class="card ah-trend" id="ah-trend" aria-labelledby="ah-trend-h" hidden>
         <div class="ah-trend-head">
           <div>
-            <h2 id="ah-trend-h">近 7 天</h2>
-            <p class="ah-trend-sub" id="ah-trend-range">每天新增与使用量</p>
+            <h2 id="ah-trend-h">近 24 小时</h2>
+            <p class="ah-trend-sub" id="ah-trend-range">每小时请求与运行状态</p>
           </div>
-          <a class="ah-more" href="admin.html">完整数据 <span aria-hidden="true">→</span></a>
         </div>
         <div class="ah-sparks">
-          <div class="ah-spark" data-key="users">
+          <div class="ah-spark" data-key="req">
             <div class="ah-spark-top">
-              <span class="ah-spark-t">新增用户</span>
+              <span class="ah-spark-t">请求量</span>
               <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
             </div>
-            <div class="ah-bars" role="img" aria-label="近 7 天新增用户"></div>
+            <div class="ah-bars" role="img" aria-label="近 24 小时请求量"></div>
             <div class="ah-days" aria-hidden="true"></div>
           </div>
-          <div class="ah-spark" data-key="plans">
+          <div class="ah-spark" data-key="p95">
             <div class="ah-spark-top">
-              <span class="ah-spark-t">学业规划对话</span>
-              <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
+              <span class="ah-spark-t">P95 响应</span>
+              <span class="ah-spark-v"><i>峰值</i><b class="ah-spark-n">—</b></span>
             </div>
-            <div class="ah-bars" role="img" aria-label="近 7 天学业规划对话"></div>
+            <div class="ah-bars" role="img" aria-label="近 24 小时 P95 响应"></div>
             <div class="ah-days" aria-hidden="true"></div>
           </div>
-          <div class="ah-spark" data-key="assess">
+          <div class="ah-spark" data-key="degraded">
             <div class="ah-spark-top">
-              <span class="ah-spark-t">测评完成</span>
+              <span class="ah-spark-t">模型降级</span>
               <span class="ah-spark-v"><i>合计</i><b class="ah-spark-n">—</b></span>
             </div>
-            <div class="ah-bars" role="img" aria-label="近 7 天测评完成"></div>
+            <div class="ah-bars" role="img" aria-label="近 24 小时模型降级"></div>
             <div class="ah-days" aria-hidden="true"></div>
           </div>
         </div>
       </section>
+
+      <section class="card ah-slow" id="ah-slow" aria-labelledby="ah-slow-h" hidden>
+        <div class="ah-trend-head">
+          <div>
+            <h2 id="ah-slow-h">最近慢请求</h2>
+            <p class="ah-trend-sub" id="ah-slow-sub">超过 1.5 秒的接口调用，带请求 id</p>
+          </div>
+        </div>
+        <div class="ah-slow-body" id="ah-slow-body">
+          <ol class="ah-slow-list" id="ah-slow-list"></ol>
+        </div>
+        <button class="ah-slow-more" id="ah-slow-more" type="button"
+                aria-controls="ah-slow-list" aria-expanded="false" hidden>
+          <!-- 文字与箭头分开：JS 只改 #ah-slow-more-text，
+               不然 textContent 一赋值，箭头就被抹掉了 -->
+          <span id="ah-slow-more-text">显示完整</span>
+          <svg class="ah-slow-chev" viewBox="0 0 16 16" width="13" height="13"
+               aria-hidden="true" focusable="false">
+            <path d="M4 6.2 8 10.2 12 6.2" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </section>
     </div>
   </main>
 
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
-  <script src="js/admin-home.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
+  <script src="js/admin-home.js?v=20261129b"></script>
 </body>
 </html>

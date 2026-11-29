@@ -89,7 +89,7 @@ def latest(db: Session, user: User) -> EmailCode | None:
 def check(db: Session, user: User, raw_code: str) -> tuple[bool, str]:
     """校验并**消耗**验证码。返回 (是否通过, 给用户看的错误文案)。
 
-    ★ 文案分得细一点：过期 / 没发过 / 错了还剩几次，是三种不同的处置
+    文案分得细一点：过期 / 没发过 / 错了还剩几次，是三种不同的处置
       —— 只说「验证码不正确」会让人反复重填同一个已经过期的码。
     """
     code = normalize_code(raw_code)

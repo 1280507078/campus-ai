@@ -55,7 +55,7 @@ def check(title: str, cond: bool, detail: str = "") -> None:
         print(f"  [FAIL] {title}  {detail}")
 
 
-# 前端（campus-graph.js::planCampusRoute）实算结果，作为基准。
+# 前端（campus-graph.js:planCampusRoute）实算结果，作为基准。
 # 改坐标 / 改路网会让这张表全部失效 —— 重跑 gen_campus_data.py 后
 #    用 `python tools/test_campus_route.py --print-ref` 重新生成。
 EXPECT = [

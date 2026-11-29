@@ -16,7 +16,7 @@
    `tools/test_walk_nav.mjs` 能在 Node 里直接跑真值断言。
    nav.js 只负责把结果画出来 —— 几何算错了测试会红，画错了截图会露。
 
-   ## ⚠️ ① 为什么坐标转换必须**有条件**
+   ## ① 为什么坐标转换必须**有条件**
 
    这是当年「定位不准」的主因，不再想当然：
 
@@ -29,7 +29,7 @@
 
    *但无条件转换同样是错的**：微信 / QQ / UC 这些国内内置浏览器
    本来就返回 GCJ-02，再转一次会朝同方向再偏 500 米 ——
-   README 里记着这种情况，原先就是「转也错、不转也错」。
+   README 里记着这种情况：「转也错、不转也错」。
 
    解法（`walkPickCoord`）：**两个候选都算出来，谁离当前路线近就用谁。**
    人正在走的这条路线是标定过的真实坐标，它天然就是一把尺子 ——
@@ -81,12 +81,12 @@
    前面五条解决「坐标系错」和「飘到校外」，还剩下三件事：
 
      · `walkMedianFix` —— 连采几帧取**中位数**，不要拿单帧当真。
-     · `walkSmooth`     —— 物理上不可能的位移（站着不动却跳 200 米）丢掉。
+     · `walkSmooth` —— 物理上不可能的位移（站着不动却跳 200 米）丢掉。
      · `walkFixKind` —— 告诉用户这帧是卫星还是网络，不要让人猜为什么飘。
 
    另外两个纯函数给"没有路线"和"语义佐证"用：
      · `walkPickCoordByPlaces` —— 无路线时按**离最近点位**裁决坐标系（比 bbox 稳）。
-     · `walkJudgeByAddress`    —— 高德逆地理的结果只作**佐证**，不推翻几何判定。
+     · `walkJudgeByAddress` —— 高德逆地理的结果只作**佐证**，不推翻几何判定。
    ==================================================================
 */
 
@@ -281,11 +281,11 @@ function gcj02ToWgs84(lng, lat) {
 /**
  * 把一个定位点吸附到折线上，返回最近点与沿线的已走里程。
  *
- * @param {Array<[number, number]>} pts  折线（至少 2 个点）
- * @param {[number, number]} pos         定位点 [lng, lat]
+ * @param {Array<[number, number]>} pts 折线（至少 2 个点）
+ * @param {[number, number]} pos 定位点 [lng, lat]
  * @returns {{seg:number, t:number, point:[number,number], offM:number,
  *            walked:number, total:number}|null}
- *          offM   = 离折线的垂直距离（米）
+ *          offM = 离折线的垂直距离（米）
  *          walked = 从折线起点沿路走到该点的累计里程（米）
  */
 function walkSnap(pts, pos) {
@@ -496,10 +496,10 @@ function walkKeepForward(prev, next, back) {
    容错半径跟着精度走：`max(300, acc*1.5)`，上限 1200 米 ——
    再远就是真在校外，不该把人硬拽进校园。
 
- @param {number[]} pos       [lng, lat]（已转成高德坐标系）
- @param {number}   acc       定位精度（米），可能是 NaN
- @param {Array}    places    CAMPUS_PLACES（有名字，用来告诉用户"按哪个点定位"）
- @param {Object}   nodes     CAMPUS_GRAPH.nodes（路网节点，places 覆盖不到时的兜底）
+ @param {number[]} pos [lng, lat]（已转成高德坐标系）
+ @param {number} acc 定位精度（米），可能是 NaN
+ @param {Array} places CAMPUS_PLACES（有名字，用来告诉用户"按哪个点定位"）
+ @param {Object} nodes CAMPUS_GRAPH.nodes（路网节点，places 覆盖不到时的兜底）
  @returns {{pos:number[], name:string, dist:number}|null}
 */
 function walkSnapToCampus(pos, acc, places, nodes, opt) {
@@ -514,14 +514,14 @@ function walkSnapToCampus(pos, acc, places, nodes, opt) {
   // 为什么不设成"只吸精度差的"：有的网络定位 accuracy 只报 80 米，
   //   坐标却偏出去 400 米 —— 那道精度门槛拦不住，只能按距离兜。
   // `allow` 允许调用方覆盖。
-  //   原先这个上限是写死的（600 米起、跟着 acc 放大），对"点在框外"够用；
+  //   这个上限写死（600 米起、跟着 acc 放大）时，对"点在框外"够用；
   //   但「自动吸附」要的是**反向**的窄口径 —— 精 GPS 时只吸 50 米以内，
   //   传 { allow: 50 } 进来即可，不用再复制一份吸附逻辑。
   const allow = Number.isFinite(o.allow) ? o.allow
     : Math.min(2000, Math.max(600, (Number(acc) || 0) * 1.5));
   /* 候选打分：**距离 + 惩罚**。
      路网节点要加 60 米惩罚 —— 它是路口/路中，不是"某栋楼"。
-     「你在西区 F 楼」比「你在校园内的位置」有用得多，所以宁可用远 60 米的楼。 */
+     「你在西区 F 楼」比「你在校园内的位置」有用得多，所以优先用远 60 米的楼。 */
   let best = null;
   const consider = (pos2, nm, d, extra) => {
     const score = d + (extra || 0);
@@ -643,9 +643,9 @@ function walkFixKindShort(kind) {
  * @param {Array<{lng:number, lat:number, acc?:number}>} fixes 采样帧
  * @returns {{pos:[number,number], acc:number, n:number, spread:number,
  *            dropped:number, why:string}|null}
- *          acc    = 采用点的精度中位数与离散度的**较大者**（离散度本身就是误差）
+ *          acc = 采用点的精度中位数与离散度的**较大者**（离散度本身就是误差）
  *          spread = 各采用点到中心的 p90 距离（米）
- *          n      = 真正参与计算的帧数
+ *          n = 真正参与计算的帧数
  */
 function walkMedianFix(fixes) {
   const list = (Array.isArray(fixes) ? fixes : []).filter(
@@ -715,9 +715,9 @@ function walkMedianFix(fixes) {
  *    ±200 米的时候还去追每一帧，箭头就会满地乱窜。
  *
  * @param {[number,number]|null} prev 上一帧采用的点
- * @param {[number,number]} next      这一帧的候选点
- * @param {number} acc                这一帧精度（米）
- * @param {number} dtMs               距上一帧的毫秒数
+ * @param {[number,number]} next 这一帧的候选点
+ * @param {number} acc 这一帧精度（米）
+ * @param {number} dtMs 距上一帧的毫秒数
  * @param {{vmax?:number, minJump?:number, alpha?:number}} [opt]
  * @returns {{pos:[number,number], jumped:boolean, d:number, alpha:number}}
  */
@@ -786,9 +786,9 @@ function walkPickCoordByPlaces(lng, lat, places) {
    于是箭头落在一百九十米外的教学楼，还理直气壮地报楼名。
 
    现在两级分开、上限写死：
-     - 路线起点：宽（600 米起，跟着 acc 放大）—— 宁可接偏也要接进路网；
+     - 路线起点：宽（600 米起，跟着 acc 放大）—— 优先接偏也要接进路网；
      - 显示位置：窄（误差圈口径，最多挪 120 米）—— 绝不能替用户搬家。
-   120 米差不多就是"校园里最长的楼"的量级；超过这个数还说"你在某栋楼"，
+   120 米差不多就是"校园里最长的楼"的量级；超过这个数还说"用户在某栋楼"，
    就是编。
 */
 const WALK_PLACE_MAX_M = 120;
@@ -796,7 +796,7 @@ const WALK_PLACE_MAX_M = 120;
 /* 吸附半径 —— **误差圈**口径，不是主观判断的固定值。
 
  逻辑很朴素：定位自己说「我可能差 ±87 米」，那么只有落在 87 米圈里的楼
- 才配叫"你在这栋楼"。落在 319 米外的楼，连误差圈都够不着，纯属猜。
+ 才配叫"用户在这栋楼"。落在 319 米外的楼，连误差圈都够不着，纯属猜。
 
  @param {number} acc 精度（米）
  @param {{capM?:number}} [opt]
@@ -813,7 +813,7 @@ function walkFixRadius(acc, opt) {
 
 /* 离最近的**校园点位**有多远。
 
- 只看点位，不看路网节点：节点是路口/路中，没有名字，说不清"你在哪栋楼"。
+ 只看点位，不看路网节点：节点是路口/路中，没有名字，说不清"用户在哪栋楼"。
 
  @param {[number,number]} pos
  @param {Array<{name?:string,lng:number,lat:number}>} places
@@ -836,8 +836,8 @@ function walkNearestPlace(pos, places) {
  * 这次定位**能不能说「你在某栋楼」**，以及位置本身可不可信。
  *
  * 返回值里两个概念要分清，别混：
- *   - `snap`  能不能报楼名（= 最近点位落在误差圈里）。null = 不许报楼名。
- *   - `sure`  位置本身可不可信（离最近点位不超过 180 米）。false = 这次定位废了，
+ *   - `snap` 能不能报楼名（= 最近点位落在误差圈里）。null = 不许报楼名。
+ *   - `sure` 位置本身可不可信（离最近点位不超过 180 米）。false = 这次定位废了，
  *             该让用户自己点一下，而不是给用户一个"看着很像"的错位置。
  *
  * 为什么 `sure` 还要单独一个 180 米：有人站在操场上，离所有楼都不近，
@@ -944,8 +944,8 @@ function walkJudgeByAddress(regeo) {
 }
 
 /* ---------- ⑧ 再叠四种办法 ----------
-   前面几轮管的是「点在哪」，这一轮管的是「点怎么动」：
-     1. 指南针朝向 —— 站着不动时箭头也能随身体转向（原先只能靠位移算方向
+   前四条管的是「点在哪」，这四条管的是「点怎么动」：
+     1. 指南针朝向 —— 站着不动时箭头也能随身体转向（只靠位移算方向时
         站住时箭头冻在上次的方向，转身它不知道）；
      2. 地图匹配 —— 走路时把箭头吸到路线折线上（定位点总是偏在线旁边几米，
         导航软件看着舒服就是因为贴线，不是它定位更准）；
@@ -1015,7 +1015,7 @@ function walkHoldStill(prevPos, nextPos, speedMps) {
   if (Number.isFinite(sp) && sp >= 0) {
     return sp < WALK_HOLD_SPEED && moved < WALK_HOLD_M;
   }
-  // 没有速度读数的平台：只看位移，门槛收紧到 1.2 米（宁可不冻，不要把走冻结了）
+  // 没有速度读数的平台：只看位移，门槛收紧到 1.2 米（优先不冻，不要把走冻结了）
   return moved < 1.2;
 }
 

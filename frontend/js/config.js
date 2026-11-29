@@ -15,17 +15,17 @@
 
 /**
  * @typedef {Object} AppConfig
- * @property {string} API_BASE            后端 FastAPI 地址（自动推导）
- * @property {string} AMAP_JS_KEY         高德 JS API Key（前端地图）
- * @property {string} AMAP_SECURITY_CODE  高德 JS API 安全密钥
- * @property {string} CITY_ADCODE         学校所在城市 adcode（福州；高德天气用）
+ * @property {string} API_BASE 后端 FastAPI 地址（自动推导）
+ * @property {string} AMAP_JS_KEY 高德 JS API Key（前端地图）
+ * @property {string} AMAP_SECURITY_CODE 高德 JS API 安全密钥
+ * @property {string} CITY_ADCODE 学校所在城市 adcode（福州；高德天气用）
  */
 
 /** 推导后端地址：跟随当前访问的主机名，端口默认 8000。 */
 function resolveApiBase() {
   // 0) 【同源】当前页面所在的源就是后端时，直接用它 —— 连协议和端口一起跟。
   //
-  //    为什么必须排在最前面：本函数原先一律拼
+  //    为什么必须排在最前面：一律拼
   //    `http://${host}:8000`，在**本机**没问题，但**公网部署后是 https**，
   //    拼出来的 https 页面去连 http 接口属于「混合内容」，会被浏览器**直接
   //    拦掉**，而且拦得很安静 —— 表现为整站连不上后端、控制台一条红字，
@@ -58,12 +58,9 @@ function resolveApiBase() {
   if (typeof window !== "undefined" && window.location) {
     const host = window.location.hostname;
     if (host) {
-      // __API_PORT__ 是一个**预留钩子**：目前全项目没有任何地方注入它
-      // （已全仓库确认）。保留是因为将来若要改成「启动脚本生成一个 _env.js
-      // 注入真实端口」就会用到，那时前端能零探测直接命中。
-      // 之前这里的注释写着「启动脚本会注入实际端口」，那是**不成立的** ——
-      //    注释描述了一个并不存在的机制，害得后来的人（包括系统）以为注入已经接好
-      //    跑去别处找 bug。注释必须如实反映现状，所以这里写明「无人注入」。
+      // __API_PORT__ 是一个**预留钩子**：目前全项目没有任何地方注入它。
+      // 保留是因为将来若由「启动脚本生成一个 _env.js 注入真实端口」就会用到，
+      // 那时前端能零探测直接命中。在此之前它恒为 undefined，走下面的 8000。
       // @ts-ignore
       const port = (window.__API_PORT__ || 8000);
       return `http://${host}:${port}/api`;
@@ -84,10 +81,10 @@ const CONFIG = {
   //
   // 这两个值**不是一回事**，别填成同一个：
   //
-  //   AMAP_JS_KEY         JS API Key，形如 32 位十六进制。用于加载地图 SDK、
+  //   AMAP_JS_KEY JS API Key，形如 32 位十六进制。用于加载地图 SDK、
   //                       渲染地图、标记点位、展示天气。**不填只是地图空白**。
   //
-  //   AMAP_SECURITY_CODE  安全密钥（jscode），在**同一个 Key 的详情页**里生成，
+  //   AMAP_SECURITY_CODE 安全密钥（jscode），在**同一个 Key 的详情页**里生成，
   //                       是一串和 Key 完全不同的随机值（形如
   //                       "a1b2c3d4e5f6...（50 位左右）"）。
   //

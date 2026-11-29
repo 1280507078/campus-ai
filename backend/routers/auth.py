@@ -72,7 +72,7 @@ def create_token(uid: int, ver: int = 0) -> str:
     """签一枚登录 token。
 
     `ver` 是 `users.token_version`：改密码 / 重置密码时 +1，旧 token 立刻作废。
-    ★ 只带 sub + exp 的话，「改密码」这个最自然的自救动作踢不掉已经拿到 token
+    只带 sub + exp 的话，「改密码」这个最自然的自救动作踢不掉已经拿到 token
       的人。缺省 0 兼容老调用与老账号。
     """
     exp = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -84,7 +84,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     """
     校验登录态，取当前用户。
 
-    ★ 为什么不用标准的 `Authorization` 头读 token
+    为什么不用标准的 `Authorization` 头读 token
     ------------------------------------------------------------------------------
     公网部署之后，**托管平台的网关会改写 / 注入 `Authorization` 头**。证据
     （在同一台机器上用 curl 打线上域名）：
@@ -118,7 +118,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         # 账号被注销（或整个库被重置）时，token 本身没过期，但人已经不在了。
         #   必须与「token 过期」区分开：前端要明确告诉用户「账号已注销，数据已删除」，
         #   而不是笼统的「登录已过期」—— 后者会让人反复重登，以为系统坏了。
-        #   用响应头带一个机器可读的原因，前端据它决定文案（common.js::api）。
+        #   用响应头带一个机器可读的原因，前端据它决定文案（common.js:api）。
         raise HTTPException(
             status_code=401,
             detail="账号已注销或不存在，请重新登录或注册",
@@ -135,11 +135,11 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 def get_admin_user(user: User = Depends(get_current_user)) -> User:
     """管理员依赖：在 `get_current_user` 之上再加一道「是不是管理员」。
 
-    ★ 为什么**返回 403 而不是 404**（「假装这个接口不存在」）：
+    为什么**返回 403 而不是 404**（「假装这个接口不存在」）：
       403 能让真正的前端分清「没登录（401）」「登录了但不是管理员（403）」，
       admin.js 据此显示不同的提示；404 会让人以为是路径写错，白查半天。
 
-    ★ 为什么读 `is_admin` 时要 `bool(...)` 而不是直接 `if not user.is_admin`：
+    为什么读 `is_admin` 时要 `bool(...)` 而不是直接 `if not user.is_admin`：
       老库补列后，历史行的值可能是 NULL（`ALTER TABLE ADD COLUMN` 带 DEFAULT
       在 SQLite 上对已存在行生效，但 MySQL/PG 的语义不完全一样），
       `None` 在布尔上下文里是假，行为正确，但显式写出来省得下次有人怀疑。
@@ -210,7 +210,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
     #   本账号此刻还没有写过任何向量；memory_scope 是新的，清理只会命中的是
     #   「历史残留」，不会误删本账号的数据。
     # 计时：这一段是**同步**的，注册按钮要等它。慢的时候必须在日志里留一行，
-    # 否则用户说「注册要五秒」时，日志里只有一条 warning，看不出卡在清理还是别处。
+    # 否则输入「注册要五秒」时，日志里只有一条 warning，看不出卡在清理还是别处。
     _t_clean = time.monotonic()
     try:
         from services import qdrant as memory
@@ -272,7 +272,7 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
 def me(user: User = Depends(get_current_user)):
     # is_admin 一定要带上：前端「我的」页据此决定要不要显示「管理后台」入口。
     # 这只是**显示开关**，真正的权限在后端 get_admin_user —— 前端改 localStorage
-    # 顶多让按钮出现，进 admin.html 后请求 /api/admin/* 仍然是 403。
+    # 顶多让按钮出现，进 admin-data.html 后请求 /api/admin/* 仍然是 403。
     # guide_seen：这个账号是否看过首次引导。只看 localStorage 的话，
     # 换手机 / 清缓存后同一个账号会被当成新用户再弹一遍 —— 以服务端为准。
     return {"id": user.id, "username": user.username, "nickname": user.nickname,
@@ -325,10 +325,10 @@ def change_password(data: PasswordChange, user: User = Depends(get_current_user)
                     db: Session = Depends(get_db)):
     """改密码：先验旧密码，再写新密码。
 
-    ★ 限流：登录有 10 次/分钟，这里原来一次都没有 ——
-      拿到一枚 token 的人可以在线慢慢猜原密码，猜中即完全接管。
+    限流：登录有 10 次/分钟，这里同样必须有 ——
+      否则拿到一枚 token 的人可以在线慢慢猜原密码，猜中即完全接管。
       5 次 / 10 分钟，失败也计数。
-    ★ 改完把 token_version +1：别的设备上还留着的旧 token 立刻失效，
+    改完把 token_version +1：别的设备上还留着的旧 token 立刻失效，
       同时给当前这台发一枚新 token，别把人自己踢下线。
     """
     from services.rate_limit import allow as _rate_allow
@@ -387,11 +387,11 @@ def set_email(data: EmailBindIn, user: User = Depends(get_current_user),
               db: Session = Depends(get_db)):
     """绑定 / 修改找回密码用的邮箱。
 
-    ★ 不在这里发验证码验证邮箱真实性：这是个校赛作品，多一步「验证邮箱」会把
+    不在这里发验证码验证邮箱真实性：这是个校赛作品，多一步「验证邮箱」会把
       「我的」页变成一条注册流程。风险是有人填了别人的邮箱 —— 但验证码只发给
       这个地址，填错的人自己收不到，最多是找不回密码，不会拿到别人的账号。
 
-    ★★ 但**必须验当前密码**：邮箱是账号的找回凭据，
+    但**必须验当前密码**：邮箱是账号的找回凭据，
       改它等于换掉「忘记密码」的收件人。不验密码时，「改密码要旧密码」这道门
       形同虚设 —— 拿到一枚 token（共用电脑、token 泄露）的人可以：
         绑自己的邮箱 → /forgot/send → /forgot/reset → 用自己的密码登进去。
@@ -451,7 +451,7 @@ def forgot_send(data: EmailIn, request: Request, db: Session = Depends(get_db)):
 
     # 顺序：服务器没配发信、邮箱没绑账号，这两件事都是
     #   **看一眼就知道**的结果，必须在扣「每邮箱」额度**之前**判掉。
-    #   原先它们排在限流后面 —— SMTP 没配时点一次「发送」就白扣一格
+    #   它们若排在限流后面 —— SMTP 没配时点一次「发送」就白扣一格
     #   点满 10 次后提示变成「这个邮箱今天已经发了 10 条」，而实际一封都没发。
     if not mailer.smtp_configured():
         raise HTTPException(
@@ -541,12 +541,11 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
          按 ORM 自动发现，删完逐表 count 复核；
       2. Qdrant：该用户的全部向量记忆（按 `memory_scope` + `user_id` 两把过滤器删）。
 
-    ⚠️ 第 2 条**不能省**：users.id 没有 AUTOINCREMENT，注销后 id 会被下一个
+    第 2 条**不能省**：users.id 没有 AUTOINCREMENT，注销后 id 会被下一个
     注册的用户复用；向量记忆靠 payload.memory_scope 隔离（user_id 只是兜底与审计），
-    不删就会让新用户检索到前一个人的隐私记录。复现过（新用户 id=1 检索出旧用户
-    含学号的记忆）。
-    ⚠️ 取 user.id / memory_scope 必须在清除**之前** —— 删了就取不到了。
-    ⚠️ 清除失败（向量删不掉 / 某表仍有残留）直接 503 中止，SQLite 一行不动。
+    不删就会让新用户检索到前一个人的隐私记录（同 id 下含学号的旧记忆）。
+    取 user.id / memory_scope 必须在清除**之前** —— 删了就取不到了。
+    清除失败（向量删不掉 / 某表仍有残留）直接 503 中止，SQLite 一行不动。
     """
     if not verify_pwd(user.hashed_password, data.password):
         raise HTTPException(status_code=400, detail="密码不正确，无法注销账号")
@@ -569,17 +568,17 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
                        "请改 .env 里的 ADMIN_USERNAME 并用新账号重启。",
             )
 
-    uid = int(user.id)          # 先留存，后面 db.delete 之后就取不到了
-    mem_scope = (user.memory_scope or "").strip()   # 隔离键同理，先留存
+    uid = int(user.id) # 先留存，后面 db.delete 之后就取不到了
+    mem_scope = (user.memory_scope or "").strip() # 隔离键同理，先留存
 
-    # --- 0) ★ 先把这个人的数据**输出**出来，再动手删---
+    # --- 0) 先把这个人的数据**输出**出来，再动手删---
     #    范围 = 「个人」：SQLite 的课表 / 情绪对话原文 / 测评 + 向量库条数，
     #    打印一份人能读的清单，并落一份 JSON 到 backend/data_export/。
     #    顺序很重要 —— 必须在 db.delete 之前，删完就什么都读不到了。
     #    向量条数先 await 出来再交给同步的导出模块：data_export **不开事件循环**
     #       （它同时被 lifespan 里的换包流程调用，那里已经在循环里了，见其文件头）。
     #    整体 try 住：导出失败不能让用户注销不掉。
-    vec_points = None          # 向量条数（拿不到就按 0 报；下面的报告要用）
+    vec_points = None # 向量条数（拿不到就按 0 报；下面的报告要用）
     try:
         from services import data_export
         # 必须在这里**自己导入** qdrant：本函数下面的「清向量」块里才写了
@@ -593,7 +592,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         data_export.audit_user(uid, username=user.username,
                                vector_user_points=vec_points,
                                reason="用户主动注销账号")
-    except Exception as e:                       # noqa: BLE001
+    except Exception as e: # noqa: BLE001
         logger.warning("注销前的数据输出失败（不影响注销）：%s: %s", type(e).__name__, e)
 
     # --- 1) 全量清除：向量记忆 + 所有带 user_id 的表 + users 行 ---
@@ -636,9 +635,9 @@ def scan_create(old_ticket: str = Query("", max_length=64)):
     返回的 ticket 里没有任何用户信息，即便被别人看到也无法据此登录
     —— 必须手机端已登录并确认，电脑端才能换到 token。
 
-    ★ `old_ticket`：点「刷新二维码」时前端把上一张票带上来，这里当场作废
-      。原来 `scan_login.revoke_ticket()` 写好了却没人调用，
-      刷新只是再要一张，旧票在剩下的 TTL 里**仍然能扫、仍然能换登录态** ——
+    `old_ticket`：点「刷新二维码」时前端把上一张票带上来，这里当场作废
+      。不调用 `scan_login.revoke_ticket()` 时，刷新只是再要一张，
+      旧票在剩下的 TTL 里**仍然能扫、仍然能换登录态** ——
       「刷新」这个动作在用户理解里就是「这张作废」，不实现等于留了个小口子。
       票据是随机串，被猜中的概率极低；但「界面上说作废、实际没作废」是明确的错。
     """
@@ -654,7 +653,7 @@ def scan_create(old_ticket: str = Query("", max_length=64)):
 def scan_status(ticket: str):
     """② 电脑端：轮询票据状态（pending / scanned / confirmed / expired）。
 
-    ⚠️ 这个接口**不签发 token**，只汇报状态。真正的登录态由
+    这个接口**不签发 token**，只汇报状态。真正的登录态由
     `/scan/consume` 领取 —— 这样即使有人拿到票号反复查状态，
     也拿不到任何人的登录凭证。
     """
@@ -692,7 +691,7 @@ def scan_consume(ticket: str, db: Session = Depends(get_db)):
 def scan_confirm(data: ScanConfirmIn, user: User = Depends(get_current_user)):
     """④ 手机端：确认用**当前登录的账号**给这张票授权。
 
-    ⚠️ 必须已登录（Depends(get_current_user)）：
+    必须已登录（Depends(get_current_user)）：
     这样「扫了别人的码」只会用你自己的账号登进电脑端，不会造成用户人信息泄露；
     反过来也意味着**不要把自己的确认链接发给别人**。
     """

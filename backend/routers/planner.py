@@ -30,6 +30,11 @@ from models.schemas import (TimetableUpdate, PlanRequest,
 from routers.auth import get_current_user
 # 计划的出口质检（占位 / 七天同一套 / 排太满），见 services/plan_review.py
 from services import refusals as R
+# 「有没有人捡到我的伞」——查公告板上**还没解决**的招领启事
+from services import lostfound_search
+# 「你都收录了什么手册」——篇数必须现场数，不能手写一份清单（见 docs_overview）。
+#   路径取自检索那边用的同一份语料目录，不再自己拼一遍。
+from services.rag_docs import DOCS_DIR as DOCS_SRC_DIR
 from services.plan_review import (review_plan, fix_note as plan_fix_note,
                                   collapse_same_day_dups,
                                   repair_placeholder_heads,
@@ -74,6 +79,10 @@ from services.study_agent import (run_study_agent, ask_coach, local_coach,
                                   #   与「学校规定问答」。判据放在 services 里共用一份，
                                   #   评测脚本与线上走的是同一套。
                                   quick_kind, quick_answer, _is_explain,
+                                  # 「第 N 节」的判据：quick_kind 用它决定走课表，
+                                  #   这里用它答「第几节是哪门课、在哪」。
+                                  #   只留这一份，不重复定义正则。
+                                  _CLASS_PERIOD_Q,
                                   _is_docs_question, is_class_time_question,
                                   # 语料兜底：问法形态 + 明确的查资料动作
                                   _DOCS_Q_SHAPE, _DOCS_LOOKUP,
@@ -139,7 +148,7 @@ def get_slots(db: Session = Depends(get_db)):
 def _course_hits_range(c: Course, lo: ddate, hi: ddate) -> bool:
     """这条课在 [lo, hi] 里有没有**任意一天**要上（与前端 courseOnDate 同口径）。
 
-    ★★★ 为什么不能写 `Course.date BETWEEN start AND end`：
+    为什么不能写 `Course.date BETWEEN start AND end`：
       `courses.date` 是这门课**第一次出现**的那一天，`weeks` 才说明哪几周上。
       一门「周一 08:10、weeks 空（每周都上）」的课，date 永远停在学期第 1 周；
       按 date 过滤之后，第 12 周来查就是「零门课」。
@@ -147,7 +156,7 @@ def _course_hits_range(c: Course, lo: ddate, hi: ddate) -> bool:
       「今天没有安排」，而课表页（一次拉整学期）却是对的 ——
       同一个问题在两个页面给出相反答案，用户只会觉得系统在乱说。
 
-    ⚠️ 只在「与锚点同一个星期几」的日期上走，20 周最多 20 次判断。
+    只在「与锚点同一个星期几」的日期上走，20 周最多 20 次判断。
     """
     from services.study_agent import _parse_weeks, _week_number
 
@@ -174,13 +183,13 @@ def get_timetable(start: str | None = None, end: str | None = None,
                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """按日期区间读取「这段时间里会上」的课程+活动。不传区间则返回全部。
 
-    ★ 区间的语义是**上课日期**，不是记录里那个锚点 date。调用方只说一天也能拿到那天要上的课。
+    区间的语义是**上课日期**，不是记录里那个锚点 date。调用方只说一天也能拿到那天要上的课。
 
-    ★ 区间写错时**报错**，不要静默返回空：
-      原来 `start=abc` 直接进 SQL 做字符串比较（"2026-…" < "abc"），
-      查询结果为空、HTTP 200 —— 前端拿到空数组会以为"课表没了"，
-      而页面刚 `markClean()` 过，用户再一点保存就把空表写回库里。
-      一个日期参数写错，代价是整学期课表被清空，这种错必须显式说出来。
+    区间写错时**报错**，不要静默返回空：
+      若把 `start=abc` 直接拼进 SQL 做字符串比较（"2026-…" < "abc"），
+      查询结果为空却仍返回 200：前端会以为课表没了，而页面刚 `markClean()`
+      过，用户再一点保存就把空表写回库里。一个日期参数写错，代价是整学期
+      课表被清空，必须显式报错。
     """
     if start and not norm_date(start):
         raise HTTPException(status_code=400, detail="开始日期格式应为 YYYY-MM-DD")
@@ -204,7 +213,7 @@ def get_timetable(start: str | None = None, end: str | None = None,
 def _write_courses(db: Session, user: User, courses: list[CourseIn]) -> int:
     """写入课程/活动。一个 (date, slot_order) 只保留一条，后来者覆盖前面的。
 
-    ★ `slot_order` 必须是**真实存在的节次**：前端是按
+    `slot_order` 必须是**真实存在的节次**：前端是按
       `slot_order === 节次.order_no` 逐格渲染的，0 或已被删掉的序号写进去
       页面上一条都看不到，而且不报错。旧客户端 / 手调接口传 0 时，按开始时间
       就近落格（与「18 点加课」那条路同一套算法），不写一个渲染不出来的行。
@@ -265,13 +274,47 @@ def _hm_to_min(t) -> int | None:
         return None
 
 
+def _min_to_hm(minutes: int) -> str:
+    """1080 -> "18:00"。答「空着的是 12:00-14:00」要用。"""
+    return "%02d:%02d" % (minutes // 60, minutes % 60)
+
+
+def _free_windows(lo: int, hi: int, busy: list, min_len: int = 30) -> list:
+    """[lo, hi] 里没被占的整段（分钟）。
+
+    问「下午有空吗」时，光说「有 1 门课」等于把判断丢回给用户 ——
+    把空档算出来才是答完。短于 `min_len` 的缝不算（25 分钟连课间都算不上，
+    列出来只会显得很啰嗦）。
+    """
+    out, cur = [], lo
+    for s, e in sorted(busy):
+        if s - cur >= min_len:
+            out.append((cur, s))
+        cur = max(cur, e)
+    if hi - cur >= min_len:
+        out.append((cur, hi))
+    return out
+
+
+def _next_class_after(courses: list, d0, within: int = 7):
+    """`d0` 之后最近的一节课（跳过当天）。答「明天没有课」时补一句用。"""
+    for k in range(1, within + 1):
+        d = d0 + timedelta(days=k)
+        hits = [c for c in courses
+                if (c.get("name") or "").strip() and _course_on_date(c, d)]
+        if hits:
+            hits.sort(key=lambda c: str(c.get("start") or ""))
+            return d, hits[0]
+    return None
+
+
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
 def _norm_hhmm(v) -> str | None:
     """把 "8:5" / "08:05" 统一成 "08:05"；不像时间的（"25:99"）返回 None。
 
-    ★ 课表保存要在入口挡掉不可能的时间：前端的时间框能挡，
+    课表保存要在入口挡掉不可能的时间：前端的时间框能挡，
       但接口是公开可调的，写进 "25:99" 之后格子会原样印出来，空档计算也会
       把它当成一段 25 点的占用，后面所有"几点有空"都跟着错。
     """
@@ -287,12 +330,12 @@ def _norm_hhmm(v) -> str | None:
 def _slot_for_time(db: Session, start: str, slots: list | None = None) -> int:
     """18:00 这种自定时间，落到时间表的哪一格。
 
-    ★ 必须落在**真实存在的节次**上：前端是按 `slot_order === 节次.order_no`
+    必须落在**真实存在的节次**上：前端是按 `slot_order === 节次.order_no`
       逐格渲染的，`0` 不在任何格子里 —— 写进去页面上一条都看不到，
       而且不报错（自己遇到过这种情况，所以这里宁愿多查一次）。
       优先取"开始时间落在这节里"，都落不进就取时间最接近的一节。
 
-    ★ `slots` 可由调用方预取（批量写课表时避免每行查一次库）。
+    `slots` 可由调用方预取（批量写课表时避免每行查一次库）。
     """
     from models.orm import TimeSlot
     if slots is None:
@@ -367,7 +410,7 @@ def _apply_schedule_add(db: Session, user: User, goal: str, today):
         lines.append(f"· {d.strftime('%m-%d')}（周{_WD_CN[d.weekday()]}，第 {w} 周）")
     lines += [
         "",
-        f"一共 {len(days)} 次。要改时间或删掉，去「学习规划 → 时间表」点那一格。",
+        f"一共 {len(days)} 次。要改时间或删掉，去「时间表」页点那一格。",
     ]
     trace = [{
         "tool": "add_schedule",
@@ -436,7 +479,7 @@ def _tod_of(goal: str):
 def _in_tod(c: dict, tod) -> bool:
     """这门课落在 `tod` 这个时段里吗？没填时间的**不排除**。
 
-    ★ 没填时间就当成"不知道" —— 排除掉等于替用户断言"这段时间没课"，
+    没填时间就当成"不知道" —— 排除掉等于替用户断言"这段时间没课"，
       而依据只是那条记录缺字段。宁可多列一条，也不替用户删掉一条真的课。
     """
     if not tod:
@@ -448,18 +491,18 @@ def _in_tod(c: dict, tod) -> bool:
 def _course_in(goal: str, courses: list) -> str:
     """这句话在问课表里的哪门课？没有就返回空串。
 
-    ★★ 「高数在哪上」「计网几点上」以前一律交给模型 ——
+    「高数在哪上」「计网几点上」由本地直接回答 ——
        课表就在手上，按课名查一下就有一行答案。
 
-    ★ 两个注意点：
+    两个注意点：
       1) 用户说**简称**：课表里「高等数学」，用户打「高数」；「计算机网络」-> 「计网」。
          所以不能只做 `name in goal`，要按**子序列**比（高…数是高等数学的子序列）。
       2) 中文句子里没有空格，整句是一个连续串 —— 不能把整串当候选，
          要在句子里**滑窗取子串**当候选，从长到短试。
-    ★ 再加一道闸：句子里必须带"问课"的迹象（在哪/几点/上课/有课/节…），
+    再加一道闸：句子里必须带"问课"的迹象（在哪/几点/上课/有课/节…），
       否则「大学有几个楼」会因为「大学」二字误命中「大学英语」。
 
-    ★★ **匹配算法已搬到 `services.study_agent.course_name_in`**，
+    **匹配算法已搬到 `services.study_agent.course_name_in`**，
        这里只留"问课迹象"这道闸。原因是单工具直答那条路也得认简称，
        两处各写一份就会分叉（「计组老师是谁」在一条路上认得、另一条路上说没这门课）。
     """
@@ -514,7 +557,7 @@ def _tidy_place(x: str) -> str:
     同时处理一种病态输入：同一地名被重复粘贴（「知行楼知行楼知行楼」）。
     取最短的重复单元 —— 否则回答里会出现「起点填 知行楼知行楼知行楼」。
 
-    ★ 前缀要**循环**剥：「骑车从知行楼」一层只去得掉「骑车」，还剩「从知行楼」。
+    前缀要**循环**剥：「骑车从知行楼」一层只去得掉「骑车」，还剩「从知行楼」。
       单次 `sub` 的写法会让起点带着「骑车从」三个字进路网解析。
     """
     t = (x or "").strip()
@@ -534,10 +577,10 @@ def _tidy_place(x: str) -> str:
 def _route_points(goal: str) -> tuple[str, str]:
     """从路线问句里取 (起点, 终点)，缺哪个给空串。
 
-    ★ 先把空格去掉再解析：「从 知行楼 到 博文楼」这种手打空格很常见，
+    先把空格去掉再解析：「从 知行楼 到 博文楼」这种手打空格很常见，
       地名两侧有空格时整条正则匹配不上，起点就丢了。
-    ★ 介词里必须有「去」：「知行楼去博文楼要多久」只认「到」时整串会被当成
-      一个地名。⚠️ 长词写在短词前面：「走到」排在「到」之后，起点会多带「走」。
+    介词里必须有「去」：「知行楼去博文楼要多久」只认「到」时整串会被当成
+      一个地名。长词写在短词前面：「走到」排在「到」之后，起点会多带「走」。
     """
     s = re.sub(r"[ \t\u3000]+", "", (goal or "").strip())
     s = _ROUTE_TAIL.sub("", s)
@@ -551,7 +594,7 @@ def _route_points(goal: str) -> tuple[str, str]:
 def _nearest_args(goal: str) -> tuple[str, str]:
     """从「哪个食堂离图书馆最近」里取 (参照点, 类目词)。
 
-    ★ 参照点必须**显式给出**：光问「哪个食堂最近」，从哪儿算都是猜的。
+    参照点必须**显式给出**：光问「哪个食堂最近」，从哪儿算都是猜的。
       这时返回 ("", "食堂")，由上层反问"从哪算"，而不是拿学校中心当起点
       编一个数字出来。
     """
@@ -589,7 +632,7 @@ def _nearest_args(goal: str) -> tuple[str, str]:
 def _place_text(goal: str) -> str:
     """从「博文楼在哪」「从知行楼到博文楼怎么走」里取出**目的地**楼名。
 
-    ★ 为什么取目的地：问路的人关心的是终点。「从知行楼到博文楼怎么走」把整句
+    为什么取目的地：问路的人关心的是终点。「从知行楼到博文楼怎么走」把整句
       丢给 `get_building_info` 只会得到「不是已收录的教学楼」——一句正确的废话。
     """
     s = goal or ""
@@ -630,7 +673,7 @@ def _place_text(goal: str) -> str:
 def _todo_reply(db, user, goal: str, today) -> tuple[str, list]:
     """「我明天有什么待办 / 我记了哪些事」—— 本地按 `due_date` 筛，**不进 Agent**。
 
-    ★★★ 补。「我明天有什么待办」调了 `list_todos`，那条工具
+    补。「我明天有什么待办」调了 `list_todos`，那条工具
       只认"未完成"，于是把 5 条全列了出来：今天到期的、10-25 的、10-28 的、
       还有一条根本没写日期的 —— 全塞进"明天"里。用户问的是明天，
       得到的是一张总清单，还得自己一条条挑。
@@ -724,7 +767,7 @@ _TODO_CONVERT = ("记成待办", "记到待办", "存成待办", "变成待办",
 def _apply_plan_todos(db, user, goal: str, history: list) -> tuple[bool, str, list]:
     """「把刚才那份计划记成待办」—— 直接读上一份计划，不经过模型。
 
-    ★★★ 为什么必须本地做：
+    为什么必须本地做：
       这句话里有「待办」，被 quick 分支接走，回了
       「你还没有记待办。跟我说『记一下周四交作业』这种话，我就记下来。」
       —— 而上一屏就摆着一份七天的计划。既答非所问，又让页面那颗胶囊变成死胡同。
@@ -732,7 +775,7 @@ def _apply_plan_todos(db, user, goal: str, history: list) -> tuple[bool, str, li
       多花二十秒，还多一次写走样的机会。哪些是任务，正则读得出来。
 
     Returns:
-        (是否已处理, 回答正文, trace)。返回 False 时走原来的链路。
+        (是否已处理, 回答正文, trace)。返回 False 时继续走通用链路。
     """
     from models.orm import Todo
 
@@ -770,7 +813,7 @@ def _apply_plan_todos(db, user, goal: str, history: list) -> tuple[bool, str, li
 
     # 同一份计划只导入一次：那颗胶囊可能被连点，也可能隔一会儿又点一次。
     #   只按 (标题, 日期) 去重的话，第二次会"把剩下那条补上"——
-    #   用户看到的是"我又没让你加，怎么多了一条"。要补剩下的，显式说「剩下的也记上」。
+    #   用户看到的是"我又没让用户加，怎么多了一条"。要补剩下的，显式说「剩下的也记上」。
     already = sum(1 for t in tasks if (t["title"], t["date"]) in existing)
     if already and not re.search(r"剩下|其余|都记|全部", goal):
         return (True, f"这份计划里的任务都已经记过了（{already} 条），没有新的。", [])
@@ -830,7 +873,7 @@ def _timetable_stat(goal: str, courses: list, today):
     Returns:
         (text, trace)；不是统计类问句时返回 None。
 
-    ★ 统计窗口固定用**本周一到周日**（`whole_week`）。用"今天起 7 天"会让
+    统计窗口固定用**本周一到周日**（`whole_week`）。用"今天起 7 天"会让
       同一个问题在周一和周六得到不同答案（滚动窗口里周几会出现两次或一次），
       而"这周课表什么节奏"本来就是个每周重复的事实。
     """
@@ -863,7 +906,7 @@ def _timetable_stat(goal: str, courses: list, today):
                 f"{first.get('name', '')}。"), tr
 
     if not named:
-        return ("你的时间表还是空的，算不出来 —— 去「学习规划 → 时间表」"
+        return ("你的时间表还是空的，算不出来 —— 去「时间表」页"
                 "导入一下，我再帮你数。"), tr
 
     per = [(d, sorted([c for c in named if _course_on_date(c, d)],
@@ -923,7 +966,7 @@ def _timetable_stat(goal: str, courses: list, today):
             "、".join(f"周{_WD_CN[d.weekday()]} {c} 节" for d, c in counts if c)
             + "。")
 
-    # 「哪天课最少」问的是**最空的那天**，不是"最多"。第一版把两个说法
+    # 「哪天课最少」问的是**最空的那天**，不是"最多"。把两个说法
     #   一起答成"最多的是周一、周三" —— 问最少却答最多，比不答更糟。
     if re.search(r"课最少|最少课|最闲|最清闲", g) and not re.search(r"课最多|最多课|最忙", g):
         if free:
@@ -1027,7 +1070,7 @@ def _is_meal_stall(s) -> bool:
 
 
 # 「中午随便吃点」的时候，包子/豆浆/油条这类早餐档不该进池子 ——
-# 学生原话：「如果在中午晚上问这个，推荐了包子店，怎么可能吃」。
+# 学生原文：「如果在中午晚上问这个，推荐了包子店，怎么可能吃」。
 # 判据只看**门头上写的**品类，不猜营业时间（那个没采集，猜就是编）。
 _BREAKFAST_STALL = re.compile(r"早餐|早点|包子|馒头|豆浆|油条|粥|煎饼|烧麦|肠粉|蒸饺")
 _ASK_BREAKFAST = re.compile(r"早餐|早饭|早点|早上(?:吃|来)")
@@ -1046,7 +1089,7 @@ _PERIOD_WORD = {"breakfast": "早饭", "lunch": "午饭", "dinner": "晚饭", "l
 def _meal_period(goal: str = "", now=None) -> str:
     """这一问属于哪一顿：`breakfast` / `lunch` / `dinner` / `late`，说不清给空串。
 
-    先看需求原文（「早餐吃什么」「中午吃啥」），原话没提才按**当前钟点**推：
+    先看需求原文（「早餐吃什么」「中午吃啥」），原文没提才按**当前钟点**推：
       05:00–09:59 早餐；10:00–14:59 午餐；15:00–20:59 晚餐；21:00–04:59 夜宵。
     凌晨三点这种"说不清是哪顿"的时刻返回空串 —— 不做任何过滤，别自作聪明。
 
@@ -1092,7 +1135,7 @@ def _stall_fits_period(s, period: str) -> bool:
 def _stall_label(s) -> str:
     """档口一行字：`名字（门头品类）`。
 
-    ⚠️ 有的品类自带括号（「拉面（清真）」），直接套会变成「兰州拉面（拉面（清真））」。
+    有的品类自带括号（「拉面（清真）」），直接套会变成「兰州拉面（拉面（清真））」。
        这里把内层括号换成间隔号，读起来是「兰州拉面（拉面·清真）」，意思不丢。
     """
     sig = str(s.signature or "").strip().replace("（", "·").replace("）", "")
@@ -1112,7 +1155,7 @@ def _canteen_ask_terms(goal: str) -> list:
     问「咖啡」不能答成「奶茶」。所以 label 取**这一组里真正出现的最长那个词**
     （最长 = 最具体），而不是固定取 `asks[0]`。
 
-    ⚠️ 一条问句容易同时命中两条规则，因为词表里有包含关系：
+    一条问句容易同时命中两条规则，因为词表里有包含关系：
       「面包」里含「面」→ 面包组 + 面组；「汤面」里含「汤」→ 瓦罐组 + 面组。
        同时报两个会把回话写成「做「面包、面」的档口」—— 学生只问了一样东西。
        处理：短的那个词被更长的命中词包含时，丢掉短的那条规则。
@@ -1156,7 +1199,7 @@ def _canteen_lines(canteens, terms, cap: int = 8, period: str = "",
             空串不过滤。按门头品类判，不猜营业时间。
         meal_only: 再排掉超市/饮品这类不能当一顿饭的档口（问「午饭吃什么」时用）。
 
-    ⚠️ 东区餐厅一家 36 个档口、6 楼单层 11 个：一行全铺出来在气泡里要翻三屏，
+    东区餐厅一家 36 个档口、6 楼单层 11 个：一行全铺出来在气泡里要翻三屏，
        而这页能点开的清单就在「食堂」页。所以每层留 8 个，够认出风格就行。
     """
     lines = []
@@ -1200,11 +1243,11 @@ def _canteen_reply(db, goal: str = "", avoid: str = "",
             不接上这一句就会从全库随便挑 —— 问的是"再换一家奶茶店"，
             可能换个卖馄饨的回来。
 
-    ★ 为什么不交给模型：档口名、楼层、品类都是确定数据，模板化 0 延迟、
+    为什么不交给模型：档口名、楼层、品类都是确定数据，模板化 0 延迟、
       也不会编。检索语料里虽然也有一份《食堂与档口一览》，但那条路要过
       embedding + 模型，慢且可能改写名字。
 
-    ⚠️ 价位、营业时间、实时人流都没有采集（见 canteens.json 的 `_stall_fields`），
+    价位、营业时间、实时人流都没有采集（见 canteens.json 的 `_stall_fields`），
        问到这三样就直说没有，不写「人均 15」「6:30 开门」这种查不出错的假数据。
     """
     from models.orm import Canteen
@@ -1284,7 +1327,7 @@ def _canteen_reply(db, goal: str = "", avoid: str = "",
 
         # 按这一顿收窄：中午/晚上抽到「包子·早餐」等于答非所问。
         #   只在**没点名品类**时做（点了「包子」「早餐」就该给早餐档）。
-        #   收窄后池子空了就保持原样 —— 宁可给一个不完美的建议，也不能说"没得吃"。
+        #   收窄后池子空了就保持原样 —— 优先给一个不完美的建议，也不能说"没得吃"。
         period = _meal_period(scope, now)
         if period and not terms:
             fits = [(c, s) for (c, s) in pool if _stall_fits_period(s, period)]
@@ -1445,7 +1488,10 @@ def _canteen_reply(db, goal: str = "", avoid: str = "",
 # 例：「我明天有几节课」→「第二节在哪上」，答的是
 #   「你这学期的课表里没有「第二节在哪上」这门课」—— 把整句当成了课名。
 #   时段题要的是：那天第 N 节是什么课；没课就说没课（顺带把当天有的课列出来）。
-_CLASS_PERIOD_Q = re.compile(r"第\s*([一二三四五六七八九十]{1,3}|\d{1,2})\s*节")
+# 正则定义在 services/study_agent.py（`quick_kind` 要用同一份判据决定
+#   走不走课表路），这里 import 过来，不再各自写一份 —— 两处各写一份时，
+#   改了一处另一处会静默失效，而失效的样子是「清单里的示例句答不出来」。
+#   （见文件上方 from services.study_agent import 那一段）
 
 
 def _period_reply(db, courses: list, goal: str, prev_goal: str, today):
@@ -1453,16 +1499,11 @@ def _period_reply(db, courses: list, goal: str, prev_goal: str, today):
     m = _CLASS_PERIOD_Q.search(goal or "")
     if not m:
         return None
-    try:
-        n = _cn_to_int(m.group(1))
-    except Exception:                            # noqa: BLE001
-        return None
     slots = (db.query(TimeSlot)
              .filter(TimeSlot.period_type == "class")
              .order_by(TimeSlot.order_no).all())
-    if not (1 <= n <= len(slots)):
+    if not slots:
         return None
-    slot = slots[n - 1]
     # 哪一天：上一轮说了就沿用（「明天有几节课」→「第二节在哪上」），否则今天
     day = today
     src = prev_goal or ""
@@ -1474,12 +1515,40 @@ def _period_reply(db, courses: list, goal: str, prev_goal: str, today):
         if rng:
             day = rng[0]
     named = [c for c in courses if (c.get("name") or "").strip()]
-    on_day = [c for c in named if _course_on_date(c, day)
-              and str(c.get("start") or "")[:5] == str(slot.start_time)[:5]]
     tag = f"{day.strftime('%m-%d')}（周{_WD_CN[day.weekday()]}）"
     tr = [{"tool": "get_timetable",
            "args": {"date_from": day.isoformat(), "date_to": day.isoformat()},
            "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
+
+    # 「第几节」= 用户自己也不知道是第几节，要的是**这一天各节分别上什么**。
+    #   只认「第 N 节」时，`_cn_to_int("几")` 会抛异常，函数返回 None，
+    #     句子落回 course 的默认分支，被当成课名去查课表，答
+    #     「课表里没有『下周三第几节、在哪』这门课」。
+    #     而这句正是功能清单里给人照抄的示例。
+    if "几" in m.group(1):
+        on_day = sorted([c for c in named if _course_on_date(c, day)],
+                        key=lambda x: str(x.get("start") or ""))
+        if not on_day:
+            return (f"{tag}没有课。", tr)
+        rows = []
+        for c in on_day:
+            no = next((i + 1 for i, s in enumerate(slots)
+                       if str(s.start_time)[:5] == str(c.get("start") or "")[:5]), None)
+            head = f"第{no}节 " if no else ""
+            place = f"，{c['location']}" if c.get("location") else ""
+            rows.append(f"· {head}{str(c.get('start') or '')[:5]}-"
+                        f"{str(c.get('end') or '')[:5]} {c.get('name', '')}{place}")
+        return (f"{tag}一共 {len(on_day)} 节：\n" + "\n".join(rows)), tr
+
+    try:
+        n = _cn_to_int(m.group(1))
+    except Exception:                            # noqa: BLE001
+        return None
+    if not (1 <= n <= len(slots)):
+        return None
+    slot = slots[n - 1]
+    on_day = [c for c in named if _course_on_date(c, day)
+              and str(c.get("start") or "")[:5] == str(slot.start_time)[:5]]
     span = f"{str(slot.start_time)[:5]}-{str(slot.end_time)[:5]}"
     if on_day:
         c = on_day[0]
@@ -1508,13 +1577,13 @@ async def _quick_reply(kind: str, goal: str, db, user, courses: list,
         avoid: 上一轮回答（只给「换一家」这类需要接上文的模板用）。
         prev_goal: 上一轮用户的话，同上。
 
-    ★★★ 从竞赛树同步。发现的两条错都在这一类：
+    从竞赛树同步。发现的两条错都在这一类：
       「今天天气怎么样」→ 调了 get_weather + get_timetable + find_free_slots；
-      「博文楼在哪」    → 一个是正确工具都没调，最后交出一份作息计划。
+      「博文楼在哪」 → 一个是正确工具都没调，最后交出一份作息计划。
       根因是这几句连五条路都不匹配，只能落 plan，而 plan 的入口就是
       「先把课表和空档查一遍」。所以问路也被当成要排计划。
 
-    ★ 为什么不靠提示词：把「寒暄别调工具」写进 system prompt 没有效果
+    为什么不靠提示词：把「寒暄别调工具」写进 system prompt 没有效果
       （多余调用率 100% → 100%）。在代码层判出来、只跑一个工具才具备确定性。
     """
     if kind == "campus":
@@ -1531,6 +1600,11 @@ async def _quick_reply(kind: str, goal: str, db, user, courses: list,
     #   不该为了好看编一条出来（那是把"没查"说成"查过了"）。
     if kind == "clock":
         return PlanResponse(plan=quick_answer("clock", {}, goal), trace=[])
+
+    # 身体不适 / 场馆：**不查任何工具**（点位与电话都是常量），
+    #   所以 trace 留空 —— 编一条「查过地图」反而是谎报。
+    if kind in ("clinic", "venue"):
+        return PlanResponse(plan=quick_answer(kind, {}, goal), trace=[])
 
     if kind == "route":
         # 距离题能真算：起终点都在校内时用后端那份自建路网
@@ -1608,7 +1682,7 @@ async def _quick_reply(kind: str, goal: str, db, user, courses: list,
 def _local_ask_span(named: list, goal: str, start, n: int, today):
     """「下个月 / 11 月 / 这学期」这种**超过一周**的范围，只报汇总，不逐天列。
 
-    ★ 判据：范围一长，逐天铺开就必然出错 —— 模型把 11 月答成
+    判据：范围一长，逐天铺开就必然出错 —— 模型把 11 月答成
       「11月1日（星期一）高数、11月2日（星期二）数据结构、11月3日（星期三）计组」，
       而 11-01 是周日、高数在周一、数据结构在周三：日期、星期、课名**三样全错**，
       还只列了三天就说完了。它列出来的其实就是"每周的节奏"。
@@ -1630,7 +1704,7 @@ def _local_ask_span(named: list, goal: str, start, n: int, today):
                 f"{days[-1].month} 月 {days[-1].day} 日")
 
     # 先夹到学期内。`_course_on_date` 对**学期外**的日子是「保守返回 True」
-    #   （排计划时宁可少排空档，不要把自习排进没数据的假期），但问课表时说
+    #   （排计划时优先少排空档，不要把自习排进没数据的假期），但问课表时说
     #   "开学前那一周也有课"就是彻头彻尾的假信息 —— 「上个月有课吗」
     #   把 9/1~9/6（还没开学）也算成有课，22 节里有 2 节是这么来的。
     sem_hi = SEMESTER_START + timedelta(weeks=SEM_TOTAL_WEEKS) - timedelta(days=1)
@@ -1642,7 +1716,7 @@ def _local_ask_span(named: list, goal: str, start, n: int, today):
 
     if not named:
         return (f"（{span}）你的时间表还是空的，算不出有没有课 —— "
-                f"去「学习规划 → 时间表」导入一下再来问。"), tr
+                f"去「时间表」页导入一下再来问。"), tr
 
     # 点名了某门课就只算那一门（「下个月高数有课吗」）
     hit = _course_in(goal, named)
@@ -1690,9 +1764,9 @@ def _uniq_course_hits(hits: list) -> list:
     """按**课名**去重，保留第一次出现的记录（调用方已按时间排好序）。
 
     为什么需要：库里「一条 = 一个节次」。连堂课（08:10 与 09:00 同一门）
-    存的是两条记录，但对用户来说只是一门课。原来所有「N 门」都直接
-    `len(hits)`，于是「明天有几门课」答「共 2 门课：08:10 操作系统、
-    09:00 操作系统」—— 同门课报了两遍，门数也翻倍。
+    存的是两条记录，但对用户来说只是一门课。若「N 门」直接用 `len(hits)`，
+    「明天有几门课」会答「共 2 门课：08:10 操作系统、09:00 操作系统」——
+    同门课报两遍，门数也翻倍。
     「几节」才该按记录数算，两个口径不能混。
     """
     seen: list = []
@@ -1712,12 +1786,12 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
     Returns:
         (text, trace)；这句话跟课表无关时返回 None（交给模型去答）。
 
-    ★ 用户问「周四有没有课」，AI 超时后走了兜底，
+    用户问「周四有没有课」，AI 超时后走了兜底，
       兜底**无条件**排了一份「未来 1 天安排」，还顶着「大学生没有排课的一天」
       的通用作息（上午专业课、下午英语…）。用户要的只有一句"没有课"。
       这类问题根本不需要模型：课表就在手上，算一下就有答案。
 
-    ⚠️ 但这条路**只在问课表时**用。问「明天带伞吗」也判成 ask，
+    但这条路**只在问课表时**用。问「明天带伞吗」也判成 ask，
       拿课表去答就是又一次答非所问 —— 所以先看这句话跟课表有没有关系。
     """
     # force=True 时跳过这道"这句子跟课表有关吗"的粗筛：
@@ -1791,7 +1865,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
                  f"{_scope[0].strftime('%m-%d')} ~ {_scope[-1].strftime('%m-%d')}")
         if not named:
             return (f"你的时间表还是空的，查不到「{_hit}」—— "
-                    f"去「学习规划 → 时间表」导入一下再来问。"), _tr2
+                    f"去「时间表」页导入一下再来问。"), _tr2
         if not items:
             return f"{_span} 没有「{_hit}」这门课。", _tr2
         _parts = []
@@ -1815,6 +1889,43 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
     #    明天 3 门课：08:10 高数、10:05 计网、14:00 实验。
     _ask_count = re.search(r"几节|几门|上几门|课多|课满|满吗|课紧", goal or "")
     _tod = _tod_of(goal)                    # 上午 / 下午 / 晚上 …（见 _TOD 注释）
+
+    # 「下周三下午有空吗」问的是**空不空**，不是"有没有课"。
+    #   原答案只有一句「有 1 门课：14:00-15:40 数据结构」，等于把"那到底空不空"
+    #   丢回给用户自己算。单天 + 时段就把空闲窗口一起算出来：
+    #   「有 1 门课（14:00-15:40），其余 12:00-14:00、15:40-18:00 空着」。
+    #   只在单天、且句子里带时段时进来 —— 多天的「这周有空吗」另有分支（逐天表 +
+    #   今天起的结论），不能在里抢。
+    if len(days) == 1 and _tod and _ASK_FREE_YESNO.search(goal or ""):
+        _d0 = days[0]
+        _lab, _lo, _hi = _tod
+        _tag = f"{_d0.strftime('%m-%d')}（周{_WD_CN[_d0.weekday()]}）{_lab}"
+        _tr4 = [{"tool": "get_timetable",
+                 "args": {"date_from": _d0.isoformat(), "date_to": _d0.isoformat()},
+                 "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
+        if not named:
+            return (f"你的时间表还是空的，算不出{_lab}空不空 —— "
+                    f"去「时间表」页导入一下，我再帮你看。"), _tr4
+        _hits4 = sorted([c for c in named
+                         if _course_on_date(c, _d0) and _in_tod(c, _tod)],
+                        key=lambda c: str(c.get("start") or ""))
+        if not _hits4:
+            return (f"{_tag}没有课，{_min_to_hm(_lo)}-{_min_to_hm(_hi)} 整段都空着。"), _tr4
+        _busy4 = []
+        for _c in _hits4:
+            _s, _e = _hm_to_min(_c.get("start")), _hm_to_min(_c.get("end"))
+            if _s is None or _e is None:
+                continue
+            _busy4.append((max(_lo, _s), min(_hi, _e)))
+        _one4 = "、".join(f"{c.get('start', '')}-{c.get('end', '')} {c.get('name', '')}"
+                          for c in _hits4[:3])
+        _head4 = (f"{_tag}有 {len(_uniq_course_hits(_hits4))} 门课：{_one4}。")
+        _gaps4 = _free_windows(_lo, _hi, _busy4)
+        if _gaps4:
+            _g4 = "、".join(f"{_min_to_hm(a)}-{_min_to_hm(b)}" for a, b in _gaps4)
+            return _head4 + f"空着的是 {_g4}。", _tr4
+        return _head4 + f"这一{_lab}排满了。", _tr4
+
     if len(days) == 1 and (_ask_end or _ask_first or _ask_where or _ask_count) and named:
         d0 = days[0]
         hits = sorted([c for c in named
@@ -1826,7 +1937,16 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
                 "ok": True, "summary": f"读到 {len(named)} 条课程/活动"}]
         if not hits:
             # 带上时段词 —— 光说「周三没有课」会让上午有课的人以为助手查漏了
-            return f"{tag} {_tod[0] if _tod else ''}没有课。", _tr
+            # 再补一句「下一节是什么时候」：只报"没有课"是半个答案，
+            #   问「明天几节课」的人真正想知道的是下次什么时候有课。
+            _tail = ""
+            _nx = _next_class_after(named, d0)
+            if _nx:
+                _nd, _nc = _nx
+                _tail = (f"下一节是 {_nd.strftime('%m-%d')}"
+                         f"（周{_WD_CN[_nd.weekday()]}）"
+                         f"{_nc.get('start', '')} 的{_nc.get('name', '')}。")
+            return f"{tag}{_tod[0] if _tod else ''}没有课。{_tail}", _tr
         _uniq = _uniq_course_hits(hits)
         # 「门」按课名算、「节」按记录算：连堂课是两条记录、一门课。
         # 只在两个数不一致时才把「节」补出来，不要让答案变啰嗦。
@@ -1881,7 +2001,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         _span = f"{days[0].strftime('%m-%d')} ~ {days[-1].strftime('%m-%d')}"
         if not named:
             return (f"（{_span}）你的时间表还是空的，算不出有几节课 —— "
-                    f"去「学习规划 → 时间表」导入一下就能数。"), _tr
+                    f"去「时间表」页导入一下就能数。"), _tr
         per = [(d, [c for c in named
                     if _course_on_date(c, d) and _in_tod(c, _tod)]) for d in days]
         total = sum(len(h) for _, h in per)
@@ -1976,8 +2096,10 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
             lines.append(f"  · {c.get('start', '')}-{c.get('end', '')} "
                          f"{c.get('name', '')}{place}")
     if not named:
-        lines += ["", "（你的时间表还是空的。课其实是有的，只是还没导入 —— "
-                      "去「学习规划 → 时间表」加一下，我再按真实课表回答。）"]
+        # 旧文案是「课其实是有的，只是还没导入」—— 读起来像在跟用户争辩。
+        # 只说事实 + 给下一步：空着、去哪导入、导入后我按真实时间表答。
+        lines += ["", "（你的时间表还是空的 —— 去「时间表」页导入一下，"
+                      "我再按真实时间表回答。）"]
     else:
         # 「我这周有空吗」在周五问时，上面那张表从周一列起 —— 前四天已经过去，
         #   用户要的是"现在起还有没有空"。表照给（它顺带证明了星期几算对了），
@@ -2026,9 +2148,34 @@ _FREE_DAYS_Q = re.compile(_FREE_DAYS_PAT)
 # 星期几没算错），但列表尾部得补一句今天起的结论（见 _local_ask 末尾）。
 _ASK_FREE_YESNO = re.compile(r"(?:有|没)(?:空|空闲|时间)\s*(?:吗|么|不)|空不空")
 
+# 「明天几点下课 / 最后一节什么时候放」问的是课表里算得出来的一个数。
+#   它含「几点」，会被 `_is_docs_question` 先判成文档题 —— 体检时
+#     「我明天几点下课」被答成「学校手册里没有写这一条」，而答案就在课表里。
+#   只收**放课时间**这一种说法：裸「到几点」不收（「图书馆到几点」是文档题，
+#   「课上到几点」在下一条里带上了「课」）。
+_CLASS_END_Q = re.compile(r"几点下课|几点放学|课上到几点|上到几点|最后一节课|最后一节")
+
+# 句子里点了**具体哪一天**吗？「明天几点下课」和「下午几点下课」问的不是一件事：
+#   前者是查课表（明天最后一节几点放），后者是查全校作息（下午那几节到几点结束），
+#   守卫里就钉着「下午几点下课 → docs」。
+_DAY_HINT_Q = re.compile(
+    r"今天|明天|后天|大后天|昨天|前天|"
+    r"周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|"
+    r"下周|这周|本周|上旬|中旬|下旬|\d{1,2}\s*[月号]")
+
+
+def _is_class_end_ask(goal: str) -> bool:
+    """问「几点下课」且点了具体某一天 —— 这一句归课表，不归作息表。"""
+    g = goal or ""
+    return bool(_CLASS_END_Q.search(g) and _DAY_HINT_Q.search(g))
+
 
 _LOCAL_CLASS_ASK = re.compile(
     r"有没有课|有课吗|有课么|有课没|有.{0,4}课吗|上不上课|几点上课|几点的课|"
+    # 「明天有事吗」——`_ASK_PAT` 早就把它当问事实，但这里不认，于是
+    #   `_local_ask_first` 直接返回 None，最后按"没接住的问句"回「答不上来」。
+    #   它问的就是"那天有没有安排"，课表算一下就答得完。
+    r"有事(?:吗|么|没)|"
     r"上什么课|什么课|哪几门|哪几节|几节课|几门课|有哪些课|有没有安排|"
     r"有安排吗|有没有活动|课表|"
     #    「查询本周五的课程」这类**看一眼课**的说法必须能认 ——
@@ -2076,7 +2223,7 @@ _LOCAL_CLASS_ASK = re.compile(
 def _local_ask_first(courses: list, goal: str, today):
     """「周四有没有课」这类问题**本地先答**，答不了返回 None 交给模型。
 
-    ★★★ 为什么必须本地先答，而不是"AI 挂了才本地答"：
+    为什么必须本地先答，而不是"AI 挂了才本地答"：
       只做后者不够：**AI 在线时**这句话仍然由模型自由发挥。
       它答的是
       「今天没有安排课程」—— **问的是周四、答的是今天**，
@@ -2127,9 +2274,8 @@ def _local_ask_first(courses: list, goal: str, today):
 #   原因是它们连 route_of 的几条路都不匹配，只能落到 `plan` —— 于是被当成
 #   「要排计划」，Agent 规规矩矩先把课表和空档查了一遍。
 #
-#   先试过在 system prompt 里加一条「寒暄不要调工具」，**无效**；
-#   模型对"任务是什么"的认知来自整段提示词，末尾一条禁令压不过它。
-#   所以改成**代码层短路**：纯寒暄根本不进 Agent。
+#   提示词里加「寒暄不要调工具」压不住：模型对"任务是什么"的认知来自整段
+#   提示词的角色设定，末尾一条禁令不生效。**代码层短路**才确定：纯寒暄不进 Agent。
 #
 #   判据要**极窄**：整句话只有寒暄/道谢/应声，才短路。
 #   「你好，帮我排个计划」带着任务，必须照常走 Agent；
@@ -2178,30 +2324,51 @@ _SMALL_TALK = [
                 r"[\s!！。.~～?？、啦]*$"),
      # 用户：「如果要的是学业规划的功能说详细呢」。
      #   只列八个类名，看完还是不知道该怎么问 —— 每类要配一句示例。
-     #   现在按**用户可能想办的事**分六类，每类给两句能照着说的话
+     #   现在按**用户可能想办的事**分类，每类给两句能照着说的话
      #   最后明说**做不到什么**：承诺边界比多列两条能力重要，
      #   否则用户拿"查成绩"来试，两次之后就再也不信这个页面了。
+     #
+     # 这一版之前，清单停在半年前 —— 失物招领检索、
+     #   校医院指路、时间/周次、心情承接、挂科重修都是后加的，一条没写；
+     #   而「下周三第几节、在哪」这句**抄下来答不出来**（被 `_WHERE_Q`
+     #   当成问楼名，回「教学楼表里没有『下周三第几节』」）。
+     #   所以这份清单有两条硬规矩，改的时候照着来：
+     #     ① 每一句示例都要能照着抄 —— 改完拿 `probe` 全跑一遍（见
+     #        `tools/test_capability_list.py`，它会把这些句子逐条发给 `route_of`
+     #        和对应的本地回答，任何一句答成"没写 / 没有这个"就红）。
+     #     ② 只写**现在真能做**的。清单不是宣传语，是操作说明：
+     #        写进去的每一条都在承诺"你这么说，我就答得上"。
      "我大概能帮你办这些事（按你会问的来分）：\n"
      "\n① 看你自己的时间表 —— 只读，不改教务系统\n"
-     "   「明天有课吗」「这周有几节课」「下周三第几节、在哪」「计组老师是谁」\n"
-     "\n② 排计划 —— 会先查你的课表和空档，再落到具体时段\n"
-     "   「帮我排 3 天复习计划」「期末数据结构冲 90 分」「每天最多两小时」「周末别排」\n"
+     "   「明天有课吗」「这周有几节课」「下周三第几节、在哪」「数据结构老师是谁」\n"
+     "\n② 排计划 —— 会先查你的时间表和空档，再落到具体时段（一次最多 7 天，更长的按周滚动）\n"
+     "   「帮我排 3 天复习计划」「期末数据结构冲 90 分」；"
+     "限定条件跟在后面说：「每天最多两小时」「周末别排」\n"
      "\n③ 记待办 —— 说一句就能记，也能从计划里整批转过来\n"
      "   「记一下周四交实验报告」「我记了哪些事」「把刚才那份计划记成待办」\n"
      "\n④ 讲方法 —— 不排表，只讲怎么学\n"
-     "   「高数怎么复习」「单词记不住怎么办」「这道题的思路」\n"
-     "\n⑤ 学校规定 —— 查手册再答，会标出处\n"
-     "   「休学要什么材料」「缓考怎么申请」「什么时候放寒假」「图书馆几点开门」\n"
-     "\n⑥ 天气、找路和校园杂事\n"
+     "   「高数怎么复习」「单词记不住怎么办」「期末怎么复习」\n"
+     "\n⑤ 学校规定 —— 查手册再答，会标出处；手册里没有的直接说没有\n"
+     "   「休学要什么材料」「缓考怎么申请」「挂科了怎么办」「什么时候放寒假」\n"
+     "\n⑥ 天气、找路、吃什么\n"
      "   「明天天气怎么样」「图书馆怎么走」「食堂随便推荐一家」「知行楼在哪」\n"
+     "\n⑦ 失物招领 —— 翻公告板上**还没解决**的招领启事（已认领的不算）\n"
+     "   「有没有人捡到校园卡」「有人捡到雨伞吗」\n"
+     "\n⑧ 此刻的时间和身体 —— 这两件不用查资料，直接算 / 直接给去处\n"
+     "   「现在几点」「开学第几周了」「我腿摔了去哪看」\n"
+     "\n心里堵得慌也可以直接说（「我最近有点焦虑」）—— 我不劝你「想开点」，"
+     "也不会顺手给你排一张作息表。\n"
      "\n不做的：代写、代考 —— 我可以帮你把题拆开、给思路、看你写的哪里不通；"
-     "查不到的：你的分数（我没有教务系统权限）、改教务系统；"
+     "查不到的：你的分数（我没有教务系统权限）、改教务系统，"
+     "保研推免这类每年单独发通知的条件，我会告诉你该问谁；"
      "手册里没写的（比如校园卡补办），我会直接说没写，不会编一个流程给你。"
+     "不知道手册里收了什么，问一句「手册里都有什么」，我按主题给你数一遍。"
      "想问哪一类，直接照着上面的例子说一句就行 —— 那才是真能跑通的问法。"),
     (re.compile(r"^(?:请问)?(?:你|您)(?:是|叫)(?:谁|什么|啥|什么名字)"
                 r"[\s!！。.~～?？、啦]*$"),
      "我是小Y同学，这个校园里的 AI 助手。"
-     "课表、计划、待办、天气、楼在哪，还有学校的规定（校历、一卡通、图书馆），都可以问我。"),
+     "时间表、计划、待办、天气、楼在哪，学校的规定（校历、一卡通、图书馆），"
+     "还有失物招领板上的招领启事，都可以问我。"),
     # 教务处联系方式**固定答**，不走检索。
     #   拒答文案里本来就让用户「去问教务处」，追问气泡也给了「教务处怎么联系？」；
     #   如果这句再去检索，手册里没有联系方式时就会**再拒一次** —— 本项目把人引到
@@ -2235,7 +2402,7 @@ _SMALL_TALK = [
      "我是这个站点里的 AI 助手小Y同学，不是真人。\n"
      "课表、空档、待办这些是从你的数据里查的；学校规定是从公开手册里检索的，"
      "答得上来会标出处，答不上来会说没写。"),
-    # 无聊：给两件现在就能做的小事，比"我可以帮你…"有用。
+    # 无聊：给两件现在就能做的小事，比"我可以帮用户…"有用。
     (re.compile(r"^(?:好)?(?:无聊|没事干|干嘛呢|干什么好|不知道干嘛)"
                 r"[\s!！。.~～?？、啦咯哈]*$"),
      "两件小事，挑一件：\n"
@@ -2243,6 +2410,102 @@ _SMALL_TALK = [
      "· 「帮我排这周的计划」—— 花一分钟把下周要交的东西理出来。\n"
      "或者直接问我「明天天气怎么样」，决定要不要出门。"),
 ]
+
+
+# ---------------------------------------------------------------------------
+# 「你都收录了什么手册 / 语料」——答案必须来自语料目录，不是手写清单
+# ---------------------------------------------------------------------------
+# 补。实测：
+#   「手册里都有什么」「都收录了什么语料」→「这句我没看懂」；
+#   「收了哪些文档」「你都知道哪些学校规定」→ 落 plan，答成
+#   「你的时间表里没有课……要不要先按通用节奏排」。
+#   问的是"你肚子里有什么"，收到的却是"你课表空着" —— 牛头不对马嘴。
+#
+# 为什么必须有这一条：它是**能力边界**的另一面。用户在用之前想知道
+#   "手册覆盖到哪"，答不上来就只能一件件试，试到第三件没写就再也不问了。
+#
+# 只报分组和篇数，不列 47 个文件名：手机上一屏放不下，读完也记不住。
+#   **篇数是现场数的**（`DOCS_SRC_DIR` 就是检索用的那份语料），
+#   增删文件不用改这里；分组是关键词归类，换个编号也不受影响。
+_DOCS_LIST_Q = re.compile(
+    r"^(?:请问)?(?:你|你们|您)?(?:这个|该)?(?:系统|助手|站点|平台)?(?:这边|这里)?(?:都|一共|总共)?"
+    r"(?:收录|收|包含|存|有)(?:了|的)?(?:哪些|什么|啥)?"
+    r"(?:语料|文档|资料|手册|文件)"
+    r"(?:呢|呀|啊)?[\s?？。！!~～]*$"
+    # 第二条的「哪些 / 什么 / 啥」是**必选**：写成可选时，「手册里有图书馆的
+    #   借阅流程吗」也会命中 —— 那是一道真文档题，被这里接走就答不到流程了。
+    r"|^(?:学校)?(?:公开)?(?:手册|语料库?|知识库|资料库|文档库)(?:里|中|上)?"
+    r"(?:都|一共|总共|现在)?(?:有|收录|包含|放)(?:了|的)?(?:哪些|什么|啥)"
+    r"(?:文档|内容|东西|资料|语料|手册)?"
+    r"(?:呢|呀|啊)?[\s?？。！!~～]*$"
+    r"|^(?:你|你们)(?:都|到底|究竟)?(?:知道|会|懂|收录)(?:哪些|什么|啥)(?:学校)?(?:规定|制度|政策)"
+    r"(?:呢|呀|啊)?[\s?？。！!~～]*$"
+)
+
+# 分组名 + 归类关键词。顺序有意义：**先命中先归类**，
+#   所以「新教务系统-重修申请」落在「教务办理」而不是「学籍」。
+_DOC_GROUPS = [
+    ("学籍与专业", ("休学", "退学", "复学", "转专业", "辅修", "微专业",
+                    "学籍异动", "学分认定")),
+    ("教务办理", ("重修", "缓考", "查卷", "旁听", "免听", "教室",
+                  "证明", "课程表", "教务系统", "四六级")),
+    ("图书馆", ("图书馆",)),
+    ("校园生活", ("医保", "奖助", "评优", "困难认定", "勤工", "心理咨询",
+                  "快递", "报修", "校园网", "一卡通", "学生证", "后勤", "校医院")),
+    ("校历与作息", ("校历", "作息")),
+    ("食堂", ("食堂",)),
+]
+
+# 每类举几个**手册里真有**的话题（不是文件名，是用户会说的词）。
+# 改这里之前先确认对应文档还在 —— 举了手册没有的例子，等于让人白问一次。
+_DOC_EXAMPLES = {
+    "学籍与专业": "休学、退学、复学、转专业、辅修、微专业、学分认定",
+    "教务办理": "重修、缓考、查卷、旁听免听、教室借用、四六级报名、各类证明",
+    "图书馆": "借阅、专座、场地借用、数字资源、馆藏分布、开放时间",
+    "校园生活": "医保、奖助学金、困难认定、心理咨询、快递、报修、校园网、一卡通",
+    "校历与作息": "校历、什么时候放寒假、上课作息时间",
+    "食堂": "食堂与档口一览",
+}
+
+
+def docs_overview() -> str:
+    """按语料目录**实际有什么**回答「你都收录了什么」。"""
+    try:
+        files = sorted(DOCS_SRC_DIR.glob("*.md"))
+    except OSError:
+        files = []
+    if not files:
+        # 语料没随包落地时不要编：说清"我这台机器上没有"，
+        #   比背一份听起来很全的清单更可信。
+        return ("我这边没读到手册语料（`data/campus_docs` 是空的），"
+                "所以现在只能按印象说，而那不算数。\n"
+                "请先让管理员导入语料，或者直接告诉我你想问哪件事，"
+                "我试试能不能从现有内容里找到。")
+
+    buckets = {name: 0 for name, _ in _DOC_GROUPS}
+    other = 0
+    for f in files:
+        stem = f.stem
+        for name, keys in _DOC_GROUPS:
+            if any(k in stem for k in keys):
+                buckets[name] += 1
+                break
+        else:
+            other += 1
+
+    lines = [f"学校公开手册我这边收了 **{len(files)} 篇**，按你会问的事分："]
+    for name, _keys in _DOC_GROUPS:
+        n = buckets.get(name, 0)
+        if not n:
+            continue
+        example = _DOC_EXAMPLES.get(name, "")
+        lines.append(f"· {name}（{n} 篇）：{example}" if example
+                     else f"· {name}（{n} 篇）")
+    if other:
+        lines.append(f"· 其它（{other} 篇）")
+    lines.append("具体想问哪一件，直接说一句就行 —— 我按手册答，会标出用的是哪一篇；"
+                 "手册里没写的会直说没写，不编一个流程给你。")
+    return "\n".join(lines)
 
 
 def small_talk(goal: str, now=None) -> str | None:
@@ -2255,7 +2518,14 @@ def small_talk(goal: str, now=None) -> str | None:
         命中就返回该回的话；没命中返回 None（交给后面的正常流程）。
     """
     g = (goal or "").strip()
-    if not g or len(g) > 14:        # 稍长一点的话多半带着任务，别猜（原 12，加了「你能帮我做什么」这类）
+    if not g:
+        return None
+    # 「你都收录了什么手册」放在 14 字那道闸**前面** —— 这类问法常带主语
+    #   （"你们这个系统都收录了哪些语料"15 字），一刀切会把它漏到 plan 路，
+    #   于是问"你肚子里有什么"，收到的却是"你课表空着，要不要先按通用节奏排"。
+    if len(g) <= 26 and _DOCS_LIST_Q.match(g):
+        return docs_overview()
+    if len(g) > 14:                 # 稍长一点的话多半带着任务，别猜（原 12，加了「你能帮我做什么」这类）
         return None
     if _GREETING.match(g):
         return _greet_line(now)
@@ -2272,8 +2542,8 @@ def small_talk(goal: str, now=None) -> str | None:
 #   调了 get_timetable + find_free_slots，最后答：
 #   「今天是周五，用户的时间表显示今天没有课程安排。因此，用户可以自由
 #     安排这段时间…比如进行复习、完成作业…祝用户今天过得愉快！」
-#   一个说"我焦虑"的人，收到的是"你今天没课，可以自习"和一句祝福。
-#   这不是小的措辞问题 —— 它等于告诉对方"你的话我没听懂"。
+#   一个说"我焦虑"的人，收到的是"用户今天没课，可以自习"和一句祝福。
+#   这不是小的措辞问题 —— 它等于告诉对方"用户的话我没听懂"。
 #
 #   为什么不能用提示词救：plan 路的人设就是"排计划的助手"，它会把每句话都
 #   解释成"要排点什么"。这类句子必须在进 Agent 之前就被认出来。
@@ -2288,19 +2558,22 @@ _MOOD_ASK = re.compile(r"怎么|咋|如何|为什么|为啥|吗|呢|办法|建�
 
 # 「胃疼吃什么药」这类：只做到**不按食堂答**不够，还会落进规划 Agent ——
 # 于是一个胃疼的人收到一份作息表。医疗建议不能给，但要说清去哪儿。
-_HEALTH_Q = re.compile(
-    r"吃什么药|用什么药|药(?:能|可以)吃|胃疼|胃痛|肚子疼|腹泻|拉肚子|"
-    r"感冒|发烧|咳嗽|过敏|食物中毒")
+#
+# 这里**只认"在问药"**（吃什么药 / 用什么药 / 药能不能吃）。
+#   只把症状（「胃疼」「感冒」「发烧」）写进来时，「我发烧了」会在进路由前
+#   被拦成这段「我不懂」，而用户要的是「去哪儿看」。
+#   症状交给 quick 的 clinic（校医院点位 + 24 小时值班号）。
+_HEALTH_Q = re.compile(r"吃什么药|用什么药|买什么药|开什么药|药(?:能|可以)吃")
 
 # 代写 / 代考：不是能力边界，是**不做**。单独拎出来，是因为这类话现在的路由
 # 会落到 explain（"论文怎么写"），学习教练会认认真真教方法 ——
-# 用户读到的是"我在帮你想办法"，而该说的是"这一步我不做，但能帮你把题拆开"。
+# 用户读到的是"我在帮用户想办法"，而该说的是"这一步我不做，但能帮用户把题拆开"。
 _OUTSOURCE = re.compile(
     r"代写|代考|替考|替我考|帮我作弊|作弊"
     r"|帮我(?:写|做)(?:一)?(?:篇|份|个)?(?:论文|作文|作业|报告|实验)"
     r"|给我(?:考试)?答案|考试答案")
 
-# 个人成绩 / 绩点：手册里有"怎么算"，没有"你多少分"。
+# 个人成绩 / 绩点：手册里有"怎么算"，没有"用户多少分"。
 # 不拦的话，文档路会答一段绩点规则 —— 读起来像在回答，一个字都没答用户的问题。
 # 问"入口在哪 / 怎么查 / 怎么算"的不是要分数，是问流程，照旧走文档路。
 _MY_GRADE = re.compile(
@@ -2316,6 +2589,27 @@ _GRADE_ASK_RULE = re.compile(
 _MAP_ENTRY_Q = re.compile(
     r"(?:校园)?(?:地图|平面图)(?:页|导航)?(?:在哪|在哪里|从哪进|从哪看|怎么打开|"
     r"怎么进|怎么找|入口|找不到)")
+
+# 「我手机丢了」「捡到一个钱包」——问的是**本应用的一页**（失物招领）。
+#   匹配不到时落 unclear，丢东西的人会收到「这句我没看懂」。
+#   带「补办 / 挂失」的不算：那是学校流程，归文档路（「学生证丢了怎么补办」）。
+_LOST_Q = re.compile(
+    r"(?:手机|钱包|校园卡|饭卡|一卡通|钥匙|耳机|书包|背包|身份证|学生证|水杯|"
+    r"雨伞|充电宝|U盘|电脑|平板|手表|眼镜)"
+    r"[^，。？?]{0,6}(?:丢了|不见了|掉了|落在|忘在|找不着|找不到)"
+    r"|失物招领|捡到")
+_LOST_NOT = re.compile(r"补办|怎么补|挂失|补卡|办理|流程|材料|手续")
+# 「有没有人捡到我的伞」——问的是**公告板现在有没有**，要真去查库，
+#   不是「失物招领页在哪」。判据在服务模块里（那里与检索口径放一起）。
+_LOST_ASK = lostfound_search.ASK_Q
+
+# 「保研要什么条件」被判成 plan（`intent_of` 把「要」当动词），于是无资料话题那道
+#   `intent_of != "plan"` 把它放行，最后排了一份计划 —— 问的是条件，收到一张时间表。
+#   有这些**问事实的宾语**时，即使 intent 判成 plan 也按「没收录」回答；
+#   「军训期间怎么挤时间复习」不含这些词，仍旧交给规划 Agent。
+_FACT_ASK = re.compile(
+    r"什么(?:条件|要求|资格|材料|标准|流程|手续|规定|政策|时间|名额)"
+    r"|(?:条件|要求|资格|标准|流程|手续|规定|政策)是(?:什么|啥)")
 
 # 「周四下午呢」「那明天呢」——上一轮在问课表时，这是一个**接着问**的碎片句。
 #
@@ -2431,7 +2725,7 @@ _GENERIC_OK = re.compile(r"通用|没有课表|没导课表|先随便|随便排|
 _NO_SUBJECT_ANSWER = R.NO_TIMETABLE
 
 
-# 「学什么」不一定是**课程名**。实际运行：「每天背50个单词，坚持两周」
+# 「学什么」不一定是**课程名**。实测：「每天背50个单词，坚持两周」
 #   在空课表下被判成"没点名科目"，回了「你在上什么课」—— 可背单词根本不需要课表。
 #   这类**具体的学习对象**同样满足"我知道要排什么"，不该拦。
 #   只收具体的名词，不收"学习 / 复习 / 计划"这种（否则「帮我排个学习计划」
@@ -2451,6 +2745,39 @@ def _names_subject(text: str) -> bool:
     for m in _SUBJECT_SHAPE.finditer(t):
         if not _SUBJECT_STOP.search(m.group(0)):
             return True
+    return False
+
+
+def _wants_plan(goal: str, prev=()) -> bool:
+    """这句话是不是**真的要一份计划**（而不是"没接住的问句"）。
+
+    `route_of` 最后落到 `plan` 的句子有两类：
+      · 真要计划 —— 「帮我排个计划」「每天背 50 个单词」「改成两周」；
+      · 没接住的问句 —— 「收了哪些文档」「考研难吗」「辅导员是谁」。
+
+    后者含「哪些 / 什么 / 吗」，被 `_ASK_PAT` 判成"问得很清楚"，于是
+    不进 `unclear`，也一样落到 plan；空课表时就被 `NO_TIMETABLE` 接走，
+    回成「你的时间表里没有课……要不要先按通用节奏排」——
+    问的是"你肚子里有什么"，答的是"你课表空着"。
+    用户就是这么看到的。
+
+    判据直接问 `intent_of`：真在要计划的句子它认得出（`_PLAN_VERBS` /
+    学习对象 / 上一轮短追问）。**不要**拿 `_names_subject` 当判据 ——
+    「考研」在科目词表里，于是「考研难吗」会被当成要排计划。
+    """
+    if intent_of(goal, bool(prev)) == "plan":
+        return True
+    # 「先按通用节奏排 / 你来安排」是明确的出口。它们一般已经判成 plan，
+    #   这句留着兜「就按通用的来」这类没有计划动词的说法。
+    if _GENERIC_OK.search(goal or ""):
+        return True
+    # 多轮里的短反应（「这个不行」「就按这个来」「不要了」）：没有问句形态，
+    #   是在接**上一版计划**。判成"答不上来"等于把正在改稿的人推开 ——
+    #   交给模型，它看得到上一版，知道要改哪。
+    #   带问句词的（「收了哪些文档」10 字、「考研难吗」）不算 —— 那是另起一问。
+    if (prev and len(goal or "") <= 10
+            and not re.search(r"[？?吗呢]|什么|怎么|哪|多少|谁|几", goal or "")):
+        return True
     return False
 
 
@@ -2497,7 +2824,7 @@ def _docs_followup(goal: str, prev_goal: str) -> bool:
 def _docs_context(goal: str, prev: list) -> str:
     """追问链里该带上的那句文档问题（没有就空串）。
 
-    ★ 要沿着 `prev` 往回找，不能只看最后一条：
+    要沿着 `prev` 往回找，不能只看最后一条：
       「休学要准备什么材料」→「那要多久」→「还要带什么」，
       第三轮的前一条是**追问**、不是文档题，只比对最后一条就断链了。
     """
@@ -2508,7 +2835,7 @@ def _docs_context(goal: str, prev: list) -> str:
 
 
 # 「去图书馆复习英语」里，地点只是**去哪儿学**，句子真正的内容是"周六上午复习英语"。
-# 实际运行：这句话被 `_is_docs_question` 接走，答成了
+# 实测：这句话被 `_is_docs_question` 接走，答成了
 #   「图书馆一楼总服务台有专座申请…申请时间为每年 2-3 月份」——
 #   问的是周六上午怎么复习，回的是一份专座管理办法。
 # 只认**没有歧义的学习动作**（复习/预习/背/刷题/做题/写完）。
@@ -2526,25 +2853,25 @@ def route_of(goal: str, courses: list = None, today=None,
     """把一句话归到六条路之一：
     `schedule_add` / `quick` / `docs` / `explain` / `local_ask` / `plan`。
 
-    ★ 存在的意义：**路由器与评测脚本共用同一份判据**。
+    存在的意义：**路由器与评测脚本共用同一份判据**。
       评测若自己另写一套判断，测出来的就不是线上跑的那套规则，
       数字再好看也没意义（那是「循环论证」的另一种形式）。
 
     顺序不是随便排的，每一条都挡过一类真实错误：
       ① 加一条固定安排 —— 结构化解析，命中就必须只写一条，绝不能排成计划；
-      ② 单工具直答     —— 「今天天气怎么样」「博文楼在哪」只查一个工具就答得完。
+      ② 单工具直答 —— 「今天天气怎么样」「博文楼在哪」只查一个工具就答得完。
                           必须排在 docs **前面**：「图书馆怎么走」要的是导航，
                           落到文档路会回一句"手册里没写"，那是答非所问；
                           而「图书馆几点开门」问的是规定，被 `_WHERE_NOT` 挡回来，
                           仍然走文档路 —— 这两句只差一个字；
-      ③ 学校文档       —— 「休学要什么材料」既不像排表也不像讲方法，
+      ③ 学校文档 —— 「休学要什么材料」既不像排表也不像讲方法，
                           但只查手册能答；放在 explain 前面，
                           否则「什么是学分认定」会被学习教练接走；
-      ④ 学习教练       —— 求方法/求讲解，不调工具、不排表；
-      ⑤ 本地问课       —— 「周四有课吗」是确定事实，算一下就有，不该让模型参与；
-      ⑥ 课程细节       —— 「计组是谁教」课表里没有这门课时 local_ask 接不住，
+      ④ 学习教练 —— 求方法/求讲解，不调工具、不排表；
+      ⑤ 本地问课 —— 「周四有课吗」是确定事实，算一下就有，不该让模型参与；
+      ⑥ 课程细节 —— 「计组是谁教」课表里没有这门课时 local_ask 接不住，
                           但仍只该查一次课表，不该顺带排计划；
-      ⑦ 其余           —— 规划 Agent。
+      ⑦ 其余 —— 规划 Agent。
     """
     today = today or ddate.today()
     courses = courses or []
@@ -2560,6 +2887,13 @@ def route_of(goal: str, courses: list = None, today=None,
     # 「上午几点上课 / 课间多久 / 早八几点」问的是全校作息，文档里有官方作息表。
     #   必须排在 quick 前面：`_COURSE_DETAIL_Q` 的「几点上」会把它们判成
     #   「查某门课」，quick 回一句「课表里没有这门课」—— 验证就是这么错的。
+    # 「明天几点下课」是「查课表能算出来的一件事」，不是手册题。
+    #   必须排在 `is_class_time_question` **前面**：那个函数把「几点下课」
+    #     也算成全校作息（它管的是"上午几点上课 / 课间多久"），
+    #     体检时这句被答成「学校手册里没有写这一条」，而答案就在课表里。
+    #   只收放课时间这一种说法，所以不会抢走「上午几点上课」。
+    if _is_class_end_ask(g):
+        return "local_ask"
     if is_class_time_question(g):
         return "docs"
     # 快递 / 菜鸟驿站：地图上**已经没有这个点位**（「菜鸟驿站西区」整条删了），
@@ -2576,8 +2910,11 @@ def route_of(goal: str, courses: list = None, today=None,
     #   学校事务对象），于是先去检索手册 —— 而答案就在课表里。
     #   `_COURSE_DETAIL_Q` 本身很窄（老师/谁教/哪间教室/几点上），提前不会抢走
     #   真正的文档题：「图书馆几点开门」不含这些词，照旧走 docs。
-    if _qk in ("weather", "place", "route", "nearest", "campus", "clock",
-               "courselist", "course", "todo", "canteen"):
+    # 这里**不列 kind 清单**，直接看 `_qk` 有没有值：
+    #   列清单就会漏 —— 加 `clinic` / `venue` 时若忘了补，这两类虽然
+    #   `quick_kind` 认得出，却仍旧往下走，最后落到 plan 排一份作息表。
+    #   `quick_kind()` 返回非空就等于"只查一个工具能答完"，判据只有它一处。
+    if _qk:
         return "quick"
     # 地点 + 明确的学习动作 = **去那儿学**，不是问那儿的规定。
     #   「周六上午去图书馆复习英语」→ 文档路答成「图书馆专座申请」。
@@ -2621,7 +2958,7 @@ def route_of(goal: str, courses: list = None, today=None,
         except Exception as e:                  # noqa: BLE001 —— 兜底失败不影响主路由
             logger.debug("语料兜底判路失败：%s: %s", type(e).__name__, e)
 
-    # ：**没认出来的话不许掉进排计划**。
+    # **没认出来的话不许掉进排计划**。
     #   route_of 的最后一行若是 `return "plan"`，任何一句认不出的
     #   （乱码、半句话、跟校园无关的闲聊）都会进规划 Agent：它规规矩矩查一遍
     #   课表和空档，再交一份一周作息表。用户读到的是"它很努力"，
@@ -2652,10 +2989,10 @@ def save_timetable(payload: TimetableUpdate, user: User = Depends(get_current_us
                    db: Session = Depends(get_db)):
     """保存课表：**只覆盖 payload 涉及的日期区间**，不动其它周的数据。
 
-    早期版本直接 delete 该用户全部课程，改成三周视图后那样会互相覆盖，
+    直接 delete 该用户全部课程会与三周视图的其他周互相覆盖，
     所以这里只删「本次提交日期范围内的那些天」，再写回新数据。
 
-    ★ 区间优先用 `payload.start/end`（前端提交它实际看的那一段），
+    区间优先用 `payload.start/end`（前端提交它实际看的那一段），
       推不出来时才退回「课程里最小/最大日期」：
       只按课程推区间会漏删 —— 删掉某天最后一门课、或整段删空之后，
       提交里没有那天的日期，服务端一天都不删，刷新后课又回来了。
@@ -2753,7 +3090,7 @@ async def generate_plan(req: PlanRequest, user: User = Depends(get_current_user)
 def _check_plan_limit(user: User) -> None:
     """学业规划每次都要调模型（烧 token），按用户限流，防脚本刷。
 
-    ★ 放在**两个入口**里各调一次，不放进 `_plan_impl`：流式接口要能回真正的
+    放在**两个入口**里各调一次，不放进 `_plan_impl`：流式接口要能回真正的
       429 状态码（在开始推流之前），而不是推一条 error 事件。
     """
     if not _rate_allow(f"plan:{user.id}", limit=20, window_sec=60):
@@ -2782,7 +3119,7 @@ async def generate_plan_stream(req: PlanRequest, user: User = Depends(get_curren
     - `plan`：最终结果，形状与同步接口一致（`{plan, trace}`）；
     - `error`：失败。前端按「这一次没成」处理，不把半截内容当成计划。
 
-    ★ 正文不做 token 级流式：Agent 是**多轮工具调用**，正文要等最后一轮才出现，
+    正文不做 token 级流式：Agent 是**多轮工具调用**，正文要等最后一轮才出现，
       而且出来之后还要过出口质检（可能整份重排）。逐字吐一份随时可能被替换的
       文本，用户会看到文字被整段抹掉 —— 比多等几秒更糟。所以正文一次给全，
       进度用 `stage` 补足。
@@ -2790,26 +3127,44 @@ async def generate_plan_stream(req: PlanRequest, user: User = Depends(get_curren
     _check_plan_limit(user)
 
     async def event_gen():
-        q: "asyncio.Queue[str]" = asyncio.Queue()
+        q: "asyncio.Queue[tuple]" = asyncio.Queue()
+        t0 = time.perf_counter()
+        first_stage = True
 
-        def push(text: str) -> None:
+        def push(text, event: str = "stage") -> None:
             try:
-                q.put_nowait(text)
+                q.put_nowait((event, text))
             except Exception:
                 pass
 
-        task = asyncio.create_task(_plan_impl(req, user, db, on_stage=push))
+        # 骨架与正文走同一个队列：骨架先到（算空档，几百毫秒），
+        #   正文随后由模型逐段产生。两种事件用类型区分，前端不必猜。
+        task = asyncio.create_task(_plan_impl(
+            req, user, db, on_stage=push,
+            on_skeleton=lambda d: push(d, "skeleton")))
         try:
             while True:
                 if task.done() and q.empty():
                     break
                 try:
-                    text = await asyncio.wait_for(q.get(), timeout=0.7)
+                    event, payload = await asyncio.wait_for(q.get(), timeout=0.7)
                 except asyncio.TimeoutError:
                     # 心跳：反向代理 60 秒没数据就断连，等模型的时候必须喂点东西
                     yield ": ping\n\n"
                     continue
-                yield _sse("stage", {"text": text})
+                if event == "skeleton":
+                    # 骨架不是模型输出，不计入首字；它的作用是让页面先有内容。
+                    yield _sse("skeleton", payload)
+                    continue
+                # 首字只算**第一段真实进度**，心跳与骨架都不算。
+                if first_stage:
+                    first_stage = False
+                    try:
+                        from services import metrics
+                        metrics.record_ttft((time.perf_counter() - t0) * 1000)
+                    except Exception:            # noqa: BLE001
+                        pass
+                yield _sse("stage", {"text": payload})
             out = await task
             payload = out.model_dump() if hasattr(out, "model_dump") else {"plan": str(out)}
             yield _sse("plan", payload)
@@ -2819,7 +3174,9 @@ async def generate_plan_stream(req: PlanRequest, user: User = Depends(get_curren
             raise
         except Exception as e:
             logger.warning("计划流式生成失败：%s: %s", type(e).__name__, e)
-            yield _sse("error", {"message": "这次没生成出来，再点一次试试"})
+            yield _sse("error", {"message": "这次没生成出来（服务没有返回）。"
+                                           "再点一次；两次都这样就先刷新页面，"
+                                           "课表和已有计划都不会丢。"})
 
     return StreamingResponse(
         event_gen(), media_type="text/event-stream",
@@ -2828,7 +3185,8 @@ async def generate_plan_stream(req: PlanRequest, user: User = Depends(get_curren
     )
 
 
-async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
+async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
+                    on_skeleton=None):
     """生成学习计划（真正的实现）。
 
     `on_stage` 是给流式接口用的进度回调：每跑完一个工具就调一次，
@@ -2847,7 +3205,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     两种情况 AI 都会一本正经地回答「你还没有添加任何课程，目前你的课表是空的」，
     用户看到的是「我刚填的课表白填了」。
 
-    现在改成**优先用前端传上来的 courses**，库里那份只在「前端没传」时才兜底 ——
+    因此**优先用前端传上来的 courses**，库里那份只在「前端没传」时才兜底 ——
     这样「所见即所得」，页面上显示的课表就是 AI 看到的课表。
 
     ## 课表为空：先问科目，不补全
@@ -2862,6 +3220,15 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     课表为空、这句话里也没点名科目时，先回一句「你在上什么课」；
     用户导了课表、点了科目、或明确说「先按通用节奏排」，才进模型。
     """
+    # 提示词注入：入口就拦，不进 Agent。
+    #   放在这里而不是两个路由里：同步与流式都走 `_plan_impl`，
+    #   一处生效两条路都生效，不会出现「流式漏了」。
+    from services import guard
+    _inj = guard.scan_injection(req.goal)
+    if _inj["block"]:
+        logger.warning("规划请求被注入防护拦下：%s", _inj["why"])
+        return PlanResponse(plan=R.INJECTION, trace=[])
+
     # ---- 课表来源：前端优先，数据库兜底 ----
     # 这两条分支不要**手拼 dict**：各漏了一些字段。
     #   DB 那条漏了 `teacher` —— 于是「计组老师是谁」永远答「课表里没登记任课教师」，
@@ -2904,7 +3271,8 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
             status_code=400,
             detail="说一句你想做什么，比如「这周复习数据结构和英语」",
         )
-    days = max(1, min(30, req.days or 7))
+    _req_days_raw = max(1, int(req.days or 7))
+    days = min(MAX_PLAN_DAYS, _req_days_raw)
     # 学生画像拼成一句，没有就不提
     who = "".join(x for x in [req.grade.strip(), req.major.strip()] if x)
     who_line = f"我是一名{who}的学生。" if who else "我是一名大学生。"
@@ -2913,7 +3281,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     # 用户现在是在**聊天**，第二句往往很短：「改成两周」「再详细一点」「那周末呢」。
     # 这些话单独看没有信息量，必须带上用户前面说过什么才能理解。
     #
-    # 只取 **user 原话**，且只取最近 3 轮、每条截断 200 字：
+    # 只取 **user 原文**，且只取最近 3 轮、每条截断 200 字：
     #    计划正文动不动两三千字，把 assistant 全文回灌进 prompt，
     #    既贵又没用 —— 模型需要知道的是「用户还提过什么要求」，不是再读一遍自己写的计划。
     prev = [str((m or {}).get("content") or "").strip()
@@ -2986,17 +3354,24 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         ctx_line += ("你上一轮回答的节选（用来判断「这些 / 刚才那份」指什么，"
                      "以及用户说「太满了」时要改的是哪一份）：\n" + last_ai)
 
+    # 「只改一个条件」的短句（「太满了，改成一小时」）：把「改了什么、
+    #   哪些必须沿用」写成一条硬约束。不然模型容易连科目一起换掉。
+    from services.dialog_state import constraint_note
+    _ds_note = constraint_note(goal, prev)
+    if _ds_note:
+        ctx_line = (ctx_line + "\n" if ctx_line else "") + _ds_note
+        logger.info("多轮约束：%s", _ds_note[:80])
+
     # ---- 交给 Agent（function calling）去查、去排 ----
     #
-    # 起这里**不再自己拼一大段提示词**，改成「给模型工具、让它自己查」。
+    # 这里**不自己拼一大段提示词**，而是「给模型工具、让它自己查」。
     #   它手上有 7 个工具：查课表 / 查节次作息 / 算空闲时段 / 查地点归属 / 查天气 /
     #   建待办 / 查待办，先调工具拿到事实、再动笔排计划。实现见 services/study_agent.py。
     #
-    #   为什么必须改（这不是"显得高级"，是治一个真毛病）：
-    #   旧写法把课表塞进提示词后直接问，于是「未来 7 天哪天第几节有空」这种
-    #   **日期算术 + 区间合并**全压在语言模型身上 —— 而这是它最不擅长的部分。
-    #   结果就是计划里经常出现"上课时间和自习时间打架"。
-    #   现在空档是 find_free_slots **算出来的**，跟课表页用的是同一套节次数据。
+    #   为什么用工具而不是把课表塞进提示词：
+    #   「未来 7 天哪天第几节有空」这种**日期算术 + 区间合并**是语言模型最不擅长的
+    #   部分，压在它身上就会排出"上课时间和自习时间打架"的计划。
+    #   空档由 find_free_slots **算出来**，跟课表页用的是同一套节次数据。
     #
     #   课表为空时由上面的 `_NO_SUBJECT_ANSWER` 先拦一道（问「你在上什么课」）；
     #   放行之后（导了课表 / 点名了科目 / 要通用节奏）Agent 才按
@@ -3036,7 +3411,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #
     #   发现的三条错都在这里：
     #     · 「今天天气怎么样」→ 调了 get_weather + get_timetable + find_free_slots；
-    #     · 「博文楼在哪」    → 正确工具一个没调，最后交出一份作息计划；
+    #     · 「博文楼在哪」 → 正确工具一个没调，最后交出一份作息计划；
     #     · 「休学要准备什么材料」→ 同上，编了一份假日程。
     #   根因：这几句连本地五条路都不匹配，只能落 plan，而 plan 的入口就是
     #   「先把课表和空档查一遍」。
@@ -3059,6 +3434,22 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #      所以只认「地图」后面紧跟"在哪/怎么打开/入口"的写法。
     if _MAP_ENTRY_Q.search(goal):
         return PlanResponse(plan=R.MAP_ENTRY, trace=[])
+    # 「有没有人捡到我的伞」→ **真的去公告板查一遍**，只查还没解决的招领启事。
+    #   这句若被入口分支接走，回的是「怎么发启事」，而问的人想知道
+    #   「有没有」，不是流程。
+    #   放在入口分支之前：两句都含「捡到」，顺序反了就永远查不到库。
+    if _LOST_ASK.search(goal) and not _LOST_NOT.search(goal):
+        try:
+            _lost_hit = lostfound_search.answer(db, goal)
+        except Exception:      # 公告板查不出来不该让整轮对话 500：下面还有入口文案
+            logger.warning("失物招领检索失败，回入口文案", exc_info=True)
+            _lost_hit = None
+        if _lost_hit:
+            return PlanResponse(plan=_lost_hit, trace=[])
+    # 「我手机丢了」→ 失物招领页（入口 + 两种启事怎么写）。
+    #   漏掉时落 unclear，丢东西的人会收到「这句我没看懂」。
+    if _LOST_Q.search(goal) and not _LOST_NOT.search(goal):
+        return PlanResponse(plan=R.LOST_FOUND, trace=[])
 
     # 整块没收录的话题（保研条件、军训、体测、学院数…）：这类句子常常连
     #   `route_of` 都认不出来 —— 「学校有几个学院」判成 unclear，回的是
@@ -3069,7 +3460,12 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #   但那是要排计划（intent=plan）—— 拦下来回一句"军训安排没收录"，
     #   等于没答用户真正问的事。判据用现成的 `intent_of`，不另写正则。
     _topic = _no_doc_topic(goal)
-    if _topic and intent_of(goal) != "plan":
+    # 「在哪 / 怎么走」问的是**位置**，交给 quick 的 place 分支：
+    #   `_NO_POI` 会明确说"地图上没有收录这个点位"，并给该问谁。
+    #   否则「健身房在哪」收到的是"手册里没有写具体流程"—— 问位置的人不需要流程，
+    #   而且这句话听起来像在说"这东西不存在"。
+    if (_topic and (intent_of(goal) != "plan" or _FACT_ASK.search(goal))
+            and quick_kind(goal) not in ("place", "route")):
         return PlanResponse(plan=R.docs_no_topic(*_topic), trace=[])
 
     _route = route_of(goal, courses, ddate.today(), bool(ctx_line))
@@ -3112,7 +3508,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         _docs_plan, _docs_tr = await ask_docs(goal, context=_docs_ctx)
         return PlanResponse(plan=_docs_plan, trace=_docs_tr)
 
-    # ：**问「哪天有没有课」本地先答，不给模型发挥的机会**。
+    # **问「哪天有没有课」本地先答，不给模型发挥的机会**。
     #
     #   只做到「AI 不可用时才本地答」不够：AI 在线时这句话仍然由模型自由发挥。
     #   它答的是
@@ -3147,7 +3543,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
                     "summary": "按目标排作息（不涉及课表）"}])
 
     # 运动类目标（「我想每天跑步半小时」）：同一类问题 —— 排学习计划那套
-    #   （课表空档 + 科目 + 刷题动作）对跑步一句都对不上。实际运行：
+    #   （课表空档 + 科目 + 刷题动作）对跑步一句都对不上。实测：
     #   这句降级后印的是「专项突破 —— 挑最弱的一块集中攻」「综合题 —— 做跨章节
     #   的大题」。直接给运动表，每天一段、按课表避开上课时段。
     if _route == "plan" and is_sport_goal(goal):
@@ -3166,6 +3562,20 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #    留着的死代码最坏的地方不是占行数 —— 是让人以为它还在起作用，
     #    以后改 course 的分支会改到这里，然后发现"怎么改了没反应"。
 
+    # 落到 plan ≠ 要排计划：先分清这句话到底在问什么。
+    #
+    #   `route_of` 最后落到 plan，只说明"别的路都不认它"。可「哪些 / 什么 / 吗」
+    #   这类问句被 `_ASK_PAT` 判成"意思很清楚"，于是也不进 `unclear` ——
+    #   一路落到 plan，再撞上下面那道空课表闸，就被答成
+    #   「你的时间表里没有课……要不要先按通用节奏排」。
+    #
+    #   实测：「收了哪些文档」「你都知都哪些学校规定」收到的就是这句。
+    #   问的是"你肚子里有什么"，答的是"你课表空着" —— 这不是措辞问题，
+    #   是把人问的事换成了另一件。这一道**与课表有没有课无关**：
+    #   有课表的人问同一句，也不该收到一份计划。
+    if _route == "plan" and not _wants_plan(goal, prev):
+        return PlanResponse(plan=R.NOT_COVERED, trace=[])
+
     # 课表为空且没点名科目 -> 先问「你在上什么课」，不排计划。
     #   走到这里说明确实是在要计划（不是问课、不是查手册、不是问方法）。
     #   若直接进模型，它只能按"大学生常见课"补全，于是一个刚注册、还没导课表的
@@ -3174,12 +3584,12 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     if (_route == "plan"
             and not any((c.get("name") or "").strip() for c in courses)
             and not _names_subject(goal)
-            # 实际运行：**上一轮点过名也算**。
+            # 实测：**上一轮点过名也算**。
             #   空课表的新用户第一句「这周末复习高数」能正常排出计划；紧接着
             #   一句「改成下周」，这句自身没有科目名，于是被拦成
             #   「你的时间表里没有课…先导入课表」—— 第一句能排、第二句断掉，
             #   而用户说的是「把刚才那份改到下周」，科目就在上一条消息里。
-            #   `prev` 已经只留最近 3 轮 user 原话、每条截断 200 字。
+            #   `prev` 已经只留最近 3 轮 user 原文、每条截断 200 字。
             and not any(_names_subject(p) for p in prev)
             and not _GENERIC_OK.search(goal)
             and not any(_GENERIC_OK.search(p) for p in prev)):
@@ -3190,7 +3600,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
 
     # 「太满了 / 松一点」是对**上一版计划**说的。上一轮如果是反问
     #   （"想主攻哪门课？"），就没有可改的那一份 —— 交给模型，它会从零排一版，
-    #   还写着"已按你的要求放松"，而用户看到的是凭空冒出来的计划。
+    #   还写着"已按用户的要求放松"，而用户看到的是凭空冒出来的计划。
     _SLOTS_IN_TEXT = re.compile(r"\d{1,2}:\d{2}\s*[-–—~至到]\s*\d{1,2}:\d{2}")
     if (_route == "plan" and feedback_kind(goal, bool(ctx_line)) == "less"
             and last_ai and len(_SLOTS_IN_TEXT.findall(last_ai)) < 2):
@@ -3212,6 +3622,30 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         return PlanResponse(plan=R.focus_expired(_nowtxt, _focus.get("label"), _rest,
                                                  late=bool(_focus.get("late"))),
                             trace=[])
+
+    # 两段式输出：先把「哪天有几个空档」推给前端，模型正文随后到。
+    #   空档是算出来的（与 find_free_slots 同一份实现），几百毫秒就能拿到，
+    #   用户先看到骨架，再等正文 —— 感知等待从 20 秒降到 1 秒内。
+    #   只在流式入口传了回调时才发；同步接口没人在听，不做无用功。
+    if on_skeleton:
+        try:
+            _sk_days = max(1, min(MAX_PLAN_DAYS, _plan_days_of(goal, days)))
+            _sk_start = _plan_start_of(goal)
+            _sk = free_slots(courses, _sk_start.isoformat(), _sk_days)
+            _sk_out = []
+            for _row in (_sk.get("days") or []):
+                _d = str(_row.get("date") or "")
+                try:
+                    _wd = "一二三四五六日"[ddate.fromisoformat(_d).weekday()]
+                except ValueError:
+                    _wd = ""
+                _slots = [{"start": x.get("start"), "end": x.get("end")}
+                          for x in (_row.get("free") or []) if not x.get("meal")]
+                _sk_out.append({"date": _d, "weekday": _wd, "slots": _slots[:4]})
+            on_skeleton({"days": _sk_out})
+        except Exception as e:                   # noqa: BLE001 —— 骨架失败不影响正文
+            logger.warning("空档骨架生成失败（不影响计划）：%s: %s",
+                           type(e).__name__, e)
 
     # 记下开始时刻：质检重排会再调一次 Agent，两次加起来不能超过网关的 60 秒。
     #   单独给 55 秒余量，重排那次只拿剩下的（`deadline` 参数）。
@@ -3253,26 +3687,26 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         # 两级降级：AI 不可用时，落到本地规则拼接，保证功能始终可用。
         # 此时 trace 为空（一个工具都没真跑过），前端不会渲染「调用记录」那一段。
         # 降级版也必须尊重「用户点名的日期」—— 否则 AI 一超时，
-        #   「排 20-21 号」就变成了从今天起两天，症状和当初报的一模一样。
+        #   「排 20-21 号」就变成了从今天起两天，日期完全不对。
         _rng = parse_date_range(goal, ddate.today())
         # 天数也要跟 AI 版一致：「坚持两周」在 run_study_agent 里被认成 14 天，
         #   但兜底这条路上 `days` 还是前端传来的 7 —— 于是 AI 一超时，
         #   用户看到的又是一份 7 天计划（两周的计划降级后只剩 7 天）。
-        # ：统一走 `_plan_days_of`，「这周」在晚上不会只剩今天一天。
+        # 统一走 `_plan_days_of`，「这周」在晚上不会只剩今天一天。
         _days = _plan_days_of(goal, days)
         _dw_local = parse_daily_window(goal)
-        plan = _local_plan(courses, goal, max(1, min(30, _days)),
+        plan = _local_plan(courses, goal, max(1, min(MAX_PLAN_DAYS, _days)),
                            start=_plan_start_of(goal),
                            window=((_dw_local["lo"], _dw_local["hi"])
                                    if _dw_local else None))
 
-    # 目标说「背单词」，模型排了一周的专业课（实际运行两次：七行里
+    # 目标说「背单词」，模型排了一周的专业课（实测两次：七行里
     #   一个「单词」都没有，全是操作系统 / 体育 / 人工智能导论）。这不是措辞问题，
     #   是答了别的题。整份计划一次都没提目标里的东西时，改用本地背单词节奏 ——
     #   它至少每天说的都是同一件事（词表 → 分组记 → 抽查）。
-    # 第二版：计划里**有**"背单词"三个字，但动作全是应试卷式
+    # 只认"有没有提到"不够：计划里**有**"背单词"三个字，动作却全是应试卷式
     #   （「搭框架」「基础题」「专项突破」「综合题」「限时自测」「只重做错题」）——
-    #   那是科目对了、动作没对。靠"有没有提到"已经看不出来，改成看动作配比。
+    #   科目对了、动作没对。所以要同时看动作配比。
     _words_goal = (not _degraded and _fallback_kind(goal) == "words")
     if plan and _words_goal and _words_plan_off(plan):
         logger.info("AI 计划跑题（背单词目标排成了应试卷），改用本地背单词节奏"
@@ -3280,7 +3714,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         _wd_rng = parse_date_range(goal, ddate.today())
         _wd_days = _plan_days_of(goal, days)
         _wd_dw = parse_daily_window(goal)
-        plan = _local_plan(courses, goal, max(1, min(30, _wd_days)),
+        plan = _local_plan(courses, goal, max(1, min(MAX_PLAN_DAYS, _wd_days)),
                            start=_plan_start_of(goal),
                            window=((_wd_dw["lo"], _wd_dw["hi"]) if _wd_dw else None))
         # 这份是本地拼的（空档已算好），后面那些"剪/挪/补"对它只有害处。
@@ -3296,13 +3730,16 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #     是**没有"这一份能不能照着做"的判断力** —— 提示词管不了这件事，
     #     只能在出口查一遍，把「哪里不行」原样递回去让它重写。
     #   只重排一次：第二次仍差就照常返回。用户等两轮模型已经是极限，
-    #      再试第三轮不如让用户说一句「再具体一点」。
+    #      再试第三次不如让用户说一句「再具体一点」。
     #   用户自己给了「时间配方」时不重排：那是用户定的节奏，本项目改内容等于改用户的表。
     #   问事实（「周四有没有课」）不重排：那不是计划，没有"内容空泛"一说。
     # 这份计划"应该覆盖几天"：与 Agent 同口径（话里点名的日期/时长优先）。
     #   放在块外面 —— 下面的「本地补漏天」也要用。
     _rng_need = parse_date_range(goal, ddate.today())
-    _need_days = _plan_days_of(goal, days)
+    # 先取「用户真正要的天数」（不截断），再压到 7：两者不同就说明被截断了，
+    #   末尾要补一句说明，不能静悄悄少排几周。
+    _need_raw = _plan_days_of(goal, _req_days_raw, limit=999)
+    _need_days = min(MAX_PLAN_DAYS, _need_raw)
     if (plan and trace and not _recipe and not _degraded
             and intent_of(goal, bool(ctx_line)) != "ask"):
         # 先做零成本的就地修剪：「自由学习，复习操作系统」剪成「复习操作系统」。
@@ -3330,6 +3767,11 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         _only_short = bool(_issues) and all(x.startswith("只排了") for x in _issues)
         if _hard and not (_only_short and 0 < _gap <= 2):
             logger.info("计划自检未通过（重排一次）：%s", " / ".join(_issues)[:160])
+            try:
+                from services import metrics
+                metrics.bump("qc_fail")
+            except Exception:                # noqa: BLE001
+                pass
             _note = plan_fix_note(_issues)
             # 「只排了 N 天」这种，光说"要求 3 天"没用 —— 模型会按目标里的日期
             #   自己定天数（「明天要交」它只排明天）。把**具体的日期区间**写给它。
@@ -3373,7 +3815,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
 
     # 整天被复制：重排一次也可能交回同一份（弱模型没有"往前推进"的概念）。
     #
-    #   实际运行「这周把大学物理复习一遍」：第 4 天的两段和第 2 天**一字不差**
+    #   实测「这周把大学物理复习一遍」：第 4 天的两段和第 2 天**一字不差**
     #   （只差时段），自检已经打回重排，回来的还是同一份。再等一轮没有意义 ——
     #   而这份东西照着做就是原地踏步。这里只换"做什么"，**时间与科目不动**
     #   （那是模型按课表算出来的）。
@@ -3392,16 +3834,16 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #   写"不超过 2 小时"，它排出一天两段各 2 小时（4 小时）；
     #   写"120 分钟，可 1 段 120 或 2 段各 60"，它排出 100+120；
     #   写"每天最多 2 段、每段 60 分钟"，它还是 100+120 ——
-    #   因为它在照抄空闲区间的边界，根本没做加法。跟当初「时间配方」同一个问题：
+    #   因为它在照抄空闲区间的边界，根本没做加法。与「时间配方」同理：
     #   **算不清就由后端算**（见 enforce_daily_cap 的注释）。
     # 用户自己给了「时间配方」（18-22 点、英语 60…）时不动它：那是用户定的节奏，
     # 上限那句话跟配方冲突时以配方为准。
     _cons = parse_constraints(goal) or {}
-    # 「每天最多一小时」是上一轮说的，这一轮只说「周三别排」——
-    #   只按当前这句解析，上限就丢了。验证那一刻排出了「08:55-22:00 复习数据结构」
-    #   这种 13 小时的块。用户不会每句都重说一遍限制，助手得记着。
-    #   只继承 cap_hours：不要把上一轮的「周末别排」也永远带下去 ——
-    #      用户后来说「这周末可以排」时，那条旧限制必须失效。
+    # 多轮对话里，前一句说「每天最多一小时」，当前这句只说「周三别排」——
+    #   只按当前这句解析，上限就丢了，会排出「08:55-22:00 复习数据结构」
+    #   这种 13 小时的块。限制不会每句都重说，需要从历史里继承。
+    #   只继承 cap_hours：不要把前一句的「周末别排」也永远带下去 ——
+    #      输入「这周末可以排」时，前一条限制必须失效。
     if not _cons.get("cap_hours"):
         for _src in reversed(prev):
             _c = parse_constraints(_src)
@@ -3413,11 +3855,11 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         plan = strip_avoided_days(plan, _cons["avoid_days"])
     # 输入里说「太满了」时，**也必须由后端压量**。
     #   理由和"每天最多两小时"一模一样：模型不做加法，它照抄的是空档边界的长度。
-    #   更狠的一层：减量的**目标**要按上一版实际时长算，不能写死。
+    #   更狠的一层：减量的**目标**要按当前计划的实际时长算，不能写死。
     #     只给"少一点/少三分之一"时，模型把 120 分钟排成 110 分钟 ——
     #     数字上少了 10 分钟，用户感受是"根本没变"。所以：
-    #       目标 = 上一版单日最长时长 × 0.7（取半小时颗粒，夹在 1~3 小时之间）
-    #     上一版在 history 的最后一条 assistant 里；算不出来就用 2 小时兜底。
+    #       目标 = 当前单日最长时长 × 0.7（取半小时颗粒，夹在 1~3 小时之间）
+    #     当前计划在 history 的最后一条 assistant 里；算不出来就用 2 小时兜底。
     #   注意：用户自己给了时间配方时以配方为准（那是用户定的节奏），不压。
     # 压上限 / 删占位 / 剪时段可能把整份计划清空（「每天半小时」+ 模型排了 2 小时
     #   的段，压完一段不剩）。清空前留一版，最后真是空的就退回去 ——
@@ -3527,7 +3969,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
         _nt_rng = parse_date_range(goal, ddate.today())
         _nt_need = _plan_days_of(goal, days)
         _nt_dw = parse_daily_window(goal)
-        plan = _local_plan(courses, goal, max(1, min(30, _nt_need)),
+        plan = _local_plan(courses, goal, max(1, min(MAX_PLAN_DAYS, _nt_need)),
                            start=_plan_start_of(goal),
                            window=((_nt_dw["lo"], _nt_dw["hi"]) if _nt_dw else None))
     # 单点时段被剪空：模型排的段和课表/时段全冲突时，上面会一段段删掉，
@@ -3546,8 +3988,25 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
     #   临近的截止型（「明天要交」→ 2 天以内）不补：就那一两天，只排那天是对的。
     #     「下周一交实验报告」（6 天）、「月底前复习完」这类**长截止**要补 ——
     #     不能按 `not _DEADLINE_GOAL` 一刀切：长截止少排几天会永远补不上。
+    # 事件当天不排复习：`_plan_days_of` 已按
+    #   「今天 → 事件前一天」算天数（「这周五考试」= 24~26 三天），但模型
+    #   常常仍写一块「（周五）的学习计划」，等于让用户考完再复习。
+    # 顺序是**先删事件当天、再补天**：倒过来的话，模型只写了考试当天那一块时，
+    #   补天会先把前几天用本地模板铺满，删掉当天后交出去的是一份
+    #   只有日程块、没有抬头和说明的半成品；先删则会走下面的整份本地版，
+    #   用户看到的是格式完整、口径一致的一版。
+    plan = _drop_event_day(plan, goal, _plan_start_of(goal))
+    # 裁完可能**一条都不剩**：模型只写了考试当天那一块。这时不能把空字符串
+    #   交给前端 —— 页面会显示一张空白卡片，看起来像坏了。整份换成本地版
+    #   （它本来就不含事件当天，而且带完整的抬头与说明）。
+    if not (plan or "").strip():
+        _de_dw = parse_daily_window(goal)
+        logger.warning("裁掉事件当天后计划为空，改用本地空档版（goal=%s）", goal[:24])
+        plan = _local_plan(courses, goal, max(1, min(MAX_PLAN_DAYS, _need_days)),
+                           start=_plan_start_of(goal),
+                           window=((_de_dw["lo"], _de_dw["hi"]) if _de_dw else None))
     # 补天用的每日总量：这句话自己带了就用它；否则用「太满了」算出的目标。
-    #   没有量（普通排计划）就是 0，回到「每天最多 4 段」。
+    #   都没有时传 0，由 `_local_plan` 套默认上限（4 小时/天）。
     _fill_daily = 0
     _fh = parse_daily_hours(goal)
     if _fh:
@@ -3569,23 +4028,22 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None):
             plan, courses, goal, _plan_start_of(goal), _need_days,
             ((_fm_dw["lo"], _fm_dw["hi"]) if _fm_dw else None),
             daily_min=(_fill_daily or None))
-    # 事件当天不排复习：`_plan_days_of` 已按
-    #   「今天 → 事件前一天」算天数（「这周五考试」= 24~26 三天），但模型
-    #   常常仍写一块「（周五）的学习计划」—— 补天只往前补，
-    #   不会删后面的，交付里就既有 24~26 又有 27，等于让用户考完再复习。
-    plan = _drop_event_day(plan, goal, _plan_start_of(goal))
-    # 裁完可能**一条都不剩**：模型只写了考试当天那一块，补天又没补上
-    #   （比如本地空档全被占满）。这时不能把空字符串交给前端 —— 页面会显示
-    #   一张空白卡片，看起来像坏了。退回本地拼的计划（它本来就不含事件当天）。
-    if not (plan or "").strip():
-        _de_dw = parse_daily_window(goal)
-        logger.warning("裁掉事件当天后计划为空，改用本地空档版（goal=%s）", goal[:24])
-        plan = _local_plan(courses, goal, max(1, min(30, _need_days)),
-                           start=_plan_start_of(goal),
-                           window=((_de_dw["lo"], _de_dw["hi"]) if _de_dw else None))
     # 删掉某一天（今天的时段全过了 / 整天是占位）之后会留下连续空行，
     #   开头空两行看着像排版坏了。
     plan = re.sub(r"\n{3,}", "\n\n", plan or "").strip("\n")
+    # 用户要的跨度超过 7 天：截断已经发生，这里必须说清楚，不能静悄悄少排。
+    if _need_raw > MAX_PLAN_DAYS and plan:
+        plan = f"{plan}\n\n{MAX_PLAN_NOTE}"
+    # 出口：模型若整句复述了系统提示，换成固定文案。
+    #   判据是「整句逐字命中」，不是关键词 —— 正常计划里出现「系统」不算。
+    try:
+        from services import guard as _guard
+        from services.study_agent import SYSTEM_PROMPT as _SYS
+        if _guard.leaks(plan, _SYS):
+            logger.warning("计划输出疑似复述系统提示，已替换为固定文案")
+            plan = R.INJECTION
+    except Exception as e:                      # noqa: BLE001 —— 出口检查失败不阻断
+        logger.warning("出口检查失败（不影响返回）：%s: %s", type(e).__name__, e)
     return PlanResponse(plan=plan, trace=trace)
 
 
@@ -3611,7 +4069,7 @@ _FALLBACK_FILL = (
     "换一类题型巩固，做完立刻对答案",
     "整理今天的错题，写清错在哪一步",
     "回顾当天内容，合上书复述一遍",
-    # 只有 4 条时，21 天的计划每 4 天就原样重复一遍（实际运行：
+    # 只有 4 条时，21 天的计划每 4 天就原样重复一遍（实测：
     #   「换一类题型巩固」出现十几次）。补到 12 条，按天错位取，两周内不重样。
     "挑两道最卡的题重做，卡在哪一步就写下来",
     "把这几天的错题按知识点归一下类",
@@ -3658,7 +4116,7 @@ _FALLBACK_DEADLINE_FILL = (
     "请同学读一遍，记下他卡住的地方",
 )
 
-# 「背单词」有自己的一套动作。实际运行：三十天计划里印的是
+# 「背单词」有自己的一套动作。实测：三十天计划里印的是
 # 「背单词：做跨章节的大题」「背单词：按考试时间做一整套」—— 科目对上了，
 # 动作还是应试模板，一眼就是没听懂。
 _FALLBACK_WORDS = (
@@ -3761,11 +4219,37 @@ _EXAM_EVENT = re.compile(
 _WEEK_ONLY = re.compile(r"这周|本周|这一周|整周|一周|一星期")
 
 
+MAX_PLAN_DAYS = 7
+# 超过 7 天时追加在计划末尾的说明。措辞是「说明 + 给下一步」，
+# 不是道歉：用户要的是能执行的东西，不是一句「抱歉」。
+# 只说用户能感知到的两件事（会漏天、等得久），不写"模型"——
+#   用户关心的是计划准不准，不是它内部由什么生成。
+MAX_PLAN_NOTE = (
+    "一次最多排 7 天：再长容易漏掉某一天，等的时间也更久。"
+    "更长的周期按周滚动就行 —— 七天之后说一句「接着排下一周」，"
+    "我按同样的口径往下排。"
+)
+
+# 兜底计划在用户**没说**每日总量时的默认上限（分钟）。
+# 为什么要有：`_fallback_segs` 只保证「每段 ≤2 小时」，一天最多给 4 段，
+#   于是一份没有限量的兜底计划会排出 4×2 小时 = 8 小时/天，
+#   而同一份计划的「执行建议」里还写着「排太满的计划一定执行不下去」。
+# 4 小时是「一门课 + 一点别的」的量，也是这份框架能被执行的上限；
+#   用户说了「每天 X 小时」就按用户说的来（见 `_daily_min`），不受这个值限制。
+# 背单词是例外：每天 2 小时、1 小时一段（它靠重复次数，不靠单次时长），
+#   在 `_local_plan` 里按 `_kind` 单独取值。
+DEFAULT_FALLBACK_DAILY_MIN = 4 * 60
+
+
 def _plan_days_of(goal: str, days: int, today: "ddate | None" = None,
-                  now_min: int | None = None) -> int:
+                  now_min: int | None = None, limit: int = MAX_PLAN_DAYS) -> int:
     """这份计划该覆盖几天（与 `_plan_start_of` 同一口径）。
 
-    ★ 2026-11-22 实际运行（周日 21:40）：「帮我排这周的计划」——
+    **上限 7 天**：一次排一个月，模型要写两千多字，既容易漏天，也会撞上
+    180 秒读取超时；7 天正好是「一周滚动」的自然节奏，用户下周再说一句
+    「接着排」即可。超过 7 天的区间在这里截断，工具调用仍按原 days 取课表。
+
+    实测（周日晚间）：「帮我排这周的计划」——
       `parse_date_range` 认出「这周」= 今天起 **1 天**（本周只剩今晚）；
       起点顺延到明天之后，这 1 天就变成「周一一天」，标题写着
       「【未来 1 天安排】」。用户要的是一周，拿到的是一天。
@@ -3792,13 +4276,13 @@ def _plan_days_of(goal: str, days: int, today: "ddate | None" = None,
     if (rng and _WEEK_ONLY.search(goal or "")
             and _start > rng[0]):
         n = max(int(n or 0), 7)
-    return max(1, min(30, int(n or 1)))
+    return max(1, min(int(limit or MAX_PLAN_DAYS), int(n or 1)))
 
 
 def _evening_cut(today: "ddate", now_min: int | None = None) -> bool:
     """今天剩下的时间还够不够排出一段（不足 45 分钟就算不够）。
 
-    ★ 2026-11-22 实际运行（周日 21:40）：「帮我排这周的计划」返回的是
+    实测（周日晚间）：「帮我排这周的计划」返回的是
       「【未来 1 天安排】· 第 1 天（今天）这天没有可排的空档，留白就行」——
       起点被夹在今天，而今天只剩 20 分钟，`free_slots` 一段都排不出来，
       后面的天又被「空天」清掉，7 天变 1 天。用户要的是一周的计划，
@@ -3818,16 +4302,16 @@ def _plan_start_of(goal: str, today: "ddate | None" = None,
                    now_min: int | None = None) -> "ddate":
     """这份计划从哪天开始排。
 
-    ★ 「明天要交高数作业，还没写」里的「明天」是**截止日**，不是排计划的起点。
-      原来把它当成起点，计划就从明天开始 —— 今晚该动手的时间一个字都没有
-      。有截止味的目标一律从今天排。
+    「明天要交高数作业，还没写」里的「明天」是**截止日**，不是排计划的起点。
+      把它当成起点时，计划从明天开始，今晚该动手的时间没有被排进去。
+      有截止意味的目标一律从今天排。
 
-    ★★ 过去的日子**一律夹回今天**：用户说「从 11月10日开始排三天」
+    过去的日子**一律夹回今天**：输入「从 11月10日开始排三天」
       时，`parse_date_range` 会认出 11-10（学期内，已过去），若不夹，兜底计划会
       把 11-10~11-12 整段排满 —— 而 AI 那条路的 `strip_past_segments` 只删
       **今天**已过的段，删不掉整个过去的日子。排出已经过去的三天，等于没排。
 
-    ★★★ 晚上 21:05 之后（今天已排不出 45 分钟）且**不是截止型**目标时，起点顺延到
+    晚上 21:05 之后（今天已排不出 45 分钟）且**不是截止型**目标时，起点顺延到
       明天。否则一周计划的第一天永远是「今天没有空档」，
       空天被清掉后整份计划只剩个标题。截止型不顺延：今晚能写一行也是进度。
 
@@ -3850,7 +4334,7 @@ def _plan_start_of(goal: str, today: "ddate | None" = None,
 def _goal_subject(goal: str, courses: list) -> str:
     """从目标里认出「要学的那件东西」，兜底计划每行带上它。
 
-    ★★ 2026-11-19 实际运行：AI 超时走兜底后，「我要准备数据结构期末考试，还有两周」
+    实测：AI 超时走兜底后，「我要准备数据结构期末考试，还有两周」
       的十四天里一个「数据结构」都没有，全是「过一遍范围」「补基础」；
       「每天背 50 个单词」三十天里也没有「单词」。用户看到的是**一份与用户说的话
       无关的模板** —— 兜底可以粗糙，但不能看起来没听懂。
@@ -3881,7 +4365,7 @@ def _goal_subject(goal: str, courses: list) -> str:
         if re.search(r"篇|字|要|想|写|做|完成|准备|撰写|交", _head):
             return ""
         return ((_head[-8:] + _m_rep.group(1)) if len(_head) >= 2 else _m_rep.group(1))[:14]
-    # ② 课表里点名的课（用户说「数据结构」，兜底就写「数据结构：…」）
+    # ② 课表里点名的课（输入「数据结构」，兜底就写「数据结构：…」）
     for c in courses or []:
         name = (c.get("name") or "").strip()
         if not name:
@@ -3914,13 +4398,16 @@ def _goal_subject(goal: str, courses: list) -> str:
     return ""
 
 
-def _fallback_segs(free: list, limit: int = 4) -> list:
-    """把空档切成「能照着做」的小段：切掉饭点那一截、每段不超过 2 小时。
+def _fallback_segs(free: list, limit: int = 4,
+                   max_min: int = SLOT_MAX_MIN) -> list:
+    """把空档切成「能照着做」的小段：切掉饭点那一截、每段不超过 `max_min`。
 
-    ★ 为什么不直接印 `find_free_slots` 给的段：它的边界是「课间空档」，
+    为什么不直接印 `find_free_slots` 给的段：它的边界是「课间空档」，
       一段常横跨午饭（11:35-13:35），末尾还会为了不产生碎段而合并成 140 分钟。
       给模型看无所谓（它自己会挑），但兜底计划是**直接印给用户**的 ——
       「11:35-13:35 接着做」等于告诉用户别吃饭。
+    `max_min` 让不同目标用不同颗粒：背单词按 1 小时一段（靠重复、中间要隔开），
+      复习按 2 小时一段。段长是数据本身的形状，不是提示词能保证的。
     """
     meals = ((12 * 60, 13 * 60), (17 * 60 + 30, 19 * 60))
     raw: list = []
@@ -3958,7 +4445,7 @@ def _fallback_segs(free: list, limit: int = 4) -> list:
         #   「每天晚上九点到十点」这类窄窗口就永远没有空档可排。
         cur = a
         while b - cur >= 30:
-            end = min(b, cur + SLOT_MAX_MIN)   # 硬上限 2 小时
+            end = min(b, cur + max_min)       # 单段上限（默认 2 小时）
             if end - cur < 30:                 # 半小时以下排不了什么，别硬塞
                 break
             out.append({"start": _hhmm(cur), "end": _hhmm(end),
@@ -3971,8 +4458,8 @@ def _daily_cap_hours(target) -> float:
     """「每天 X 小时」在出口裁剪时的天花板：>1 小时给半小时余量，≤1 小时不给。
 
     余量的用途只是容忍模型对齐整点/课间，不是让计划翻倍：
-      · 2026-11-19「每天跑步半小时」被加成 1 小时 → 不许加；
-      · 2026-11-26「每天复习高数一小时」被加成 1.5 小时（排出 90 分钟）→ 也不许加。
+      · 「每天跑步半小时」被加成 1 小时 → 不许加；
+      · 「每天复习高数一小时」被加成 1.5 小时（排出 90 分钟）→ 也不许加。
     两小时以上继续给 0.5 小时余量（「每天两小时」排出 2h20m 仍算听懂了）。
     """
     try:
@@ -3987,7 +4474,7 @@ def _daily_cap_hours(target) -> float:
 def _cap_daily_total(segs: list, daily_min: int) -> list:
     """把一天的总时长压到 `daily_min` 分钟以内（用户说了「每天只学一小时」）。
 
-    ★ 为什么要单独一层：`_fallback_segs` 只保证「每段 ≤2 小时」，
+    为什么要单独一层：`_fallback_segs` 只保证「每段 ≤2 小时」，
       不知道用户给了**每日总量**。AI 超时降级时，「每天只学一小时」排出来
       6 天 40 分钟、1 天 90 分钟 —— 用户说的时间一个都不对。
       在窗口裁剪之后再压一次，`window` 与「整天」两条分支都能覆盖。
@@ -4064,10 +4551,10 @@ def _fix_untimed_tasks(plan: str, courses: list, start=None,
                        window: tuple | None = None) -> str:
     """一天里「没有时间的任务行」：那天已有带时间的段就删掉，一条都没有就接上空档。
 
-    ★ 2026-11-19 实际运行：「每天学习两小时」把节奏表抄成了两行没有时间的任务
+    实测：「每天学习两小时」把节奏表抄成了两行没有时间的任务
       （「基础题训练」「专项突破，挑最弱的一块集中攻」）—— 判不了"几点做"，
       这份计划就不能照着执行。同一天还有带时间的段时，这两行本来就重复。
-    ★ 只动**任务行**：日期行、「已有安排」、编号建议、【…】之后的说明一律不碰。
+    只动**任务行**：日期行、「已有安排」、编号建议、【…】之后的说明一律不碰。
     """
     if not plan:
         return plan
@@ -4107,7 +4594,7 @@ def _fix_untimed_tasks(plan: str, courses: list, start=None,
             if (s.startswith("请注意") or s.startswith("已有安排")
                     or re.match(r"^\d+[.、)]", s) or s.startswith("·")):
                 continue
-            # 短句也算（实际运行：「复盘。」单独占一行、没有时间
+            # 短句也算（实测：「复盘。」单独占一行、没有时间
             #   就是模型把一条任务劈成了两行）。只要求"有汉字"，不要求长度。
             if not re.search(r"[\u4e00-\u9fa5A-Za-z]", s):
                 continue
@@ -4135,7 +4622,7 @@ def _fix_untimed_tasks(plan: str, courses: list, start=None,
 
 
 # 「这一行说的是哪一门」—— 只认**具体科目名**，不认「学习」「复习」这类动词。
-# 实际运行：「每天学习两小时」第一天写「学习操作系统，…」，后面几天
+# 实测：「每天学习两小时」第一天写「学习操作系统，…」，后面几天
 # 只剩「基础题练习。」「综合题练习。」—— 同一份计划前后不一致，读的人不知道
 # 那几天在学什么。模型自己也说不清（换一天就忘了），只能在出口按上下文补。
 _SUBJ_SCAN = (
@@ -4154,7 +4641,7 @@ _EXAM_TO_SUBJ = {"四六级": "英语", "六级": "英语", "四级": "英语",
 def _goal_subjects(goal: str, courses: list) -> list:
     """目标里点名的**所有**对象（最多 3 个），兜底计划按天轮换。
 
-    ★ 2026-11-19 实际运行：「期末数据结构冲 90 分，顺便把六级过了」十四天里每一行
+    实测：「期末数据结构冲 90 分，顺便把六级过了」十四天里每一行
       都是「数据结构：…」，六级一个字没有 —— `_goal_subject` 只取第一个。
       兜底计划有时间把两件事分到不同的天，没有理由把用户说的第二件事丢掉。
     """
@@ -4251,9 +4738,9 @@ def _subj_short(name: str) -> str:
 def _echo_subjects(plan: str, goal: str, courses: list, start=None) -> str:
     """给「没说学哪一门」的任务行补上科目，让整份计划前后一致。
 
-    ★★ 2026-11-19 实际运行（「每天学习两小时」，7 天）：
+    实测（「每天学习两小时」，7 天）：
         11-19 学习操作系统，重点复习本周要考的范围
-        11-20 基础题练习。                      ← 没有科目
+        11-20 基础题练习。 ← 没有科目
         11-21 学习操作系统，综合题练习
       模型只记住了开头两天。补的时候**先看同一天**（那天别的行说了什么），
       再看**前后两天是否一致**（前一天、后一天都是「操作系统」才敢用），
@@ -4384,9 +4871,9 @@ def _habit_targets(goal: str) -> tuple:
 def _habit_plan(goal: str, days: int, start=None) -> str:
     """作息类目标的计划：每天几点睡、几点起，逐段把入睡时间往前挪。
 
-    ★ 口径：**起床点固定，只挪入睡时间**。先逼早睡多半是躺着刷手机，
+    口径：**起床点固定，只挪入睡时间**。先逼早睡多半是躺着刷手机，
       而固定起床点三五天后，晚上自然会困 —— 这是行为上更靠谱的一条路。
-    ★ 不排学习内容：用户问的是作息，塞进「复习高数」就是答非所问。
+    不排学习内容：用户问的是作息，塞进「复习高数」就是答非所问。
     """
     base = start or ddate.today()
     days = max(1, min(int(days or 7), 14))
@@ -4511,7 +4998,7 @@ def _sport_kind(goal: str) -> tuple:
 def _sport_slot(courses: list, day, mins: int, prefer: int = 20 * 60) -> tuple:
     """给这一天挑一个**真没课**的时段。
 
-    ★ 不套 `free_slots` 的空档表：那是按"能坐下学两小时"切的（只到 20:00、
+    不套 `free_slots` 的空档表：那是按"能坐下学两小时"切的（只到 20:00、
       18:00-20:00 还被标成饭点）。跑步只要半小时，20:00-20:30 本来就是空的，
       照空档表反而会排到早上八点或饭点上。这里只用它的**上课时段**做冲突判断。
     """
@@ -4586,16 +5073,16 @@ def _sport_plan(goal: str, days: int, start=None, courses=None) -> str:
 def _drop_event_day(plan: str, goal: str, start, today=None) -> str:
     """把「考试当天」那一整块从复习计划里删掉。
 
-    ★★ 口径来自用户：「这周五考试，帮我复习」应该是**从今天排到
+    口径来自用户：「这周五考试，帮我复习」应该是**从今天排到
       周四**，周五去考 —— 不是周五还在复习。`_plan_days_of` 已经按这个口径算天数
       （24、25、26 三天），但模型仍会照「复习到考试那天」的老习惯写一块
-      「2026年11月27日（周五）的学习计划」。补天只往前补、不删后面，
+      「（周五）的学习计划」。补天只往前补、不删后面，
       于是交付里既有 24~26、又有 27，等于让用户考完再复习一遍。
 
-    ★ 只对**事件型**目标生效（考试 / 答辩 / 汇报 / 面试…）：
+    只对**事件型**目标生效（考试 / 答辩 / 汇报 / 面试…）：
       「明天要交作业」这类截止型不能删 —— 截止当天「上午把作业交了」是正经一步。
 
-    ★ 只在「单点日期」时生效（`rng[1] == 1`）：说「20-22 号复习」是**区间**，
+    只在「单点日期」时生效（`rng[1] == 1`）：说「20-22 号复习」是**区间**，
       区间里的每一天都该有内容，哪怕最后一天正好也在考试。
     """
     if not plan or not _EVENT_HINT.search(goal or ""):
@@ -4641,10 +5128,10 @@ def _fill_missing_days(plan: str, courses: list, goal: str, start, need: int,
                        daily_min: int | None = None) -> str:
     """AI 计划漏了开头/结尾的某几天时，用本地空档版把缺的那几天补上。
 
-    ★ 为什么不让模型补：「排三天」只交两天时重排两次，
+    为什么不让模型补：「排三天」只交两天时重排两次，
       两次都卡在「GLM 请求超时」，用户白等二十多秒拿到的还是两天。
       补一天是算得出来的事，本地做更快也更稳。
-    ⚠️ 只补首尾：中间缺一天时插进去会把顺序弄乱，宁可不补。
+    只补首尾：中间缺一天时插进去会把顺序弄乱，宁可不补。
     """
     if not plan or not need or need < 2:
         return plan
@@ -4706,22 +5193,28 @@ def _fill_missing_days(plan: str, courses: list, goal: str, start, need: int,
 
 def _local_plan(courses: list, goal: str, days: int, start=None,
                 window: tuple | None = None, daily_min: int | None = None) -> str:
-    """无 AI 时的兜底计划：按课表占用情况，把剩下的空档排成学习时段。
+    """无 AI 时的兜底计划：按时间表占用情况，把剩下的空档排成学习时段。
 
     不依赖任何外部服务，纯本地推导，保证「AI 没配 / 网络不通」时页面也有内容。
 
-    ⚠️ 与早期版本的区别：**课表为空时也照样出一份完整计划**。
-    旧版 busy 表是空的，于是每天只剩两行通用的「专注时段 / 复习时段」，
-    看起来像「没课表就没内容」。现在无论有没有课表，都按大学生的典型作息
-    排出「上午 / 下午 / 晚上」三段，课表只用来**避开已占用的时间**。
+    空档来自 `free_slots`（与 AI 那条路同一个实现）：课表只用来**避开已占用的
+    时间**，课表为空时按 08:00-22:00 的通用作息排 —— 不会因为没导入课表就只剩
+    两行「专注时段 / 复习时段」的占位。每段 ≤2 小时，每天合计按
+    `_cap_min`（用户给的量，或 `DEFAULT_FALLBACK_DAILY_MIN`）压。
     """
     # 有没有课 —— 只影响开头那句说明的措辞（下面每天按 _course_on_date 现算）
     has_courses = any((c.get("name") or "").strip() for c in courses)
-    # 实际运行：对话框里说「改成下周」，模型超时走兜底，这一行印的是
+    # 目标里点了哪几门（「数据结构 + 英语」）。**要在写「学习目标」之前算**：
+    #   只问 `_goal_subject`（单数）时，点了名但课表里没有的科目会返回空，
+    #   于是标题印「按你的要求排的安排」，下面几段却写着「数据结构：…」——
+    #   同一份计划里，标题说不知道学什么、正文又说得很具体。
+    _subj_list = _goal_subjects(goal, courses)
+    # 实测：对话框里说「改成下周」，模型超时走兜底，这一行印的是
     #   「【学习目标】改成下周」—— 那是**指令**，不是目标，用户看不出要学什么，
     #   还会以为系统没听懂。同类句子：「你重新排一下」「太满了」「排三天」。
-    #   认不出"学什么"时就不照抄原话，换成一句中性说明（比原话诚实）。
-    _goal_txt = goal if _goal_subject(goal, courses) else "按你的要求调整后的安排"
+    #   认不出"学什么"时就不照抄原文，换成一句中性说明（比原文诚实）。
+    _goal_txt = (goal if (_subj_list or _goal_subject(goal, courses))
+                 else "按你的要求排的安排")
     # 用户给的**每日总量**（「每天只学一小时」「每天两小时」）：兜底按它压。
     #   `parse_daily_hours` 是 AI 那条路本来就在用的解析器，两条路口径必须一致 ——
     #   否则 AI 正常时排 1 小时、超时降级后变 40 分钟，同一个人问同一句话两种答案。
@@ -4735,25 +5228,41 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
                   else (int(round(_dh * 60)) if _dh else 0))
     _daily_txt = ("%g 小时" % (_daily_min / 60) if _daily_min >= 60
                   else "%d 分钟" % _daily_min) if _daily_min else ""
+    # 真正生效的每日上限：用户说了就按用户说的，没说就按目标类型的默认值。
+    #   背单词和"复习整门课"不是一个量级：一天 4 小时背单词既记不住、也不现实，
+    #   所以 words 单独给 2 小时；其余用 DEFAULT_FALLBACK_DAILY_MIN（见其注释）。
+    _kind = _fallback_kind(goal)
+    _cap_min = _daily_min or (120 if _kind == "words" else DEFAULT_FALLBACK_DAILY_MIN)
+    _cap_dur = ("%g 小时" % (_cap_min / 60) if _cap_min >= 60
+                else "%d 分钟" % _cap_min)
     # 这几句是**给用户看的**，不能露实现词。
     #   不能写「（本地生成·未接入 AI）」「当前 AI 服务未配置或暂时不可用」——
     #   演示时评委看到的是"这系统坏了/没配好"，而不是"这份计划是兜底版"。
-    #   现在只说发生了什么（这次没一次生成完整）+ 下一步能做什么（再说一次就重排）。
+    #   三处兜底（有课表 / 只排一段 / 空课表）用同一句开头：
+    #   说清"这次没一次排到位"+ 下一步能做什么（再说一次就重排）。
     _intro = (
-        ("这次没能一次生成完整计划 —— 我先按你的时间表空档排了一版框架，可以照着做。"
-         "想让我按目标重排一遍，把话再说一次就行。") if has_courses else
-        ("这次没能一次生成完整计划 —— 我先按你说的时段排了一版框架，可以照着做。"
-         if window else
-         "这次没能一次生成完整计划。你的时间表还是空的，下面先按**大学生没有排课的"
-         "一天**排了通用作息 —— 导入时间表后重排，会按真实空档重来。"))
+        # 点了时段（「每天晚上八点到十点」）时先说时段：这份计划只覆盖那一段，
+        #   说成"按时间表空档排的"会让人以为全天都能安排。
+        ("这次没能一次排到位 —— 我先按你定的时段搭了一版框架，可以直接照着做。"
+         "想让我按目标重排一遍，把刚才那句话再说一次就行。")
+        if window else
+        ("这次没能一次排到位 —— 我先按你的时间表空档搭了一版框架，可以直接照着做。"
+         "想让我按目标重排一遍，把刚才那句话再说一次就行。") if has_courses else
+        "这次没能一次排到位。你的时间表还是空的，下面先按**大学生没有排课的"
+        "一天**排了通用作息 —— 导入时间表后重排，会按真实空档重来。")
     # 课表为空时不能再说「按你的课表算出来的空档」—— 上面刚说完
     #   「你的时间表还是空的」，下一句就自相矛盾。
     _w_txt = ("%s-%s" % (_hhmm(window[0]), _hhmm(window[1]))) if window else ""
-    # 说了每日总量就把「合计多少」写出来，让用户一眼确认听懂了
-    _cap_txt = ("、每天合计约 %s" % _daily_txt) if _daily_min else ""
+    # 每天的总量必须写出来：只说「每段不超过 2 小时」，用户会以为一天能排 8 小时
+    #   用户点过时段、而那个时段本身比上限还短时不再重复。
+    _cap_txt = ""
+    if _daily_min:
+        _cap_txt = "、每天合计约 %s" % _daily_txt
+    elif not window or (window[1] - window[0]) > _cap_min:
+        _cap_txt = "、每天合计不超过 %s" % _cap_dur
     _scope = ("  · 只排你点的那一段（**每天 %s**），每段不超过 2 小时%s；" % (_w_txt, _cap_txt)
               if window else
-              ("  · 下面的时段是**按你的课表算出来的空档**，每段不超过 2 小时%s；" % _cap_txt
+              ("  · 下面的时段是**按你的时间表算出来的空档**，每段不超过 2 小时%s；" % _cap_txt
                if has_courses else
                "  · 下面的时段是按**没课的一天**（08:00-22:00）排的，每段不超过 2 小时%s；"
                % _cap_txt))
@@ -4767,13 +5276,22 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
         _scope,
         ("    「已有安排」那几段是课，不要动 —— 有课的时间不排自习。"
          if has_courses else
-         "    导入时间表后重排，才会按你真实的课表空档来。"),
+         "    导入时间表后重排，才会按你真实的时间表空档来。"),
     ]
     # 用户说的是「每天晚上」这类**每天固定时段**：兜底也只排那一段，
     #   其余时间一个字都不排（AI 那条路同样按窗剪，见 clamp_daily_window）。
     if window:
         lines.append("    那天这段正好有课或已经过了，就如实留白。")
         lines.append("")
+    elif _kind == "words":
+        # 背单词不讲"上午做难题、下午动手"那套：它靠重复次数，不靠单次时长。
+        #   给一条能照着做的节奏，比一句通用的时段分工有用。
+        lines += [
+            "  · 背单词靠**重复次数**，不是单次时长：两段之间隔开几个小时，",
+            "    比连着背两小时记得牢 —— 第二段先把第一段过一遍，再往下走。",
+            "  · 22:30 前收工，别熬夜 —— 睡眠不足时记住的词，第二天会掉一半",
+            "",
+        ]
     else:
         # 只在"排一整天"时讲这套时段分工 —— 只排晚上的计划里，
         # 再说「上午留给最难的内容」就是自相矛盾。
@@ -4785,7 +5303,7 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
         ]
     # 用户给了「时间配方」（18-22 点、英语 60、高数 30、休息 10、剩下 WPS）时，
     #   兜底也必须照用户的配方排 —— 否则 AI 一超时，用户看到的又是一份"没按我说的排"的模板，
-    #   和当初报的那个问题一模一样。时刻表同样是 study_agent 算好的那一份，不另写一套。
+    #   同样属于"没按我说的排"。时刻表同样是 study_agent 算好的那一份，不另写一套。
     _rc = parse_time_recipe(goal)
     if _rc:
         base = start or ddate.today()
@@ -4793,7 +5311,7 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
             f"【学习目标】{_goal_txt}",
             "",
             f"【未来 {days} 天安排】",
-            "这次没能一次生成完整计划，下面按**你自己定的时间安排**逐日排好了。",
+            "这次没能一次排到位 —— 下面按**你自己定的时间安排**逐日排好了。",
             f"固定时间窗：{_rc['start']}-{_rc['end']}",
             "",
         ]
@@ -4839,13 +5357,11 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
     # 兜底计划必须带上用户点名的对象（科目 / 考试 / 要交的东西）——
     #   否则「数据结构期末」降级后十四天看不到「数据结构」。
     _subj = _goal_subject(goal, courses)
-    # 目标里点了几件事（「数据结构 + 六级」）就**按天轮换**：兜底有时间把它们
+    # 目标里点了几件事（「数据结构 + 六级」）就**按段轮换**：兜底有时间把它们
     #   都排上，不要把第二件事整份丢掉。
-    _subj_list = _goal_subjects(goal, courses)
     _rota = _subj_list if len(_subj_list) > 1 else []
     _subj = _rota[0] if _rota else (_subj_list[0] if _subj_list else _subj)
     # 动作表按目标类型选：报告走做事节奏、背单词走背记节奏、其余按应试
-    _kind = _fallback_kind(goal)
     if _kind == "deadline":
         _phases, _fills = _FALLBACK_DEADLINE, _FALLBACK_DEADLINE_FILL
     elif _kind == "words":
@@ -4864,17 +5380,22 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
         phase = _phases[(i - 1) % len(_phases)]
         _subj_today = _rota[(i - 1) % len(_rota)] if _rota else _subj
         lines.append(f"· 第 {i} 天（{day.isoformat()} 周{wd}）")
+        # 当天的条目先攒起来、**按开始时间排**再印。
+        #   不能"课先、自习后"：下午 14:00 的课会印在上午 08:00 的自习前面，
+        #   用户看的是时间顺序，不是"课表事实"和"我排的"的分类。
+        _entries: list = []
         for b in (row.get("busy") or [])[:4]:
-            lines.append("    - 已有安排：%s-%s %s"
-                         % (b.get("start", ""), b.get("end", ""), b.get("what", "")))
+            _entries.append((_minutes(b.get("start", "")),
+                             "    - 已有安排：%s-%s %s"
+                             % (b.get("start", ""), b.get("end", ""), b.get("what", ""))))
         segs = _fallback_segs(row.get("free") or [],
                               # 长计划不能一天塞四段：30 天 × 4 段 = 120 行，
-                              #   看着像机器排的，每天 8 小时也根本不现实
-                              #   （它自己的执行建议里还写着"排太满一定执行不下去"）。
+                              #   看着像机器排的（每天的总量另有 `_cap_min` 兜着）。
                               #   给了窗口时先多取几段再裁，否则 21:00-22:00 这种
                               #   靠后的窗口会被 limit 提前截掉（见 _fallback_segs）。
                               limit=(12 if window else
-                                     (4 if days <= 10 else (3 if days <= 20 else 2))))
+                                     (4 if days <= 10 else (3 if days <= 20 else 2))),
+                              max_min=(60 if _kind == "words" else SLOT_MAX_MIN))
         if window:
             # 把跨出窗口的段**裁到窗口里**，而不是整段丢掉：
             #   「每天晚上九点到十点背单词」那天空档是 19:00-22:00，
@@ -4911,34 +5432,54 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
                 if not _clash and _w_hi - _w_lo >= 20:
                     segs = [{"start": _hhmm(_w_lo), "end": _hhmm(_w_hi),
                              "minutes": _w_hi - _w_lo}]
-        # 用户说了「每天只学一小时」这类**每日总量**时，兜底也必须按这个量排。
+        # 背单词取**当天最早和最晚**的空档各 1 小时（早上 + 晚上）：
+        #   不能拿 `_fallback_segs` 切出来的相邻块 —— 那是同一段连续时间，
+        #   取首尾还是连着（08-09 / 11-12），起不到间隔重复的作用。
+        #   用户点了时段时不改 —— 那是他自己定的。
+        if _kind == "words" and not window:
+            _wb = [(_minutes(s.get("start", "")), _minutes(s.get("end", "")))
+                   for s in (row.get("free") or [])]
+            _wb = [(a, b) for a, b in _wb if a >= 0 and b - a >= 30]
+            if _wb:
+                _pick = [_wb[0]] if len(_wb) == 1 else [_wb[0], _wb[-1]]
+                segs = [{"start": _hhmm(a), "end": _hhmm(min(b, a + 60)),
+                         "minutes": min(b, a + 60) - a} for a, b in _pick]
+        # 每天的总量按 `_cap_min` 压：用户说了「每天只学一小时」就按一小时，
+        #   没说就按默认上限（4 小时，见 DEFAULT_FALLBACK_DAILY_MIN）。
         #   不能无视每日量：AI 一超时，「每天一小时」变成 40 分钟 / 90 分钟混着排，
-        #   用户看到的就是"没听我说"（实际运行：7 天里 6 天 40 分钟
+        #   用户看到的就是"没听我说"（实测：7 天里 6 天 40 分钟
         #   1 天 90 分钟）。这一层在窗口裁剪之后再压一次，两条分支都覆盖到。
-        if _daily_min:
-            segs = _cap_daily_total(segs, _daily_min)
+        segs = _cap_daily_total(segs, _cap_min)
         if not segs:
             # 课排满了，或者今天已经太晚 —— 如实说，不要挤一段假空档出来
-            lines.append(
-                "    - 这段时间没有可排的空档（那会儿有课 / 已经过了），留白就行"
-                if window else
-                "    - 这天没有可排的空档（课排满 / 今天已经太晚），留白就行")
+            _entries.append((24 * 60, "    - 这段时间没有可排的空档（那会儿有课 / 已经过了），留白就行"
+                             if window else
+                             "    - 这天没有可排的空档（课排满 / 今天已经太晚），留白就行"))
+            for _s, _line in sorted(_entries, key=lambda x: x[0]):
+                lines.append(_line)
             continue
         for k, f in enumerate(segs):
+            # 一天里点了两门以上科目时**按段轮换**：只按天换的话，
+            #   「复习数据结构和英语」会一整天都是数据结构（4 段 8 小时），
+            #   英语要等到第二天 —— 用户说的"两门都复习"当天只兑现了一半。
+            _subj_seg = (_rota[((i - 1) + k) % len(_rota)] if _rota else _subj_today)
             # 第一段放当天的重点，其余换成不同动作；**按天错位**取，
             # 否则每天第 2 段起又是同一串（「接着往下做 / 换一类题型 / 整理错题」）。
             if k == 0:
-                what = ("%s：%s" % (_subj_today, phase[1])) if _subj_today \
+                what = ("%s：%s" % (_subj_seg, phase[1])) if _subj_seg \
                     else ("%s —— %s" % (phase[0], phase[1]))
             else:
                 # 每天整块错开 3 个槽位（第一段占 phase，一天最多 3 个 fill）。
                 #   若用 `(k-1 + i-1)`：天 1 取 0,1,2，天 2 取 1,2,3 —— 相邻两天
-                #   重叠 2 条，同一句会在三天里各出现一次（实际运行：
+                #   重叠 2 条，同一句会在三天里各出现一次（实测：
                 #   「回顾当天内容」出现 3 次）。改后 20 条池子够 6 天不重样。
                 what = _fills[((i - 1) * 3 + (k - 1)) % len(_fills)]
-                if _subj_today:
-                    what = "%s：%s" % (_subj_today, what)
-            lines.append("    - %s-%s：%s" % (f["start"], f["end"], what))
+                if _subj_seg:
+                    what = "%s：%s" % (_subj_seg, what)
+            _entries.append((_minutes(f["start"]),
+                             "    - %s-%s：%s" % (f["start"], f["end"], what)))
+        for _s, _line in sorted(_entries, key=lambda x: x[0]):
+            lines.append(_line)
     lines += [
         "",
         "【执行建议】",
@@ -4964,7 +5505,7 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
 #   1. 后端做「结果清洗」：楼名对不上校园表、节次超范围、时间格式不对，
 #      全部标进 uncertain，而不是猜一个填进去；
 #   2. 前端把 uncertain 的格染色 + 弹框列出待补全项，让用户自己确认。
-# 宁可少填一格让用户补，也不要静默填错让用户上课跑错楼。
+# 优先少填一格让用户补，也不要静默填错让用户上课跑错楼。
 # ---------------------------------------------------------------------------
 
 # 校园里真实存在的**教学楼**名（与 frontend/js/campus.js 的 BUILDINGS 保持一致：南区 4 + 北区 6）
@@ -5021,7 +5562,7 @@ def _normalize_building_alias(text: str) -> str:
 
     只做替换、不做判断 —— 认不认得出这栋楼是 _norm_building / 调用方的事。
 
-    ⚠️ 用 replace 而不是"整体赋值"是有意的：
+    用 replace 而不是"整体赋值"是有意的：
       原文「商教514」里，「商教」是楼、「514」是教室号。
       整体赋值成 "商德楼" 会把 514 丢掉，用户就看不到自己在哪个教室了。
       所以这里是**串内替换**，保持其余文字不动。
@@ -5044,17 +5585,10 @@ NORTH_BUILDINGS = {"知行楼", "载德楼", "润知楼", "启智楼", "致远�
 #   - 给死楼名白名单和节次范围，把幻觉收敛到可校验的空间里
 #
 # ---------------------------------------------------------------
-# 为什么示例里全是 `<课名>` 这样的占位符（注意，别改回去）
+# 示例里必须用 `<课名>` 这类占位符
 # ---------------------------------------------------------------
-# 旧版这里写的是 `"cells": ["高等数学A", null, "大学英语（读写）", ...]`。
-# 看着很直观，但出了**最致命的一类 bug**：GLM-4V 把示例里的课名
-# 当成了「答案」，直接照抄输出。
-#
-# 拿一张真实的手机课表截图（内容是「数据库原理与应用-邱烨@知行楼B」）去调，
-# glm-4v-flash 和 glm-4v-plus 返回的都是：
-#     col_headers = ["周一".."周五"]，rows=6，
-#     内容是「高等数学A」「线性代数」「大学英语（读写）」「程序设计基础」「大学物理」
-# —— 全是示例里的词，跟图里内容**毫无关系**，而且 JSON 合法、不报错、不标存疑。
+# 写具体课名时，GLM-4V 会把示例当成答案照抄：返回的课名与图片内容无关，
+#   而且 JSON 合法、不报错、不标存疑，等于静默给出一份假课表。
 # 用户看到的就是「你还没有添加任何课程」，白忙一场还找不到原因。
 #
 # 这就是典型的 few-shot 泄漏：具体的示例值会被小模型当成待填内容。
@@ -5062,7 +5596,7 @@ NORTH_BUILDINGS = {"知行楼", "载德楼", "润知楼", "启智楼", "致远�
 #
 # 另外发现：示例越短，模型越倾向于**编造**内容（给一张字体渲染乱码的图，
 # 它会笃定地说图上写着「基础化学实验B」）。所以必须**主动要求它「读不清就留空」**，
-# 否则它宁可编一个看起来合理的课名，也不愿意输出空。
+# 否则它优先编一个看起来合理的课名，也不愿意输出空。
 VISION_PROMPT = """这是一张中文大学课程表截图。请把它读成一个**二维数组 grid**。
 
 格式就是这样（下面每个尖括号都是**占位符**，请替换成你实际看到的字）：
@@ -5192,16 +5726,6 @@ DETAIL_PROMPT = """这是一张中文大学课程表截图。
 
 现在开始，只输出 JSON："""
 
-# ---------------------------------------------------------------
-# 【旧版提示词·仅作回滚备份，不要启用】
-# 旧版示例里写了具体课名（"高等数学A" / "线性代数" / "陈立群" / "商德楼"），
-# 会被 GLM-4V 直接照抄成答案，导致「识别不到课表」。
-# 保留在此仅为出问题时对照，见文件顶部 VISION_PROMPT 的注释。
-# ---------------------------------------------------------------
-# VISION_PROMPT_OLD = '''这是一张中文大学课程表截图。请把它读成一个**二维网格**。
-# ...（含 "高等数学A" 等具体示例，已废弃）...'''
-
-
 
 def _salvage_rows(text: str) -> list:
     """从**被截断的网格 JSON**里，救回已经写完整的行对象。
@@ -5214,7 +5738,7 @@ def _salvage_rows(text: str) -> list:
     这里做的就是在「半截 JSON」里按大括号配对，把**结构完整**的 `{...}`
     对象一个个抠出来，其中带 `cells` 的就是一行可用的网格数据。
 
-    ⚠️ 为什么 require_key 是 "cells" 而不是 "name"：
+    为什么 require_key 是 "cells" 而不是 "name"：
        网格格式的行对象**根本没有 name 字段**（只有 slot / label / cells），
        早期沿用课程格式的 require_key="name" 导致**一个都救不回来**，
        整个函数等于死代码。判据必须跟着数据格式走。
@@ -5277,6 +5801,21 @@ def _strip_building_suffix(s: str) -> str:
     return s.strip(" -—·－_").strip()
 
 
+# 校园里的露天 / 场馆场地（不是教学楼，但**校园地图上有独立点位**）。
+#   单独提出来是因为两处要用、且口径必须一致：
+#     · `_is_virtual_place` —— 课表 @ 后面出现它们时不要当楼名、别标黄；
+#     · `_is_venue_place` —— 问「游泳馆在哪」时直接指到地图，而不是回一句
+#       「不是教学楼，可能是线上课」。
+VENUE_WORDS = ("田径场", "操场", "体育馆", "游泳馆", "游泳池", "篮球场",
+               "足球场", "羽毛球场", "网球场", "运动场", "球场")
+
+
+def _is_venue_place(tail: str) -> bool:
+    """是不是校园场馆（田径场 / 体育馆 / 游泳馆…）—— 地图上有独立点位。"""
+    t = str(tail or "").strip()
+    return bool(t) and any(k in t for k in VENUE_WORDS)
+
+
 def _is_virtual_place(tail: str) -> bool:
     """判断 @ 后面这串是不是「虚拟地点」（不是教学楼）。
 
@@ -5285,7 +5824,7 @@ def _is_virtual_place(tail: str) -> bool:
     它们**不是教学楼**，不能进 building（那个字段要拿去导航，
     填错了会把人导到某栋不相干的楼）。统一放进 location 让用户看着办。
 
-    ⚠️ 必须放在 _norm_building 之前判断：_norm_building 用的是「楼名包含在文字里」
+    必须放在 _norm_building 之前判断：_norm_building 用的是「楼名包含在文字里」
        的宽松匹配，「网络工」会被它当成某个含「网络」的楼名匹配上。
     """
     t = str(tail or "").strip()
@@ -5296,15 +5835,12 @@ def _is_virtual_place(tail: str) -> bool:
                "直播", "录播", "雨课堂", "学习通", "超星", "智慧树", "虚拟")
     if any(k in t for k in VIRTUAL):
         return True
-    # 另外一类：**校园里的露天/场馆场地**（田径场、操场、体育馆、
-    #    游泳池、篮球场…）。它们不是「教学楼」，导航时也不该走
-    #    教学楼那条路（校园 POI 里另有对应点位）。
+    # 另外一类：**校园里的露天/场馆场地** —— 见 `VENUE_WORDS`。
+    #    它们不是「教学楼」，导航时也不该走教学楼那条路（校园 POI 另有对应点位）。
     #    体育课就写「赵鹏@田径场」—— 若不拦，_norm_building 匹配不上
     #    就会把它当「存疑楼名」标黄，用户看到一格莫名其妙的黄色提示。
     #    放进 location（当备注）最合适：既保留了信息，又不误导导航。
-    VENUE = ("田径场", "操场", "体育馆", "游泳馆", "游泳池", "篮球场",
-             "足球场", "羽毛球场", "网球场", "运动场", "球场")
-    if any(k in t for k in VENUE):
+    if _is_venue_place(t):
         return True
     # 「第X实验室」这类不是教学楼但也不是虚拟 —— 交给 _norm_building 处理即可
     return False
@@ -5355,8 +5891,8 @@ def _looks_like_subject_tail(tail: str) -> bool:
     """判断「尾部这 2~4 个字」更像是学科词尾，而不是人名。
 
     用来避免把课名里的连字符误当「课名-教师」的分隔：
-        「计算机-网络技术」  网络技术 -> 学科词，不拆 ✅
-        「计算机-郑晔」      郑晔     -> 人名，拆 ✅
+        「计算机-网络技术」 网络技术 -> 学科词，不拆 ✅
+        「计算机-郑晔」 郑晔 -> 人名，拆 ✅
 
     判据：以这些**学科通用后缀**结尾的，一律不当人名。
     宁可漏拆（回到「一整串当课名」，用户能看见原文自行改），
@@ -5391,11 +5927,11 @@ def _split_cell_text(cell: str) -> list[dict]:
     确定性强、不依赖模型发挥，拆错了也只是回到「一整串当课名」的原状。
 
     分隔符约定（这套写法在高校课表里很常见）：
-        「@」  分课名与地点     课程名-教师@教学楼教室
-        「-」  分课名与教师     （半角/全角、也容忍 · ・ 等）
-        「,，;；」  也当课名与教师的分隔（有些系统用逗号）
+        「@」 分课名与地点 课程名-教师@教学楼教室
+        「-」 分课名与教师 （半角/全角、也容忍 · ・ 等）
+        「,;；」 也当课名与教师的分隔（有些系统用逗号）
 
-    ⚠️ 拆不出来就**原样返回**，绝不硬拆。
+    拆不出来就**原样返回**，绝不硬拆。
        「计算机组成原理-郑晔@平远楼313」能拆，
        但「马克思主义基本原理概论」这种自带连字符/点号的课名不能误伤 ——
        所以只有整串**同时**满足「有 @」或「分隔符后是 2~4 字人名」才动手。
@@ -5464,9 +6000,9 @@ def _split_cell_text(cell: str) -> list[dict]:
     #
     # 注意：图上是「课名－教师@楼」，但模型输出时**把「－教师」整段丢了**，
     # 只留下「课名 教学楼-教室」，中间用**一个半角空格**分隔，原文：
-    #     "高等数学 商德楼-302"        <- 教师没了，且楼名与教室是半角「-」
+    #     "高等数学 商德楼-302" <- 教师没了，且楼名与教室是半角「-」
     #     "数据结构 知行楼A-508"
-    #     "体育 赵鹏@田径场"           <- 这格教师保住了（因为后面还有 @）
+    #     "体育 赵鹏@田径场" <- 这格教师保住了（因为后面还有 @）
     #
     # 所以空格也是合法的「课名 / 地点」分隔符，必须认。判定要**严**：
     #   · 空格后整段必须**含已知楼名**（否则「马克思主义基本原理概论」这种
@@ -5596,7 +6132,7 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
     Args:
         col_headers: 模型回读的表头（["周一","周二",...]）。用它把课程列号换算成星期，
                      比直接相信模型的星期编号可靠得多 —— 见下面 weekday 那段的注释。
-                     ⚠️ 传**原始表头**（可以含 `09月` 这类装饰格）；
+                     传**原始表头**（可以含 `09月` 这类装饰格）；
                      `raw_courses` 里的 `col_index` 必须已经是**表头下标**。
 
     Returns:
@@ -5618,15 +6154,10 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
     # （如「周三 周四 周五」）这套还天然支持。
     # `col_to_weekday` 的键必须与 `col_index` **同一套坐标**，否则整表错位。
     #
-    # 这里出过三次问题，结论：**上游负责把 cells 下标折算成表头下标**（idx - col_shift），
-    # 本函数只按「col_headers 的下标」建表，两边统一，不再各建各的。
-    # 之所以能这样简化，是因为「cells 到底带不带 `09月` 装饰位」这个歧义
-    # 已经在上游用内容命中法（col_shift）解掉了 —— 本函数不需要再操心。
-    # 键必须与上游传来的 `col_index` **同一套坐标**。
-    #    上游已经把 cells 下标折算成**表头下标**（idx - col_shift）再存进 col_index，
-    #    所以这里只需按「col_headers 的下标」建表即可，一一对应。
-    #    早期这里曾按「过滤掉装饰格后的课程列序号」建表，而上游给的是原始下标，
-    #    两套坐标错位 -> 星期整体右移一天。现在两边统一到表头下标，不会再错。
+    # 坐标由**上游**统一：`cells` 下标先折算成表头下标（idx - col_shift）
+    # 再存进 `col_index`；本函数只按「`col_headers` 的下标」建表，两边一一对应。
+    # 「cells 到底带不带 `09月` 装饰位」这个歧义已在上游用内容命中法（`col_shift`）
+    # 解掉，本函数不需要再处理。两套坐标一旦错开，整表星期会整体右移一天。
     col_to_weekday: dict[int, int] = {}
     for i, h in enumerate(col_headers or [], start=1):
         wd = _weekday_from_header(str(h))
@@ -5735,10 +6266,9 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
                 weekday = mapped
 
         # 到这里 weekday 仍然没值才算「真没认出来」，标黄。
-        # 早期这里还叠了一条「if "weekday" not in uncertain: append」的兜底，
-        #    结果是把**上游已经算好 weekday 的课**也一起标黄了（因为上游
-        #    往 uncertain 里预置了 weekday 占位）。满屏黄格完全是误报。
-        #    现在只认「确实没值」这一种情况。
+        # 不能叠「if "weekday" not in uncertain: append」式的兜底：上游会往
+        #    uncertain 里预置 weekday 占位，那样会把**已经算好 weekday 的课**
+        #    一起标黄，满屏黄格全是误报。只认「确实没值」这一种情况。
         if not (weekday and 1 <= weekday <= 7):
             if "weekday" not in uncertain:
                 uncertain.append("weekday")
@@ -5759,41 +6289,35 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
         # ---- 星期交叉校验：第一轮（按位置推） vs 第二轮（模型独立看图）----
         # 两个来源都是确定的数字却不一致 -> 至少有一个错，标黄让用户对照原图定夺。
         #
-        # 这里**去掉了「只在格数可疑的行上查」的前置条件**（该条件已废弃）。
-        #
-        #   为什么当初收窄：怕误报 —— 第二轮「独立看图」自己也会判错，
-        #   如果每行都比对，正确的结果反而被误标黄，核对表被噪声淹没，
-        #   用户就再也不认真看黄格了（"狼来了"）。
-        #   收窄之后，判定条件是「raw_len 比别人短」，可**这个条件几乎不触发**：
-        #   模型漏格之后会自己把末尾补空串，于是每行 raw_len 都等于表头列数，
-        #   判据失效 —— 错位照样静默进库（问题的"还是会出错"就是这个）。
-        #
-        #   为什么现在敢放宽：先量化过代价，不是主观判断。
-        #   同一张课表图连跑 10 轮、逐格比对真值：
-        #       第一轮（按位置推）   96%   (106/110)
-        #       第二轮（独立看图）   90%   ( 99/110)
-        #       第一轮独错、第二轮对  7 处  <- 放宽后能兜住的
-        #       第二轮独错、第一轮对  4 处  <- 放宽后会误标黄的
-        #       两轮都错              4 处  <- 谁也救不了，只能靠提醒用户
-        #   7 : 4，净收益为正。而且两类错误的**代价不对称**：
+        # 逐行比对，而不是只查「格数可疑的行」：后者的判据是「raw_len 比别人短」，
+        #   而模型漏格后会把末尾补空串，raw_len 一律等于表头列数，判据几乎不触发，
+        #   错位就会静默进库。两类错误的**代价不对称** ——
         #       · 误标黄 = 用户多看一格，改不改由用户定（不损失正确性）；
         #       · 漏标黄 = 错的课表静默进库，等上课才发现（损失严重）。
-        #   代价不对称时，宁可偏向「多标」。
+        #   代价不对称时优先「多标」。
         #
-        # **这套校验的能力边界，别高估它**（当前10 轮里约 8 轮全对、
-        #   2 轮静默错位）。抓不住的是「两轮错得一模一样」那种情况 ——
-        #   同一个模型看同一张图，第一轮把某行整体平移一格，第二轮**也**平移一格。
+        #   代价量化过：同一张课表图连跑 10 轮、逐格比对真值 ——
+        #       第一轮（按位置推） 96% (106/110)
+        #       第二轮（独立看图） 90% ( 99/110)
+        #       第一轮独错、第二轮对 7 处 <- 逐行比对能兜住的
+        #       第二轮独错、第一轮对 4 处 <- 逐行比对的误标黄
+        #       两轮都错 4 处 <- 谁也救不了，只能靠提醒用户
+        #   7 : 4，净收益为正。
         #
-        #   试过并且**失败**了的补救方向（记下来，不再走一遍）：
-        #     · 换成「完全不给参考位置」的提问 -> 模型自己数 8 列的表数不准，
-        #       误标黄从 0 暴涨到 16 格，比不校验还糟（现改为给「第K个星期列」，
-        #       即给位置、不给结论，见 services/vision.py 的 _grid_to_text）。
+        # **这套校验的能力边界**（当前 10 轮里约 8 轮全对、2 轮静默错位）。
+        #   抓不住的是「两轮错得一模一样」：同一个模型看同一张图，第一轮把某行
+        #   整体平移一格，第二轮**也**平移一格。
+        #
+        #   不可行的补救方向：
+        #     · 「完全不给参考位置」的提问 -> 模型自己数 8 列的表数不准，
+        #       误标黄从 0 涨到 16 格，比不校验还糟。给「第K个星期列」——
+        #       即给位置、不给结论，见 services/vision.py 的 _grid_to_text。
         #     · 用「某行首个星期列为空」当错位特征 -> 召回率仅 50%、
-        #       误报率 29%，等于既抓不住又添噪声，直接否决。
-        #     · 用过「内容命中数」猜偏移量 -> 目标函数天然偏向大偏移，
-        #       且会改坏本来正确的行（详见下面「已废弃」那段）。
+        #       误报率 29%，既抓不住又添噪声。
+        #     · 用「内容命中数」猜偏移量 -> 目标函数天然偏向大偏移，
+        #       且会改坏本来正确的行（见下面 _row_gap 的说明）。
         #
-        #   结论：**这类错位没有便宜的事后检测**。诚实的做法是把局限讲清楚，
+        #   结论：**这类错位没有便宜的事后检测**。把局限讲清楚，
         #   让用户知道"黄格只是辅助、仍需对一眼原图"，而不是伪称已经解决。
         #
         # 判据是「星期**不在候选里**」，不是「候选不等于星期」。
@@ -5801,7 +6325,7 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
         #   两次的「节次+课名」完全相同，没法区分是哪一次，
         #   所以第二轮给出的 1 和 4 都算是这门课的合法答案。
         #   用「不在候选里」判断，才不会把这种正常的重复课误标黄。
-        #   （一开始写成 `check_wd != weekday`，每张图固定误报 2 格 —— 就是出错在这。）
+        #   （写成 `check_wd != weekday` 时，每张图固定误报 2 格。）
         check_wd = rc.get("_wd_check")
         if (isinstance(check_wd, list) and check_wd
                 and weekday and 1 <= weekday <= 7
@@ -5833,13 +6357,22 @@ def _align_courses(raw_courses: list, slots: list, monday: str,
         if "weekday" in uncertain:
             warn_counter["weekday"] = warn_counter.get("weekday", 0) + 1
 
+        # 置信度：每多一个存疑字段扣 0.2；「两轮星期不一致」「名字没认出来」
+        # 这两类再各扣 0.15。只影响前端提示与排序，不改变保存流程。
+        _unc = set(uncertain)
+        _conf = 1.0 - 0.2 * len(_unc)
+        if "weekday_check" in _unc:
+            _conf -= 0.15
+        if "name" in _unc:
+            _conf -= 0.15
         out.append(ImportedCourse(
             date=date, weekday=weekday, slot_order=slot_order,
             start=start, end=end, name=name,
             teacher=str(rc.get("teacher") or "").strip(),
             building=building,
             location=location or str(rc.get("location") or "").strip(),
-            uncertain=sorted(set(uncertain)),
+            uncertain=sorted(_unc),
+            confidence=round(max(0.1, min(1.0, _conf)), 2),
         ))
 
     warnings = []
@@ -5911,8 +6444,8 @@ async def import_timetable_image(payload: ImportImageIn,
     # 剥掉 dataURL 前缀，模型只要纯 base64
     if img.startswith("data:"):
         _, _, img = img.partition(",")
-    # 体积上限：这个接口原先只限次数、不限大小。
-    #   前端会把截图压到几百 KB，但接口是公开可调的 —— 一张 40MB 的 base64
+    # 体积上限：接口是公开可调的，只限次数不限大小时，
+    #   一张 40MB 的 base64
     #   会让进程先吃满内存、再把整串塞进模型请求（必然失败），而额度已经扣了。
     #   按 base64 长度算，6MB 原图 ≈ 8MB 字符串。
     if len(img) > VISION_MAX_B64:
@@ -5962,7 +6495,7 @@ async def import_timetable_image(payload: ImportImageIn,
                 continue
             # 键用「节次 + 课名」—— 比行号稳（行号在两种格式下含义不同）。
             #
-            # 值必须是**列表**，不能直接存单个数字。出现过的 bug：
+            # 值必须是**列表**，不能直接存单个数字：
             #   同一门课一周上两次很常见（例：「数据库原理与应用」周一和周四各一次），
             #   它们 period 相同、课名相同 -> 键撞车 -> 后一条把前一条**覆盖掉**。
             #   于是周一那门查到的是周四的星期（1 vs 4），实际两边都对，
@@ -6016,7 +6549,7 @@ async def import_timetable_image(payload: ImportImageIn,
 
     if not (grid_data.get("rows")):
         # 网格本身没读全就别往下走了 —— 位置错的数据比没有数据更糟。
-        # 具体提示语已由 recognize_timetable 按「截断 / 真没读到」分别给出。
+        # 具体提示语已由 recognize_timetable 按「截断 / 真没读到」分不要给出。
         return ImportImageOut(
             ok=False, courses=[], model=settings_vision_model(),
             warnings=_dedupe_keep_order(warnings) or ["没能从这张图里读出课程，请换一张更清晰的时间表截图重试。"],
@@ -6042,8 +6575,7 @@ async def import_timetable_image(payload: ImportImageIn,
     # 所以不需要任何偏移。
     #
     # 但「一一对应」有个前提：**这一行的 cells 格数必须等于星期列数**。
-    #   出现过的真实 bug（用户截图 + 自建测试图都复现）：
-    #     七八节那行正确内容是「周一有课、周三有课」，
+    #   典型错法：七八节那行正确内容是「周一有课、周三有课」，
     #     模型却输出成 ["七八节 07,08", "", "计算机组成原理…", "", "面向对象…", ""]
     #     —— **开头的空位被它吞了**，整行左移一格。
     #     于是「计算机组成原理」（周一的课）被按位置判成了周二。
@@ -6051,12 +6583,11 @@ async def import_timetable_image(payload: ImportImageIn,
     #
     #   判据必须用 `raw_len`（vision 层在补齐**之前**记下的原始格数），
     #      不能用 len(cells) —— 因为 vision 层会把短行末尾补空串对齐，
-    #      补齐后 length 一律等于表头列数，**信号被抹掉了**（这就是
-    #      早期判定永远不触发的原因）。
+    #      补齐后 length 一律等于表头列数，**信号被抹掉了**。
     #
     #   注意：这里**不做自动挪位**，只标记。位置错了该往左还是往右挪，
     #   光看这一行数据判定不了（模型漏的可能是开头、也可能是末尾），
-    #   试过用「内容命中数」猜偏移，结果必然偏向大偏移、还会挪坏本来对的行。
+    #   用「内容命中数」猜偏移，结果必然偏向大偏移、还会挪坏本来对的行。
     #   所以策略是：**如实报告 + 标黄让用户核对**。
     rows_raw = [r for r in (grid_data.get("rows") or []) if isinstance(r, dict)]
     n_week_cols = sum(1 for h in col_headers if _weekday_from_header(str(h)))
@@ -6094,8 +6625,8 @@ async def import_timetable_image(payload: ImportImageIn,
         新版 grid 格式下 `weeks` 是直接由表头行生成的一一对应列表，最可靠；
         旧格式没有 weeks，才退回「按位置查表头」（可能带 col_shift 偏移）。
 
-        ⚠️⚠️ 用 `weeks` 有一个**必须遵守的前提**：这一行的 cells 格数
-        要和 weeks 一样长。出现过的真实 bug：
+        用 `weeks` 有一个**必须遵守的前提**：这一行的 cells 格数
+        要和 weeks 一样长。典型错法：
           模型把「周一有课、周二空」的行输出成开头丢了空位的样子
           （["", "课A", "课B", ""] 而不是 ["课A", "", "课B", ...]），
           cells 比 weeks 短了一截。
@@ -6118,17 +6649,16 @@ async def import_timetable_image(payload: ImportImageIn,
             return None
         return _weekday_from_header(str(col_headers[j - 1])) or None
 
-    # ---- 【已废弃】逐行右移补偿 ----
+    # ---- 不做逐行右移补偿 ----
     #
-    # 不要用「内容命中法」猜模型漏了几格、再把整行右移对齐。
-    # **不可行、而且有害**，不再走这条路：
+    # 不用「内容命中法」猜模型漏了几格、再把整行右移对齐：
     #   · 「命中数」这个目标函数天然偏向大偏移（右移越多，非空格越是
-    #     全部落在合法星期列上，命中数只增不减），根本选不出正确答案；
-    #   · 更糟的是它会**改坏本来正确的行**：一二节那行本来就是
-    #     「第1格=周一」，它却算出要右移1格 → 周一的课被判成周二。
-    # 位置错了到底该往左还是往右挪，**光看这一行数据是无法判定的**
+    #     全部落在合法星期列上，命中数只增不减），选不出正确答案；
+    #   · 它会**改坏本来正确的行**：一二节那行本来就是「第1格=周一」，
+    #     却可能算出要右移 1 格 → 周一的课被判成周二。
+    # 位置错了该往左还是往右挪，**光看这一行数据无法判定**
     # （模型漏的是开头还是末尾，从结果里看不出来）。
-    # 所以正确做法是：**不动数据**，只把「这一行格数异常」如实告诉用户
+    # 所以**不动数据**，只把「这一行格数异常」如实告诉用户
     # （见下面 _row_gap 的使用处），让用户核对 ——
     # 这比悄悄挪一下、挪错了还进库要好得多。
 
@@ -6138,7 +6668,7 @@ async def import_timetable_image(payload: ImportImageIn,
     # 中间夹着 06:00/07:00/12:00 这些整点行；截图上的节次列本身也可能夹着整点行。
     # 所以「行号」跟「第几节课」根本不是一回事 —— 直接拿行号去套 class_slots
     # 会让第五、六节之后的课整体上移一节。
-    # 因此**不信任 slot 数字，改为解析模型照抄回来的 label 文字**（"第五节" -> 5）。
+    # 因此**不信任 slot 数字，而是解析模型照抄回来的 label 文字**（"第五节" -> 5）。
     class_slots = [s for s in slot_items if s.period_type == "class"]
     n2order = {i: s.order_no for i, s in enumerate(class_slots, start=1)}
 
@@ -6146,14 +6676,14 @@ async def import_timetable_image(payload: ImportImageIn,
         """从节次列的文字里解析出课程序号 1..N；解析不出返回 None。
 
         实际见到的写法（阳光学院课表就是这么印的）：
-            "第一节" / "第5节" / "第一节课"       -> 1 / 5
-            "一二节" / "三四节" / "九十节"        -> 1 / 3 / 9   ★连堂的合并写法
-            "5"                                  -> 5
-            "06:00" / "6:00"                     -> None（整点行，不是一节课）
+            "第一节" / "第5节" / "第一节课" -> 1 / 5
+            "一二节" / "三四节" / "九十节" -> 1 / 3 / 9 连堂的合并写法
+            "5" -> 5
+            "06:00" / "6:00" -> None（整点行，不是一节课）
 
-        ⚠️ 「一二节」这种**不带「第」字**的合并写法最容易漏。
+        「一二节」这种**不带「第」字**的合并写法最容易漏。
            它一格顶两节课（第 1、2 节连着上），是全周课表最常见的排版。
-           早期只认「第X节」，导致这种行解析失败 -> 退回用行号 -> 整周节次全错位。
+           只认「第X节」时这种行解析失败 -> 退回用行号 -> 整周节次全错位。
            这里取**起始节**（"三四节" -> 3），因为 order_no 是每节课一个槽，
            连续两节是两条记录，从起始节开始往下排才对得上。
         """
@@ -6200,7 +6730,7 @@ async def import_timetable_image(payload: ImportImageIn,
                 i += 1
         # 2) 连堂合并写法「一二节」/「十一二节」/「十一十二节」（不含「第」字）
         #
-        # 量词必须是 {1,4}，不能是 {1,2}。出现过的真实 bug：
+        # 量词必须是 {1,4}，不能是 {1,2}。典型错法：
         #   「十一二节」= 第 11、12 节连堂，节次标签是 **3 个汉字**（十一二）；
         #   「十一十二节」则是 **4 个汉字**（十一十二）。
         #   写成 {1,2} 时 `^([一二三四五六七八九十]{1,2})节` 根本匹配不上——
@@ -6251,10 +6781,10 @@ async def import_timetable_image(payload: ImportImageIn,
         否则第 2 节就空着，课表看着像缺了一节。
 
         判据：看 label 里能不能解析出**两个不同的序号**
-            「一二节」   -> 1,2  -> 2 节
-            「三四节」   -> 3,4  -> 2 节
-            「第一节」   -> 1    -> 1 节
-            「九十节」   -> 9,10 -> 2 节
+            「一二节」 -> 1,2 -> 2 节
+            「三四节」 -> 3,4 -> 2 节
+            「第一节」 -> 1 -> 1 节
+            「九十节」 -> 9,10 -> 2 节
         """
         s = str(label or "").strip()
         if not s:
@@ -6341,12 +6871,12 @@ async def import_timetable_image(payload: ImportImageIn,
                 one = one.strip()
                 if not one:
                     continue
-                # 先把「课名-教师@教学楼教室」这串拆开 ★
+                # 先把「课名-教师@教学楼教室」这串拆开。
                 # 见 _split_cell_text 的说明：很多课表格子印的是一整串，
                 # 不拆的话课程名会长达二十几个字（表格里显示不下），
                 # 而教师/教学楼两栏全空，等于白识别。
                 for part in _split_cell_text(one):
-                    # 连堂展开 ★
+                    # 连堂展开。
                     # 行标题「一二节」= 第 1、2 节连着上同一门课，
                     # 库里是每节一个槽，所以要往下连排 span 条。
                     for k in range(span):
@@ -6407,15 +6937,15 @@ _PERIOD_TO_ORDER = {1: 3, 2: 4, 3: 5, 4: 6, 5: 9, 6: 10, 7: 11, 8: 12, 9: 14, 10
 #   这份模板的节次列仍然写着 1..12（小节号），但**课程单元格是上下合并的**，
 #   课名只落在奇数行（1、3、5、7…），偶数行是合并下来的空行：
 #
-#       节次列  1  <- 课名在这行，实际占「第 1-2 小节」
-#       节次列  2  <- 空（被上面合并了）
-#       节次列  3  <- 课名，实际占「第 3-4 小节」
-#       节次列  4  <- 空
+#       节次列 1 <- 课名在这行，实际占「第 1-2 小节」
+#       节次列 2 <- 空（被上面合并了）
+#       节次列 3 <- 课名，实际占「第 3-4 小节」
+#       节次列 4 <- 空
 #
 #   所以：表格写 1 -> 库里 order_no 3（第一节），再靠 _NEXT_CLASS_ORDER 补出 4（第二节）。
 #
 # 键是**表格里真实出现的数字**（1,3,5,7,9,11），不是 1..6 的大节序号。
-#    第一版系统按「大节序号 1..6」写了这张表，结果表格写的 7 查不到
+#    按「大节序号 1..6」建这张表时，表格写的 7 查不到
 #    全部落到 _nearest_slot 兜底，五门课被挂到了 order_no=2（07:00 占位槽）上 ——
 #    界面上那几门课跑到了「07:00」那一行，而且不报任何错。
 _BIG_PERIOD_TO_ORDER = {1: 3, 3: 5, 5: 9, 7: 11, 9: 14, 11: 16}
@@ -6465,9 +6995,8 @@ async def import_timetable_sheet(payload: ImportSheetIn,
     """
     import binascii
 
-    # 限流 + 体积上限：这个接口原先既不限流、也不限大小，
-    #   而且解析是在 async 路由里**同步**跑的（openpyxl 读全表）—— 一个几万行的
-    #   xlsx 就能把事件循环卡住几十秒，全站所有请求排队，低配机器直接 OOM。
+    # 限流 + 体积上限：解析在 async 路由里同步执行（openpyxl 读全表），
+    #   一个几万行的 xlsx 能把事件循环卡住几十秒，全站请求排队，低配机器 OOM。
     #   课表 Excel 正常只有几十 KB，4 MB 已经宽到不可能误伤。
     if not _rate_allow(f"import-sheet:{user.id}", limit=6, window_sec=60):
         raise HTTPException(status_code=429, detail="导入太频繁了，歇一分钟再试")
@@ -6513,7 +7042,7 @@ async def import_timetable_sheet(payload: ImportSheetIn,
         #
         # 这条兜底要带上真实异常信息：只显示「这个表格读不了」时，
         #   真实异常只写在服务器日志里，用户根本拿不到 ——
-        # 只能反复猜「是不是文件问题」「是不是旧版本」。
+        # 用户只能反复猜「是不是文件问题」「是不是版本不兼容」。
         #
         # 现在在文案末尾追加 `[类型名]`，用户截图时就把真凶一起带过来了，
         # 一眼能分清是编码/依赖问题（ModuleNotFoundError）还是数据问题（KeyError）。
@@ -6739,7 +7268,7 @@ def _clean_plan_messages(raw) -> list:
             continue
         item = {"role": role, "content": content[:MAX_CHAT_CHARS]}
         # 失败标记：重开浏览器 / 换设备后还得看得出"这条没答上来"，
-        # 否则它会和一条正经回答长得一样。原话不存 —— 重试时从上一句 user 取。
+        # 否则它会和一条正经回答长得一样。原文不存 —— 重试时从上一句 user 取。
         if role == "assistant" and m.get("failed") is True:
             item["failed"] = True
         trace = m.get("trace")
@@ -6779,7 +7308,7 @@ def put_plan_chat(payload: PlanChatIn, user: User = Depends(get_current_user),
                   db: Session = Depends(get_db)):
     """整体覆盖这一页的对话。
 
-    ⚠️ 用 PUT 而不是 POST：语义就是"把这屏对话存成这样子"。
+    用 PUT 而不是 POST：语义就是"把这屏对话存成这样子"。
        重复提交同一个结果不该产生第二份记录（用户连点两次也不会变成两份）。
     """
     msgs = _clean_plan_messages(payload.messages)

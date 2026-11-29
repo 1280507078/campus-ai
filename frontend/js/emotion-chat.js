@@ -1,15 +1,15 @@
-/* AI 倾听对话页：只有对话，不含测评。测评已拆到 emotion-quiz.html */
+/* 情绪陪伴页：只有对话，不含测评。测评已拆到 emotion-quiz.html */
 requireAuth();
 
 /* ============================================================
    这一页只做一件事：让人愿意把话说出来
    ------------------------------------------------------------
-   这一轮改的几处，都是「用户已经在难受了，别再让用户费劲」：
+   几处取舍都围绕「用户已经在难受了，别再让用户费劲」：
 
-     · 输入框换成可长高的 textarea —— 倾诉常常是三段话，不是一个词；
+     · 输入框用可长高的 textarea —— 倾诉常常是三段话，不是一个词；
      · 中文输入法选词时按回车**不能**发出去。`isComposing` 这个判断是必须的：
        打「今天」时按回车选字，整句会带着没上屏的拼音直接发走，用户还以为自己
-       手滑了。老版 `<input onkeydown>` 一直有该问题；
+       手滑了。`<input onkeydown>` 也有该问题；
      · 开场给四句能直接点的话 —— 不知道从哪说起的人，最需要一句起头；
      · 新消息只追加、不整段重绘 —— 否则每发一句，整屏气泡都重播一次上浮动画；
      · 危机回应单独渲染一张求助卡（号码可点），不能只躺在正文里。
@@ -126,6 +126,10 @@ function appendMsg(role, content, opts = {}) {
     wrap.classList.add("is-crisis");
     wrap.appendChild(crisisCard(opts.crisis, opts.resources, !!opts.fresh));
   }
+  if (role !== "user" && opts.suggest && opts.suggest.href) {
+    const row = suggestRow(opts.suggest);
+    if (row) wrap.appendChild(row);
+  }
   box.appendChild(wrap);
   if (follow) box.scrollTop = box.scrollHeight;
   else if (role === "assistant") pendingNew = true;
@@ -171,7 +175,7 @@ function scrollToLatest() {
    ------------------------------------------------------------
    隔天再打开时，旧对话没有任何时间线索 —— 看起来像「刚才说的」，
    也让人分不清对面记不记得那是昨天。加一条线，只陈述时间，不猜内容。
-   ⚠️ 只在**间隔超过半小时**时画，否则每一句都顶着一条线，很吵。
+   只在**间隔超过半小时**时画，否则每一句都顶着一条线，很吵。
    ------------------------------------------------------------ */
 const SEP_GAP_MS = 30 * 60 * 1000;
 
@@ -209,6 +213,7 @@ function recordMsg(role, content, opts = {}) {
     entry.crisis = opts.crisis;
     entry.resources = opts.resources;
   }
+  if (opts.suggest && opts.suggest.href) entry.suggest = opts.suggest;
   chatHistory.push(entry);
   if (chatHistory.length > HISTORY_MAX) chatHistory = chatHistory.slice(-HISTORY_MAX);
   saveHistory();
@@ -223,9 +228,9 @@ function addMsg(role, content, opts = {}) {
 
   const node = appendMsg(role, content, { ...opts, fresh: true });
   if (prevT && Date.now() - prevT > SEP_GAP_MS) node.wrap.before(sepNode(Date.now()));
-  // ★ 只给 AI 的新回复做「逐字晕开」（见 common.js 的 inkIn）。
+  // 只给 AI 的新回复做「逐字晕开」（见 common.js 的 inkIn）。
   //   重开页面看历史时不晕 —— 那些字早就在那儿了，再晕一次像在重播。
-  //   ⚠️ 这里用 8ms/字而不是默认值：一段 120 字的回答若按 16ms 走，
+  //   这里用 8ms/字而不是默认值：一段 120 字的回答若按 16ms 走，
   //      最后一颗字要等将近 2 秒才清晰，中间整段是糊的 —— 这一页最要紧的就是
   //      「用户说的我看得见」，动画不能挡在前面。
   if (role === "assistant") {
@@ -234,8 +239,22 @@ function addMsg(role, content, opts = {}) {
   return node;
 }
 
-/** 空对话时的开场：一段自我介绍 + 四句可点的话。 */
-function startersRow() {
+/** 事务型问题的转介入口：气泡下方一个站内链接，点了去对应页面。 */
+function suggestRow(link) {
+  const row = document.createElement("div");
+  row.className = "suggest-row";
+  const href = String((link && link.href) || "");
+  // 只认站内页面：服务端给的是常量，也不把任意值当跳转目标
+  if (!/^[a-z0-9_-]+\.html$/i.test(href)) return null;
+  const a = document.createElement("a");
+  a.className = "btn ghost chip-sm";
+  a.href = href;
+  a.textContent = String((link && link.label) || "去对应页面");
+  row.appendChild(a);
+  return row;
+}
+
+/** 空对话时的开场：一段自我介绍 + 四句可点的话。 */function startersRow() {
   const row = document.createElement("div");
   row.className = "starters";
   STARTERS.forEach(text => {
@@ -282,7 +301,9 @@ function renderChat() {
       box.appendChild(sepNode(t));
     }
     if (t) prevT = t;
-    appendMsg(m.role, m.content, { crisis: m.crisis, resources: m.resources });
+    appendMsg(m.role, m.content, {
+      crisis: m.crisis, resources: m.resources, suggest: m.suggest,
+    });
   });
   box.scrollTop = box.scrollHeight;
 }
@@ -296,7 +317,7 @@ function renderChat() {
 function crisisCard(tier, resources, fresh) {
   const card = document.createElement("div");
   card.className = "crisis-card";
-  // ★ 只有**刚到达**的那张才是 alert。重开页面时从本地历史重绘的旧卡
+  // 只有**刚到达**的那张才是 alert。重开页面时从本地历史重绘的旧卡
   //   不该再抢一次播报 —— 读屏用户会以为又出了一次事。
   if (fresh) card.setAttribute("role", "alert");
 
@@ -315,7 +336,7 @@ function crisisCard(tier, resources, fresh) {
     a.className = "btn ghost crisis-call";
     a.href = "tel:" + tel;
     a.textContent = String((item && item.label) || ("打 " + tel));
-    // ★ 电脑上 `tel:` 往往什么都不发生（没有拨号程序），点一下像按坏了。
+    // 电脑上 `tel:` 往往什么都不发生（没有拨号程序），点一下像按坏了。
     //   所以顺手把号码复制到剪贴板并提示 —— 手机照常拨号，两边都不吃亏。
     a.addEventListener("click", () => {
       try {
@@ -329,7 +350,7 @@ function crisisCard(tier, resources, fresh) {
 
   const note = document.createElement("p");
   note.className = "crisis-note";
-  // ★ 备注**不能复述正文**：上面那条回复已经说了「把东西放远一点」，
+  // 备注**不能复述正文**：上面那条回复已经说了「把东西放远一点」，
   //   卡片里再说一遍就成了同一句话说两次，反而像模板。
   //   这里只补正文没说的一句：找个人来。
   note.textContent = tier === "third_party"
@@ -340,29 +361,29 @@ function crisisCard(tier, resources, fresh) {
 }
 
 /* ============================================================
-   等待体验（2026-10-14 需求）
+   等待体验
    ------------------------------------------------------------
-   原来等回复时先插一个「……」的占空气泡。用户否掉了这个做法，三条要求：
+   三条要求：
      ① **不要省略号** —— 一串点点看着像卡死，也像敷衍；
      ② 要给出**大概还要多久**，让人心里有数；
      ③ 措辞要有**温度** —— 这是情绪陪伴页，不是下载进度条。
 
-   所以现在：先说一句「人话」（我在认真想怎么回你），再跟一个不断缩短的秒数；
+   做法：先说一句「人话」（我在认真想怎么回用户），再跟一个不断缩短的秒数；
    超过预估时间就换成「还在写，别急」这类安抚语，**绝不干等**。
 
-   ⚠️ 预估不写死：把上一轮的真实耗时记进 localStorage 做平滑，机器快慢自适应。
+   预估不写死：把上一轮的真实耗时记进 localStorage 做平滑，机器快慢自适应。
       首次用 8 秒兜底 —— 后端限了输出长度（max_tokens=420），实测 3~6 秒；
-      宁可多报一点，也别报少了让人盯着「还要 2 秒」等十秒。
-   ⚠️ 所有文案一律**不带省略号**，包括按钮上的字。
+      优先多报一点，也别报少了让人盯着「还要 2 秒」等十秒。
+   所有文案一律**不带省略号**，包括按钮上的字。
    ============================================================ */
 
-/** 原先真实耗时的平滑值（毫秒），存在本地 */
+/** 真实耗时的平滑值（毫秒），存在本地 */
 const ETA_KEY = "emotion_reply_ms";
-/** 首次 5 秒。实测 1.5~2.6 秒，但宁可多报一点 —— 提前到是惊喜，报少了是失信。 */
+/** 首次 5 秒。实测 1.5~2.6 秒，但优先多报一点 —— 提前到是惊喜，报少了是失信。 */
 const ETA_DEFAULT = 5000;
 /** 低于这个耗时就不记 —— 否则一次极快的回复会把预估拉得很低，
  *  下次真的慢下来时用户会觉得「说好的几秒呢」。
- *  ★ 1800 而不是 3000：真实耗时大多在 2 秒出头，阈值卡在 3000 会让预估
+ *  1800 而不是 3000：真实耗时大多在 2 秒出头，阈值卡在 3000 会让预估
  *    永远停在首次的 5 秒，报的数和实际差一倍。 */
 const ETA_MIN_RECORD = 1800;
 
@@ -411,14 +432,14 @@ function rememberMs(ms) {
  * 它只是 DOM 上的临时节点，回复到了就摘掉。
  *
  * @param {number} estMs 预估耗时
- * @param {string} [headText] 指定开场白（「换一句」时用，别再说「我在认真读你的话」）
+ * @param {string} [headText] 指定开场白（「换一句」时用，不要再说「我在认真读你的话」）
  * @returns {{stop: () => void}}
  */
 function showWaiting(estMs, headText) {
   const box = document.getElementById("chat");
   const wrap = document.createElement("div");
   wrap.className = "msg ai";
-  // ★ 这个气泡每秒改一次字数（「大概还要 7 秒」→ 6 秒…）。
+  // 这个气泡每秒改一次字数（「大概还要 7 秒」→ 6 秒…）。
   //   `#chat` 是 role="log" aria-live="polite"，不挡住的话读屏会**每秒念一次**，
   //   把用户正在听的上一条回复全冲掉。里面的数字只对眼睛有用，读屏另起一句
   //   「小Y 正在写」（见 send 里的 announce），说到就够。
@@ -435,11 +456,11 @@ function showWaiting(estMs, headText) {
   const paint = () => {
     const elapsed = Date.now() - t0;
     const left = Math.ceil((estMs - elapsed) / 1000);
-    // ★ 三档，不是两档：
+    // 三档，不是两档：
     //   · 还剩 2 秒以上 → 报数，让人心里有数；
     //   · 还剩 1 秒 → 「就快好了」，别报「还要 1 秒」然后 0.2 秒后到；
     //   · **真超过预估** → 才换安抚语。
-    //   以前是 `left > 1 ? 报数 : 安抚`，于是 2 秒的回复在最后 0.3 秒
+    //   用 `left > 1 ? 报数 : 安抚` 时，2 秒的回复会在最后 0.3 秒
     //   闪一下「还在写，不想草草收尾」—— 像卡住了，反而更慌。
     let tail;
     if (elapsed > estMs) tail = pickOne(OVERRUN_LINES);
@@ -458,13 +479,13 @@ function showWaiting(estMs, headText) {
 }
 
 /* ============================================================
-   流式接收（2026-11-16）
+   流式接收
    ------------------------------------------------------------
-   原先要等 2~3 秒才「啪」地出现一整段。对着一个不动的气泡等，
+   等 2~3 秒才「啪」地出现一整段，对着一个不动的气泡等，
    人会怀疑对面是不是没在读 —— 这是这一页最伤人的一段空白。
-   现在一个字一个字地长出来，第一个字 0.5 秒左右就到。
-   ⚠️ 收不到流（网关缓冲 / 老浏览器 / 中途断）就退回一次性接口，
-      行为与原来完全一致，不会让谁打不出字。
+   所以一个字一个字地长出来，第一个字 0.5 秒左右就到。
+   收不到流（网关缓冲 / 老浏览器 / 中途断）就退回一次性接口，
+      界面表现不变，不会让谁打不出字。
    ============================================================ */
 
 /**
@@ -486,7 +507,7 @@ async function streamReply(body, onDelta) {
   const res = await fetch(base + "/emotion/chat/stream", {
     method: "POST", headers, body: JSON.stringify(body),
   });
-  // 429 的那句本来就是人话，直接抛出去显示，别再多打一次接口
+  // 429 的那句本来就是人话，直接抛出去显示，不要再多打一次接口
   if (res.status === 429) {
     const d = await res.json().catch(() => ({}));
     const err = new Error(String((d && d.detail) || "说得有点快，歇一会儿再说。"));
@@ -524,6 +545,7 @@ async function streamReply(body, onDelta) {
     reply: String(done.reply || full || ""),
     crisis: String(done.crisis || ""),
     resources: Array.isArray(done.resources) ? done.resources : [],
+    suggest: (done.suggest && typeof done.suggest === "object") ? done.suggest : {},
   };
 }
 
@@ -536,7 +558,7 @@ function beginLive() {
   bubble.className = "bubble streaming";
   wrap.appendChild(bubble);
   box.appendChild(wrap);
-  // ★ 流式时每来一段就改文字，读屏会跟着念碎句（「今天」「今天有」「今天有点」）。
+  // 流式时每来一段就改文字，读屏会跟着念碎句（「今天」「今天有」「今天有点」）。
   //   aria-busy 期间 live region 不播报，定稿后放开 —— 一条整句念一次。
   box.setAttribute("aria-busy", "true");
   box.scrollTop = box.scrollHeight;
@@ -553,17 +575,21 @@ function beginLive() {
       wrap.remove();
       box.removeAttribute("aria-busy");
     },
-    finish(full, crisis, resources) {
+    finish(full, crisis, resources, suggest) {
       bubble.classList.remove("streaming");
       bubble.textContent = tidyReply(full);
       if (crisis) {
         wrap.classList.add("is-crisis");
         wrap.appendChild(crisisCard(crisis, resources, true));
       }
+      if (suggest && suggest.href) {
+        const row = suggestRow(suggest);
+        if (row) wrap.appendChild(row);
+      }
       box.removeAttribute("aria-busy");
       const prevT = chatHistory.length
         ? (Number(chatHistory[chatHistory.length - 1].t) || 0) : 0;
-      recordMsg("assistant", full, { crisis, resources });
+      recordMsg("assistant", full, { crisis, resources, suggest });
       if (prevT && Date.now() - prevT > SEP_GAP_MS) wrap.before(sepNode(Date.now()));
       if (nearBottom(box)) box.scrollTop = box.scrollHeight;
       else pendingNew = true;
@@ -578,7 +604,7 @@ function beginLive() {
    ============================================================ */
 
 /**
- * @param {string} [textArg]  传了就发这一句（开场胶囊、重试用）
+ * @param {string} [textArg] 传了就发这一句（开场胶囊、重试用）
  * @param {{retry?: boolean}} [opts]
  */
 async function send(textArg, opts = {}) {
@@ -599,7 +625,7 @@ async function send(textArg, opts = {}) {
   // 发送期间禁止重复点击，避免连点产生多轮请求
   busy = true;
   btn.disabled = true;
-  btn.textContent = "正在写";              // ★ 不带省略号
+  btn.textContent = "正在写";              // 不带省略号
 
   const wait = showWaiting(estimatedMs(text));
   try { announce("小Y 正在写"); } catch (e) { /* 播报失败不影响对话 */ }
@@ -607,9 +633,10 @@ async function send(textArg, opts = {}) {
   let reply = "";
   let crisis = "";
   let resources = [];
+  let suggest = {};
   let errMsg = "";
   let live = null;                    // 正在「长」的那条气泡
-  // ⚠️ `slice(0, -1)` 去掉刚 push 进去的**这一条用户消息**：
+  // `slice(0, -1)` 去掉刚 push 进去的**这一条用户消息**：
   //    后端 `messages = [system, *history[-10:], {"role":"user","message": text}]`
   //    会自己再补一条，history 里带着就会把同一句话连说两遍。
   //    再 `.slice(-API_HISTORY)` 只送最近十条 —— 更早的留在本地就够。
@@ -623,9 +650,10 @@ async function send(textArg, opts = {}) {
     reply = String(got.reply || "").trim();
     crisis = String(got.crisis || "");
     resources = Array.isArray(got.resources) ? got.resources : [];
+    suggest = (got.suggest && typeof got.suggest === "object") ? got.suggest : {};
   } catch (e) {
     // 流没接上（或中途断）：有半截就丢掉，退回一次性接口重新拿一份完整的。
-    // ★ 宁可多花一次调用，也不要把半句话留在屏幕上 —— 那比慢更糟。
+    // 优先多花一次调用，也不要把半句话留在屏幕上 —— 那比慢更糟。
     if (live) { live.discard(); live = null; }
     if (e && e.noRetry) {
       errMsg = String(e.message || "");
@@ -638,6 +666,7 @@ async function send(textArg, opts = {}) {
         reply = String(data.reply || "").trim();
         crisis = String(data.crisis || "");
         resources = Array.isArray(data.resources) ? data.resources : [];
+        suggest = (data.suggest && typeof data.suggest === "object") ? data.suggest : {};
       } catch (e2) {
         errMsg = String((e2 && e2.message) || "");
       } finally {
@@ -650,25 +679,25 @@ async function send(textArg, opts = {}) {
     busy = false;
     btn.disabled = false;
     btn.textContent = "发送";
-    // 说完一句通常还要接着说 —— 焦点留在输入框，别让用户再去点一下
+    // 说完一句通常还要接着说 —— 焦点留在输入框，不要让用户再去点一下
     if (input) { try { input.focus(); } catch (e) { /* 焦点失败不影响对话 */ } }
   }
 
   // 流式那条已经显示在屏幕上了：就地定稿（走 tidyReply、必要时挂求助卡、落盘）
   if (live) {
-    const node = live.finish(reply || live.text(), crisis, resources);
-    if (!crisis) redoRow(node);
+    const node = live.finish(reply || live.text(), crisis, resources, suggest);
+    if (!crisis && !(suggest && suggest.href)) redoRow(node);
     return;
   }
 
   if (reply) {
-    const node = addMsg("assistant", reply, { crisis, resources });
-    if (!crisis) redoRow(node);
+    const node = addMsg("assistant", reply, { crisis, resources, suggest });
+    if (!crisis && !(suggest && suggest.href)) redoRow(node);
     return;
   }
 
   // 429 的那句本来就是人话（「说得有点快，歇一会儿再说」），直接说出来，
-  // 别再盖一层兜底文案 —— 否则用户以为是自己说错了什么。
+  // 不要再盖一层兜底文案 —— 否则用户以为是自己说错了什么。
   if (/说得有点快|过于频繁|稍后再试/.test(errMsg)) {
     addMsg("assistant", errMsg);
     return;
@@ -751,10 +780,10 @@ async function retryLast(btn) {
   busy = true;
   btn.disabled = true;
   btn.textContent = "在换";
-  // 换的期间也别让用户再发一条 —— 两条回复会抢同一个位置
+  // 换的期间也不要让用户再发一条 —— 两条回复会抢同一个位置
   const sendBtn = document.getElementById("btn-send");
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "正在写"; }
-  // 换一句时别说「我在认真读你的话」—— 已经读过了，是重新说一次
+  // 换一句时不要说「我在认真读你的话」—— 已经读过了，是重新说一次
   const wait = showWaiting(estimatedMs(text), "我换个说法，重新说一次。");
   const t0 = Date.now();
   try {
@@ -762,7 +791,7 @@ async function retryLast(btn) {
       method: "POST",
       body: {
         message: text,
-        // ★ 整段历史都带上：后台要用它验明 avoid 真的存在，再把这条回复摘掉。
+        // 整段历史都带上：后台要用它验明 avoid 真的存在，再把这条回复摘掉。
         //   只发前半段的话，avoid 会被当成"来路不明的文字"直接丢掉。
         history: chatHistory,
         avoid: last.content,
@@ -842,7 +871,7 @@ function autoGrow(el) {
    草稿：打了一半去接水、或误刷新，回来还在
    ------------------------------------------------------------
    这一页写的常常是不想被别人看见的话，草稿只存本机，发送/清空即删。
-   ⚠️ 只装在这一个用户的浏览器里；换设备不会有。
+   只装在这一个用户的浏览器里；换设备不会有。
    ------------------------------------------------------------ */
 let draftTimer = 0;
 
@@ -877,7 +906,7 @@ function clearChat() {
     toast("这页还没有对话", "ok");
     return;
   }
-  // ★ 说明白范围：只清本机显示。小Y 记住的内容、后台的会话统计都不受影响 ——
+  // 说明白范围：只清本机显示。小Y 记住的内容、后台的会话统计都不受影响 ——
   //   不说清楚，用户会以为「清空 = 全部删掉了」。
   if (!confirm("清空这页对话？\n\n只清除这台设备上的显示，小Y 记住的内容不会删除。")) return;
   chatHistory = [];
@@ -903,7 +932,7 @@ updateToBottom();          // 开局就在底部，按钮不该露出来
   if (toBottom) toBottom.addEventListener("click", scrollToLatest);
   if (box) box.addEventListener("scroll", updateToBottom, { passive: true });
   // 手机键盘弹起来时视口会矮一截，最新那句常被顶出可视区。
-  // 只在「本来就在底部」时跟着滚，别把正在往上翻的人拽回来。
+  // 只在「本来就在底部」时跟着滚，不要把正在往上翻的人拽回来。
   if (box && window.visualViewport) {
     window.visualViewport.addEventListener("resize", () => {
       if (nearBottom(box)) box.scrollTop = box.scrollHeight;
@@ -918,7 +947,7 @@ updateToBottom();          // 开局就在底部，按钮不该露出来
   });
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey) return;
-    // ★ 输入法还在选词（拼音没上屏）时，回车是「确认候选」，不是「发送」。
+    // 输入法还在选词（拼音没上屏）时，回车是「确认候选」，不是「发送」。
     //   不判断这个，打「今天」按回车就会把半截拼音发出去。
     if (e.isComposing || e.keyCode === 229) return;
     e.preventDefault();

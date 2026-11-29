@@ -13,7 +13,7 @@
      等于「重启即还原」，用户改动全白费；
   3. **演示账号被当成新用户**：登录就弹首次引导，一层遮罩盖住要讲的功能。
 
-★ 2026-11-24 起「账号」与「内容」分家：`seed_demo` **只建账号**，
+起「账号」与「内容」分家：`seed_demo` **只建账号**，
   示例课表/待办/失物等一律归 `SEED_DEMO_CONTENT`（默认关）。
   交付包装完应该只有两个空账号，不能带任何测试数据 —— 这条也在这里钉住。
 
@@ -149,7 +149,7 @@ with TestClient(app) as client:          # 进上下文才会跑 lifespan -> ini
     # 顺便把密码也改掉：重启后如果被按配置重写，这两种改动都会消失
     demo.hashed_password = hash_pwd("changed-by-user-1")
     # 再让用户自己排一门课：这是「重启不能覆盖用户数据」最直接的证据。
-    #   原先这条靠「示例课表 7 条还在」间接验证，现在账号里本来就没课
+    #   不能靠「示例课表 7 条还在」间接验证：账号里本来就没课，
     #   必须自己写一条进去才测得出来。
     _mon = date.today() - timedelta(days=date.today().weekday())
     db.add(Course(user_id=demo.id, date=_mon.isoformat(), type="course",

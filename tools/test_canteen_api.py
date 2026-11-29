@@ -17,7 +17,7 @@
 `overallScore = max(depression, anxiety)`（**取较大者，不是相加**），
 后端趋势接口必须同口径；两边不一致不会报错，只会让曲线和结果页对不上。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db —— 那个文件一旦出现在
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db —— 那个文件一旦出现在
    项目目录里，下次部署就会被推上线覆盖真实数据（这种情况出现过一次）。
 """
 from __future__ import annotations
@@ -215,17 +215,18 @@ with TestClient(app) as client:
     token = tok.get("token") or (tok.get("access_token") if isinstance(tok, dict) else None)
     check("注册并拿到 token", bool(token), json.dumps(tok, ensure_ascii=False)[:120])
     h = {"X-Campus-Token": token} if token else {}
-    client.post("/api/emotion/assess", json={"answers": [3, 3, 3, 3, 0, 0, 0, 0]}, headers=h)
+    client.post("/api/emotion/assess", json={"scale": "phq-full",
+                                             "answers": [3] * 9 + [0] * 7}, headers=h)
     r = client.get("/api/emotion/trend?days=30", headers=h)
     check("GET /api/emotion/trend 200", r.status_code == 200, str(r.status_code))
     d = r.json()
-    check("maxScore = 12（与前端 QUIZ_DIM_MAX 一致）", d.get("maxScore") == 12, str(d.get("maxScore")))
+    check("maxScore = 27（16 题版抑郁满分）", d.get("maxScore") == 27, str(d.get("maxScore")))
     check("count >= 1", (d.get("count") or 0) >= 1, str(d.get("count")))
     p = (d.get("points") or [{}])[0]
     check("★ overall = max(抑郁, 焦虑)（不是相加）",
           p.get("overall") == max(p.get("depression", -1), p.get("anxiety", -1)),
           json.dumps(p, ensure_ascii=False))
-    check("抑郁维度 = 12（前 4 题全 3 分）", p.get("depression") == 12, str(p.get("depression")))
+    check("抑郁维度 = 27（前 9 题全 3 分）", p.get("depression") == 27, str(p.get("depression")))
     check("at 是带 Z 的 ISO 时间（前端才能按本地时区还原日期）",
           str(p.get("at", "")).endswith("Z"), str(p.get("at")))
     check("★ days 有上限（防全表扫描）", client.get("/api/emotion/trend?days=99999", headers=h)

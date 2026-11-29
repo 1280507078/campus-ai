@@ -8,7 +8,7 @@
 学生问食堂，有四种问法，四种答法都是**模板**（不调模型）。模板最容易在
 改动中悄悄退化，所以这里逐条钉住：
 
-1. **点名一家** → 只报这一家，按楼层；36 个档口不能少成 30 个；
+1. **点名一家** → 只报这一家，按楼层；档口数要与 JSON 一致，不能少；
 2. **点名 + 品类** → 只报这一家里对得上的，不许把别家的混进来；
 3. **只点品类** → 报「哪家、几楼、叫什么」，至少要出现两家；
 4. **点名但这家没有** → 指到有的那家（比只说"没有"有用）；
@@ -18,11 +18,12 @@
 7. **分类不乱**：「食堂在哪」仍是位置、「食堂怎么走」仍是路线、
    「有没有麻辣烫」是食堂 —— 顺序错了就会答成"楼名表里没有麻辣烫"。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
-⚠️ 向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -31,6 +32,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
+
+# 档口数从 JSON 现算，不写死 —— 采集回来补几家，测试不该跟着红一次。
+#   钉的是"回答里有这个数、没漏档口"，不是"永远是 36 家"。
+_DATA = json.loads((BACKEND / "data" / "canteens.json").read_text(encoding="utf-8"))
+_STALLS = {c["key"]: len(c.get("stalls") or []) for c in _DATA["canteens"]}
+
+
+def n_stalls(key: str) -> int:
+    return _STALLS[key]
 
 _TMP_DB = Path(tempfile.gettempdir()) / f"campus_canteen_test_{os.getpid()}.db"
 if _TMP_DB.exists():
@@ -70,14 +80,16 @@ def main() -> int:
     print("\n① 点名一家：只报这一家，按楼层，档口数不能少")
     # ------------------------------------------------------------------
     a = reply("东区餐厅有什么档口")
-    check("报了东区 36 个档口", "36 个档口" in a, a.splitlines()[0][:40])
+    check(f"报了东区 {n_stalls('dongqu')} 个档口", f"{n_stalls('dongqu')} 个档口" in a,
+          a.splitlines()[0][:40])
     check("按楼层分组（2 楼与 6 楼都在）", "2 楼：" in a and "6 楼：" in a)
     check("没有把别家混进来", "五期餐厅" not in a and "创四小镇" not in a)
     check("档口带门头品类", "塔斯汀中国汉堡（中国汉堡）" in a)
     check("指向食堂页（有实拍）", "食堂」页" in a)
 
     b = reply("创四小镇有什么吃")
-    check("创四小镇 10 个档口", "10 个档口" in b, b.splitlines()[0][:30])
+    check(f"创四小镇 {n_stalls('chuangsi')} 个档口", f"{n_stalls('chuangsi')} 个档口" in b,
+          b.splitlines()[0][:30])
     check("单层食堂不写「1 楼」", "1 楼" not in b)
     check("单层也带上档口名", "1點點" in b)
 
@@ -149,7 +161,7 @@ def main() -> int:
     k = reply("学校有几个食堂")
     check("5 家都在", all(n in k for n in ("东区餐厅", "西区餐厅", "五期餐厅", "六期餐厅", "创四小镇")))
     check("带楼层数", "7 层" in k)
-    check("带档口数", "36 个档口" in k)
+    check("带档口数", f"{n_stalls('dongqu')} 个档口" in k)
     check("带代表品类", "中国汉堡" in k)
     check("教了怎么继续问", "东区餐厅有什么" in k and "有没有麻辣烫" in k)
 
@@ -222,7 +234,7 @@ def main() -> int:
     dong = {reply("东区随便挑一家").splitlines()[0] for _ in range(8)}
     check("「东区随便挑一家」只出东区", all("东区餐厅" in x for x in dong), str(list(dong)[:2]))
 
-    # 吃 / 喝要分开：说吃别给饮品，说喝别给馄饨
+    # 吃 / 喝要分开：说吃不要给饮品，说喝不要给馄饨
     food = [reply("随便吃点").splitlines()[0] for _ in range(10)]
     check("「随便吃点」不给纯饮品档口", all("饮品" not in x for x in food), str(food[:2]))
     drink = [reply("随便喝点什么").splitlines()[0] for _ in range(8)]
@@ -310,7 +322,7 @@ def main() -> int:
     check("夜宵不会拿一杯奶茶/饮料当饭",
           all("饮品" not in x and "饮料" not in x for x in late), str(late[:2]))
 
-    # 原话里点了「早饭」时，按原话走，不受当前钟点影响
+    # 原文里点了「早饭」时，按原文走，不受当前钟点影响
     ask_bf = _canteen_reply(db, "早饭随便吃点", now=datetime(2026, 11, 16, 12, 30)).splitlines()[0]
     check("中午问「早饭」仍按早餐挑", bool(BF.search(ask_bf)), ask_bf)
 
@@ -322,16 +334,18 @@ def main() -> int:
     # ------------------------------------------------------------------
     print("\n⑨ 点名某家 + 问某一顿：只给这一顿的，别铺全清单")
     # ------------------------------------------------------------------
-    # 需求原文：「创四小镇早饭吃什么」原先会把 10 个档口全列出来 ——
+    # 「创四小镇早饭吃什么」若把整家食堂的档口全列出来 ——
     # 早上八点给一份麻辣烫清单，比不答还糟。
     hit_bf = _canteen_reply(db, "东区餐厅早饭吃什么",
                             now=datetime(2026, 11, 16, 8, 10))
     check("点名有早餐档的食堂 → 只列早餐档",
           "早饭" in hit_bf and "包子" in hit_bf, hit_bf.splitlines()[0][:40])
-    check("点名某家问早饭时不铺全部档口（不出现「36 个档口」）",
-          "36 个档口" not in hit_bf)
+    check("点名某家问早饭时不铺全部档口",
+          f"{n_stalls('dongqu')} 个档口" not in hit_bf)
 
-    miss_bf = _canteen_reply(db, "创四小镇早饭吃什么",
+    # 创四 补了「小糖沙拉煎饼」——有早饭档了，这条改用西区
+    #   （门头全是烧腊/套餐/汉堡/拉面，没有早饭），断言的是"没有就如实说"。
+    miss_bf = _canteen_reply(db, "西区餐厅早饭吃什么",
                              now=datetime(2026, 11, 16, 8, 10))
     check("★ 点名没有早餐档的食堂 → 如实说门头上没写",
           "没有写" in miss_bf and "早饭" in miss_bf, miss_bf.splitlines()[0][:50])
@@ -347,10 +361,10 @@ def main() -> int:
 
     plain = _canteen_reply(db, "东区餐厅有什么", now=datetime(2026, 11, 16, 12, 10))
     check("「东区餐厅有什么」仍是完整清单（不该被当前钟点裁掉）",
-          "36 个档口" in plain, plain.splitlines()[0][:40])
+          f"{n_stalls('dongqu')} 个档口" in plain, plain.splitlines()[0][:40])
     check("「有什么吃的」也不裁（只认明确顿次词）",
-          "36 个档口" in _canteen_reply(db, "东区餐厅有什么吃的",
-                                        now=datetime(2026, 11, 16, 12, 10)))
+          f"{n_stalls('dongqu')} 个档口" in _canteen_reply(db, "东区餐厅有什么吃的",
+                                                           now=datetime(2026, 11, 16, 12, 10)))
 
     night = _canteen_reply(db, "六期餐厅夜宵吃什么",
                            now=datetime(2026, 11, 16, 22, 10))

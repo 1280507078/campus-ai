@@ -21,7 +21,7 @@
 这三条都不需要真连数据库就能测：`_ddl_for()` 是纯函数，
 `get_engine()` 只建引擎不连库（create_engine 是懒连接）。
 
-⚠️ 不碰 backend/campus_ai.db，也不需要本机装 MySQL。
+不碰 backend/campus_ai.db，也不需要本机装 MySQL。
 """
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ check("init_db 用的是 _is_fresh_db", "was_empty = _is_fresh_db()" in src)
 print("\n③ MySQL 引擎参数：pool_recycle + utf8mb4")
 # 不能真的 create_engine：那会 import pymysql，而测试解释器
 #   （versions\3.13.12）里没有这个可选驱动 —— 全量测试会整条红。
-#   改成拦截 create_engine，只验证「我们传了什么」。
+#   所以拦截 create_engine，只验证传进去的参数。
 _old_engine, _old_url = D._engine, settings.DATABASE_URL
 _old_ce = D.create_engine
 _calls: list[dict] = []
@@ -124,6 +124,53 @@ finally:
     probe = ROOT / "backend" / "_dialect_probe.db"
     if probe.exists():
         probe.unlink()
+
+print("\n⑤ SQLite 连接参数：WAL / 同步级别 / 页缓存 / 池子")
+# 这一组是**性能与并发**的契约，不测就挡不住「顺手改回去」：
+#   · journal_mode 回到 delete → 写事务阻塞所有读（16 线程实测 p50 62ms → 87ms）；
+#   · synchronous 回到 FULL → 每次提交多一次 fsync；
+#   · 池子回到 5+10 → 32 线程时排队等连接（吞吐 373 → 303 rps）。
+# 用探针库而不是 campus_ai.db：这些是持久属性，测完要能干净删掉。
+_probe = ROOT / "backend" / "_pragma_probe.db"
+try:
+    D._engine = None
+    settings.DATABASE_URL = "sqlite:///" + str(_probe)
+    e4 = D.get_engine()
+    check("池子是 QueuePool", type(e4.pool).__name__ == "QueuePool", type(e4.pool).__name__)
+    check("池子放宽容量（≥20）", int(getattr(e4.pool, "size", lambda: 0)()) >= 20,
+          str(getattr(e4.pool, "size", lambda: 0)()))
+    check("SQLite 关掉 pool_pre_ping（没有网络，探活纯浪费）",
+          e4.pool._pre_ping is False, str(e4.pool._pre_ping))
+    with e4.connect() as _c:
+        mode = _c.exec_driver_sql("PRAGMA journal_mode").scalar()
+        sync = _c.exec_driver_sql("PRAGMA synchronous").scalar()
+        cache = _c.exec_driver_sql("PRAGMA cache_size").scalar()
+        busy = _c.exec_driver_sql("PRAGMA busy_timeout").scalar()
+        temp = _c.exec_driver_sql("PRAGMA temp_store").scalar()
+    check("journal_mode=wal（读写不互相阻塞）", str(mode).lower() == "wal", str(mode))
+    check("synchronous=1/NORMAL（WAL 下少一次 fsync）", int(sync) == 1, str(sync))
+    check("cache_size=-8000（8MB 页缓存）", int(cache) == -8000, str(cache))
+    check("busy_timeout=5000（等锁而不是立刻报错）", int(busy) == 5000, str(busy))
+    check("temp_store=MEMORY", int(temp) == 2, str(temp))
+    # checkpoint 是「备份前把 WAL 并回主库」用的，不能抛
+    D.sqlite_checkpoint()
+    check("sqlite_checkpoint() 不抛异常", True)
+    check("探针库真的落了盘", _probe.exists())
+finally:
+    try:
+        if D._engine is not None:
+            D._engine.dispose()
+    except Exception:                                       # noqa: BLE001
+        pass
+    D._engine = _old_engine
+    settings.DATABASE_URL = _old_url
+    for suffix in ("", "-wal", "-shm"):
+        f = Path(str(_probe) + suffix)
+        if f.exists():
+            try:
+                f.unlink()
+            except OSError:
+                pass
 
 ok = sum(1 for _, p, _ in results if p)
 print("\n" + "=" * 56)

@@ -13,8 +13,8 @@
      · 首页今日卡片（today-card.js）
      · 日程提醒页（planner-reminder.js）
      · 学业规划开场简报（planner-plan.js）
-   全都调它。原先这三处各自写 `c.date === 今天`，用户看到的就是
-   「今天 6 节、明天 0 节」，提醒也一条都不响。
+   全都调它。三处各写 `c.date === 今天` 时，用户看到的就是
+   「今天 6 节、明天 0 节」，提醒也不会响。
 
    为什么放在 common.js 而不是 planner-core.js：首页 index.html 只引
    common.js；把 core 引到首页会把整套课表初始化（requireAuth /
@@ -75,10 +75,10 @@ function weekdayOf(iso) {
 
  @param {*} raw 原始周次串（如 "2-3,6-8周(全部) 19周(全部)"）
  @returns {{weeks: number[], all: boolean, parsed: boolean}}
-   all=true   -> 「每周都上」（weeks 为空或认不出）
-   parsed     -> 是否至少解析出了一个数字（用于提示，不用于隐藏）
+   all=true -> 「每周都上」（weeks 为空或认不出）
+   parsed -> 是否至少解析出了一个数字（用于提示，不用于隐藏）
 
- 兜底原则：**宁可不隐藏，也不要误隐藏**。
+ 兜底原则：**优先不隐藏，避免误隐藏**。
     认不出任何数字时一律 all=true（当每周都上），
     绝不返回空集合去把课程藏起来 —— 用户找不到课比多显示一门课严重得多。
 */
@@ -282,7 +282,7 @@ let toastTimer = null;
 
 /**
  * 底部提示条。
- * @param {string} msg            提示文案
+ * @param {string} msg 提示文案
  * @param {"info"|"ok"|"error"} [kind] 类型，决定图标与配色
  * @returns {void}
  */
@@ -332,10 +332,10 @@ function announce(msg) {
 }
 
 /* ============================================================
-   全屏看图（2026-11-23）
+   全屏看图
    ------------------------------------------------------------
-   失物招领的缩略图以前是 <a target="_blank">：手机上跳出 App、回来还得
-   重新找那条启事，图片本身也只有 104px 看不清。这里做成页内灯箱 ——
+   缩略图若用 <a target="_blank">，手机上会跳出 App、回来还得重新找那条
+   启事，图片本身也只有 104px，看不清。这里做成页内灯箱 ——
    点缩略图打开原图，Esc / 点背景关，← → 翻多张。
    DOM 只在第一次调用时建一次，挂在 body 末尾（层级比详情小窗高）。
    ============================================================ */
@@ -365,7 +365,7 @@ function _lbEnsure() {
     `<button class="lf-lb-prev" type="button" aria-label="上一张">‹</button>` +
     `<button class="lf-lb-next" type="button" aria-label="下一张">›</button>` +
     `<p class="lf-lb-count" aria-live="polite"></p>`;
-  // ★ 大图用 createElement 建，不写进 innerHTML：
+  // 大图用 createElement 建，不写进 innerHTML：
   //   ① src 来自上传接口的 URL，走 DOM 属性赋值少一层字符串拼接；
   //   ② 全站约定「静态页面里不放 img 标签」（装饰图走 CSS 背景），
   //      test_theme_guide.mjs 会扫 common.js 的标签字面量 —— 写模板串会直接亮红。
@@ -415,7 +415,7 @@ function openLightbox(urls, start = 0) {
   _lbFrom = document.activeElement;
   _lbShow(start);
   box.hidden = false;
-  _lbOverflow = document.body.style.overflow;   // 可能已经压在详情小窗下面，别把它解开
+  _lbOverflow = document.body.style.overflow;   // 可能已压在详情小窗下面，不解开
   document.body.style.overflow = "hidden";
   const x = /** @type {HTMLElement|null} */ (box.querySelector(".lf-lb-x"));
   if (x) x.focus();
@@ -436,7 +436,7 @@ document.addEventListener("keydown", (ev) => {
   if (!_lb || _lb.hidden) return;
   if (ev.key === "Escape") {
     ev.preventDefault();
-    // 灯箱常常压在详情小窗上面：这一下 Esc 只关灯箱，别把下面的小窗一起关了
+    // 灯箱通常位于详情小窗上层：这次 Esc 只关灯箱，不关闭下层小窗
     ev.stopImmediatePropagation();
     closeLightbox();
     return;
@@ -451,7 +451,7 @@ document.addEventListener("keydown", (ev) => {
    项目里有几处是「div / span + onclick」拼出来的按钮：时间表格子里的「＋」、
    地图点位 chip、测评选项、弹窗关闭。它们本来就 Tab 不到 —— 纯键盘用户
    根本用不了这些功能。
-   与其逐个改成 <button>（CSS 与内联样式都要跟着动、容易改坏），不如在这里
+   与其逐个换成 <button>（CSS 与内联样式都要跟着动、容易改坏），不如在这里
    补一层：元素标了 role="button" / role="link" 且可聚焦时，
    Enter 与空格就等价于点击 —— 直接复用原来的 onclick，不重复实现一遍逻辑。
    ============================================================ */
@@ -481,7 +481,7 @@ bindKeyboardActivation();
    为什么放在 common.js：顶栏是 renderTopbar() 统一注入的，
    把开关做进顶栏，就不用每个页面各自接线。
 
-   ⚠️ 持久化键 `theme` 是**浏览器级偏好**，不是账号数据 ——
+   持久化键 `theme` 是**浏览器级偏好**，不是账号数据 ——
       所以它**不在** clearUserScopedData() 的清理名单里：
       换账号 / 退出登录之后，用户选的还是自己那套主题。
    ============================================================ */
@@ -536,20 +536,15 @@ function applyTheme(setting) {
 }
 
 /**
- * 主题切换的过渡：整页快照交叉淡化（View Transition，550ms）。
+ * 主题切换过渡：整页快照交叉淡化（View Transition，550ms）。
  *
- * 不做这一步就是**硬切**：深色 ↔ 白天时整屏白闪一下，眼睛很难受
- * （需求原文：「切换主题我要缓慢的变化，太快了眼睛会难受」）。
+ * 以整页快照做画面级混合，背景与文字按同一进度变化。逐元素加颜色 transition
+ * 时，深色主题的 font-weight / letter-spacing 会触发重排，文字颜色的过渡被
+ * 反复重置，中间帧可能出现深底深字。
  *
- * ⚠️ 别退回「给所有元素加颜色 transition」那条路：实测背景 0.6s 变完、
- *    文字只走 10%，中间几帧是「深底 + 深灰字」，比硬切更糟（深色主题
- *    改了 font-weight / letter-spacing，重排会把文字颜色的过渡反复重置）。
- *    快照是**画面级**混合，文字和背景永远同一进度。
+ * 不支持 View Transition 的浏览器（如 Firefox）直接切换，不做过渡。
  *
- * ⚠️ 没有 View Transition 的浏览器（Firefox）直接切，不做任何过渡 ——
- *    宁可瞬切，也不要那种看不清的中间态。
- *
- * @param {() => void} fn 真正改主题的动作（含按钮文字同步）
+ * @param {() => void} fn 应用主题的动作（含按钮文字同步）
  * @returns {void}
  */
 function fadeTheme(fn) {
@@ -563,7 +558,7 @@ function fadeTheme(fn) {
   let ran = false;
   try {
     const vt = start.call(document, () => { ran = true; fn(); });
-    // finished 在动画结束（或被跳过）时结算；下一帧再摘类，别和最后一帧抢
+    // finished 在动画结束（或被跳过）时结算；下一帧再摘类，避免与最后一帧冲突
     vt.finished.then(
       () => requestAnimationFrame(() => root.classList.remove("theme-vt")),
       () => root.classList.remove("theme-vt"),
@@ -706,7 +701,7 @@ function mountThemeSwitch() {
   /* 无障碍：这个菜单对外声明的是 `role="listbox"`，那就得按 listbox 的规矩来 ——
      方向键在选项间移动、Home/End 跳到首尾。只有 Tab 的话，
      读屏用户听到"列表框"却按不动，是个空承诺。
-     ⚠️ 不抢 Tab：选项仍是普通按钮，Tab 也能走 —— 两套并存比"只留一套"稳，
+     不抢 Tab：选项仍是普通按钮，Tab 也能走 —— 两套并存比"只留一套"稳，
         不会因为某个浏览器/读屏组合不转发方向键就把人卡死。 */
   menu.addEventListener("keydown", (e) => {
     if (menu.hidden) return;
@@ -722,7 +717,7 @@ function mountThemeSwitch() {
     e.preventDefault();
     list[next].focus();
   });
-  // 打开时把焦点送到当前选中的那一项（方向键语义），别让人再从按钮 Tab 一遍
+  // 打开时把焦点送到当前选中的那一项（方向键语义），避免再从按钮 Tab 一遍
   btn.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" || !menu.hidden) return;
     e.preventDefault();
@@ -754,7 +749,7 @@ function mountThemeSwitch() {
    ## 目标识别（为什么不是一句 querySelector）
 
      · **同一个功能在不同页面是不同的控件**：首页是功能卡，课表页是「导入时间表」，
-       情绪页是输入框，地图页是目的地输入框。指错地方比不指更糟 ——
+       情绪页是输入框，地图页是目的地输入框。指错位置比不指更差 ——
        用户会以为被指着的那个按钮就是「学业规划」。
        所以按「当前页锚点 → 功能卡 → 顶栏入口」三级查找（见 GUIDE_ANCHORS）。
      · 只认**真的看得见**的元素：`display:none`、`hidden`、宽高为 0 的一律跳过。
@@ -789,7 +784,7 @@ const GUIDE_TRIES = [320, 900, 1800, 3200, 5000];
 /**
  * 管理端这种「主体要等接口」的页面，多等一会儿。
  * 在 `#ad-body` 取消 hidden 之前弹，五步会退化成「数据（指顶栏）+ 反馈 + 主题 + 账号」——
- * 趋势那一步指不到（元素 0×0），而「数据」也指不到 KPI 行。宁可晚几秒，也别弹半套。
+ * 趋势那一步指不到（元素 0×0），而「数据」也指不到 KPI 行。优先等齐再弹，不弹半套。
  */
 const GUIDE_READY_TRIES = [320, 900, 1800, 3200, 5000, 8000, 12000, 16000];
 
@@ -811,7 +806,7 @@ function guideSeenKey() {
 /**
  * @returns {boolean} 服务端有明确答案（true/false）就用它；拿不到字段时才看本机标记。
  *   隐私模式下 localStorage 写不进，用 sessionStorage 兜底 ——
- *   宁可本会话只看一次，也不要新用户一次都看不到。
+ *   优先保证新用户至少看到一次，即使本会话只看一次。
  */
 function guideDone() {
   const u = getUser();
@@ -860,10 +855,10 @@ function guideSteps(page) {
     // 数据大屏：五步都落在大屏自己的区块上
     if (page === "admin") {
       return [
-        { key: "admin-data", sel: "#ad-kpis", alt: 'nav a[href="admin.html"]',
+        { key: "admin-data", sel: "#ad-kpis", alt: 'nav a[href="admin-data.html"]',
           title: "数据总览",
           text: "注册用户、7 天活跃、课程、测评、对话、反馈八个数都在这儿，每 10 秒自动刷新；口径不含管理员账号。" },
-        { key: "admin-trend", sel: '[data-guide="admin-trend"]', alt: 'nav a[href="admin.html"]',
+        { key: "admin-trend", sel: '[data-guide="admin-trend"]', alt: 'nav a[href="admin-data.html"]',
           title: "趋势与分布",
           text: "近 7 天走势看使用节奏，右边几张图分别是反馈类型、用户构成、待办完成率和情绪均值。" },
         { key: "feedback", sel: 'nav a[href="admin-feedback.html"]',
@@ -878,18 +873,18 @@ function guideSteps(page) {
       ];
     }
     /* 管理员主页（登录第一屏）：讲「进门先干什么」。
-       2026-11-18 之前这一套还是数据大屏的文案，而管理员登录落的是主页 ——
-       五个锚点里四个在主页上不存在，整份引导退化成只指顶栏。 */
+       管理员登录落的是主页，锚点必须在这页上；沿用数据大屏的锚点时，
+       五个里有四个不存在，引导会退化成只指顶栏。 */
     return [
       { key: "admin-overview", sel: "#ah-stats", alt: 'nav a[href="admin-home.html"]',
         title: "主页概览",
         text: "进门先看这四个数：注册用户、近 7 天新增、反馈待回复、启事待审核；后两个是待办量，每张卡下面都写了一句口径。" },
-      { key: "admin-entries", sel: "#ah-body .features", alt: 'nav a[href="admin.html"]',
+      { key: "admin-entries", sel: "#ah-body .features", alt: 'nav a[href="admin-data.html"]',
         title: "三个入口",
         text: "数据看全站曲线，反馈一条条回复，失物招领审核通过后才上公告板；有待办时卡片右上角会挂角标。" },
-      { key: "admin-trend", sel: "#ah-trend", alt: 'nav a[href="admin.html"]',
-        title: "近 7 天",
-        text: "三条迷你曲线看最近的使用节奏，最右是今天；想细看就点「完整数据」进数据大屏。" },
+      { key: "admin-trend", sel: "#ah-trend", alt: 'nav a[href="admin-data.html"]',
+        title: "近 24 小时",
+        text: "三条迷你柱看最近 24 小时的请求量、响应峰值和模型降级次数，最右是当前小时。" },
       { key: "theme", sel: "#theme-switch .theme-btn",
         title: "主题",
         text: "白天 / 护眼 / 黑夜三套配色，随手可换，选择会一直记住。" },
@@ -907,7 +902,7 @@ function guideSteps(page) {
       text: "先给自己记一个今天的心情，想说话时再打开 AI 陪伴；情绪测评也在这一栏。" },
     { key: "map", sel: ".feature.map", alt: 'nav a[href="nav.html"]',
       title: "天气与地图",
-      text: "走的是校园自己的步道网，不用绕出校门；食堂档口也在这一栏。" },
+      text: "走的是校园自己的步道网，不用绕出校门；食堂档口、失物招领也在这一栏。" },
     { key: "theme", sel: "#theme-switch .theme-btn",
       title: "主题",
       text: "白天 / 护眼 / 黑夜三套配色，随手可换，选择会一直记住。" },
@@ -937,7 +932,7 @@ const GUIDE_PAGES = {
   "account.html": "account",
   "feedback.html": "feedback",
   "admin-home.html": "admin-home",
-  "admin.html": "admin",
+  "admin-data.html": "admin",
   "admin-feedback.html": "admin-feedback",
 };
 
@@ -1137,7 +1132,7 @@ function showGuide(active) {
     else if (e.key === "ArrowLeft") { e.preventDefault(); prev(); }
   }
 
-  /* ⚠️ 引导弹在「刚登录的那一屏」，而这一屏的元素正在跑入场动画（rise-in），
+  /* 引导弹在「刚登录的那一屏」，而这一屏的元素正在跑入场动画（rise-in），
      目标位置每帧都在变。只量一次的话，光圈会停在按钮"原来该在"的位置，
      看起来就是没框住。所以前 0.9 秒逐帧跟一遍，之后交给 resize / scroll。
      另外用 ResizeObserver 兜住「图片 / 列表晚一步撑开」的尺寸变化 ——
@@ -1185,7 +1180,7 @@ function showGuide(active) {
     pop.querySelector(".guide-skip").addEventListener("click", finish);
     pop.querySelector(".guide-prev").addEventListener("click", prev);
     pop.querySelector(".guide-next").addEventListener("click", next);
-    // 顶部渐变进度条（样式在 .guide-pop::before）
+    // 顶部渐变进度条（样式在 .guide-pop:before）
     pop.style.setProperty("--p", Math.round(((idx + 1) / steps.length) * 100) + "%");
     reveal();
     placeAndFollow();
@@ -1228,9 +1223,9 @@ function maybeShowGuide(active) {
 
   /* 目标可能比顶栏晚出现（地图、测评清单、列表都由接口或脚本渲染）。
      多试几次；全都指不到就把标记留着 —— 这一屏确实没东西可指
-     （空白页 / 还在加载），下一页再走一遍，别让新用户永远错过。
+     （空白页 / 还在加载），下一页再走一遍，避免新用户错过。
      管理端尤其慢：`#ad-body` 要等 /api/admin/stats 回来才取消 hidden。
-     ⚠️ 只有 showGuide() 真的画出来才消费标记。 */
+     只有 showGuide() 真的画出来才消费标记。 */
   clearGuideTimers();
   const page = guidePageKey(active);
   const ready = GUIDE_READY[page];
@@ -1272,19 +1267,19 @@ async function _probeBase(candidate) {
   // 注意：不能用根路径「/」来判断，因为前端静态服务器对 / 也返回 200，
   // 会把前端自己误认成后端。必须打一个只有后端才有的接口。
   // 这里用 /api/ping：公开端点，必定 200，且静态服务器上没有这个路径。
-  // （早期用 /api/auth/me，未登录返回 401，控制台会留下红色报错，演示时容易被误认为出错。）
+  // （不用 /api/auth/me：未登录返回 401，控制台会留下红色报错，演示时容易被误认为出错。）
   const url = candidate.replace(/\/+$/, "") + "/ping";
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 1200);
-    // ⚠️ 必须带 cache: "no-store" 和时间戳破缓存。
+    // 必须带 cache: "no-store" 和时间戳破缓存。
     //
     // 为什么：这个请求的唯一职责就是**问后端「你是哪一版」**。
     // 如果它被浏览器 HTTP 缓存命中，拿到的就是**上次那个后端**的回答 ——
     // 于是「换了新包、页面却仍显示旧构建号」，而且不管重开多少次都一样，
     // 因为缓存没失效。真实事故：用户换了包，页脚一直显示更早的构建号，
-    // 一度被误判成「没换包成功」，其实是这个探测请求被缓存了。
-    // 判断版本的东西绝不能走缓存 —— 宁可不缓存，也不要一个可能是错的答案。
+    // 该请求曾被缓存，导致误判为「没换包成功」。
+    // 版本判断不能走缓存：不缓存优于返回可能错误的答案。
     const res = await fetch(url + "?t=" + Date.now(), {
       signal: ctl.signal,
       cache: "no-store",
@@ -1314,9 +1309,9 @@ async function resolveApiBase() {
     //   0) 【同源 /api】最优先 —— 这是本项目**默认部署方式**（前端由后端托管在 /app 下）。
     //      页面 http://IP:8000/app/nav.html 的后端就是 http://IP:8000/api，
     //      同源同端口，不该再去猜端口。放在最前面 = 一次命中、零探测延迟。
-    //      注意点：原来没有这一项，上来就挨个试 8000~8005，每个最多等 1200ms；
+    //      没有这一项时会挨个试 8000~8005，每个最多等 1200ms；
     //      首页的天气是「页面加载即请求」，一旦探测排在后面就会迟迟拿不到数据，
-    //      用户看到的是「暂时拿不到天气」——其实后端好端端地开着。
+    //      用户看到的是「暂时拿不到天气」，而后端实际正常运行。
     //   1) 再试「跟当前页面同主机」的默认端口 —— 兼容前后端分开跑（前端 5500）的老方式，
     //      手机访问时会优先命中电脑的局域网地址（不能用 localhost，那是手机自己）。
     //   2) 最后试 config.js 推导出的地址（启动脚本可能已注入实际端口）。
@@ -1331,7 +1326,7 @@ async function resolveApiBase() {
     // 端口候选用**稀疏采样**，不是从 8000 挨个数到 8020。
     //
     // 为什么：启动脚本在 8000 被占用时会一直 +1 试到 8020（见 start-windows.bat
-    // 的 :portcheck）。所以真实端口完全可能落在 8006~8020 区间 —— 早期这里只列到
+    // 的 :portcheck）。所以真实端口完全可能落在 8006~8020 区间 —— 只列到
     // 8005，一旦真落到 8009，所有候选全部落空，页面就永远连不上后端。
     // 但也不能真的列 21 个：_probeBase 每个最多等 1200ms，
     // 21 个全失败最坏要 25 秒，用户会以为页面卡死了。
@@ -1365,7 +1360,7 @@ async function resolveApiBase() {
 /**
  * 统一接口调用：自动带 token，返回 JSON；网络失败抛出便于页面兜底。
  * 后端返回的 detail 已在服务端转为中文，这里只做兜底保证不会漏出英文。
- * @param {string} path                相对 CONFIG.API_BASE 的路径
+ * @param {string} path 相对 CONFIG.API_BASE 的路径
  * @param {{method?: string, headers?: Record<string,string>, body?: any,
  *          soft401?: boolean}} [opts]
  *   `soft401`：登录失效时**不要**直接跳登录页，而是抛出带 `.status/.reason`
@@ -1376,7 +1371,7 @@ async function api(path, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
   const token = getToken();
   if (token) {
-    // ★ 两个头都发，别只发 Authorization。
+    // 两个头都发，不只发 Authorization。
     //
     // 公网部署后，托管平台的网关会**改写 / 注入 Authorization 头**：后端拿到的
     // 永远不是发的那个值，于是所有需要登录的接口一律 401，前端只能弹
@@ -1392,6 +1387,11 @@ async function api(path, opts = {}) {
 
   const base = await resolveApiBase();
   const method = opts.method || "GET";
+  /* 请求体的**文本形态**只算一次：fetch 用它，离线队列也存它。
+     若在这里各算一遍，队列重放时可能因为对象被改过而发出不同的内容。 */
+  const bodyText = opts.body
+    ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body))
+    : undefined;
 
   // GET 是「读数据」，幂等，可以放心自动重试一次 ——
   // 校门口 / 教学楼里信号抖一下，第一次 fetch 直接抛错是常事，
@@ -1404,13 +1404,13 @@ async function api(path, opts = {}) {
       res = await fetch(base + path, {
         method,
         headers,
-        // ★ 所有接口响应都不许进浏览器缓存：这些数据全是
+        // 所有接口响应都不许进浏览器缓存：这些数据全是
         //   按用户、按当下算的（课表、待办、失物列表），一旦被缓存命中，
         //   用户会看到「刚保存的没生效 / 刚删的还在」，刷新也不管用 ——
-        //   和当初 /api/ping 被缓存导致「换了包还显示旧构建号」是同一类问题。
+        //   与「/api/ping 被缓存导致换了包还显示旧构建号」是同一类问题。
         //   这些请求本来就是几百毫秒的本地调用，不缓存没有性能代价。
         cache: "no-store",
-        body: opts.body ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body)) : undefined,
+        body: bodyText,
       });
       break;   // 成功拿到响应（不管状态码），跳出重试
     } catch (err) {
@@ -1419,7 +1419,31 @@ async function api(path, opts = {}) {
         await new Promise(r => setTimeout(r, 600));   // 稍等再试，别立刻猛打
         continue;
       }
-      throw new Error("无法连接服务器，请确认后端已启动（看后台那个黑色窗口）");
+      // 离线写队列：只接**待办**的写操作（新建 / 勾选 / 改期 / 删除）。
+      //   登录、反馈、失物不入队：它们需要即时反馈，排队重放会造成
+      //   「以为没发出去，过一会儿又发出去了」这种更难解释的状态。
+      if (method !== "GET" && /^\/todo(\/|$)/.test(path)
+          && typeof oqEnqueue === "function") {
+        try {
+          await oqEnqueue({ path, method, body: bodyText });
+          toast("网络不稳定，这次修改已排队，联网后自动保存", "info");
+          return { queued: true, offline: true };
+        } catch (_) { /* 队列也写不进去（隐私模式）→ 照常报错 */ }
+      }
+      // 断网读：白名单里的 GET 用上一次成功的结果顶上。
+      //   只在两次都失败之后才走这里 —— 有网时永远读实时数据。
+      if (method === "GET" && orCacheable(path) && typeof orGet === "function") {
+        const hit = await orGet(path);
+        if (hit) {
+          const now = Date.now();
+          if (now - _orToastAt > 60000) {
+            _orToastAt = now;
+            toast(`当前离线，显示 ${hit.time} 缓存的数据`, "info");
+          }
+          try { return JSON.parse(hit.text); } catch (_) { /* 坏数据：按断网报错 */ }
+        }
+      }
+      throw new Error("连不上服务器：如果刚启动，等几秒再试；一直这样就把页面刷新一次");
     }
   }
 
@@ -1429,17 +1453,17 @@ async function api(path, opts = {}) {
   // 登录接口本身也会返回 401（密码错误），那种情况必须把后端的中文原因透出来，
   // 否则用户会看到「登录已过期」这种莫名其妙的提示。
   if (res.status === 401 && token) {
-    // ★ 后端用响应头 X-Auth-Reason: account_deleted 区分两种 401：
+    // 后端用响应头 X-Auth-Reason: account_deleted 区分两种 401：
     //     · 账号被注销 -> 数据已删干净，重新注册即可（反复重登没有意义）
     //     · token 过期 -> 重新登录就能接上
-    //   以前一律提示「登录状态已过期」，用户注销完再打开页面会以为系统坏了；
+    //   一律提示「登录状态已过期」时，注销后再打开页面会以为系统坏了；
     //   数据大屏更是只看到一句「取数失败」，不知道账号已经不存在。
     const detail = String((data && data.detail) || "");
     const deleted = res.headers.get("X-Auth-Reason") === "account_deleted" ||
                     /注销|已被删除|不存在/.test(detail);
     const reason = deleted ? "deleted" : "expired";
 
-    // ★ 只有当「被拒的就是当前这枚 token」时才清登录态。
+    // 只有当「被拒的就是当前这枚 token」时才清登录态。
     //   改密码会让旧 token 立刻失效（后端的 token_version 机制），同一个浏览器
     //   另一个标签页还在用旧 token 轮询；它收到 401 时会把**刚换上的新 token**
     //   一起清掉，用户表现为「改完密码又被踢回登录页」。
@@ -1473,11 +1497,15 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     throw new Error(toChineseError(data, res.status));
   }
+  // 读缓存：成功就顺手存一份，断网时顶上。不 await —— 写缓存不能拖慢请求。
+  if (method === "GET" && orCacheable(path) && typeof orPut === "function") {
+    try { orPut(path, JSON.stringify(data)); } catch (_) { /* 忽略 */ }
+  }
   return data;
 }
 
 /**
- * 流式接口：按 SSE 一行行读，边读边回调（2026-11-24）。
+ * 流式接口：按 SSE 一行行读，边读边回调。
  *
  * 与 `api()` 的分工：`api()` 等整包 JSON，适合几十毫秒的读；计划生成要 20~40 秒，
  * 中间必须能显示「Agent 在干什么」，所以单独一个读流的入口。
@@ -1519,7 +1547,7 @@ async function apiStream(path, opts = {}) {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && token) {
-      // 只清「被拒的就是当前这枚 token」的情况，别把另一个标签页刚换上的新 token 一起清掉
+      // 只清「被拒的就是当前这枚 token」的情况，不要清掉另一个标签页刚换上的新 token
       if (getToken() === token) {
         clearToken();
         try { sessionStorage.setItem("login_msg", "登录状态已过期，请重新登录"); } catch { /* 忽略 */ }
@@ -1599,7 +1627,7 @@ function toChineseError(data, status) {
     429: "操作过于频繁，请稍后再试",
     500: "服务器开小差了，请稍后重试",
     502: "服务暂时不可用，请稍后重试",
-    // ★ 503 / 504 单独给一句人话：线上网关约 60 秒就断连，
+    // 503 / 504 单独给一句人话：线上网关约 60 秒就断连，
     //   AI 规划跑太久时用户看到的是「操作失败」，完全猜不到是「太慢了」。
     //   504 那句还要告诉用户「再点一次通常会快很多」—— 因为第二次往往命中缓存/短路径，
     //   同一句请求第一次 63 秒超时、第二次 22 秒就成功了。
@@ -1626,7 +1654,7 @@ function requireAuth() {
  * 路径会互相打架。sessionStorage 只活在当前标签页，登录回来就清掉，
  * 语义干净。
  *
- * ⚠️ 只记「可安全回跳」的页面：登录页自己、扫码确认页不能记（否则登录
+ * 只记「可安全回跳」的页面：登录页自己、扫码确认页不能记（否则登录
  *    成功又跳回登录页，死循环）。地址里带 `?to=` 的地图/课程跳转也照记，
  *    因为那正是「从哪来就回哪去」要保留的上下文。
  */
@@ -1666,7 +1694,7 @@ function consumeReturnPath() {
   // 页面里那句「请先登录」的提示永远显示不出来，用户只会一脸茫然
   // 地被弹到登录页，也丢掉了 URL 里的票据参数（登录回来就接不上了）。
   if (page === "scan-confirm.html") return;
-  // ★ 找回密码页也一样：忘了密码的人**必然是未登录**的。
+  // 找回密码页也一样：忘了密码的人**必然是未登录**的。
   //   不放行的话，点「忘记密码」会先被弹回登录页 —— 这一页永远打不开。
   if (page === "forgot.html") return;
   if (window.__ALLOW_GUEST__) return;                // 显式放行的页面
@@ -1696,38 +1724,54 @@ function initialOf(user) {
 /**
  * 注入顶部导航（带登录态）。
  *
- * ## 顶栏为什么只剩一个「学习规划」
+ * ## 顶栏只放一个「学业规划」入口，直达时间表页（planner.html）
  *
- * 历史演进（三版，每版都是因为上一版的实际体验不够好）：
- *   1. 「学业规划」做悬停下拉菜单（课表 / 日程提醒 / 学业规划）
- *      -> 多一次交互：鼠标要悬停、手机窄屏下菜单被平铺，点进去还得再挑。
- *   2. 改成三个一级平铺项（课表、日程提醒、学业规划）
- *      -> 顶栏被占掉三格，把「情绪陪伴 / 地图导航」挤到边上；
- *         而这三个子页其实是**同一件事的三个视图**，平铺在顶栏会让人
- *         误以为它们是三个并列的功能模块。
- *   3. 现在：顶栏只留**一个**「学习规划」，直接指向课表页（planner.html）。
- *      课表是这三者里最高频的入口，所以点击就直达，不再多一层。
- *      另外两个子页（日程提醒 / 学业规划）的入口下移到**页面内的胶囊条**
- *      （见各页的 .subnav-row），去了课表页就能顺手切过去，功能一个没少。
+ * 时间表 / 日程提醒 / 学业规划是**同一件事的三个视图**：
+ *   · 平铺成三项会让人以为是三个并列的功能模块，还把「情绪陪伴 / 地图导航」
+ *     挤到边上；
+ *   · 做成悬停下拉则多一次交互，手机窄屏下菜单还会被摊平。
+ * 三者里时间表最高频，所以顶栏一项直达；另外两个入口放在页面内的胶囊条
+ * （各页的 .subnav-row），从时间表页即可切换，功能不受影响。
  *
- * ⚠️ `active` 取值全部继续接受：timetable / reminder / plan / planner 都会
- *    点亮同一个「学习规划」项 —— 它们在用户眼里本就是同一块功能。
+ * `active` 取值全部继续接受：timetable / reminder / plan / planner 都会
+ *    点亮同一个「学业规划」项 —— 它们在用户眼里本就是同一块功能。
  *    `planner` 是历史别名，等价于 timetable。
  *
  * @param {"home"|"timetable"|"reminder"|"plan"|"planner"|"emotion"|"map"} active
  * @returns {void}
  */
+/* 管理端页面的文件名单。
+ *
+ * 这里必须是**完整名单**，不能再用正则逐个枚举。
+ *    之前的写法是 `admin(?:-home|-feedback|-lostfound)?\.html`，
+ *    数据页从 admin.html 改名成 admin-data.html 之后没跟上 —— 于是数据页被
+ *    认成**用户页**：顶栏换成用户那四项（主页 / 学业规划 / 情绪陪伴 / 地图导航），
+ *    「← 返回主页」也指向用户欢迎页。线上截图发现（管理员看着自己的后台，
+ *    顶栏却是用户的）。
+ *    `tools/test_admin_api.py` 会拿磁盘上真实的 admin*.html 和这份名单对账，
+ *    以后新增或改名管理页，漏改这里会直接红。
+ */
+const ADMIN_PAGES = ["admin.html", "admin-home.html", "admin-data.html",
+                     "admin-feedback.html", "admin-lostfound.html"];
+
+/** 当前地址是不是管理端页面（只看文件名，不管查询串）。 */
+function isAdminPagePath(path) {
+  const name = String(path || "").split("/").pop().toLowerCase();
+  return ADMIN_PAGES.includes(name);
+}
+
 function renderTopbar(active) {
   const user = getUser();
-  // ★ 记下"当前在哪个视角"：管理页记 admin，其它页面记 user。
+  // 记下"当前在哪个视角"：管理页记 admin，其它页面记 user。
   //   个人页那张「切换视图」卡片靠它决定写"进入用户视图"还是"进入管理员视图" ——
   //   URL 上看不出来人是从哪边点进来的（account.html 两边是同一个地址）。
+  const isAdminPage = isAdminPagePath(location.pathname);
   try {
     const path = location.pathname;
-    if (/(?:^|\/)admin(?:-home|-feedback|-lostfound)?\.html$/.test(path)) {
+    if (isAdminPage) {
       localStorage.setItem("adminView", "admin");
     } else if (!/(?:^|\/)(?:account|login)\.html$/.test(path)) {
-      // ⚠️ 个人页（account.html）**自己不写**这个标记：它两边共用同一个地址，
+      // 个人页（account.html）**自己不写**这个标记：它两边共用同一个地址，
       //   写一次就会把"从管理视角点进来"这件事抹掉，卡片永远翻不回去（出现过）。
       localStorage.setItem("adminView", "user");
     }
@@ -1737,36 +1781,36 @@ function renderTopbar(active) {
   const plannerOn = PLANNER_KEYS.includes(active);
   const isAdmin = !!(user && user.is_admin);
 
-  /* ★ 当前**视角**（2026-11-18 需求原文：「回到的是管理员的主页，
-   *   在用户视图的才是回到用户视图的主页」）。
-   *   adminView 就在上面刚写过，所以这里读到的是「这一页属于哪一边」：
-   *     · 管理页  -> admin
-   *     · 其它页  -> user（管理员点「进入用户视图」后逛的每一页都落在这里）
-   *   于是同一个管理员在两个视角里看到的是两套顶栏：
+  /* 当前**视角**由 `adminView` 决定，管理端与用户视图各一套顶栏。
+   *   该值在上面刚写过，因此这里读到的是「这一页属于哪一边」：
+   *     · 管理页 -> admin
+   *     · 其它页 -> user（管理员点「进入用户视图」后逛的每一页都落在这里）
+   *   同一个管理员在两个视角里看到两套顶栏：
    *     管理视角：主页 / 数据 / 反馈 / 失物招领（主页 -> admin-home.html）
    *     用户视角：主页 / 学业规划 / 情绪陪伴 / 地图导航（主页 -> index.html?view=user）
-   *   ⚠️ 别只按 is_admin 判断 —— 那样管理员在用户视图里点「主页」会被送回后台，
-   *      等于「看两眼就被赶走」。
+   *   不能只按 is_admin 判断：那样管理员在用户视图里点「主页」会被送回后台。
    */
   let viewMode = "admin";
   try { viewMode = localStorage.getItem("adminView") || "admin"; } catch { /* 隐私模式：按管理视角 */ }
-  const inUserView = isAdmin && viewMode === "user";
+  /* `&& !isAdminPage`：管理页永远走管理视角，哪怕 localStorage 里还留着
+     user（隐私模式写不进去、或标签页还开着改名前的旧状态）。页面身份优先于标记。 */
+  const inUserView = isAdmin && viewMode === "user" && !isAdminPage;
   const showAdminNav = isAdmin && !inUserView;
   const homeHref = inUserView ? "index.html?view=user" : "index.html";
 
-  /* ★★ 管理员的顶栏只有管理自己的几页，不出现用户的入口。
+  /* 管理员的顶栏只有管理自己的几页，不出现用户的入口。
    *
-   *   原话：「管理员顶栏有反馈，数据」「这些管理员不需要，这些是给用户看的」
-   *   ——「主页 / 学习规划 / 情绪陪伴 / 地图导航」是**用户**的四个入口。
-   *   管理员的入口：主页 / 数据 / 反馈 / 失物招领（2026-11-18 起）。
+   *   原文：「管理员顶栏有反馈，数据」「这些管理员不需要，这些是给用户看的」
+   *   ——「主页 / 学业规划 / 情绪陪伴 / 地图导航」是**用户**的四个入口。
+   *   管理员的入口：主页 / 数据 / 反馈 / 失物招领（起）。
    *
-   *   ⚠️ 用户顶栏仍然是 4 项（红线：不加第 5 个）—— 这里只是按身份**二选一**，
+   *   用户顶栏仍然是 4 项（红线：不加第 5 个）—— 这里只是按身份**二选一**，
    *      不是往用户那一排里塞东西。管理员的项数不受那条红线约束：
    *      后台的页面本来就该在这里找得到，藏起来反而只能靠记地址。
    */
-  /* ★ 当前所在的那一项要能被读屏念出来。
-     以前只有 `.active` 这个视觉类名 —— 明眼人看得出「这页高亮」，
-     读屏用户听到的四个链接完全一样，没法判断自己在哪一页。 */
+  /* 当前所在的那一项要能被读屏念出来。
+     只给 `.active` 视觉类名时，明眼人看得出「这页高亮」，
+     读屏用户听到的四个链接完全一样，无法判断自己在哪一页。 */
   const at = (on) => (on ? ' aria-current="page"' : "");
 
   const NAV_USER = `
@@ -1774,19 +1818,18 @@ function renderTopbar(active) {
       <a href="planner.html" class="${plannerOn ? 'active' : ''}"${at(plannerOn)}>学业规划</a>
       <a href="emotion-trend.html" class="${active === 'emotion' ? 'active' : ''}"${at(active === 'emotion')}>情绪陪伴</a>
       <a href="nav.html" class="${active === 'map' ? 'active' : ''}"${at(active === 'map')}>地图导航</a>`;
-  // ★ 管理员也有自己的**主页**（2026-11-18 用户要求：「管理员弄个主页」
-  //   「像用户主页一样弄」），第一项就是它 —— 进后台先看一眼全站怎么样，
+  // 管理员也有自己的**主页**，第一项就是它 —— 进后台先看一眼全站怎么样，
   //   再从主页进四个具体页面。
-  //     主页     -> admin-home.html       （概览 + 入口）
-  //     数据     -> admin.html             （ECharts 大屏）
-  //     反馈     -> admin-feedback.html    （收到的反馈 + 回复）
-  //     失物招领 -> admin-lostfound.html   （公告板审核）
-  //   ⚠️ 「反馈」不是 feedback.html、「失物招领」不是 lostfound.html ——
+  //     主页 -> admin-home.html （概览 + 入口）
+  //     数据 -> admin-data.html （ECharts 大屏）
+  //     反馈 -> admin-feedback.html （收到的反馈 + 回复）
+  //     失物招领 -> admin-lostfound.html （公告板审核）
+  //   「反馈」不是 feedback.html、「失物招领」不是 lostfound.html ——
   //      那两个是**用户**侧的页子，管理员点进去只能看到自己的视角。
-  //   ⚠️ 账号管理已整体删除（原话「账号管理页面不要了」），别再往回加。
+  //   不做账号管理：管理员只看全站、回学生的问题，逐个操作账号属于越权。
   const NAV_ADMIN = `
       <a href="admin-home.html" class="${active === 'admin-home' ? 'active' : ''}"${at(active === 'admin-home')}>主页</a>
-      <a href="admin.html" class="${active === 'admin' ? 'active' : ''}"${at(active === 'admin')}>实时数据</a>
+      <a href="admin-data.html" class="${active === 'admin' ? 'active' : ''}"${at(active === 'admin')}>数据看板</a>
       <a href="admin-feedback.html" class="${active === 'feedback' ? 'active' : ''}"${at(active === 'feedback')}>用户反馈</a>
       <a href="admin-lostfound.html" class="${active === 'lostfound' ? 'active' : ''}"${at(active === 'lostfound')}>失物招领</a>`;
 
@@ -1807,14 +1850,14 @@ function renderTopbar(active) {
               : `<a href="login.html">登录</a>`}
     </nav>`;
 
-  // ⚠️⚠️ 必须幂等：先删掉**已存在的**顶栏再插入新的。
+  // 必须幂等：先删掉**已存在的**顶栏再插入新的。
   //
   // 注意点（可见）：账号设置页改完昵称后，顶栏变成了**两条** ——
   // 上面一条是旧昵称、下面一条是新昵称，像页面被复制了一份。
   //
-  // 原因：改昵称成功后要刷新顶栏上的显示名，account.js 会再调一次
-  // `renderTopbar("account")`；而本函数原来是**无条件** document.body.prepend(bar)，
-  // 于是新旧两条并存。刷新显示名是对的，错在「插入」没把「旧的」清掉。
+  // 原因：改昵称成功后 account.js 会再调一次 `renderTopbar("account")`
+  // 刷新显示名；本函数若无条件 `document.body.prepend(bar)`，新旧两条会并存。
+  // 刷新显示名本身正确，问题在插入前没有清掉旧的。
   //
   // 所有现存的顶栏都带 .topbar 类，一并移除即可 ——
   // 用 querySelectorAll 而不是 querySelector，是为了把历史遗留的多余顶栏
@@ -1825,10 +1868,10 @@ function renderTopbar(active) {
   document.body.prepend(bar);
 
   /* 顶栏「滚动浮起」。
-     ⚠️ 只切换一个 class，class 里只有 box-shadow —— **绝不改高度**。
-        --topbar-h 是按顶栏实际高度实测的，改一点课表表头就会钻进顶栏底下
+     只切换一个 class，class 里只有 box-shadow —— **绝不改高度**。
+        --topbar-h 按顶栏实际高度测得，改动后课表表头会钻进顶栏底下
         （tools/test_timetable_freeze.mjs 会直接报错）。
-     ⚠️ 监听只绑一次：改昵称会再调 renderTopbar，重复绑会越滚越多。 */
+     监听只绑一次：改昵称会再调 renderTopbar，重复绑会越滚越多。 */
   const syncBarLift = () => bar.classList.toggle("is-scrolled", window.scrollY > 8);
   syncBarLift();
   if (!window.__campusBarLift) {
@@ -1847,11 +1890,11 @@ function renderTopbar(active) {
   skip.textContent = "跳到主要内容";
   document.body.prepend(skip);
 
-  /* ★ 光有 `href="#main"` 不够：`<main>` 本身不可聚焦，浏览器只把「顺序焦点起点」
+  /* 光有 `href="#main"` 不够：`<main>` 本身不可聚焦，浏览器只把「顺序焦点起点」
      挪过去（Chrome / Firefox 会，老 Safari 不一定），`activeElement` 仍停在 body ——
      读屏用户听不到任何"已经到了正文"的确认。给它 `tabindex="-1"` 再显式聚焦，
      三种浏览器行为才一致（GOV.UK 的 skip link 就是这么做的）。
-     ⚠️ 焦点落到整块 main 上时不要画焦点圈：那不是可操作控件，
+     焦点落到整块 main 上时不要画焦点圈：那不是可操作控件，
         画一个绕全页的框只会让人以为页面坏了（样式见 `#main:focus`）。 */
   const mainEl = document.getElementById("main");
   if (mainEl && !mainEl.hasAttribute("tabindex")) mainEl.setAttribute("tabindex", "-1");
@@ -1877,13 +1920,13 @@ function renderTopbar(active) {
   injectCampusDeco();
 }
 
-/* ★ 左下角的校园底图：全站共用一层，样式见 `.campus-deco`。
+/* 左下角的校园底图：全站共用一层，样式见 `.campus-deco`。
  *
  * index / login 的 HTML 里直接写了这一层，其余页面由这里补上 ——
  * 否则页面之间跳转时，背景一半有一半没有，看起来像两个站点。
  *
- * ⚠️ 幂等：首页与登录页本来就有，重复插入会让水印叠成两倍浓度。
- * ⚠️ 层叠：这一层是 fixed + z-index 0，正文容器靠
+ * 幂等：首页与登录页本来就有，重复插入会让水印叠成两倍浓度。
+ * 层叠：这一层是 fixed + z-index 0，正文容器靠
  *    `.campus-deco ~ .container` 提到 z-index 1，见 style.css。
  */
 function injectCampusDeco() {
@@ -1894,7 +1937,45 @@ function injectCampusDeco() {
   document.body.prepend(deco);
 }
 
-/* ★ 每个页面都放一个「← 返回主页」。
+/* 首屏之后再把「大图背景」挂上（命中 style.css 里的 `html.img-ready`）。
+ *
+ * 挂的是哪几张：首屏轮播的两张实景照片（桌面 260 KB、手机 93 KB）和每页
+ *   左下角那张装饰水印（113 KB）。三张都是 `background-image`，分别藏在
+ *   `opacity: 0` 的轮播层和 `aria-hidden` 的装饰层里 —— **用户看不见，
+ *   浏览器却照下不误**。限速实测（1.6 Mbps / 4× CPU）里，首页 LCP 是
+ *   3.9 秒，而 LCP 元素就是那张水印；把图挡掉后降到 1.8 秒。
+ *
+ * 时机：`load` 之后再等一次空闲（requestIdleCallback，1.5 秒兜底）。
+ *   · 不提前：提前了就是跟 CSS、字体、首屏接口抢带宽，等于没改；
+ *   · 也拖不久：用户在图还没挂上时就点轮播的话，`pointerdown` / `keydown`
+ *     的监听会立刻补上，切换动画里不会出现空图；
+ *   · 万一这段脚本没跑（老浏览器 / 脚本被拦），页面只是少一张水印和
+ *     两张「点了才看得到」的照片，正文一个字都不少。
+ */
+function scheduleHeavyArt() {
+  var root = document.documentElement;
+  if (!root || root.classList.contains("img-ready")) return;
+  var done = false;
+  function enable() {
+    if (done) return;
+    done = true;
+    root.classList.add("img-ready");
+  }
+  ["pointerdown", "keydown", "touchstart"].forEach(function (t) {
+    window.addEventListener(t, enable, { once: true, passive: true });
+  });
+  function idle() {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(enable, { timeout: 1500 });
+    } else {
+      setTimeout(enable, 300);
+    }
+  }
+  if (document.readyState === "complete") idle();
+  else window.addEventListener("load", idle, { once: true });
+}
+
+/* 每个页面都放一个「← 返回主页」。
  *
  * 为什么不靠顶栏就够了：顶栏确实有「主页」，但
  *   ① 课表 / 导航这类长页面要往上滑才看得到；
@@ -1903,27 +1984,24 @@ function injectCampusDeco() {
  * 为什么写在 common.js 而不是 17 个 html 各加一行：renderTopbar 是全站唯一的
  * 顶栏注入点，在这里补一次就全站生效，也不会漏页（漏一页比多一行更难发现）。
  *
- * ★★★ 返回目标跟着**当前视角**走，不是跟着身份走（2026-10-23 用户两次纠正）：
- *    · 管理视角（admin.html / admin-feedback.html）-> **不注入**（2026-11-17 去掉，
- *      顶栏已有「数据 · 反馈」，那颗按钮只会和页头抢位置）
+ * 返回目标跟着**当前视角**走，不跟着身份走：
+ *    · 管理视角（admin-data.html / admin-feedback.html）-> **不注入**
+ *      （顶栏已有「数据 · 反馈」，该按钮会与页头抢位置）
  *    · 用户视角（管理员点「进入用户视图」之后逛的每一页）-> **用户主页**
  *    · 普通用户 -> index.html
  *
- *   需求原文：「我是要管理员进入用户视图点返回主页返回的是用户的主页，而不是管理员的数据页面」。
- *   所以管理员在用户视图里点「返回主页」，就该落在用户那个欢迎页上继续看，
- *   不能一脚把用户踹回数据大屏 —— 那样等于「看两眼就被赶走」。
+ *   管理员在用户视图里点「返回主页」应落在用户欢迎页，而不是数据大屏。
  *
- *   ⚠️ 用户视角的目标要带 `?view=user`：index.html 开头那段 adminHome()
- *      会「管理员 + 没这个参数 -> replace 回 admin.html」，不带参数等于点完又被弹走，
- *      看起来像按钮没反应（这个问题上一版出现过）。
+ *   用户视角的目标要带 `?view=user`：index.html 开头的 adminHome()
+ *      会对「管理员 + 无此参数」执行 replace 回 admin-data.html，不带参数等于点完被弹走。
  *
- * ⚠️ 视角靠 localStorage 的 `adminView` 判断，它由 renderTopbar 在**调用本函数之前**写好，
- *    所以这里读到的永远是「当前这一页属于哪个视角」。别改成读 location.search ——
- *    只有 index.html 会带 ?view=user，从它点进 planner 就丢了。
+ * 视角靠 localStorage 的 `adminView` 判断，它由 renderTopbar 在调用本函数之前写好，
+ *    因此这里读到的是「当前页属于哪个视角」。不要改成读 location.search：
+ *    只有 index.html 会带 ?view=user，从它进入 planner 后就丢失了。
  *
- * ⚠️ 别在这条链上再写死 `href="index.html"`（account.html 页头原来就有一个，
- *    和这里注入的按钮并排出现，而且不带 ?view=user，管理员点了会被弹回数据大屏）。
- *    全站只留这一处，要改跳转改这里。
+ * 这条链上不要再写死 `href="index.html"`（account.html 页头曾有一处，
+ *    与这里注入的按钮并排出现，且不带 ?view=user，管理员点了会被弹回数据大屏）。
+ *    全站只留这一处，改跳转改这里。
  */
 function injectBackHome() {
   const page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
@@ -1932,12 +2010,13 @@ function injectBackHome() {
   // 当前视角：admin = 数据/反馈那一侧，user = 管理员点的「进入用户视图」
   let viewMode = "admin";
   try { viewMode = localStorage.getItem("adminView") || "admin"; } catch { /* 隐私模式：按管理视角 */ }
-  const inUserView = isAdmin && viewMode === "user";
+  // 管理页一律按管理视角算（与 renderTopbar 同一条判断，名单只维护一份）
+  const onAdminPage = isAdminPagePath(location.pathname);
+  const inUserView = isAdmin && viewMode === "user" && !onAdminPage;
 
-  /* ★ 管理视角**重新挂上**这颗按钮（需求原文「管理员的都没有返回主页」）。
-     2026-11-17 曾按「顶栏已有数据/反馈入口」去掉过一次，但管理页现在是三张
-     子页（数据 / 反馈 / 失物招领），从哪张回来都得先找顶栏 —— 一颗常驻的
-     「← 返回主页」比找顶栏快。落点是**管理员主页** admin-home.html，
+  /* 管理视角**也挂上**这颗按钮。
+     管理页有三张子页（数据 / 反馈 / 失物招领），从任意一张返回都要先找
+     顶栏；一颗常驻的「← 返回主页」比找顶栏快。落点是**管理员主页** admin-home.html，
      和顶栏第一项「主页」一致（不再指回数据大屏）。 */
   const home = isAdmin && !inUserView ? "admin-home.html"
     : inUserView ? "index.html?view=user"
@@ -1971,8 +2050,8 @@ if (document.readyState === "loading") {
  * 动态加载高德 JS API（需填入 CONFIG.AMAP_JS_KEY）。
  *
  * 加载的插件：
- *   · AMap.Walking      —— 步行路径规划（校外的起终点走它）
- *   · AMap.Geocoder     —— 逆地理编码
+ *   · AMap.Walking —— 步行路径规划（校外的起终点走它）
+ *   · AMap.Geocoder —— 逆地理编码
  *
  * @returns {Promise<any>} 解析为 window.AMap
  */
@@ -1998,9 +2077,9 @@ function loadAMap() {
    只负责「注册」，缓存策略在 sw.js 里。放 common.js 是因为每个页面
    都引它，注册一次全站生效，不用给 13 个页面各写一遍。
 
-   ⚠️ 只在 http/https 下注册：file:// 双击打开时 navigator.serviceWorker
+   只在 http/https 下注册：file:// 双击打开时 navigator.serviceWorker
       不存在（也不该有），直接跳过。
-   ⚠️ 只同源注册：sw.js 必须和页面同源，否则浏览器拒绝。
+   只同源注册：sw.js 必须和页面同源，否则浏览器拒绝。
    ============================================================ */
 (function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;   // 老浏览器 / file://
@@ -2031,16 +2110,16 @@ function loadAMap() {
 })();
 
 /* ============================================================
-   逐字晕开（2026-10-23 视觉升级）
+   逐字晕开（视觉升级）
    ------------------------------------------------------------
    为什么不逐字 setInterval 改 textContent：那样每加一个字都要重排一次布局，
    计划正文常上千字，会明显掉帧；而且中间态还会把标点顶到行首。
    这里一次性把文字拆成 <span class="ch">，每个 span 只做 opacity + blur
    的合成动画，主线程不参与，长文也顺。
 
-   ⚠️ 只给**新出现的**那条 AI 回复调用（调用方负责判断），别对整屏消息重跑：
+   只给**新出现的**那条 AI 回复调用（调用方负责判断），别对整屏消息重跑：
       重绘一次就重播一次，读起来像页面在抽搐。
-   ⚠️ 超过 ~800 字不做逐字（见下面的 step 收敛）：2000 字逐字要 20 秒，
+   超过 ~800 字不做逐字（见下面的 step 收敛）：2000 字逐字要 20 秒，
       用户不会等它"晕"完，直接看到一片模糊反而像坏了。
 
    @param {Element|null} el 目标气泡
@@ -2089,16 +2168,16 @@ function inkIn(el, opts) {
 }
 
 /* ============================================================
-   卡片光斑跟随指针（2026-10-23）
+   卡片光斑跟随指针
    ------------------------------------------------------------
    首页三张功能卡上本来有一团固定在右上角的柔光。这里让它跟着指针走：
    像用手电照一张贴纸，光斑落在哪儿、卡片就在哪儿"亮"一下。
 
    实现上只往卡片上写两个 CSS 变量（--mx / --my，百分比），
    **不动 DOM、不加节点** —— 首页卡片结构被测试盯着。
-   CSS 那边有兜底值 74% / 6%（就是原来的位置），所以：
-     · JS 没跑、脚本报错 -> 跟原来一模一样；
-     · 触屏没有"悬停"这回事 -> 直接 return，别再写变量；
+   CSS 兜底值 74% / 6%（默认位置），所以：
+     · JS 未执行、脚本报错 -> 与默认样式一致；
+     · 触屏没有"悬停"这回事 -> 直接 return，不再写变量；
      · prefers-reduced-motion -> 由 CSS 决定不动，这里照常写也没影响。
    指针移动的写入合并到一帧里做（rAF），连续滑动不会每像素重排一次。
    ============================================================ */
@@ -2208,7 +2287,7 @@ function inkIn(el, opts) {
       seen.add(el);
       if (el.matches && el.matches(NO_RV)) continue;
       if (el.closest(".map-layout, #map")) continue;
-      // 祖先已经在做渐入时别再套一层，否则同一块会连动两次
+      // 祖先已在做渐入时不再套一层，否则同一块会连动两次
       if (el.parentElement && el.parentElement.closest(".rv")) continue;
       var r = el.getBoundingClientRect();
       // 高度 0 = 还没显示（隐藏页签 / 空占位），标记后不再处理
@@ -2261,3 +2340,286 @@ function inkIn(el, opts) {
     boot();
   }
 })();
+
+/* ============================================================
+   离线写队列（只接待办的写操作）
+   ------------------------------------------------------------
+   教学楼 / 食堂角落信号差，勾一下待办直接报「无法连接服务器」，
+   用户只能记住「回去再点一次」，十有八九会忘。
+   这里把写请求连同方法、路径、请求体存进 IndexedDB，联网后按原顺序重放。
+
+   三条边界：
+   1. 只接 `/todo` 的写操作 —— 其它写操作需要即时反馈，不能悄悄排队；
+   2. 4xx 直接丢弃（请求本身有问题，重放多少次都一样），5xx / 网络错误保留；
+   3. 重放按入队顺序，遇到失败就停，避免后一条先于前一条生效。
+   ============================================================ */
+const OQ_DB = "campus-offline";
+const OQ_STORE = "writes";
+const OR_STORE = "reads";
+
+/* 读缓存：断网时至少能看到「上次打开时的课表 / 待办」。
+   - 只缓存**读接口**，写操作走上面的队列；
+   - 只缓存白名单里的路径（见 orCacheable），不把整个后台搬进 IndexedDB；
+   - 12 小时过期，最多 60 条：缓存是应急的，不是第二份数据库。 */
+const OR_TTL_MS = 12 * 60 * 60 * 1000;
+const OR_MAX = 60;
+const OR_PREFIX = [
+  "/timetable", "/todo", "/mood", "/assessment", "/canteen", "/map",
+  "/lostfound", "/feedback", "/admin/stats", "/admin/runtime", "/term",
+];
+var _orToastAt = 0;
+
+function orCacheable(path) {
+  var p = String(path || "");
+  for (var i = 0; i < OR_PREFIX.length; i++) {
+    if (p === OR_PREFIX[i] || p.indexOf(OR_PREFIX[i] + "/") === 0
+        || p.indexOf(OR_PREFIX[i] + "?") === 0) return true;
+  }
+  return false;
+}
+
+function oqOpen() {
+  return new Promise(function (resolve, reject) {
+    if (typeof indexedDB === "undefined") return reject(new Error("no-idb"));
+    /* 版本 2：写队列（writes）+ 读缓存（reads）。老库升上来时只补缺的 store，
+       已有写队列不受影响 —— 升级不能把没发出去的待办弄丢。 */
+    var req = indexedDB.open(OQ_DB, 2);
+    req.onupgradeneeded = function () {
+      var db = req.result;
+      if (!db.objectStoreNames.contains(OQ_STORE)) {
+        db.createObjectStore(OQ_STORE, { keyPath: "id", autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains(OR_STORE)) {
+        db.createObjectStore(OR_STORE, { keyPath: "path" });
+      }
+    };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+}
+
+/* 写一条读缓存。调用方**不要 await**：缓存失败不能拖慢正常请求。 */
+async function orPut(path, text) {
+  try {
+    var db = await oqOpen();
+    var now = Date.now();
+    await new Promise(function (resolve, reject) {
+      var tx = db.transaction(OR_STORE, "readwrite");
+      var store = tx.objectStore(OR_STORE);
+      store.put({ path: path, text: text, at: now });
+      /* 顺手清理：过期条目删掉；总量超上限时按时间删最旧的。
+         放在同一个事务里，避免并发写时清出个半截。 */
+      var all = store.getAll();
+      all.onsuccess = function () {
+        var rows = all.result || [];
+        rows.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+        rows.forEach(function (r, i) {
+          if (now - (r.at || 0) > OR_TTL_MS || i >= OR_MAX) store.delete(r.path);
+        });
+      };
+      tx.oncomplete = function () { db.close(); resolve(true); };
+      tx.onerror = function () { db.close(); reject(tx.error); };
+    });
+  } catch (_) { /* 隐私模式 / 配额满：不缓存，不影响这次请求 */ }
+}
+
+async function orGet(path) {
+  try {
+    var db = await oqOpen();
+    var row = await new Promise(function (resolve, reject) {
+      var tx = db.transaction(OR_STORE, "readonly");
+      var req = tx.objectStore(OR_STORE).get(path);
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { reject(req.error); };
+    });
+    db.close();
+    if (!row || !row.text) return null;
+    if (Date.now() - (row.at || 0) > OR_TTL_MS) return null;
+    var d = new Date(row.at || Date.now());
+    var p2 = function (n) { return String(n).padStart(2, "0"); };
+    return { text: row.text, at: row.at,
+             time: p2(d.getHours()) + ":" + p2(d.getMinutes()) };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function oqEnqueue(item) {
+  var db = await oqOpen();
+  return new Promise(function (resolve, reject) {
+    var tx = db.transaction(OQ_STORE, "readwrite");
+    var store = tx.objectStore(OQ_STORE);
+    var body = item.body || null;
+    /* 同一笔写操作只留一条：断网时连点两下，或在两个页面各点一次，
+       重放时会把两条都发出去，服务端就多出一条一模一样的待办。 */
+    var req = store.getAll();
+    req.onsuccess = function () {
+      var dup = (req.result || []).some(function (r) {
+        return r.path === item.path && r.method === item.method
+          && (r.body || null) === body;
+      });
+      if (!dup) {
+        store.add({ path: item.path, method: item.method, body: body, at: Date.now() });
+      }
+    };
+    tx.oncomplete = function () { db.close(); resolve(true); };
+    tx.onerror = function () { db.close(); reject(tx.error); };
+  });
+}
+
+async function oqAll() {
+  var db = await oqOpen();
+  return new Promise(function (resolve, reject) {
+    var tx = db.transaction(OQ_STORE, "readonly");
+    var req = tx.objectStore(OQ_STORE).getAll();
+    req.onsuccess = function () { db.close(); resolve(req.result || []); };
+    req.onerror = function () { db.close(); reject(req.error); };
+  });
+}
+
+async function oqDrop(id) {
+  var db = await oqOpen();
+  return new Promise(function (resolve) {
+    var tx = db.transaction(OQ_STORE, "readwrite");
+    tx.objectStore(OQ_STORE).delete(id);
+    tx.oncomplete = function () { db.close(); resolve(true); };
+    tx.onerror = function () { db.close(); resolve(false); };
+  });
+}
+
+async function oqCount() {
+  try { return (await oqAll()).length; } catch (_) { return 0; }
+}
+
+async function oqFlush() {
+  if (!navigator.onLine) return { ok: 0, left: await oqCount() };
+  var rows = [];
+  try { rows = await oqAll(); } catch (_) { return { ok: 0, left: 0 }; }
+  if (!rows.length) return { ok: 0, left: 0 };   // 队列空时不要每次都去解析 API 地址
+  var base = await resolveApiBase();
+  var ok = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var headers = { "Content-Type": "application/json" };
+    var token = getToken();
+    if (token) {
+      headers["X-Campus-Token"] = token;
+      headers["Authorization"] = "Bearer " + token;
+    }
+    try {
+      var res = await fetch(base + r.path, {
+        method: r.method, headers: headers, body: r.body || undefined, cache: "no-store",
+      });
+      if (res.status >= 400 && res.status < 500) { await oqDrop(r.id); continue; }
+      if (!res.ok) break;
+      await oqDrop(r.id);
+      ok += 1;
+    } catch (_) {
+      break;               // 还断着：保留这一条与它后面的，下次按序再来
+    }
+  }
+  return { ok: ok, left: await oqCount() };
+}
+
+// 测试（node vm）里没有 window / setInterval：只在浏览器环境挂这两处。
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("online", function () {
+    oqFlush().then(function (r) {
+      if (r.ok) toast("网络已恢复，补传 " + r.ok + " 条修改", "ok");
+    });
+  });
+}
+if (typeof setInterval === "function") {
+  setInterval(function () {
+    /* 页面在后台时不碰 IndexedDB：手机上切走之后还在每 30 秒开一次事务，
+       除了耗电没有任何收益。切回来由下面的 visibilitychange 补一次。 */
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (typeof navigator !== "undefined" && navigator.onLine) oqFlush();
+  }, 30000);
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (typeof navigator !== "undefined" && navigator.onLine) oqFlush();
+  });
+}
+
+/* ============================================================
+   待办删除的「补发」
+   ------------------------------------------------------------
+   待办页的删除带 6 秒撤销窗口：这 6 秒里服务端**还没动过**，
+   点「撤销」等于什么都没发生（course_id、「AI 记的」都原样留着）。
+   但窗口没走完就刷新 / 关标签页时，那次删除不能就这么丢 ——
+   否则用户下次进来会看到「明明删掉的那条又回来了」。
+
+   做法：待删的 id 同时写进 localStorage，任何一页加载时补发一次，
+   成功后清掉记录。**不依赖 pagehide**：实测卸载阶段的 fetch
+   （哪怕 keepalive）在渲染进程拆除时发不出去，写了也不生效。
+
+   什么时候该写、什么时候该清，由待办页（js/todo.js）负责；
+     这里只提供「记一笔 / 抹掉 / 补发」三个动作。
+   ============================================================ */
+var TODO_DEL_KEY = "todo_del_pending";
+
+/** @returns {number[]} 还没补发的待删 id（脏数据一律丢掉） */
+function todoDelPending() {
+  try {
+    var raw = localStorage.getItem(TODO_DEL_KEY);
+    var arr = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.map(function (x) { return Number(x); })
+      .filter(function (x) { return x > 0; });
+  } catch (e) {
+    return [];                       // 隐私模式 / 坏 JSON：当作没有
+  }
+}
+
+/** @param {number[]} ids */
+function todoDelMark(ids) {
+  try {
+    var cur = todoDelPending();
+    for (var i = 0; i < ids.length; i++) {
+      if (cur.indexOf(ids[i]) < 0) cur.push(ids[i]);
+    }
+    localStorage.setItem(TODO_DEL_KEY, JSON.stringify(cur));
+  } catch (e) { /* 存不下就算了：这一次的撤销窗口仍然有效 */ }
+}
+
+/** @param {number[]} ids */
+function todoDelUnmark(ids) {
+  try {
+    var left = todoDelPending().filter(function (x) { return ids.indexOf(x) < 0; });
+    if (left.length) localStorage.setItem(TODO_DEL_KEY, JSON.stringify(left));
+    else localStorage.removeItem(TODO_DEL_KEY);
+  } catch (e) { /* 忽略 */ }
+}
+
+/** 补发：一次批量删掉所有记着的 id；失败就留着，下次加载再试 */
+async function todoDelFlush() {
+  var ids = todoDelPending();
+  if (!ids.length) return { ok: 0 };
+  try {
+    await api("/todo/batch", { method: "POST", body: { ids: ids, action: "delete" } });
+    todoDelUnmark(ids);
+    return { ok: ids.length };
+  } catch (e) {
+    return { ok: 0 };
+  }
+}
+
+// 任何一页加载时补发一次（没登录就跳过：登录页不该发 /todo 请求）。
+// 待办页要等这次补发结束再决定「那几行还显示不显示」，所以把 Promise 留着。
+var todoDelFlushPromise = null;
+if (typeof window !== "undefined" && typeof getToken === "function" && getToken()) {
+  todoDelFlushPromise = Promise.resolve().then(function () { return todoDelFlush(); });
+}
+
+/* 全站统一在这里排「大图背景」的加载（与页面结构无关，登录页 / 管理页都覆盖）。
+   放在文件末尾：函数声明已提升，但真正合适的时机也是等本文件解析完。 */
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scheduleHeavyArt, { once: true });
+  } else {
+    scheduleHeavyArt();
+  }
+}

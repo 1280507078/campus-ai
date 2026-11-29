@@ -7,9 +7,9 @@
    学生看到的就是「手册里没写」，而手册里写着。
 
 2. **两条通道的接线**：向量不可用时必须落到字面通道（`mode="lexical"`），
-   向量可用时字面结果**只填空位、不插队**（排序是逐条实际运行调出来的）。
+   向量可用时字面结果**只填空位、不插队**（排序是逐条实测调出来的）。
 
-⚠️ 全程不连 Qdrant、不调模型：Qdrant 客户端与 `glm_embed` 都由本文件替换。
+全程不连 Qdrant、不调模型：Qdrant 客户端与 `glm_embed` 都由本文件替换。
    真连的话，本机 `.env` 里有真库、embedding 也可能欠费，结果不可复现。
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def main() -> int:
         check(f"「{q}」→《{want}》", got == want, got or "无命中")
 
     print("\n--- ② b 排序要落在**正文写着答案**的那一块 ---")
-    # 实际运行：问「寒假放到几号」，三块校历的篇头都带
+    # 实测：问「寒假放到几号」，三块校历的篇头都带
     #   「1/21 起放寒假」（篇头附在每一块上），纯 BM25 只能按长度决胜，
     #   于是《节假日》（元旦 ）排第一，模型答成
     #   「寒假从 开始」—— 差 20 天，还带着出处。
@@ -126,8 +126,10 @@ def main() -> int:
     class _Client:
         def __init__(self, pts):
             self._pts = pts
+            self.calls = 0               # 走没走网络，用计数来判断
 
         def query_points(self, **_kw):
+            self.calls += 1
             return _Resp(self._pts)
 
     _orig = (Q.get_qdrant, Q._ensure_collection, Q.is_configured, glm_mod.glm_embed)
@@ -173,7 +175,36 @@ def main() -> int:
         check("补位不重复正文",
               len({h["text"] for h in _mix}) == len(_mix))
 
-        print("\n--- ⑧ 未配置向量库仍返回 []（老契约不变）---")
+        print("\n--- ⑧ 同一句话问第二遍不再走网络（检索结果缓存）---")
+        # 单次 query_points 实测 413ms（本项目的 Qdrant 在澳洲），同一句话
+        #   重复问时这 400ms 就白等在 AI 首字前面。缓存只认「问句 + top_k +
+        #   门槛 + 维度」，语料/模型一变就由 reset 清掉。
+        Q.reset_docs_cache()
+        _cc = _Client([_Pt("图书馆开放时间：7:00-22:00。", 0.62)])
+        Q.get_qdrant = lambda: _cc
+        glm_mod.glm_embed = _has_vec
+        _r1 = _run(Q.search_docs("图书馆几点开门", top_k=4, dim=8))
+        _r2 = _run(Q.search_docs("图书馆几点开门", top_k=4, dim=8))
+        check("第一次走网络", _cc.calls == 1, str(_cc.calls))
+        check("第二次命中缓存，没有多发请求", _cc.calls == 1, str(_cc.calls))
+        check("两次结果一致", _r1 == _r2)
+        _r2[0]["text"] = "被下游改过"
+        _r3 = _run(Q.search_docs("图书馆几点开门", top_k=4, dim=8))
+        check("返回的是副本（下游改动不回流）", _r3[0]["text"] != "被下游改过")
+        _run(Q.search_docs("图书馆几点开门", top_k=3, dim=8))
+        check("top_k 不同不共用缓存", _cc.calls == 2, str(_cc.calls))
+
+        _miss0 = Q.docs_cache_stats()["miss"]
+        glm_mod.glm_embed = _no_vec
+        _run(Q.search_docs("宿舍报修找谁", top_k=4, dim=8))
+        _run(Q.search_docs("宿舍报修找谁", top_k=4, dim=8))
+        check("★ 降级结果不进缓存（否则一次 429 会粘十分钟）",
+              Q.docs_cache_stats()["miss"] - _miss0 >= 2,
+              str(Q.docs_cache_stats()["miss"] - _miss0))
+        Q.reset_docs_cache()
+        check("reset 后缓存为空", Q.docs_cache_stats()["size"] == 0)
+
+        print("\n--- ⑨ 未配置向量库仍返回 []（老契约不变）---")
         Q.is_configured = lambda: False
         check("未配置 → []", _run(Q.search_docs("休学需要什么材料")) == [])
     finally:

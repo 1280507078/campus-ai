@@ -2,8 +2,8 @@
 
 覆盖三类：
   1. 业务异常 HTTPException —— 已经是中文，原样返回
-  2. 参数校验失败 422      —— Pydantic 默认给 "String should have at least 6 characters" 这类英文
-  3. 未捕获的服务端异常    —— 默认返回 "Internal Server Error"，对用户毫无帮助
+  2. 参数校验失败 422 —— Pydantic 默认给 "String should have at least 6 characters" 这类英文
+  3. 未捕获的服务端异常 —— 默认返回 "Internal Server Error"，对用户毫无帮助
 """
 import logging
 import re
@@ -18,8 +18,8 @@ logger = logging.getLogger("campus-ai")
 # ---------- 字段中文名 ----------
 # 键是**请求体里的字段名**，所以同一个名字在不同接口里必须是同一种东西。
 #    「day」在心情接口里是**日期**（""），不是星期 —— 星期那个字段
-#    叫 `weekday`。原先这里写着 `"day": "星期"`，于是日期填错时用户收到的是
-#    「星期填写有误」：既指错了字段，也说不清错在哪（验证 ）。
+#    叫 `weekday`。这里写成「星期」时，日期填错会让用户收到「星期填写有误」：
+#    既指错了字段，也说不清错在哪。
 FIELD_NAMES = {
     "username": "用户名",
     "password": "密码",
@@ -59,18 +59,18 @@ FIELD_NAMES = {
 }
 
 # 自定义校验器（`field_validator` 里 `raise ValueError("…")`）的提示里有中文时，
-# 说明那是**作者写给用户看的**原话，直接用它（见 `_custom_msg`）。
+# 说明那是**作者写给用户看的**原文，直接用它（见 `_custom_msg`）。
 _CJK = re.compile(r"[\u4e00-\u9fa5]")
 
 # ---------- 校验错误类型 → 中文模板 ----------
 def _custom_msg(field: str, ctx: dict) -> str:
     """自定义校验器抛出的那句话，原样用。
 
-    ★ 2026-11-20：`PUT /emotion/mood` 传一个不认识的心情，前端拿到的是
+    `PUT /emotion/mood` 传一个不认识的心情，前端拿到的是
       「mood填写有误」—— 字段名是英文，错在哪也没说。而校验器里明明写着
       「未知的心情」「内容不能为空」「日期格式应为 YYYY-MM-DD」，
       那些是**作者特意写给用户看的**，被这条兜底整句吞掉了。
-      现在有中文就用原话；万一校验器给的是英文，才退回「字段填写有误」，
+      现在有中文就用原文；万一校验器给的是英文，才退回「字段填写有误」，
       不把英文抛给学生。
     """
     raw = ctx.get("error")

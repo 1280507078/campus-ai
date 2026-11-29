@@ -11,7 +11,7 @@
   B. .py/.js/.html/.css 等由认识 UTF-8 的工具读取，保持 UTF-8 即可，
      但要确认没有「非 UTF-8」的文件混进来。
 
-用法：  python3 tools/check_encoding.py      （在项目根目录执行）
+用法： python3 tools/check_encoding.py （在项目根目录执行）
 退出码： 0 = 通过，1 = 发现问题
 """
 import os

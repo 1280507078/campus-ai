@@ -4,21 +4,21 @@
 ------------------
 这个项目里「版本/构建号」出现在**很多**地方：
 
-    backend/build.txt            后端自报的构建号（/api/ping 直接读它）
-    frontend/*.html              js/css 的 ?v= 查询参数（破浏览器缓存）
-    start-windows.bat 横幅以     读的也是 backend/build.txt，不用改
-    包内结构.txt                 说明区里写的「本次更新（构建 xxx）」
+    backend/build.txt 后端自报的构建号（/api/ping 直接读它）
+    frontend/*.html js/css 的 ?v= 查询参数（破浏览器缓存）
+    start-windows.bat 横幅以 读的也是 backend/build.txt，不用改
+    包内结构.txt 说明区里写的「本次更新（构建 xxx）」
 
-真实结论：这些地方以前**全靠手改**。改漏一处就会出现「横幅说 h、接口说 g、
-前端资源还是旧 ?v=」，而构建号唯一的作用就是让人判断「我到底跑的是哪份代码」——
-它自己都对不上，排查就会变成猜谜。用户为此多折腾了好几轮。
+这些地方若靠手改，改漏一处就会出现「横幅说 h、接口说 g、前端资源还是旧 ?v=」，
+而构建号唯一的作用就是让人判断「我到底跑的是哪份代码」—— 它自己都对不上，
+排查就会变成猜谜。
 
 所以：构建号只在一个地方输入（本脚本的命令行参数），其余全部由脚本改写。
 
 用法
 ----
-    python tools/bump_build.py 2026-09-26-h      # 改成指定的构建号
-    python tools/bump_build.py --check           # 只检查各处是否一致
+    python tools/bump_build.py -h # 改成指定的构建号
+    python tools/bump_build.py --check # 只检查各处是否一致
 
 构建号的写法约定：`YYYY-MM-DD-x`，x 是当天的小写字母序号（a/b/c...）。
 26 个字母用完就接着写 aa / ab（按字母序，**不要跨日借号** —— 借号会让「今天改了几版」
@@ -48,7 +48,7 @@ V_RE = re.compile(r"\?v=[0-9a-zA-Z]+")
 
 
 def to_v(tag: str) -> str:
-    """2026-09-26-h -> 20260926h（前端缓存参数的历史写法）"""
+    """-h -> 20260926h（前端缓存参数的历史写法）"""
     return tag.replace("-", "")
 
 
@@ -160,7 +160,7 @@ def bump(tag: str) -> int:
     # 提示人工仍需同步的地方（脚本不擅自改：这些是叙述性文本）
     print()
     print("    还需人工确认（脚本不自动改，避免改坏文案）：")
-    print("      - README.md / 如何启动.md 里举例用到的构建号")
+    print("      - README.md 里举例用到的构建号")
     print()
     print("    然后用 tools/gen_structure.py 重新生成包内结构.txt。")
     return 0

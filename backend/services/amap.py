@@ -29,7 +29,7 @@ TIMEOUT = 10.0
 # 两边周期不一致时，前端看着"刚刷新"，拿到的却可能是后端 10 分钟前的旧值。
 WEATHER_TTL = 300.0
 # 缓存键来自请求参数（city_adcode），**必须有上限**：
-#   原先只增不删，脚本遍历 adcode 就能把这个 dict 塞到几万条常驻内存。
+#   只增不删时，脚本遍历 adcode 就能把这个 dict 塞到几万条常驻内存。
 WEATHER_CACHE_MAX = 200
 _weather_cache: dict = {}          # adcode -> (monotonic 时间戳, 结果 dict)
 _weather_inflight: dict = {}       # adcode -> asyncio.Task，冷启动时合并并发请求
@@ -62,9 +62,9 @@ async def amap_weather(city_adcode: str) -> dict:
         外加一个 "forecast" 键放未来 3 天预报列表。
         未配置或失败时返回 {}。
 
-    ★ 缓存只存**成功**结果：接口抖动一次就锁死 5 分钟空数据，
+    缓存只存**成功**结果：接口抖动一次就锁死 5 分钟空数据，
       用户会连问十遍都是「查不到」，比不缓存更糟。
-    ★ 并发的第一次请求会合并（single-flight）：页面同时发天气与首页卡片时，
+    并发的第一次请求会合并（single-flight）：页面同时发天气与首页卡片时，
       两路合并后共 2 次请求，不随调用方数量翻倍。
     """
     if not is_configured():

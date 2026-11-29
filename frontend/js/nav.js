@@ -8,7 +8,7 @@
    （比如「导航到图书馆自习」）。所以这两个概念要分清：
 
      课表相关（存课、识别截图、判断上课地点）-> BUILDINGS，只有 10 栋楼
-     地图展示 / 导航目的地                    -> POIS，见下方定义
+     地图展示 / 导航目的地 -> POIS，见下方定义
 
    POIS 会按 campus.js 里 PLACE_TYPES 的 `off: true` 过滤掉整类，
       当前关掉的是「院系场馆 / 停车场 / 校区 / 附属学校」——
@@ -36,7 +36,7 @@
 
    坐标系（WGS-84 与 GCJ-02 差约 587 米）不靠猜 UA，靠几何：两个候选谁离
    当前路线近就用谁（walkPickCoord）。精度差于 200 米的点直接丢弃 ——
-   宁可承认「这条算不出来」，也不给一个错的进度条。
+   优先承认「这条算不出来」，也不给错误的进度条。
 
    定位只在安全上下文（https / localhost）可用；手机走内网 http 时
       浏览器根本不给坐标，这时只提示原因，路线照常显示、照样能看着走。
@@ -60,13 +60,13 @@ let markerIndex = new Map();  // AMap.Marker -> 同类里的序号（决定标�
 let pinnedLabels = new Set(); // 被筛选逻辑「钉住」显示标签的标记（移开鼠标也不撤）
 /* 当前因为「鼠标悬停」而临时挂上标签的非教学楼标记。
    和 pinnedLabels 是两回事，别混：
-     pinnedLabels     —— 筛选逻辑主动保留的，不该被清理动作误撤
+     pinnedLabels —— 筛选逻辑主动保留的，不该被清理动作误撤
      hoverShownLabels —— 纯粹跟着鼠标走的临时标签，鼠标一离开就该消失
    用它才能做到「清理悬停残留时，不误伤常驻/筛选标签」。 */
 let hoverShownLabels = new Set();
 /* 为什么用外面的 Map 存点位，而不是 marker.setExtData()：
    高德的 setExtData(v) 是**整体覆盖**一个值，取的时候 getExtData() 不带键，
-   想存多个字段就得自己拼对象，很容易取错（第一版就因此把标签渲染成了 undefined）。
+   想存多个字段就得自己拼对象，很容易取错（拼错键会把标签渲染成 undefined）。
    挂在外面的 Map 里更直白，标记和点位的对应关系一眼可见。 */
 
 
@@ -104,7 +104,7 @@ async function initMap() {
     const AMap = await loadAMap();
     AMapLib = AMap;
     // zoom 17 + 校园中心：默认就落在校园上。
-    // 不给太大范围（原先用 16）是因为点位都在校园内，拉远了看不出楼与楼的关系。
+    // 不给太大范围（16 太远）是因为点位都在校园内，拉远了看不出楼与楼的关系。
     map = new AMap.Map("map", {
       zoom: 17, center: CAMPUS_CENTER,
       // 底图样式跟主题走（用户：黑夜的地图样式也做一下）——
@@ -121,7 +121,7 @@ async function initMap() {
     //
     // 标签策略（45 个点全带标签会糊成一片）：
     //   · 教学楼（10 个）—— **常驻**标签。用户最常去，光看圆点认不出哪栋是哪栋。
-    //   · 其他类型     —— 平时只有圆点（颜色表类型），**鼠标移上去才显示名字**；
+    //   · 其他类型 —— 平时只有圆点（颜色表类型），**鼠标移上去才显示名字**；
     //                     筛选后也一样（只保证圆点还在，标签仍然靠悬停）——
     //                     用户要的就是「地图上永远只有教学楼带字，别的别来挤」。
     markersByType = {};
@@ -170,19 +170,19 @@ async function initMap() {
     });
     // 清理「悬停残留」标签 —— 保证「鼠标不在这点上，名字就不该在」。
     //
-    // 为什么非要这一层（抓到的真 bug，不是防御性洁癖）：
+    // 为什么非要这一层：
     //   非教学楼的标签靠 marker 的 "mouseover" / "mouseout" 开关。
     //   但高德的 marker 事件**在边界情况下靠不住**：悬停一个点之后
     //   把鼠标移到地图空白处，mouseout **根本没触发**，那个标签就永久
-    //   留在地图上了（复现出来的是「外语系」）。之后再拖地图、滚轮缩放、
+    //   留在地图上了（例如「外语系」）。之后再拖地图、滚轮缩放、
     //   切换筛选，它都赖着不走 —— 滚两下地图，广告牌似的堆一片。
     //
     // 做法：不再指望 marker 的 mouseout，改为在**容器原生 DOM 事件**上兜底。
     //   浏览器给的原生事件是可靠的，高德那套事件系统是它自己的封装。
-    //     mousemove  —— 指针在地图上移动时，检查它是否还在那个标记的 DOM 上，
+    //     mousemove —— 指针在地图上移动时，检查它是否还在那个标记的 DOM 上，
     //                   不在就立刻收回。这是最直接、最可靠的一条。
     //     mouseleave —— 指针离开整个地图区域。
-    //     movestart / zoomstart —— 拖动、缩放的瞬间（指针这时必然已经离开了原先的点）。
+    //     movestart / zoomstart —— 拖动、缩放的瞬间（指针这时已经离开了那个点）。
     //
     // 只清 hoverShownLabels（悬停临时标签），绝不碰教学楼常驻标签和筛选钉标签。
     const sweepHoverLabels = () => {
@@ -254,17 +254,17 @@ async function initMap() {
 /* 造一个圆形小点当标记图标（内联 SVG，省一次图片请求）。
  用 data: URI 而不是图片文件，是为了让颜色能跟类型走。
 
- 原先这里的尺寸是自相矛盾的（也是「标签和字大小不匹配、看着有留白」的根因）：
-       size = r * 2 + 6   —— 画布按「直径 2r + 6」算
-       circle 的 r = r/2  —— 但圆只画了半径 r/2
+ 尺寸必须自洽（否则「标签和字大小不匹配、看着有留白」）：
+       size = r * 2 + 6 —— 画布按「直径 2r + 6」算
+       circle 的 r = r/2 —— 但圆只画了半径 r/2
     传 r=11 时画布 28px、圆半径却只有 5.5px，圆点只占画布的两成，
     剩下全是透明 —— 图标中心（AMap 按 size/2 对齐到坐标点）和视觉圆点
-    差了半个画布，标签看着就像「飘在旁边、和点对不上」。
+    差了半个画布，标签就「飘在旁边、和点对不上」。
 
  现在两边统一：圆半径就是 r，画布 = 直径 + 描边余量。
 
- @param {string} color  填充色，如 "#2b6cb0"
- @param {number} r      圆点半径（像素），与画布严格自洽
+ @param {string} color 填充色，如 "#2b6cb0"
+ @param {number} r 圆点半径（像素），与画布严格自洽
 */
 function makeDotIcon(color, r) {
   const stroke = 2;                 // 白色描边宽度（也是下面 size 的余量来源）
@@ -322,26 +322,17 @@ function syncTypeChips() {
  * 点类型按钮：**独立切换**该类型的显示 / 隐藏。
  *
  * ==================================================================
- * 这里换过一次交互语义，原因值得记下来（问题：「无法取消全选模式」）。
- *
- * 旧逻辑是个「单选 / 全选」两态的开关：
- *     从全选点某类      -> 只看这一类
- *     在单选态再点这一类 -> **直接跳回全选**
- *     点「全部」        -> 回全选
- * 看着挺简洁，但实际用起来很别扭：用户想从「只看教学楼」变成
- * 「教学楼 + 食堂一起看」时，一点食堂 —— 因为此时 visibleTypes 已不是 null，
- * 走的是 add 分支没错；可一点回教学楼想「取消教学楼」，size===1 就**整个弹回全选 45 个**，
- * 用户要的「取消这一个」变成了「全部恢复」。所以用户会觉得
- * 「取消不了全选」—— 想微调，一按就全回来。
- *
- * 现在改成**标准多选**语义，每一个类型按钮都是独立的开 / 关：
+ * 语义是**标准多选**：每一个类型按钮都是独立的开 / 关。
  *     · 点某类：选中 -> 取消选中；没选中 -> 加入选中
  *     · 全部取消 = 回到全选（等价于点「全部」）—— 避免地图一片空白，
  *       这个兜底必须留着，否则用户能把自己点进「什么都看不见」的死角。
  *     · 点「全部」= 清空筛选，恢复全选。
- * 这样「取消某一个」就真的只取消那一个，不会再误伤其它选择。
+ *
+ * 不能做成「单选 / 全选」两态开关：从「只看教学楼」点食堂变成两类同看之后，
+ * 再点教学楼想取消它，size===1 就会整个弹回全选 45 个 ——
+ * 用户要的「取消这一个」变成「全部恢复」，用起来像「取消不了全选」。
  * ==================================================================
- * @param {string} type  点位类型，或 "__all__"
+ * @param {string} type 点位类型，或 "__all__"
  */
 function toggleType(type) {
   const all = Object.keys(markersByType).filter(t => markersByType[t].length);
@@ -399,7 +390,7 @@ function applyLabel(m, type, visible) {
 
   // 看不见的标记，标签必须一起清掉。
   //    高德 marker.hide() 只隐藏图标本身，label 是另一个 DOM 元素，不受影响 ——
-  //    第一版就是漏了这一步，导致「只看教学楼」时食堂的点没了、
+  //    漏了这一步时，「只看教学楼」会食堂的点没了、
   //    但食堂的名字还挂在地图上，看着像数据没过滤干净。
   if (!visible) {
     pinnedLabels.delete(m);
@@ -484,7 +475,7 @@ function teachingLabelHtml(p, dir) {
 
        .amap-marker-label {
          position: absolute; z-index: 2;
-         border: 1px solid rgb(0, 0, 255);      <- 纯蓝，就是它
+         border: 1px solid rgb(0, 0, 255); <- 纯蓝，就是它
          background-color: rgb(255, 255, 255);
          padding: 3px; font-size: 12px; line-height: 14px;
        }
@@ -622,8 +613,8 @@ function handlePlannerTarget() {
   const q = new URLSearchParams(location.search);
   const to = q.get("to");
 
-  // 只认楼名。原先还会用 ?lng=&lat= 回填一串「经度,纬度」
-  // 但经纬度输入已经去掉了，填进去反而会解析失败 —— 所以这里改成：
+  // 只认楼名。用 ?lng=&lat= 回填一串「经度,纬度」会解析失败 ——
+  // 经纬度输入已经去掉，所以这里：
   // 有楼名就直接用；只给了坐标（没楼名）就反查是哪个楼，查不到就不填。
   if (to) {
     document.getElementById("dest").value = to;
@@ -769,7 +760,7 @@ function fillBuildingOptions() {
 /* ==================================================================
    导航：校内本地路网 + 校外交回高德
    ------------------------------------------------------------------
-   以后要换寻路算法，改这里即可 ★
+   以后要换寻路算法，改这里即可 
 
    walkRoute() 是唯一的路线出口：给起点、终点两个坐标，让它把路线画出来。
    校内 → planCampusRoute()（campus-graph.js 的步道图 + Dijkstra）；
@@ -778,17 +769,17 @@ function fillBuildingOptions() {
    startNav() / clearRoute() / 分步指引都不用动。
 
    参数约定：
-     origin, dest   [lng, lat]
-     labels         {originLabel, destLabel} 用于分步指引的标题
+     origin, dest [lng, lat]
+     labels {originLabel, destLabel} 用于分步指引的标题
    ==================================================================
 */
 function walkRoute(origin, dest, labels) {
   labels = labels || {};
 
   // 起终点必须是 `[lng, lat]`，先拦一道。
-  //   上一版有人传了 undefined 进来：planCampusRoute 里 `from[0]` 抛错被它的
+  //   传 undefined 进来时：planCampusRoute 里 `from[0]` 抛错被它的
   //   try/catch 吞成"没路线"，接着回落高德 SDK，在那边报 `reading 'lng'` ——
-  //   现场看到的现象只是「点开始导航没反应」，很难查。宁可在入口就说清楚。
+  //   表现为「点开始导航没反应」，难以排查；原因应在入口处说明。
   const okPt = (p) => Array.isArray(p) && p.length >= 2
     && Number.isFinite(p[0]) && Number.isFinite(p[1]);
   if (!okPt(origin) || !okPt(dest)) {
@@ -889,10 +880,25 @@ let locateBusy = false;
 let pickMeMode = false;
 /* 人最后一次动手校正的时刻（时间戳）。
    用途：**人动手了，在跑的定位就让位**。采样要 6 秒，用户完全可能在
-   第 3 秒就去点「你在哪」—— 结果第 6 秒采样回来又把用户刚选的位置覆盖掉，
+   第 3 秒点选「你在哪」后，第 6 秒的采样又覆盖了用户刚选的位置，
    看着像"点了没用"。所以 settleFix 前要比一下时间戳，晚到的算过期。
 */
 let manualFixAt = 0;
+
+/* 人自己在地图上点出来的「我在哪」。
+   只在**本次页面**有效（不落盘，刷新即忘，和「点选只当次生效」同一条口径）。
+   它比 GPS 更可信：用户是明确指着地图说"我在这儿"。语音里的「去图书馆」
+   「最近的食堂」「我在哪」都先看它，再看定位。
+   15 分钟后失效：留着太久的点比定位更容易骗人（人已经走开了）。 */
+let manualFix = null;
+const MANUAL_FIX_TTL = 15 * 60 * 1000;
+
+/** 可用的手动位置；过期返回 null。 */
+function manualFixUsable() {
+  if (!manualFix) return null;
+  if (Date.now() - manualFix.at > MANUAL_FIX_TTL) return null;
+  return manualFix;
+}
 
 /* ---- 指南针----
    站着不动时箭头也要能随身体转向：位移算方向的口径要求一次走够 5 米，
@@ -901,7 +907,7 @@ let manualFixAt = 0;
    见 walkHeadingFuse。
 */
 let compassHdg = null;   // 最近一次朝向（0=北，顺时针）
-let compassAt = 0;       // 那次读数的时间戳
+let compassAt = 0;       // 本次读数的时间戳
 
 function onCompass(ev) {
   const h = (typeof walkCompassHeading === "function") ? walkCompassHeading(ev) : null;
@@ -934,20 +940,19 @@ function requestCompassPermission() {
 /* ==================================================================
    实时行走导航（箭头跟随 + 已走变灰 + 系统在路线第几米）
    ------------------------------------------------------------------
-   用户 的要求原话：「做个人定位，要像正常导航一样，
-   人走过路线就变灰，可以看到自己走在路线什么位置」。
+   目标：像正常导航一样 —— 人走过路线就变灰，能看到自己走在路线什么位置。
 
    拆成三件事，几何全在 `walk-nav.js`（纯函数、Node 可测），
    这里只负责「取点 / 画 / 说」：
 
      ① 取点：watchPosition 持续跟踪，精度差的点直接丢
-     ② 画：  箭头 + 精度圈 + 已走灰线 / 未走蓝线
-     ③ 说：  进度条、已走/剩余、走偏提示、到达提示
+     ② 画： 箭头 + 精度圈 + 已走灰线 / 未走蓝线
+     ③ 说： 进度条、已走/剩余、走偏提示、到达提示
 
-   ## 为什么当年删了、现在能做
-   当年删掉是因为「手机走局域网 http 拿不到定位」，要靠一条自签 https
-   通道兜（证书按 IP 签、换 WiFi 重签、手机还要点「继续访问」）。
-   现在线上是 https 域名，浏览器直接给定位，那套基建不需要了。
+   ## 定位的前提
+   手机走局域网 http 拿不到定位，那种场景要靠自签 https 通道兜
+   （证书按 IP 签、换 WiFi 重签、手机还要点「继续访问」）。
+   线上是 https 域名，浏览器直接给定位，这套基建不需要。
    剩下的坐标系问题在 walk-nav.js 里用「两个候选谁离路线近用谁」解决，
    不靠猜 UA（UA 会变、会伪装，几何事实不会）。
 
@@ -956,14 +961,14 @@ function requestCompassPermission() {
      · 不安全上下文（内网 http）：浏览器根本不给定位 API
      · 权限被拒 / 系统定位关闭
      · 精度差于 200 米（基站或 IP 反查，偏几百米到几公里）
-   宁可让用户看到「这条算不出来」，也不要给一个错的进度条。
+   优先让用户看到「这条算不出来」，不给错误的进度条。
 
    ## 几个刻意的取舍
    · **两条路线来源都支持进度，但折线必须来自同一个来源**：校内路线用
      `planCampusRoute` 的 points；校外路线用高德 `steps[].path` 拼出来 ——
      也就是**高德自己画的那条线**。绝不另找一份几何去对（README 里记过
      「循环论证」的结论：拿路线去比对路线，指标恒为满分）。
-   · **行走中路线统一实线**：原先的「接入段灰虚线」在行走时会和「已走灰线」
+   · **行走中路线统一实线**：「接入段灰虚线」在行走时会和「已走灰线」
      混淆，分不清哪段是走过的、哪段是楼门口到马路的接入段。
      这一刻最该看清的是灰蓝分界，所以统一成实线，粗细不变。
    · **已走里程只增不减**（walkKeepForward）：GPS 抖一下灰线就缩一截，
@@ -1088,11 +1093,11 @@ function locateSamples(opt) {
 /* 坐标系裁决（**只做这一步，不动位置**）。
 
  从 `pickCoordNoRoute` 里拆出来的。
-   原先"判坐标系"和"给路线起点吸附"搅在一个函数里，于是**显示位置也被迫
-   吃下了那套宽口径吸附**（600 米）—— 用户站在学生公寓，箭头却贴到
+   "判坐标系"和"给路线起点吸附"搅在一个函数里时，**显示位置也被迫
+   吃下那套宽口径吸附**（600 米）—— 人站在学生公寓，箭头却贴到
    190 米外的商德楼/会计系。这两件事的正确口径完全相反：
-     - 路线起点：宁可接偏，也要接进校内路网（宽，600 米起）；
-     - 显示位置：宁可不动，也不能替用户搬家（窄，误差圈内）。
+     - 路线起点：优先接进校内路网，允许略偏（宽，600 米起）；
+     - 显示位置：优先保持不动（窄，误差圈内），不替用户换位置。
    所以裁决（两个候选选哪个）抽出来，两边共用；吸附各自管各自的。
 
  @param {number} lng
@@ -1125,7 +1130,7 @@ function pickCoordAdjudge(lng, lat) {
 /* 还没画路线时：坐标系裁决 + **路线起点**吸附。
 
  这里的吸附是**宽口径**（`walkSnapToCampus` 默认 600 米起步），
-   目的是把起点接进校内路网，不是告诉用户"你在哪栋楼"。
+   目的是把起点接进校内路网，不是告诉用户"用户在哪栋楼"。
    显示位置**必须**走 `meDisplayFix`（窄口径），不再把这个结果直接画成箭头。
 
  @param {number} lng
@@ -1160,7 +1165,7 @@ function pickCoordNoRoute(lng, lat, acc) {
  * 走主题令牌（深色主题会把它调浅）反而在瓦片上看不清。
  */
 function walkColors() {
-  return { ahead: "#0a7cff", passed: "#8a97a8", me: "#6366f1" };
+  return { ahead: "#0a7cff", passed: "#8a97a8", me: "#4f46e5" };
 }
 
 /* ---------- 面板 ---------- */
@@ -1200,34 +1205,26 @@ function hideWalkWarn() {
  * @param {number} acc 本帧精度（米）
  */
 /* 面板上那行「定位按哪个点算的」。
- 用户连着两轮都在问"箭头是不是被吸附了"——因为吸附结果只在 toast 里
-   闪一下就没了。这里把它固定在面板上：吸附过就写「按 X 显示（原点偏 N 米）」，
-   在校园外但没吸附（精度好/太远）就直说「定位在校园外」，两者都不占地方就不显示。
 
- 第四修：多出两种状态，都要**明说**，不许含糊：
-   - `meta.remembered`：定位不可信、用了用户上次标的位置；
-   - `meta.sure === false`：这次定位废了，连楼名都不敢报（离最近点位多少米）。
- 原先这里只会在吸附成功时说话，吸附失败就静悄悄 —— 用户看着箭头在商德楼
- 面板一个字都不说，只能以为"定位就是不准"。现在把"为什么不敢说"写出来。
+ 吸附结果只在 toast 里闪一下就没了，所以固定写在面板上：吸附过就写
+ 「按 X 显示（原点偏 N 米）」，在校园外但没吸附（精度好/太远）就直说
+ 「定位在校园外」，两者都不占地方就不显示。
+
+ 两种不确定状态都要明说，不含糊：
+   - `meta.sure === false`：这次定位废了，连楼名都不敢报（离最近点位多少米）；
+   - `meta.guessy`：圈里不止一栋楼，只能说「大概在附近」。
+ 吸附失败时若一个字都不说，用户只能以为"定位就是不准"。
 
  @param {Object|null} snap
  @param {number} acc
  @param {boolean} inCampusOk
- @param {{remembered?:Object, sure?:boolean, near?:Object, radius?:number}} [meta]
+ @param {{sure?:boolean, near?:Object, radius?:number, guessy?:boolean,
+          inCircle?:Object[], onRoute?:boolean}} [meta]
 */
 function setWalkSrc(snap, acc, inCampusOk, meta) {
   const el = document.getElementById("walk-src");
   if (!el) return;
   const m = meta || {};
-  if (m.remembered) {
-    const nm = m.remembered.name ? `「${m.remembered.name}」` : "上次标的位置";
-    // 定位本身可信时也不要提「这次定位不准」—— 那是旧实现 spot 只在
-    //   !sure 时启用的旧文案；现在标过的位置优先于算法吸附，定位没飘也会用。
-    el.textContent = m.sure === false
-      ? `· 按你上次标的${nm}显示（这次定位不准）`
-      : `· 按你上次标的${nm}显示`;
-    return;
-  }
   if (snap && snap.manual) {
     // 人自己在图上点的 / 在「你在哪」里选的：这时候任何算法都该让位，说清楚即可
     el.textContent = snap.picked
@@ -1235,13 +1232,13 @@ function setWalkSrc(snap, acc, inCampusOk, meta) {
       : "· 按你在图上点的位置显示";
   } else if (snap && m.guessy) {
     // 猜的就要说猜的话：精度差或圈里不止一栋楼时，「最近的那个」是掷硬币。
-    //   用「大概在…附近」而不是「已贴到」，并说清有第二候选 —— 人在宿舍被贴到
-    //   食堂那次，就是陈述句把猜的结果说成了事实。
+    //   用「大概在…附近」而不是「已贴到」，并说清有第二候选 ——
+    //   陈述句会把猜的结果说成事实。
     const alt = (m.inCircle || [])[1];
     el.textContent = `· 大概在「${snap.name}」附近（定位不太准`
       + (alt ? `，也可能是「${alt.name}」` : "") + "，错了点下面改）";
   } else if (snap) {
-    // 「已贴到」比「按 X 显示」更像人话：它直接说明"我把你的点挪到这儿了"。
+    // 「已贴到」比「按 X 显示」更像人话：它直接说明"我把用户的点挪到这儿了"。
     // 偏得很少（< 15 米）就不提米数 —— 那点差距用户根本感觉不到，纯噪音。
     el.textContent = snap.dist >= 15
       ? `· 已贴到「${snap.name}」（偏 ${Math.round(snap.dist)} 米）`
@@ -1268,7 +1265,7 @@ function setWalkSrc(snap, acc, inCampusOk, meta) {
  * 抽出来是因为两个地方都要写：跟踪时每帧刷（renderWalkProgress），
  * 「定位到我」单次定位完也要刷（否则那格还停在旧数字上）。
  *
- * @param {number} acc  精度（米），NaN = 只说定位源
+ * @param {number} acc 精度（米），NaN = 只说定位源
  * @param {string} [kind] walkFixKind 的结果
  */
 function setWalkAcc(acc, kind) {
@@ -1349,7 +1346,8 @@ function setMeHeading(deg) {
 
  精度圈必须 `map.add(circle)` —— 只在构造参数里传 `map` 不会真的加进去，
    对象建得出来、`getRadius()` 也对，但 `getMap()` 返回 null、地图上什么都没有，
-   而且**不报错**。README 里记着这种情况，第一版就是这么翻的。
+   而且**不报错**。只在构造参数里传 `map` 就会得到这种「建得出来、
+   却不在图上」的对象，README 里记着这一条。
 
  @param {[number, number]} pos
  @param {number} acc 精度（米）
@@ -1357,15 +1355,13 @@ function setMeHeading(deg) {
 */
 /* 「我的位置」的**显示**要不要按校园点位走。
 
- 第四修（站在学生公寓，箭头贴到商德楼/会计系）。
+ 真正的问题常是**口径用错了地方**，而不是半径宽窄：
+ 显示位置若拿 `pickCoordNoRoute` 的结果（那是**路线起点**的口径，
+ 600 米起步，优先接进路网，允许略偏），网络定位偏 300 多米时宽口径一吸
+ 就吸到南边那排教学楼，箭头落在 190 米外的商德楼并报出楼名 ——
+ 这已经不是"不准"，是**编**。
 
- 前三次修的思路都是"调宽/调窄一个半径"，但真正的问题是**口径用错了地方**：
- 显示位置原先拿的是 `pickCoordNoRoute` 的结果，而那是**路线起点**的口径
- （600 米起步，宁可接偏也要接进路网）。人站在宿舍、网络定位偏 300 多米，
- 宽口径一吸就吸到南边那排教学楼，箭头于是落在 190 米外的商德楼，
- 还报出楼名 —— 这已经不是"不准"，是**编**。
-
- 现在的口径（就一句话）：**只有落在用户自己的误差圈里的楼，才配叫"你在这栋楼"。
+ 现在的口径（就一句话）：**只有落在用户自己的误差圈里的楼，才配叫"用户在这栋楼"。
    acc ±10 米 → 半径 36 米（站在楼边上才算）
    acc ±87 米 → 半径 120 米（封顶，最长的楼也就这个尺度）
    acc ±400 米（纯网络） → 半径还是 120 米
@@ -1373,9 +1369,9 @@ function setMeHeading(deg) {
  让上层弹出「你在哪？」让用户点一下 —— 人手点一下 1 秒，且一定对。
 
  返回：`{pos, snap, sure, radius, near}`
-   - snap   能报楼名时才有，`{name, dist, pos}`
-   - sure   false = 这次定位不可信（离最近点位超过 180 米），别当它真的
-   - near   最近的点位（含名字和距离），用来解释"为什么没贴"
+   - snap 能报楼名时才有，`{name, dist, pos}`
+   - sure false = 这次定位不可信（离最近点位超过 180 米），别当它真的
+   - near 最近的点位（含名字和距离），用来解释"为什么没贴"
 
  @param {[number, number]} pos
  @param {number} acc 精度（米）
@@ -1437,7 +1433,7 @@ function paintMe(pos, acc, heading) {
 
 /* 重画「已走灰 + 未走蓝」两段。
 
- 只画自己这一层（walkPolys），不动原先的路线图层 —— 这样切主题、重算路线
+ 只画自己这一层（walkPolys），不动基础的路线图层 —— 这样切主题、重算路线
  都不会和 paintCampusPolylines / 高德自己的线打架。
  两条线的 zIndex 都高于普通路线，所以能盖住底下那条蓝线。
 */
@@ -1584,7 +1580,7 @@ function onWalkFix(p) {
   walkState.lastAcc = acc;
   walkState.fixKind = kind;
 
-  // ---- ★ 平滑 + 跳变剔除----
+  // ---- 平滑 + 跳变剔除----
   // 网络定位会在两个"可能的小区"之间来回蹦，一帧跳 200 米。
   // 物理上不可能（步速上限 3.2 m/s），直接丢这一帧，箭头按住不动。
   // 但**连续**跳 4 次就不能再丢了 —— 那说明是的基线错了
@@ -1594,6 +1590,15 @@ function onWalkFix(p) {
   const dt = walkState.fixAt ? now - walkState.fixAt : 1000;
   const sm = walkSmooth(walkState.shownPos, pick.pos, acc, dt);
   let fixPos = sm.pos;
+  // 粒子滤波：在「平滑 + 跳变剔除」之上再压一层（PDR + 路线约束）。
+  //   只用于画箭头；进度 / 偏航仍用原始点（见 onWalkFix 末尾的 walkProgress）。
+  //   结果离平滑点超过 60 米视为跑飞，直接丢弃，保证不会比平滑前更差。
+  if (typeof WalkFilter !== "undefined" && WalkFilter && WalkFilter.step) {
+    const pf = WalkFilter.step(walkState.pf || null, fixPos, acc,
+      walkState.heading || 0, dt / 1000, walkState.points);
+    walkState.pf = pf.state;
+    if (!pf.fallback && walkMeters(pf.pos, fixPos) <= 60) fixPos = pf.pos;
+  }
   if (sm.jumped) {
     walkState.jumpN = (walkState.jumpN || 0) + 1;
     if (walkState.jumpN <= 3) {
@@ -1608,7 +1613,7 @@ function onWalkFix(p) {
   walkState.shownPos = fixPos;
   walkState.fixAt = now;
 
-  // ---- ★ 静止冻结----
+  // ---- 静止冻结----
   // 站着不动时，网络定位也会在半径内画小圈，箭头看着像人在抖。
   // 速度读数（coords.speed）+ 位移两个证据都说"没动"才冻 ——
   // 只冻位置，不冻朝向：站着转身是真的，朝向由下面的指南针继续更新。
@@ -1630,7 +1635,7 @@ function onWalkFix(p) {
 
   const pr = walkProgress(walkState.points, fixPos);
 
-  // ---- ★ 地图匹配----
+  // ---- 地图匹配----
   // 离线够近（<= walkMatchM(acc)）就把箭头贴到路线折线上 ——
   // 定位点总是偏在线旁边几米，贴着线画才是导航软件看着舒服的原因。
   // 离线太远不贴：那可能是人真的抄近路/走岔了，硬拉回线上就是撒谎，
@@ -1649,7 +1654,7 @@ function onWalkFix(p) {
 
   if (!pr) return;
 
-  // 第五修：**烂帧不许算进度、不许判偏航**。
+  // **烂帧不许算进度、不许判偏航**。
   //   网络定位偶尔蹦一个偏 300 米的点，拿它投影出来就是「已走 210 米」
   //   「偏离路线 300 米」—— 两个数都是假的，而人走得挺好。
   //   判据用三样一起（缺一个都会误伤）：这一帧不敢报楼名 + 精度本来就差 + 偏得离谱。
@@ -1808,7 +1813,7 @@ function onAutoLocateToggle() {
  *   · 不是安全上下文（内网 http）不做 —— 浏览器根本不给坐标，试了也是白试；
  *   · 用户关过/拒绝过不做。
  *
- * 延迟 900ms：让地图和点位先渲染完，别和首屏抢资源 —— 定位本身要几秒，
+ * 延迟 900ms：让地图和点位先渲染完，不与首屏争资源 —— 定位本身要几秒，
  * 一进页面就开始采帧，用户看到的仍是"空地图 + 一个箭头"。
  */
 function maybeAutoLocate() {
@@ -1849,162 +1854,100 @@ function probeAddress(pos) {
 /* ---------- 落地一次定位：显示位置 / 记住位置 / 用户在哪 ----------
 */
 
-/* 第五修（原句：「定位到商德楼了，我在学生宿舍」）。
+/* 定位飘了怎么办：**不猜楼名，让人点**。
 
- 那次的事实链：站在学生公寓（119.445657, 26.004298），定位只拿到 ±87 米的
- 混合定位，原始点落在校园外 319 米，最近的点位是「会计系」（离商德楼 6 米，
- 同一栋楼）。算法把它贴过去、并且**报了楼名** —— 于是箭头出现在 190 米外的
- 教学楼，用户一眼就看出来是错的。
+ 站在学生公寓（119.445657, 26.004298），±87 米的混合定位原始点落在校园外
+ 319 米，最近的点位是「会计系」（离商德楼 6 米，同一栋楼）。算法把点贴过去
+ 并报出楼名，箭头就出现在 190 米外的教学楼。
 
- 结论不是"再调一次半径"，而是：**算法在这件事上没有资格硬猜。**
- 所以这一轮加了两个人工通道，并把默认行为改成"不确定就闭嘴"：
-   ① 记住位置：用户标过一次（点地图 / 点「你在哪」），以后定位不准就沿用它；
-   ② 用户在哪：直接列出宿舍和一排点位让用户点一下，比在地图上找自己快得多。
+ 所以默认行为是"不确定就闭嘴"，另留一个人工通道：
+ 「你在哪」直接列出宿舍和一排点位，点一下比在地图上找自己快得多。
+ 点选只对**当次**生效，不写入本地存储，下次仍按实时定位显示。
 */
-const MY_SPOT_KEY = "nav.mySpot";
-// 新定位离"记住的位置"多远以内还沿用：太远说明人换地方了（去上课/出校），别硬套
-const MY_SPOT_NEAR_M = 800;
-
-/** 读「我上次标的位置」。没有就是 null，不编。 */
-function loadMySpot() {
-  try {
-    const o = JSON.parse(localStorage.getItem(MY_SPOT_KEY) || "null");
-    if (o && Number.isFinite(o.lng) && Number.isFinite(o.lat)) return o;
-  } catch (_) { /* 隐私模式 / 坏数据 */ }
-  return null;
-}
-
-/** 记住一个位置（带楼名最好，文案里能写「学生公寓」而不是「你标的位置」）。 */
-function saveMySpot(pos, name) {
-  if (!Array.isArray(pos) || pos.length < 2) return;
-  try {
-    localStorage.setItem(MY_SPOT_KEY, JSON.stringify({
-      lng: pos[0], lat: pos[1], name: name || "", at: Date.now(),
-    }));
-  } catch (_) { /* 隐私模式：记不住就算了，不影响这次显示 */ }
-}
-
-/** pos 附近（maxM 内）的楼名，没有就空串 —— 用来给记住的位置起名。 */
+/** pos 附近（maxM 内）的楼名，没有就空串 —— 用来给点选的位置起名。 */
 function nameNearPlace(pos, maxM) {
   const n = (typeof walkNearestPlace === "function") ? walkNearestPlace(pos, CAMPUS_PLACES) : null;
   return (n && n.dist <= maxM) ? n.name : "";
 }
 
-/* 「你在哪」里允许出现的点位类型 = **地图上真的会显示的那几类**。
 
- 直接读 `PLACE_TYPES` 的 `off` 标记，而不是在 nav.js 里再抄一份类型名 ——
-   省得以后有人恢复某一类点位，这里还漏着。
-   现在被排除的是「院系场馆 / 停车场 / 校区 / 附属学校」：院系和教学楼是
-   同一栋楼（会计系离商德楼 6 米），摆出来只会让人更懵。
+/* 定位不准时的那一条提示。
 
- @returns {string[]|null} null = 不过滤（点位表没加载时）
-*/
-function wherePickTypes() {
-  try {
-    if (typeof PLACE_TYPES === "undefined" || !PLACE_TYPES) return null;
-    const out = Object.keys(PLACE_TYPES).filter((k) => !PLACE_TYPES[k].off);
-    return out.length ? out : null;
-  } catch (_) { return null; }
-}
-
-/* 定位不准时那排「你在哪？」。
-
- 为什么直接摆出来而不是弹个问句：用户已经在看地图了，让用户在地图上找自己
-   （还得先知道自己在哪栋楼叫什么）比点一下慢得多。宿舍排最前 —— 见
-   `walkWhereCandidates` 里的排序理由。
+ 只有「点一下你在哪：」+ 一颗「自己点位置」——不列任何楼名：
+   楼名要求用户先知道自己站在哪一栋，反而比直接点地图慢；
+   点一下地图 = 精确坐标，不用二次换算。
 
  @param {{weak?:boolean, at?:[number,number]}} o
 */
 function syncWherePick(o) {
   const box = document.getElementById("where-pick");
   const list = document.getElementById("where-pick-list");
-  if (!box || !list) return;
+  const t = document.getElementById("where-pick-t");
+  if (!box || !list || !t) return;
   // weak = 完全不敢报楼名；guessy = 猜了一栋但可能错（精度差/圈里好几栋）。
-  // 两种都要给一键纠正的入口，只是说法不同。
+  // 两种都只给一句提示：**让用户直接在地图上点自己所在的位置**，不再列一排楼名
+  //   （楼名要用户先知道自己站在哪栋，反而更慢；点地图一步到位）。
   if (!(o && (o.weak || o.guessy))) return hideWherePick();
 
-  const cands = (typeof walkWhereCandidates === "function")
-    ? walkWhereCandidates(o.at, CAMPUS_PLACES, { max: 8, types: wherePickTypes() })
-    : [];
-  if (!cands.length) return hideWherePick();
-
-  const t = document.getElementById("where-pick-t");
-  if (t) t.textContent = o.weak ? "定位不准，你在哪？" : "贴错了？点你在哪：";
-
-  list.innerHTML = cands.map((c) =>
-    `<button class="where-chip${c.type === "dorm" ? " is-dorm" : ""}" type="button"`
-    + ` data-where="${escapeHtml(c.name)}">${escapeHtml(c.name)}</button>`).join("");
-  // 覆盖式挂监听：重复调用不会累积（用 onclick 赋值，不是 addEventListener）
-  list.onclick = (ev) => {
-    const b = ev.target && ev.target.closest ? ev.target.closest("[data-where]") : null;
-    if (b) pickWhere(b.getAttribute("data-where"));
-  };
+  // 整块只有一颗按钮：点它进入「自己点位置」模式，再点地图上任意处即定位。
+  // 不列楼名 —— 用户不必先知道自己站在哪一栋，点地图一步到位。
+  t.textContent = "点一下你在哪：";
+  list.textContent = "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "where-chip";
+  btn.textContent = "自己点位置";
+  btn.onclick = () => { togglePickMe(); hideWherePick(); };
+  list.appendChild(btn);
+  list.hidden = false;
   box.hidden = false;
+  box.classList.remove("is-tip");
+  box.removeAttribute("role");
+  box.removeAttribute("tabindex");
+  box.onclick = null;
+  box.onkeydown = null;
 }
 
 function hideWherePick() {
   const box = document.getElementById("where-pick");
-  if (box) box.hidden = true;
-}
-
-/** 点了「你在哪」里的某一栋：按那个点位算，并且**记住**。 */
-function pickWhere(name) {
-  const p = (Array.isArray(CAMPUS_PLACES) ? CAMPUS_PLACES : [])
-    .find((x) => x && x.name === name);
-  if (!p) return;
-  applyManualFix([p.lng, p.lat], p.name);
-  hideWherePick();
+  const list = document.getElementById("where-pick-list");
+  if (box) {
+    box.hidden = true;
+    box.classList.remove("is-tip");
+    box.onclick = null;
+    box.onkeydown = null;
+    box.removeAttribute("role");
+    box.removeAttribute("tabindex");
+  }
+  // 那颗按钮是每次现建的，收起时一起清掉，别攒着
+  if (list) { list.textContent = ""; list.hidden = false; }
 }
 
 /* 一个定位点 → 「该拿哪个坐标当我在哪」（**箭头和路线起点共用这一份**）。
 
- 第五修（问句：「那这样导航走路还准吗」）：上一版只把**箭头**
-   改成窄口径，**起点**还在走 `pickCoordNoRoute` 的宽吸附 —— 于是出现更难受的
-   画面：箭头显示「学生公寓」，一点「开始导航」，路线却从南边教学楼起算。
-   两条口径各说各话，问的就是这个。
+ 只有箭头走窄口径、起点走 `pickCoordNoRoute` 宽吸附时，会出现这样的分叉：
+ 箭头显示「学生公寓」，一点「开始导航」，路线却从南边教学楼起算。
+ 显示与起点必须是同一份结果。
 
- 三级判据（顺序不能换）：
+ 两级判据：
    ① `place` 误差圈够得着某栋楼 → 就那栋（±87 米时半径 120 米，最长的楼也就这个尺度）
-   ② `spot`  够不着，但**人标过位置**且不离谱（<= 800 米）→ 用人标的
-   ③ `raw` 都没有 → 原样返回，`sure:false`，谁也不要想拿它当"你在这栋楼"
+   ② `raw` 够不着 → 原样返回，`sure:false`，不能当作"用户在这栋楼"
 
- `source` 就是给上层说人话用的：place 可以说"贴到 X"，
- spot 要说"按你上次标的 X"，raw 要说"不敢替你选楼"。
+ `source` 就是给上层说人话用的：place 可以说"贴到 X"，raw 要说"不敢替用户选楼"。
 
  @param {[number,number]} adjPos 已裁决过坐标系的点
  @param {number} acc 精度（米）
- @param {{useSpot?:boolean}} [opt]
- @returns {{fx:Object, fx0:Object, spot:Object|null, source:"place"|"spot"|"raw", sure:boolean}}
+ @returns {{fx:Object, fx0:Object, source:"place"|"raw", sure:boolean}}
 */
-function resolveFix(adjPos, acc, opt) {
-  const o = opt || {};
+function resolveFix(adjPos, acc) {
   const fx0 = meDisplayFix(adjPos, acc);
-
-  // 第六修（人在宿舍，箭头贴到西区餐厅）：
-  //   **人标过的位置优先于算法吸附**。上一版只在"算法认不出"（!sure）时才用
-  //   记住的位置，可误差圈有 120 米，宿舍和食堂常常同时在圈里 —— 算法掷硬币
-  //   猜了食堂，而人上次实际标过宿舍。人纠正过一次，就不许再替用户搬家。
-  //   信任半径跟着误差圈走（×1.5），150 米起步、250 米封顶：
-  //   真去了 250 米以外的地方上课，不会被旧标记拽回去。
-  const s = o.useSpot !== false ? loadMySpot() : null;
-  const trustM = Math.min(250, Math.max((fx0.radius || 0) * 1.5, 150));
-  if (s && walkMeters(adjPos, [s.lng, s.lat]) <= trustM) {
-    // 记住的位置就是一个**确定的点**，不再挂吸附信息（它不是这帧算出来的）
-    return { fx: { pos: [s.lng, s.lat], snap: null, sure: fx0.sure, remembered: s },
-      fx0, spot: s, source: "spot", sure: fx0.sure };
-  }
-  if (!fx0.sure && s && walkMeters(adjPos, [s.lng, s.lat]) <= MY_SPOT_NEAR_M) {
-    // 算法认不出、但人标过且不离谱（<= 800 米）→ 还是用人标的
-    return { fx: { pos: [s.lng, s.lat], snap: null, sure: false, remembered: s },
-      fx0, spot: s, source: "spot", sure: fx0.sure };
-  }
-  return { fx: fx0, fx0, spot: null, source: fx0.sure ? "place" : "raw", sure: fx0.sure };
+  return { fx: fx0, fx0, source: fx0.sure ? "place" : "raw", sure: fx0.sure };
 }
 
 /* 把一次定位**落地**：算显示位置、刷箭头 / 面板、必要时弹「你在哪？」。
 
- 两个调用点（第一帧先落点 / 采样收工后覆盖）共用这一份。上一版就是两条路径
- 各写一遍，显示位置在一条里吃了路线起点的宽口径吸附 —— bug 藏在那儿。
+ 两个调用点（第一帧先落点 / 采样收工后覆盖）共用这一份。两条路径各写一遍时，
+ 显示位置曾在一处吃掉路线起点的宽口径吸附，口径就此分叉。
 
  硬规矩：**显示位置只走 meDisplayFix（窄口径误差圈）**。
    `pickCoordNoRoute` 的结果是给"路线起点"用的，不许拿来画箭头。
@@ -2013,21 +1956,18 @@ function resolveFix(adjPos, acc, opt) {
  @param {number} lat
  @param {number} acc 精度（米）
  @param {string} [kind] 定位源（gps/mixed/network/unknown）
- @param {{useSpot?:boolean}} [opt] useSpot:false = 不要沿用记住的位置
- @returns {{fx:Object, fx0:Object, adj:Object, weak:boolean, usedSpot:Object|null}}
+ @returns {{fx:Object, fx0:Object, adj:Object, weak:boolean, guessy:boolean}}
 */
-function settleFix(lng, lat, acc, kind, opt) {
-  const o = opt || {};
+function settleFix(lng, lat, acc, kind) {
   // ① 坐标系裁决（两个候选里选一个）
   const adj = walkState
     ? walkPickCoord(lng, lat, walkState.points, { lock: meCoordLock })
     : pickCoordAdjudge(lng, lat);
 
-  // ② 显示位置 = 窄口径（误差圈）→ 不够就看有没有记住的位置（共用 resolveFix）
-  const r = resolveFix(adj.pos, acc, { useSpot: o.useSpot });
+  // ② 显示位置 = 窄口径（误差圈，共用 resolveFix）
+  const r = resolveFix(adj.pos, acc);
   const fx0 = r.fx0;
   const fx = r.fx;
-  const usedSpot = r.spot;
 
   const hdg = walkState && Number.isFinite(walkState.heading)
     ? walkState.heading
@@ -2037,29 +1977,27 @@ function settleFix(lng, lat, acc, kind, opt) {
           ? (walkHeadingFuse(null, compassHdg, compassAt, Date.now()).heading ?? 0)
           : 0));
   paintMe(fx.pos, acc, hdg);
-  // guessy 只在"算法猜了一栋楼"时成立：用人标的位置（usedSpot）不算猜。
-  const guessy = !usedSpot && !!fx0.snap && !!fx0.guessy;
+  const guessy = !!fx0.snap && !!fx0.guessy;
   setWalkSrc(fx.snap, acc, inCampus(fx.pos[0], fx.pos[1]), {
-    remembered: usedSpot, sure: fx0.sure, near: fx0.near, guessy,
-    inCircle: fx0.inCircle,
+    sure: fx0.sure, near: fx0.near, guessy, inCircle: fx0.inCircle,
   });
   setWalkAcc(acc, kind);
   try { map.setZoomAndCenter(Math.max(map.getZoom() || 16, 17), fx.pos); }
   catch (_) { map.setCenter(fx.pos); }
 
   // ④ 两种情形都把「你在哪」摆出来：
-  //    weak   连楼名都不敢报、又没标过位置 → 必须让人点
+  //    weak 连楼名都不敢报 → 必须让人点
   //    guessy 猜了一栋楼但可能是错的（精度差/圈里好几栋）→ 给一键纠正的入口
-  syncWherePick({ weak: !fx0.sure && !usedSpot, guessy, at: adj.pos });
+  syncWherePick({ weak: !fx0.sure, guessy, at: adj.pos });
 
-  return { fx, fx0, adj, weak: !fx0.sure, usedSpot, guessy };
+  return { fx, fx0, adj, weak: !fx0.sure, guessy };
 }
 
 /** 「定位到我」正在跑（防止连点堆出一串 watch）。 */
 
 /* 「定位到我」：**连采几帧 → 中位收敛 → 坐标裁决 → 吸附 → 画箭头**。
 
- 改成多点采样（原为单次 getCurrentPosition）。
+ 走多点采样，不用单次 getCurrentPosition。
    单帧在网络定位下等于抽签：运气好偏 80 米，运气差偏 600 米。
    用户只会看到"我又在校外了"，不知道是运气问题。
 */
@@ -2072,6 +2010,9 @@ function locateMe(opts) {
     return toast(sup.reason, "error");
   }
   if (locateBusy) return auto ? undefined : toast("正在定位，稍等一下", "info");
+  // 用户主动点「定位到我」= 明确要用实测位置：之前手动点的那个点作废。
+  //   自动定位（进页面那一次）不清：它可能比点选更早，清了反而是把用户的点丢了。
+  if (!auto) manualFix = null;
   locateBusy = true;
   if (!auto) toast("正在定位（连采几帧，取最稳的那个点）…", "info");
   // 指南针：站着不动时箭头靠它转向。用户点按钮这一刻是手势，iOS 权限在这申请。
@@ -2088,7 +2029,7 @@ function locateMe(opts) {
     if (firstPainted) return;
     firstPainted = true;
     if (manualFixAt >= t0) return;      // 人已经自己点了，别覆盖用户
-    settleFix(f.lng, f.lat, f.acc, f.kind, {});
+    settleFix(f.lng, f.lat, f.acc, f.kind);
   };
 
   locateSamples({ ms: 6000, want: 5, onFix: firstPaint }).then((got) => {
@@ -2103,26 +2044,16 @@ function locateMe(opts) {
     //   否则会出现"我点了「你在哪」，一秒后箭头又跳回错的楼"这种最伤人的情形。
     if (manualFixAt >= t0) return;
 
-    const r = settleFix(got.pos[0], got.pos[1], got.acc, got.kind, {});
+    const r = settleFix(got.pos[0], got.pos[1], got.acc, got.kind);
     const k = walkFixKindShort(got.kind);
     const base = `已定位：${got.n} 帧取中位，精度 ±${Math.round(got.acc)} 米`
       + `${k ? `（${k}）` : ""}${r.adj.converted ? "，已按高德坐标系校正" : ""}`;
-    const spotName = r.usedSpot && r.usedSpot.name ? `「${r.usedSpot.name}」` : "上次的位置";
 
     if (auto) {
       // 自动定位不抢注意力：一句话，说清"贴到哪儿了"。
-      // 分支顺序和下面手动路径保持一致：**人标的 > 算法猜的**。
-      if (r.usedSpot) toast(`已自动定位 · 按你上次标的${spotName}显示`, "info");
-      else if (r.fx0.snap && r.guessy) toast(`已自动定位 · 大概在「${r.fx0.snap.name}」附近`, "info");
+      if (r.fx0.snap && r.guessy) toast(`已自动定位 · 大概在「${r.fx0.snap.name}」附近`, "info");
       else if (r.fx0.snap) toast(`已自动定位，贴到「${r.fx0.snap.name}」`, "info");
       // 都不准：不弹 toast —— 「你在哪？」那排已经摆出来了，够了
-    } else if (r.usedSpot) {
-      // 人标过的位置优先，**toast 也必须跟着实际显示走**。
-      //   l 版第一天的 bug（用户截图）：箭头按宿舍显示，toast 却报算法猜的
-      //   「已贴到西区餐厅」—— 因为这里先看 fx0.snap 再看 usedSpot，顺序反了。
-      //   显示和文案永远用同一份结果（r.fx / r.usedSpot），不许各说各话。
-      toast(`${base}；按你上次标的${spotName}显示`
-        + `${r.fx0.sure ? "。" : "（这次定位不准，没敢替你选楼）。"}`, "ok");
     } else if (r.fx0.snap && r.guessy) {
       // 猜的要说猜的话（和面板口径一致）
       const alt = (r.fx0.inCircle || [])[1];
@@ -2152,8 +2083,7 @@ function locateMe(opts) {
    用户站在宿舍，算法吸到了教学楼；用户点一下只要 1 秒，而且一定对。
    所以这条不是"兜底"，是和算法并列的正规入口。
 
- 第五修：**点完就记住**（localStorage）。用户纠正过一次，
-   下次进页面定位飘了就直接沿用，不用再纠正第二遍。
+ 点选只对当次生效：不写本地存储，下次进页面仍按实时定位显示。
 
  @param {[number,number]} pos 高德坐标（地图上直接取的，无需转换）
  @param {string} [name] 楼名（从「你在哪」里点进来的就有；地图点选则由附近点位推）
@@ -2190,12 +2120,11 @@ function applyManualFix(pos, name) {
   }
   try { map.setZoomAndCenter(Math.max(map.getZoom() || 17, 17), pos); } catch (_) { /* 忽略 */ }
 
-  // 记住它。下一次定位不准（网络定位飘 300 米那种）就不用再问一遍，
-  //   直接按这个位置显示 —— 这是"人纠正一次，系统记一辈子"的最小实现。
+  // 只影响这一次显示：不落盘，下次定位仍以实测坐标为准。
   const nm = name || nameNearPlace(pos, 60);
-  saveMySpot(pos, nm);
+  manualFix = { pos: [pos[0], pos[1]], name: nm || "", at: Date.now() };
   hideWherePick();
-  toast(nm ? `已按你点的位置显示（「${nm}」），下次定位不准就用它` : "已按你点的位置显示", "ok");
+  toast(nm ? `已按你点的位置显示（「${nm}」）` : "已按你点的位置显示", "ok");
   probeAddress(pos);
 }
 
@@ -2240,28 +2169,25 @@ function locateOnce(ms) {
   return locateSamples({ ms: wait, want: 4, best: 80 }).then((got) => {
     if (!got.ok) return { ok: false, reason: got.reason };
 
-    // 第五修：**起点和箭头必须同一套判据**（都走 resolveFix）。
-    //   这里原先直接 `pickCoordNoRoute`（600 米起步的宽吸附）：
-    //   箭头规规矩矩显示「学生公寓」，一点「开始导航」路线却从南边那排教学楼
-    //   起算 —— 用户正是拿这个问「那这样导航走路还准吗」。
+    // **起点和箭头必须同一套判据**（都走 resolveFix）。
+    //   这里若直接 `pickCoordNoRoute`（600 米起步的宽吸附），箭头显示「学生公寓」，
+    //   一点「开始导航」路线却从南边那排教学楼起算，两边就此分叉。
     //
-    //   现在的起点来源只有三种，全都要**说清**：
+    //   起点来源只有三种，全都要**说清**：
     //     place 误差圈够得着 → 那栋楼，可以直接说"贴到 X"
-    //     spot  人标过位置   → 用用户标的，说"按你上次标的 X"
-    //     guess 都没有       → 估一个能接进校内路网的起点，必须承认是估的
+    //     guess 都没有 → 估一个能接进校内路网的起点，必须承认是估的
     const adj = walkState
       ? walkPickCoord(got.pos[0], got.pos[1], walkState.points, { lock: meCoordLock })
       : pickCoordAdjudge(got.pos[0], got.pos[1]);
-    const r = resolveFix(adj.pos, got.acc, {});
+    const r = resolveFix(adj.pos, got.acc);
 
-    // resolveFix 返回的是 {fx, fx0, spot, source}，坐标在 **fx.pos** 里。
-    //   写成 r.pos 会拿到 undefined，一路传到 planCampusRoute 才炸
-    //   （被它的 try/catch 吞掉 → 回落高德 → 高德内部报 "reading 'lng'"）。
+    // resolveFix 返回的坐标在 **fx.pos** 里。写成 r.pos 会拿到 undefined，
+    //   一路传到 planCampusRoute 才炸（被它的 try/catch 吞掉 → 回落高德）。
     let pos = r.fx.pos, source = r.source;
-    let snapName = r.snap ? r.snap.name : "";
-    let snapDist = r.snap ? r.snap.dist : 0;
+    let snapName = r.fx.snap ? r.fx.snap.name : "";
+    let snapDist = r.fx.snap ? r.fx.snap.dist : 0;
     if (source === "raw") {
-      // 连"你在这栋楼"都不敢说，也没有人标过的位置 → 只能把点接进校内路网再算。
+      // 连"用户在这栋楼"都不敢说 → 只能把点接进校内路网再算。
       // 这不是"选楼"，只是找一个能出发的路口，所以文案不许出现楼名式的断言。
       const pick = pickCoordNoRoute(got.pos[0], got.pos[1], got.acc);
       pos = pick.pos;
@@ -2273,9 +2199,8 @@ function locateOnce(ms) {
     return {
       ok: true, pos, acc: got.acc, converted: adj.converted,
       source, sure: r.sure,
-      spotName: r.spot ? (r.spot.name || "") : "",
       // 起点不是"这一帧真实读到的位置"时，进度要从 0 起算（否则一进场就「已走 300 米」）
-      snapped: source !== "place" || !!r.snap,
+      snapped: source !== "place" || !!r.fx.snap,
       snapName, snapDist,
       kind: got.kind, n: got.n,
     };
@@ -2324,7 +2249,7 @@ async function startNav() {
   }
 
   let origin = null, originLabel = "";
-  let originNote = "";        // 起点是怎么来的（贴到哪 / 上次标的 / 估的），拼进路线 toast
+  let originNote = "";        // 起点是怎么来的（贴到哪 / 估的），拼进路线 toast
 
   if (originStr) {
     originSnapped = false;                 // 起点是用户自己填的：不是吸附来的
@@ -2336,37 +2261,37 @@ async function startNav() {
     }
     originLabel = originStr;
   } else {
-    // 起点留空：先试「我的位置」，拿不到才回落到校内默认出发点 ★
+    // 起点留空：先试「我的位置」，拿不到才给一个显式的回落入口。
     //
-    // 口径是用户 定的（重做定位时一起定的）：
-    //   「有定位就用我的位置，拿不到或精度太差就回落到图书馆」
-    //
-    // 为什么还要留回落：定位这事有三层不可控（安全上下文 / 系统权限 /
-    // 网络推算精度），任何一层出问题都拿不到可用点。没有回落的话，
-    // 用户点「开始导航」会直接没反应 —— 那是最糟的体验。
+    // 定位有三层不可控（安全上下文 / 系统权限 / 网络推算精度），
+    // 任何一层出问题都拿不到可用点，所以必须留一条退路。
     // 不管走哪条，**结果都写回输入框**并说明用的哪个，绝不静悄悄替换。
 
-    // 旧路线若还在跟踪，先停掉它那条 watch 再取点 ★
-    //   两个 watchPosition 同时挂着时，部分内核（微信 / QQ 内置浏览器）只喂
+    // 旧路线若还在跟踪，先停掉它那条 watch 再取点 // 两个 watchPosition 同时挂着时，部分内核（微信 / QQ 内置浏览器）只喂
     //   第一个订阅：第二次点「开始导航」会白等到 7 秒超时，然后**悄悄回落到
     //   图书馆** —— 用户以为自己只是换了个终点，起点却被换掉了。
     //   旧路线随后就要被新路线替换，先停不影响任何东西。
     if (walkState) stopWalk(true);
 
-    const me = await locateOnce();
+    /* 人在地图上点过位置 → 那就是他明说的「我在这儿」。
+       比再等一次定位更快，也比飘着的 GPS 更可信（点选本来就是定位不准时的
+       补救手段，若还拿去问 GPS，这个功能等于没用）。
+       手动点只管本次页面；点「定位到我」会把它清掉（见 locateMe）。 */
+    const mf = manualFixUsable();
+    const me = mf ? { ok: true, pos: mf.pos, manual: true, acc: 0 } : await locateOnce();
     if (me.ok) {
       origin = me.pos;
-      originLabel = "我的位置";
+      originLabel = mf
+        ? (mf.name ? `你点的位置（${mf.name}附近）` : "你点的位置")
+        : "我的位置";
       originSnapped = !!me.snapped;
       if (originEl) originEl.value = "我的位置";
       hideOriginFallback();          // 这次真拿到了，别留着上次的提示
       // 起点怎么来的，**必须说清**，而且**要跟路线一起说**。
-      //   上一版单独弹一条 toast，可紧接着「校内步行约 N 米」就把它顶掉了 ——
-      //   e2e 里 120ms 轮询都抓不到，真人更看不到。现在拼进路线那条，
-      //   一次说全：多远 + 起点是不是估的。
-      if (me.source === "spot") {
-        originNote = `起点按你上次标的`
-          + `${me.spotName ? `「${me.spotName}」` : "位置"}`;
+      //   单独弹一条 toast 会被紧接着的「校内步行约 N 米」顶掉，
+      //   所以拼进路线那条，一次说全：多远 + 起点是不是估的。
+      if (mf) {
+        originNote = "起点按你在图上点的位置算";
       } else if (me.source === "guess") {
         originNote = `定位不准，起点是按离你最近的路`
           + `${me.snapName ? `（${me.snapName}附近）` : ""}估的`;
@@ -2374,11 +2299,9 @@ async function startNav() {
         originNote = `起点已贴到「${me.snapName}」`;
       }
     } else {
-      // 定位失败**不再自动改用图书馆**。
-      //   留空的语义就是「从我的位置出发」；上一版这里悄悄把起点换成图书馆，
-      //   还把「图书馆」写回输入框 —— 用户看到的是「我实际留空，怎么从图书馆走」，
-      //   以为定位成功了。现在改成：如实说定位没拿到，并给一个**显式**的
-      //   「改用图书馆出发」按钮，点不点由人决定。
+      // 定位失败**不自动改用图书馆**。
+      //   留空的语义就是「从我的位置出发」；悄悄换起点会让用户以为定位成功了。
+      //   这里如实说定位没拿到，并给一个**显式**的「改用图书馆出发」按钮。
       showOriginFallback(me.reason);
       return toast(`没能定位（${me.reason || "浏览器没给位置"}）。`
         + "允许定位后可以再点一次；也可以点输入框下方的「改用图书馆出发」。", "info");
@@ -2557,8 +2480,8 @@ async function loadWeather() {
     const badge = `${live.city || ""} ${live.weather || ""} ${live.temperature}℃`
       .replace(/\s+/g, " ").trim();
     el.textContent = badge + (got.tip ? " · " + got.tip : "");
-    /* 标题那个图标原先**写死**成 data-icon="weather"（一朵云）
-       于是「晴 22℃」旁边挂着一朵云/伞，和首页「今天」卡的太阳对不上。
+    /* 标题图标**写死**成 data-icon="weather"（一朵云）时，
+       「晴 22℃」旁边会挂着一朵云/伞，和首页「今天」卡的太阳对不上。
        这里跟首页同一套口径：weatherVisual(实况文案) 决定图标与颜色。
 */
     const ico = document.getElementById("weather-ico");
@@ -2609,7 +2532,7 @@ function renderPOIs() {
   box.innerHTML = html;
 }
 
-/* 点位芯片：点击 / 回车都走同一个入口（原为内联 onclick，见上面的说明）
+/* 点位芯片：点击 / 回车都走同一个入口（不用内联 onclick，见上面的说明）
 */
 (function bindPoiChips() {
   const box = document.getElementById("poi-list");
@@ -2631,7 +2554,7 @@ function renderPOIs() {
   });
 })();
 
-/*兼容旧调用（常用楼按钮原先叫 usePOI）
+/*兼容旧调用（常用楼按钮用 usePOI 这个名字）
 */
 function usePOI(name) { pickPOI(name); }
 

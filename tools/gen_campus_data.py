@@ -16,8 +16,8 @@
 认不出来会当场报错，不会静默生成半份数据 —— 交付包和环境里也不需要 node。
 
 用法：
-    python tools/gen_campus_data.py            # 重新生成
-    python tools/gen_campus_data.py --check    # 只比对，不写（测试用）
+    python tools/gen_campus_data.py # 重新生成
+    python tools/gen_campus_data.py --check # 只比对，不写（测试用）
 """
 import json
 import re

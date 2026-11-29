@@ -6,8 +6,8 @@
 塞进任何一边都会让那边的权限口径变形（比如反馈只有本人和管理员能看）。
 
 ## 两条路由器
-    router        /api/lostfound        登录用户：看列表、发一条、看自己发过的
-    admin_router  /api/admin/lostfound  管理员：看全部（含联系方式）、审核、删
+    router /api/lostfound 登录用户：看列表、发一条、看自己发过的
+    admin_router /api/admin/lostfound 管理员：看全部（含联系方式）、审核、删
 两条都**不是公开接口**：列表里有同学留的联系方式和丢失地点，
 不登录不该能翻。管理员路由在 main.py 里单独挂，权限只由 get_admin_user 决定。
 
@@ -24,12 +24,11 @@
 `contact` 是失主/拾获人自己留的微信号或手机号。公共列表里恒为空，
 只有**发布者本人**和**管理员**拿得到原文（见 `to_out`）。
 
-## 补上「怎么联系」这一步
-用户问：「失物招领只能本人和管理员看到联系方式，丢失的人该怎么联系捡到的人？」
-原来这里是个**断点**：文案写着「仅本人与管理员可见」，可「管理员牵线」
-并没有实现，`place` 也只是丢失地点、不是保管点。
+## 联系方式怎么交接
+文案写着「仅本人与管理员可见」，若「管理员牵线」没有实现、`place` 又只是
+丢失地点而不是保管点，丢失的人就没有途径联系捡到的人。
 
-现在走**认领申请单**（表 `lost_claims`）：
+所以走**认领申请单**（表 `lost_claims`）：
   1. 看到启事的人点「我要认领」，填一句线索 + **自己的**联系方式；
   2. 发布者在「我的发布」里看到申请，凭线索判断真假；
   3. 点「通过」→ 双方互见联系方式；点「婉拒」→ 申请人不能再申请。
@@ -120,11 +119,11 @@ def to_out(row: LostItem, viewer: User, username: str = "", admin_view: bool = F
            claim_count: int = 0, handled_count: int = 0) -> LostItemOut:
     """ORM -> 出参。所有入口共用，避免「本人看得到、管理员看不到」这种口径漂移。
 
-    ★ `released` 是**认领通过**：当前用户对这条启事有一份 accepted 的申请，
-      这时候发布者的联系方式才放给用户。这是 2026-11-19 补上的那一步 ——
+    `released` 是**认领通过**：当前用户对这条启事有一份 accepted 的申请，
+      这时候发布者的联系方式才放给用户。这是 补上的那一步 ——
       在此之前，除本人和管理员外没人拿得到联系方式，公告板是个死胡同。
 
-    ★ `contactVisible` 是**给前端判断用的**，不是安全边界：
+    `contactVisible` 是**给前端判断用的**，不是安全边界：
       真正的边界是这里的 `contact` 已经被清空了。
     """
     mine = bool(row.user_id) and int(row.user_id) == int(viewer.id)
@@ -168,7 +167,7 @@ def to_claim_out(claim: LostClaim, item: LostItem, viewer: User,
         决定放不放行的依据。
       · 管理员（admin）：同发布者，用于处理纠纷。
 
-    ★ `ownerContact` 只发给**申请人本人**，而且只在 accepted 之后：
+    `ownerContact` 只发给**申请人本人**，而且只在 accepted 之后：
       发布者自己不需要再看一遍自己的号，路人和别的申请人更不该看到。
     """
     uid = int(viewer.id)
@@ -204,7 +203,7 @@ def _claims_of(db: Session, item_ids: list[int], for_user: int | None = None) ->
       · 不传时 -> {item_id: {"applied": 待确认数, "handled": 已处理数}}，
         给发布者的「N 人想认领 / 另有 M 份已处理」用。
 
-    ★ 为什么要把 handled 也带出来：只数 applied 的话，
+    为什么要把 handled 也带出来：只数 applied 的话，
       发布者把唯一一份申请婉拒之后，角标归零、卡片上写「还没有人申请」——
       可那条记录还在库里，申请人那边显示「被婉拒」，双方对不上账。
     """
@@ -276,7 +275,7 @@ async def upload_image(file: UploadFile = File(...),
     """上传一张启事配图，返回相对 URL。
 
     限制：3 MB、只收 jpg/png/gif/webp、每人 10 张/分钟。
-    ★ 不是「按 Content-Type 信」：浏览器给的 type 可以随便填，这里按文件头判断。
+    不是「按 Content-Type 信」：浏览器给的 type 可以随便填，这里按文件头判断。
     """
     if not _rate_allow(f"lostfound-img:{user.id}", limit=UPLOAD_PER_MIN, window_sec=60):
         raise HTTPException(status_code=429, detail="图片传得太频繁了，歇一分钟再试")
@@ -296,10 +295,10 @@ async def recognize_image(data: LostRecognizeIn,
                           db: Session = Depends(get_db)):
     """让视觉模型看图，给一个标题和一句外观描述（用于自动填表）。
 
-    ★ 识别失败也返回 200 + `ok=false`：这是「帮用户省打字」的功能，
+    识别失败也返回 200 + `ok=false`：这是「帮用户省打字」的功能，
       失败不该让整张表单报错。限 8 次/分钟，和识图接口同一档。
 
-    ★★ 调模型之前把连接还回池子：识图单次最长 90 秒，
+    调模型之前把连接还回池子：识图单次最长 90 秒，
       8 个并发就是 8 条连接被攥住不放（QueuePool 5+10）。planner / emotion /
       课表导入都是这个做法，只有这里漏了 —— 它是唯一一个「要 db 只为鉴权」的端点，
       所以最容易漏。`db.close()` 之后 `get_db` 的 finally 再关一次是幂等的。
@@ -317,7 +316,7 @@ def my_items(limit: int = Query(30, ge=1, le=LIST_MAX),
              db: Session = Depends(get_db)):
     """我发过的启事（含未审核的），按时间倒序。
 
-    ★ 这是发布者看得到「未审核」的唯一入口：公告板只给已审核的，
+    这是发布者看得到「未审核」的唯一入口：公告板只给已审核的，
       不然「我刚发的怎么没了」会被当成丢数据。
     """
     rows = (db.query(LostItem)
@@ -414,7 +413,7 @@ def delete_item(item_id: int,
                 db: Session = Depends(get_db)):
     """删掉自己发的。硬删：公告板上的东西留着「已删除」占位没有意义。
 
-    ★ 认领申请一起删。SQLite 默认不开外键级联，不显式删就会留下
+    认领申请一起删。SQLite 默认不开外键级联，不显式删就会留下
       「启事没了、申请还挂在 item_id 上」的孤儿行 —— 申请人会在
       「我发出的认领」里看到一条永远等不到确认的记录。
     """
@@ -498,7 +497,7 @@ def my_claims(limit: int = Query(30, ge=1, le=LIST_MAX),
               db: Session = Depends(get_db)):
     """我发出的认领申请（新的在前）。
 
-    ★ 这是申请人知道「对方通过了没有」的唯一入口 —— 没有站内通知，
+    这是申请人知道「对方通过了没有」的唯一入口 —— 没有站内通知，
       所以列表里要把 `status` 和 `ownerContact` 一起带回去。
     """
     rows = (db.query(LostClaim, LostItem)
@@ -535,7 +534,7 @@ def handle_claim(claim_id: int, data: LostClaimStatusIn,
                  db: Session = Depends(get_db)):
     """发布者处理一份申请：通过 / 婉拒。
 
-    ★ 只有这条启事的发布者能操作。通过之后申请人才能看到发布者的联系方式
+    只有这条启事的发布者能操作。通过之后申请人才能看到发布者的联系方式
       （在 `/my-claims` 里以 `ownerContact` 下发）。
     """
     claim = db.query(LostClaim).get(claim_id)
@@ -590,7 +589,7 @@ def withdraw_claim(claim_id: int,
                    db: Session = Depends(get_db)):
     """申请人撤回自己的申请。硬删：撤回就是不想再被这条启事牵连。
 
-    ★ 发布者已经通过（accepted）的不能撤回 —— 这时候双方已经互相看到
+    发布者已经通过（accepted）的不能撤回 —— 这时候双方已经互相看到
       联系方式，撤回只会让记录消失、把「谁答应过什么」抹掉。
     """
     claim = db.query(LostClaim).get(claim_id)
@@ -601,7 +600,7 @@ def withdraw_claim(claim_id: int,
     if (claim.status or "") == "accepted":
         raise HTTPException(status_code=400, detail="对方已经通过了，不用撤回")
     # 婉拒的不能撤回。
-    #   原先只挡 accepted，于是「申请 → 被婉拒 → 撤回 → 再申请」可以无限循环
+    #   只挡 accepted 时，「申请 → 被婉拒 → 撤回 → 再申请」可以无限循环
     #   发布者每次都会重新收到一条带联系方式的新申请 —— 防骚扰规则等于没写。
     #   婉拒这一条留着当记录：申请人能看到「对方婉拒过」，也省得白等。
     if (claim.status or "") == "rejected":
@@ -645,9 +644,17 @@ def admin_list(status: str = Query("all", pattern="^(open|closed|all)$"),
         q = q.filter(LostItem.review_status == review)
     rows = q.order_by(LostItem.created_at.desc(), LostItem.id.desc()).limit(limit).all()
     # 「N 人申请」：管理员看得到进度，才知道这条为什么一直没人领走
+    #   `_claims_of` 不带 for_user 时返回的是 {"applied": n, "handled": m}，
+    #     不能把整个 dict 直接丢给 `claim_count`：只要列表里有一条**有申请**
+    #     的启事，`int(dict)` 就抛 TypeError → 整页 500。
     counts = _claims_of(db, [r.id for r, _ in rows])
-    return [to_out(r, admin, uname or "", admin_view=True,
-                   claim_count=counts.get(int(r.id), 0)) for r, uname in rows]
+    out: list[LostItemOut] = []
+    for r, uname in rows:
+        rec = counts.get(int(r.id)) or {}
+        out.append(to_out(r, admin, uname or "", admin_view=True,
+                          claim_count=rec.get("applied", 0),
+                          handled_count=rec.get("handled", 0)))
+    return out
 
 
 @admin_router.get("/{item_id}/claims", response_model=list[LostClaimOut])
@@ -656,7 +663,7 @@ def admin_claims(item_id: int,
                  db: Session = Depends(get_db)):
     """看某条启事收到的认领申请（含申请人名字与联系方式）。
 
-    ★ 只读。放不放行是**发布者**的判断：管理员能看到线索、能在学生来问
+    只读。放不放行是**发布者**的判断：管理员能看到线索、能在学生来问
       「我申请了没人理」时查进度，但不替谁决定「这东西是谁的」。
     """
     item = _get(db, item_id)
@@ -675,7 +682,7 @@ def admin_review(item_id: int, data: LostReviewIn,
                  db: Session = Depends(get_db)):
     """审核：approved = 通过并公开；pending = 撤回（重新藏起来）。
 
-    ★ 不做「驳回通知」：发布者能在「我的发布」里看到状态，
+    不做「驳回通知」：发布者能在「我的发布」里看到状态，
       要问原因就通过反馈渠道 —— 这里没有站内私信，硬造一个只会没人看。
     """
     row = _get(db, item_id)

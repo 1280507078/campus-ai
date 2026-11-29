@@ -85,8 +85,8 @@ print("\n④ 账号页：注销后给出结果页")
 # ---------------------------------------------------------------------------
 acc_html = read(FRONTEND / "account.html")
 check("有「重新观看引导」入口", 'id="btn-replay-guide"' in acc_html)
-# 「我的」页改成设置行：引导入口是那一行按钮本身，不再是一张卡
-check("引导入口在页面里（改版后是 btn-replay-guide 那一行）",
+# 「我的」页是设置行：引导入口是那一行按钮本身，不是一张卡
+check("引导入口在页面里（btn-replay-guide 那一行）",
       'id="btn-replay-guide"' in acc_html)
 acc_js = read(FRONTEND / "js" / "account.js")
 check("注销成功后进入结果页", "showAccountPurge()" in acc_js)
@@ -117,11 +117,11 @@ check("管理员保留引导卡、只看不到反馈卡", 'const fbCard = el("ca
 # ---------------------------------------------------------------------------
 print("\n⑤ 数据大屏：账号被删 / 登录失效要给结论")
 # ---------------------------------------------------------------------------
-adm_html = read(FRONTEND / "admin.html")
+adm_html = read(FRONTEND / "admin-data.html")
 check("有会话失效横幅", 'id="ad-auth-lost"' in adm_html)
 check("无权限卡有标题位（文案可换）", 'id="ad-denied-title"' in adm_html)
 check("无权限卡有「重新登录」", 'id="ad-denied-login"' in adm_html)
-adm_js = read(FRONTEND / "js" / "admin.js")
+adm_js = read(FRONTEND / "js" / "admin-data.js")
 check("权限闸门用 soft401", 'api("/auth/me", { soft401: true })' in adm_js)
 check("统计取数也用 soft401", 'api("/admin/stats", { soft401: true })' in adm_js)
 check("有统一的失效出口 showAuthLost", "function showAuthLost" in adm_js)
@@ -139,7 +139,7 @@ check("有 markFreshLogin", "function markFreshLogin" in js)
 check("登录 / 注册 / 扫码三处都触发", login_js.count("markFreshLogin()") >= 3,
       str(login_js.count("markFreshLogin()")))
 check("管理员走管理端自己的步骤（不是整段跳过）",
-      'nav a[href="admin.html"]' in js and "if (me && me.is_admin) return;" not in js)
+      'nav a[href="admin-data.html"]' in js and "if (me && me.is_admin) return;" not in js)
 check("有备选选择器（内页指顶栏）", "s.alt" in js)
 check("找不到目标就整步跳过", "filter(Boolean)" in js)
 check("目标在视口外先滚进来", "scrollIntoView" in js)

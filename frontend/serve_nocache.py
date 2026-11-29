@@ -6,7 +6,7 @@
 但**它不会发 Cache-Control**，于是浏览器可以自行决定缓存多久。
 
 真实事故：用户换了新压缩包、旧文件也删干净了、黑窗口也关了，**页脚却仍然
-显示更早的构建号**（2026-09-26-c），后端的 /api/ping 也读不到 build 字段 ——
+显示更早的构建号**（-c），后端的 /api/ping 也读不到 build 字段 ——
 看起来就像「包没换成功」。实际上新代码在跑，只是浏览器把旧的 login.html
 和 js 缓存住了，根本没有去服务器拿。
 （端口 8000 那条路由走的是后端 FastAPI，后端已经加了 no-cache；
@@ -24,8 +24,8 @@ HTML 里的，**如果 HTML 本身被缓存了，新的版本号就永远读不�
 普通缓存（省流量）。
 
 用法：
-    python serve_nocache.py 5500            # 监听 5500，服务当前目录
-    python serve_nocache.py 5500 --dir .    # 显式指定目录
+    python serve_nocache.py 5500 # 监听 5500，服务当前目录
+    python serve_nocache.py 5500 --dir . # 显式指定目录
 """
 
 from __future__ import annotations

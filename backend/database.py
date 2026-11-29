@@ -7,6 +7,7 @@
 模块导入阶段就抛异常，导致启动期的友好提示没机会打印出来。
 """
 import re
+import sys
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
@@ -21,13 +22,117 @@ _SessionLocal = None
 def _mysql_connect_args(url: str) -> dict:
     """MySQL 连接参数：URL 没写 charset 时补 utf8mb4。
 
-    ★ 心情日历存的是 emoji。驱动默认 charset 不一定是 utf8mb4（mysqlclient
+    心情日历存的是 emoji。驱动默认 charset 不一定是 utf8mb4（mysqlclient
       老版本是 latin1），写 emoji 会直接报 `Incorrect string value` —— 而
       SQLite 上永远看不到这个问题。URL 里显式写了 charset 的以 URL 为准。
     """
     if "charset" in (url or "").lower():
         return {}
     return {"charset": "utf8mb4"}
+
+
+def _tune_sqlite(engine) -> None:
+    """给 SQLite 连接打一组 pragma（MySQL 不走这里）。
+
+    ## 为什么要动默认值
+
+    SQLite 出厂配置是「单机单进程、磁盘很慢」时代的保守值：
+    `journal_mode=delete` + `synchronous=FULL`。落到这个项目上就是——
+
+      · **一次写入 = 两次 fsync**（写 journal、写主库、删 journal），
+        而 fsync 在普通 SSD 上是 0.2~2 ms/次；
+      · `delete` 模式下**写事务持有 RESERVED 锁时会挡住所有读**（只有
+        `EXCLUSIVE` 才完全挡，但提交那一下确实要独占）。管理页每 10 秒落一次
+        `metric_minutes`、学生随手勾待办，都会在这期间把别人的课表/待办请求
+        卡住 —— 单发同一接口只有 2~3ms，16 线程混合负载（约 12% 写）p50 却是
+        63ms、p95 110ms，差的那几十毫秒就是这把锁排出来的。
+
+    ## 改了什么
+
+    - `journal_mode=WAL`：读写不再互相阻塞（多个读 + 一个写并发），
+      提交只追加 WAL 而不改主库，fsync 次数从 2 次降到 1 次。
+      **这是持久属性**，写在库文件头里，一次设置永久生效。
+    - `synchronous=NORMAL`：WAL 下只保证「进程崩溃不丢已提交事务」，
+      断电可能丢最后几条 —— 对「课表 / 待办 / 心情」这类数据可接受，
+      换来的是每次提交少一次 fsync。`FULL` 在这套硬件上是纯粹的等待。
+    - `cache_size=-8000`：页缓存 2MB → 8MB。整套库现在不到 1MB，
+      相当于把全库常驻内存，重复查询不再读盘；池子放宽到 40 条连接后，
+      每条都 8MB 也只是「上限」，实际按访问到的页惰性分配。
+    - `temp_store=MEMORY`：聚合/排序的临时表放内存（管理页那几条
+      `GROUP BY` / `UNION ALL` 会用到）。
+    - `busy_timeout=5000`：拿不到锁时等 5 秒再报错，而不是立刻
+      `database is locked`（Python 驱动默认也是 5 秒，这里显式写出来，
+      换驱动 / 换连接池时不会悄悄变成 0）。
+
+    ## 为什么不顺手开 `foreign_keys`
+
+    见 `get_engine()` 里那段注释：全项目的级联删除都是手写的，
+    现在开外键会让「先删父行再删子行」的既有顺序直接报错。
+
+    ## 失败怎么办
+
+    WAL 在部分网络盘 / 只读挂载上建不起来（`database is locked` 或
+    `disk I/O error`）。这里逐条 try，失败就退回原配置并打一行提示 ——
+    性能优化不能变成「换个环境就起不来」。设不上 WAL 时其余 pragma 仍然有效。
+    """
+    from sqlalchemy import event
+
+    stmts = (
+        ("journal_mode", "PRAGMA journal_mode=WAL"),
+        ("synchronous", "PRAGMA synchronous=NORMAL"),
+        ("cache_size", "PRAGMA cache_size=-8000"),
+        ("temp_store", "PRAGMA temp_store=MEMORY"),
+        ("busy_timeout", "PRAGMA busy_timeout=5000"),
+    )
+    failed: list[str] = []
+    # journal_mode 是**持久属性**（写进库文件头），只需要在第一条连接上设一次。
+    #   每条新连接都执行一次的话，正好撞上别人在写就会抛 "database is locked"，
+    #   而它本来早就生效了 —— 白等一次锁，还刷一行假警告。
+    state = {"wal_pending": True, "warned": False}
+
+    def _on_connect(dbapi_conn, _record):        # noqa: ANN001 —— SQLAlchemy 回调签名
+        cur = dbapi_conn.cursor()
+        try:
+            for name, sql in stmts:
+                if name == "journal_mode":
+                    if not state["wal_pending"]:
+                        continue
+                    state["wal_pending"] = False
+                try:
+                    cur.execute(sql)
+                except Exception:                # noqa: BLE001 —— 单条失败不影响其余
+                    failed.append(name)
+        finally:
+            cur.close()
+        # 只提示一次：真设不上（网络盘 / 只读挂载）时用户要知道「性能退回了」，
+        #   但不能每条连接都刷一行。
+        if failed and not state["warned"]:
+            state["warned"] = True
+            print(f"[提示] SQLite 未能设置 {', '.join(failed)}（会退回默认配置，"
+                  f"功能不受影响）；常见原因是库文件在网络盘或只读挂载上。",
+                  file=sys.stderr, flush=True)
+
+    event.listen(engine, "connect", _on_connect)
+
+
+def sqlite_checkpoint() -> None:
+    """把 WAL 里的内容并回主库文件（非 SQLite 或失败时静默跳过）。
+
+    谁需要调用它：**任何「直接复制 campus_ai.db 文件」的地方**。
+      WAL 模式下最近的提交可能还只在 `campus_ai.db-wal` 里，
+      只 `copy2` 主库会得到一份「少了最后几条」的备份 ——
+      备份看起来成功、数据却是旧的，比备份失败更难发现。
+      `_reset_if_stale_package` 换包前留备份就是这个场景。
+    """
+    engine = _engine
+    if engine is None or engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    except Exception as e:                       # noqa: BLE001
+        print(f"[提示] WAL checkpoint 失败（备份可能缺最后几条）："
+              f"{type(e).__name__}: {e}", flush=True)
 
 
 def get_engine():
@@ -45,6 +150,18 @@ def get_engine():
             #   两者配合才是「既不断线、也不每次都探活」。
             kw["pool_recycle"] = 3600
             connect_args.update(_mysql_connect_args(url))
+        else:
+            # ---- SQLite 的池与探活 ----
+            # 默认池是 5 + 溢出 10 = 最多 15 条。uvicorn 的线程池默认 40 个线程，
+            #   16 线程混合负载时 15 条够用，32 线程就开始排队等连接
+            #   （实测吞吐从 353 rps 掉到 303 rps，p50 从 49ms 涨到 102ms）。
+            #   SQLite 的连接就是「一个文件句柄 + 一点页缓存」，加池子几乎不要钱，
+            #   所以放宽到 20 + 溢出 20，让并发读（WAL 下互不阻塞）真正并行。
+            kw.update(pool_size=20, max_overflow=20, pool_timeout=15)
+            # SQLite 没有网络，连接不会像 MySQL 那样被服务端单方面掐断，
+            #   每一次 pre_ping 都只是一次没必要的 `SELECT 1` 往返；
+            #   放到这个量级（每请求 1~3 次取连接）就是白烧的几个百分点。
+            kw["pool_pre_ping"] = False
         # 这里**没有**开 `PRAGMA foreign_keys=ON`，是有意的：
         #   ORM 里那些 ondelete="CASCADE" 在 SQLite 默认关闭外键时确实不生效，
         #   全项目的级联删除都是**手写**的（delete_item、purge_account 里都能看到）。
@@ -53,6 +170,10 @@ def get_engine():
         #   所以维护规则是：**新增带子表的删除路径，必须显式删子表**；
         #   修的那处（注销时别人的认领申请）就是漏了这一步。
         _engine = create_engine(url, connect_args=connect_args, **kw)
+        if url.startswith("sqlite"):
+            # WAL / 缓存 / busy_timeout —— 理由见 _tune_sqlite 的注释。
+            # 放在 create_engine 之后、任何连接被取出之前。
+            _tune_sqlite(_engine)
     return _engine
 
 
@@ -133,17 +254,12 @@ def init_db():
 
 
 # =====================================================================
-# 换包检测（**不再自动删库**）
+# 换包检测（不自动删库）
 # ---------------------------------------------------------------------
-# 历史：这段逻辑原先做的是「换了新包就把旧 SQLite 删掉重建」，理由是出现过
-# 「解压了新包、注册了新账号，看到的却还是上一个账号的数据」。
-#
-# build q：**改成默认不删**。因为「自动删用户数据」这件事本身太危险，
-#   而且已经真出事了：
-#     · 公网部署时，每次重新发布都会重置源码 mtime -> 判定成「换了包」-> 删库
-#       -> 所有已注册账号被清空。用户浏览器里还留着旧 token，于是每个请求都 401、
-#       被弹「登录状态已过期」并踢回登录页，看起来就是「一直登录不了」（真实案例）。
-#     · 本机「把新包解压到旧文件夹」也一样会**静默丢掉全部课表和情绪记录**。
+# 自动删库的风险高于它解决的问题：重新发布会让源码 mtime 变化，被判定成
+#   「换了包」，已注册账号随之清空；浏览器里还留着旧 token，每个请求都 401，
+#   用户看到的是「一直登录不了」。本机把新包解压到旧目录同样会静默丢掉
+#   课表与情绪记录。因此这里只提示、不删除。
 #
 #   现在的行为：
 #     · 默认什么都不删 —— 把旧库**另存一份备份**（campus_ai.db.bak-<旧标识>），
@@ -186,9 +302,9 @@ def _marker_path():
 def _audit_before_reset(old: str, cur: str) -> None:
     """换包前的「数据输出」：把**全部**库数据 + 向量库数据打印出来并落一份 JSON。
 
-    ⚠️ 这里**必须自己吞异常**：导出只是"观测手段"，绝不能因为导出失败
+    这里**必须自己吞异常**：导出只是"观测手段"，绝不能因为导出失败
        就把换包流程带崩（那是用新故障换掉旧手段）。
-    ⚠️ 用同步调用，**不要**在这里 `asyncio.run()` —— 本函数是在 FastAPI 的
+    用同步调用，**不要**在这里 `asyncio.run()` —— 本函数是在 FastAPI 的
        lifespan 里被调用的，那时事件循环已经在跑，会直接抛
        "cannot be called from a running event loop"。
     """
@@ -237,22 +353,23 @@ def _reset_if_stale_package():
 
     # 确实是换包了。**先把库里有什么输出出来**。
     #   范围 = 「全部」：换包这条路要么清库、要么整份换掉，
-    #   而"删掉了什么、涉及哪些账号"必须留下痕迹 —— 这个项目吃过**静默丢数据**的亏
-    #   （库被重建、账号全没，用户那边只表现为"登录不上"，查了半天才发现）。
+    #   而"删掉了什么、涉及哪些账号"必须留下痕迹 —— 库被重建、账号全没时，
+    #   用户侧只表现为"登录不上"，事后无从追溯。
     _audit_before_reset(old, cur)
 
     if _env_truthy("CAMPUS_RESET_DB"):
         try:
+            # 顺序：先丢连接池，再删文件。
+            #   Windows 上只要还有连接占着这个文件，unlink 就会失败（WinError 32），
+            #   而失败被下面的 except OSError 接住后只打一句「请手动删除」——
+            #   用户以为清库了，其实一条没删。开了 WAL 之后还多两个旁文件
+            #   （-wal / -shm），更必须先放开句柄。
+            get_engine().dispose()
             db_file.unlink()
-            # 删完必须**丢弃连接池**：审计（_audit_before_reset）已经在旧文件上
-            #   开过连接，文件被删后池里仍是折断的句柄；紧接着 _ensure_columns 用
-            #   inspector 读表就会抛异常，整个启动流程挂掉（线上清库时遇到过）。
-            #   WAL 模式还会留下 -wal / -shm 旁文件，一并清掉。
             for suffix in ("-wal", "-shm"):
                 side = db_file.with_name(db_file.name + suffix)
                 if side.exists():
                     side.unlink()
-            get_engine().dispose()
             print("\n" + "=" * 58)
             print("[提示] 你设了 CAMPUS_RESET_DB=1，已按你的要求清空本地数据库。", flush=True)
             print("       现在是一套全新环境，重新注册账号即可开始使用。", flush=True)
@@ -273,6 +390,9 @@ def _reset_if_stale_package():
     backup = BASE_DIR / f"campus_ai.db.bak-{old}"
     saved = False
     try:
+        # WAL 模式下最近提交可能还在 -wal 里，先并回主库再复制，
+        # 否则备份出来的是一份「少了最后几条」的旧数据。
+        sqlite_checkpoint()
         if not backup.exists():
             shutil.copy2(db_file, backup)
         saved = True
@@ -300,11 +420,9 @@ def _write_package_marker():
 def _is_fresh_db() -> bool:
     """建表**之前**：这个库是不是完全空的（SQLite / MySQL 同一套判断）。
 
-    ★ 原来叫 `_is_fresh_sqlite`，第一行就是「不是 sqlite 就 return False」
-MySQL 下这里永远是 False，于是 init_db 里的
-      `was_empty` 恒假，`SEED_DEMO_CONTENT=1` 对 MySQL **完全不生效** ——
-      交付包承诺的「首启有示例待办 / 心情 / 失物」，换库后静默落空。
-      判断依据其实与方言无关：库里一张表都没有 = 全新库。
+    判断依据与方言无关：库里一张表都没有 = 全新库。
+      若按方言提前返回（非 SQLite 即 False），MySQL 下 `was_empty` 恒假，
+      `SEED_DEMO_CONTENT=1` 会静默失效，首启的示例待办 / 心情 / 失物不会写入。
     """
     from sqlalchemy import inspect
     try:
@@ -362,7 +480,7 @@ def _backfill_guide_seen(db) -> int:
     if not used:
         return 0
     # 分块更新：IN (...) 的参数个数在部分数据库上有上限，一次塞进去会在
-    # 用户量大的库上直接报错 —— 这条路径只在补列时跑一次，宁可多几条语句。
+    # 用户量大的库上直接报错 —— 这条路径只在补列时跑一次，优先多几条语句。
     total = 0
     ids = sorted(used)
     for i in range(0, len(ids), 500):
@@ -378,7 +496,7 @@ def _backfill_guide_seen(db) -> int:
 def _ensure_indexes() -> list[str]:
     """补唯一索引（`create_all` 只建不存在的表，不会给老表加约束）。
 
-    ★ `lost_claims(item_id, user_id)` 必须唯一：
+    `lost_claims(item_id, user_id)` 必须唯一：
       申请入口是「先查有没有 → 没有再插」，双击发布按钮或两个并发请求
       会同时通过检查，插出两条一模一样的申请。应用层挡不住并发，
       边界只能由数据库来划。
@@ -422,8 +540,8 @@ def _ensure_indexes() -> list[str]:
 
             # 老库里的重复行必须先清掉，否则 CREATE UNIQUE INDEX 会失败。
             # 保留哪一条：**优先 accepted**。
-            #   原先留 MAX(id)，会把「已通过、双方已互见联系方式」的那条删掉
-            #   留下后来重复提交的 applied —— 申请人手里的联系方式凭空消失。
+            #   留 MAX(id) 会删掉「已通过、双方已互见联系方式」的那条，
+            #   留下重复提交的 applied，申请人手里的联系方式就会消失。
             #   三步走：accepted 组内去重 → 有 accepted 的组删掉其余 → 剩下的留最大 id。
             #   子查询都套一层派生表：MySQL 不允许 DELETE 时直接 SELECT 同一张表。
             n1 = conn.execute(text(
@@ -455,7 +573,7 @@ def _ensure_indexes() -> list[str]:
                 print(f"[迁移] lost_claims 清掉 {removed} 条重复申请（accepted 优先保留）",
                       flush=True)
     except Exception as e:                    # noqa: BLE001
-        # 维护动作不该阻止启动 —— docstring 一直这么写，但原先没有 try。
+        # 维护动作失败不应阻止启动，因此整段包在 try 里。
         print(f"[提示] 认领申请唯一索引没建上（不影响启动）：{type(e).__name__}: {e}",
               flush=True)
     return done
@@ -481,9 +599,8 @@ def _ensure_columns():
         # 管理员本身由 seed_admin 在启动时创建/升级，不靠这个默认值。
         # memory_scope：向量记忆隔离键（见 models/orm.py 注释）；老账号补列后为空，
         # 由 _backfill_memory_scope 生成随机值。
-        # 失物招领的审核与图片。老库里的启事原先都是直接
-        # 公开的，所以 review_status 补列时默认 approved —— 不能因为加审核
-        # 就把已经在公告板上的东西抹掉。
+        # 失物招领的审核与图片。已有启事在加审核前就是公开的，补列时默认
+        #   approved，避免把已经在公告板上的内容隐藏。
         "lost_items": [("review_status", "VARCHAR(10) DEFAULT 'approved'"),
                        ("reviewed_at", "DATETIME"),
                        ("reviewed_by", "INTEGER"),
@@ -518,7 +635,7 @@ def _ensure_columns():
 def _ddl_for(dialect: str, ddl: str) -> str:
     """按方言修一下补列的 DDL。
 
-    ★ MySQL 的 TEXT / BLOB / JSON **不允许字面默认值**：
+    MySQL 的 TEXT / BLOB / JSON **不允许字面默认值**：
         ALTER TABLE lost_items ADD COLUMN images TEXT DEFAULT '[]'
         -> (1101, "BLOB, TEXT, GEOMETRY or JSON column 'images' can't have a default value")
       `init_db()` 在建表之前就跑 `_ensure_columns()`，所以老库（缺 images 列）

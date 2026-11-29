@@ -2,14 +2,13 @@
 /* 管理员 · 主页。
 
  ## 这一页只做三件事
-   1. 报数：注册用户 / 近 7 天新增 / 反馈待回复 / 启事待审核；
-   2. 入口：数据、反馈、失物招领（账号管理已整体删除，不再往回加）；
-   3. 报「最近」：近 7 天三条迷用户趋势，回答「还有没有人在用」。
+   1. 报运行质量：请求量 / P95 / 首字 / 降级 / 空检索 / 质检失败；
+   2. 入口：数据、反馈、失物招领（**不做账号管理**：管理员只看全站与回学生的问题）；
+   3. 报「最近」：近 24 小时三条迷你趋势，回答「服务稳不稳」。
 
- ## 为什么「待办量」要单独取
-   /admin/stats 里的 feedback.pending 已经在库里算好，直接用；
-   启事的待审核没有计数接口 —— 列表接口最多 200 条，所以这里按**列表长度**
-   判断，到上限时显示「200+」而不是假装准确的数字。
+ ## 为什么指标卡不是累计用户数
+   累计量在数据大屏里看；这页是管理员进门第一眼，关心的是「现在有没有事、
+   服务是否正常」。待办量仍挂在入口卡的角标上，不丢。
 
  ## 为什么不在这里放「最近几条待审核」
    主页的价值是「一眼知道有没有事要做」。把列表搬过来，它就会变成
@@ -98,39 +97,47 @@ function ahBadge(id, n, word) {
   el.textContent = `${n >= 200 ? "200+" : n} ${word}`;
 }
 
-/* ---------- 近 7 天 ---------- */
-/* 三条各按自己的峰值归一：共用一根纵轴的话，注册量几十、测评个位数，
-   后两条会被压成一条平线，看着像「没人做测评」。 */
+/* ---------- 近 24 小时 ---------- */
+/* 三条各按自己的峰值归一：共用一根纵轴的话，请求量上千、降级个位数，
+   后两条会被压成一条平线，看着像「没有降级」。 */
 const AH_SERIES = [
-  { key: "users", field: "users", label: "新增用户", unit: "人" },
-  { key: "plans", field: "plans", label: "学业规划对话", unit: "次" },
-  { key: "assess", field: "assessments", label: "测评完成", unit: "份" },
+  { key: "req", field: "requests", label: "请求量", unit: "次", sum: true },
+  { key: "p95", field: "p95", label: "P95 响应", unit: "ms", sum: false },
+  { key: "degraded", field: "degraded", label: "模型降级", unit: "次", sum: true },
 ];
 
-const ahDayNo = (iso) => String(iso || "").slice(8, 10).replace(/^0/, "");
+/** 后端给的是 UTC 小时键 2026-11-27T00:00；横轴按**本机时区**显示。 */
+const ahHour = (iso) => {
+  const s = String(iso || "");
+  if (s.length < 13) return "";
+  const d = new Date(`${s}:00Z`);
+  return Number.isNaN(d.getTime())
+    ? s.slice(11, 13)
+    : String(d.getHours()).padStart(2, "0");
+};
 
-function ahTrend(daily) {
-  if (!Array.isArray(daily) || !daily.length) return;
+function ahTrend(series) {
+  if (!Array.isArray(series) || !series.length) return;
   const box = ahEl("ah-trend");
   const range = ahEl("ah-trend-range");
-  const first = daily[0];
-  const last = daily[daily.length - 1];
-  if (range) range.textContent = `${first.label} – ${last.label} · 每天的新增与使用量`;
+  if (range) range.textContent = `最近 ${series.length} 小时 · 每小时汇总`;
 
   AH_SERIES.forEach((s) => {
     const host = document.querySelector(`.ah-spark[data-key="${s.key}"]`);
     if (!host) return;
-    const rows = daily.map((d) => ({
-      v: Number(/** @type {any} */ (d)[s.field]) || 0,
-      label: d.label,
-      day: ahDayNo(d.date),
+    const rows = series.map((p, i) => ({
+      v: Number(/** @type {any} */ (p)[s.field]) || 0,
+      label: `${ahHour(p.t)}:00`,
+      /* 24 个刻度全写会挤成一团：每 4 小时标一个，最后一根永远标 */
+      day: (i % 4 === 0 || i === series.length - 1) ? ahHour(p.t) : "",
     }));
     const vals = rows.map((r) => r.v);
     const max = Math.max(1, ...vals);
     const sum = vals.reduce((a, b) => a + b, 0);
+    const peak = Math.max(...vals);
 
     const num = host.querySelector(".ah-spark-n");
-    if (num) num.textContent = String(sum);
+    if (num) num.textContent = String(s.sum ? sum : peak);
 
     const bars = host.querySelector(".ah-bars");
     if (bars) {
@@ -138,15 +145,15 @@ function ahTrend(daily) {
       rows.forEach((r, i) => {
         const b = document.createElement("i");
         b.className = "ah-bar" + (i === rows.length - 1 ? " is-last" : "");
-        /* 留 6% 的底：有值但很矮的那天也得看得出「有」 */
+        /* 留 6% 的底：有值但很矮的那小时也得看得出「有」 */
         b.style.setProperty("--h", r.v <= 0 ? "0%" : `${Math.max(6, Math.round((r.v / max) * 100))}%`);
         b.title = `${r.label}：${r.v} ${s.unit}`;
         bars.appendChild(b);
       });
-      /* 图是装饰，读屏读这一句 —— 逐根柱子念 7 个数字没人听得下去 */
+      /* 图是装饰，读屏读这一句 —— 逐根柱子念 24 个数字没人听得下去 */
       bars.setAttribute(
         "aria-label",
-        `近 ${rows.length} 天${s.label}：${rows.map((r) => `${r.label} ${r.v}`).join("，")}`
+        `最近 ${rows.length} 小时${s.label}：${rows.filter((r) => r.v > 0).map((r) => `${r.label} ${r.v}`).join("，") || "全部为 0"}`
       );
     }
 
@@ -184,51 +191,142 @@ async function loadLostCounts() {
   return { pending, approved, pendingText: fmt(pending), approvedText: fmt(approved) };
 }
 
+/* ---------- 最近慢请求 ---------- */
+/* 聚合数字回答「今天慢不慢」，这一块回答「哪一条慢」。
+   每条带请求 id：拿它去后端日志里搜，能捞到这条请求的全部输出。
+
+   默认露 SLOW_COLLAPSED 条；按钮文案是「显示完整（最新 N 条）」，
+   点开就是最新 10 条，再点「收起」。
+   按钮**不删**，文案是「显示完整（最新 10 条）」：少了「最新」，
+     看不出这 10 条是哪 10 条。 */
+const SLOW_MAX = 10;
+const SLOW_COLLAPSED = 3;
+
+function ahSlow(rows) {
+  const box = ahEl("ah-slow");
+  const body = ahEl("ah-slow-body");
+  const list = ahEl("ah-slow-list");
+  const more = ahEl("ah-slow-more");
+  const moreText = ahEl("ah-slow-more-text");
+  if (!box || !list || !body || !more) return;
+  list.textContent = "";
+  // 每 10 秒会重拉一次：用户已经展开时不能被新数据「弹回去」，状态要带过去
+  const keepOpen = body.classList.contains("is-open");
+  const items = (Array.isArray(rows) ? rows : []).slice(0, SLOW_MAX);
+  if (!items.length) {
+    const li = document.createElement("li");
+    li.className = "ah-slow-empty";
+    li.textContent = "最近没有超过 1.5 秒的请求。";
+    list.appendChild(li);
+    more.hidden = true;
+    body.classList.remove("is-open", "is-long");
+  } else {
+    items.forEach((r) => {
+      const li = document.createElement("li");
+      const p = document.createElement("span");
+      p.className = "ah-slow-path";
+      const m = document.createElement("b");
+      m.textContent = String(r?.method || "GET");
+      p.append(m, document.createTextNode(String(r?.path || "")));
+      const t = document.createElement("span");
+      t.className = "ah-slow-ms";
+      t.textContent = `${((Number(r?.ms) || 0) / 1000).toFixed(2)}s`;
+      const id = document.createElement("code");
+      id.className = "ah-slow-rid";
+      id.textContent = String(r?.rid || "-");
+      li.append(p, t, id);
+      li.title = `${r?.t || ""} · HTTP ${r?.status || "?"}`;
+      list.appendChild(li);
+    });
+    // 超过 3 条才折叠 + 渐隐；3 条以内直接全露，不给「最新 N 条」按钮
+    const long = items.length > SLOW_COLLAPSED;
+    const open = long && keepOpen;
+    body.classList.toggle("is-long", long);
+    body.classList.toggle("is-open", open);
+    more.hidden = !long;
+    (moreText || more).textContent = open ? "收起" : `显示完整（最新 ${items.length} 条）`;
+    more.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  box.hidden = false;
+}
+
+function bindSlowToggle() {
+  const body = ahEl("ah-slow-body");
+  const more = ahEl("ah-slow-more");
+  const moreText = ahEl("ah-slow-more-text");
+  if (!body || !more || more.dataset.bound) return;
+  more.dataset.bound = "1";
+  more.addEventListener("click", () => {
+    const open = body.classList.toggle("is-open");
+    more.setAttribute("aria-expanded", open ? "true" : "false");
+    (moreText || more).textContent = open ? "收起" : `显示完整（最新 ${body.querySelectorAll(".ah-slow-list li").length} 条）`;
+  });
+}
+
+async function loadSlow() {
+  try {
+    const d = await api("/admin/slow?limit=10");
+    ahSlow(d?.items);
+  } catch {
+    ahSlow([]);
+  }
+  bindSlowToggle();
+}
+
 async function loadOverview() {
   const first = !ahLoaded;
   ahLoaded = true;
   try {
-    const s = await api("/admin/stats");
-    const users = Number(s?.users?.total ?? 0);
-    const fresh = Number(s?.users?.new7d ?? 0);
-    const pendingFb = Number(s?.feedback?.pending ?? 0);
-    const totalFb = Number(s?.feedback?.total ?? 0);
+    const rt = await api("/admin/runtime?hours=24");
+    const cur = rt?.current || {};
+    const ms = (v) => (Number(v) > 0 ? `${Math.round(Number(v))} ms` : "—");
+    const pct = (v) => `${(Number(v) * 100).toFixed(1)}%`;
 
-    ahNum("ah-users", users, first);
-    ahNum("ah-new", fresh, first);
-    ahNum("ah-feedback", pendingFb, first);
-    ahBadge("ah-badge-fb", pendingFb, "待回复");
-    /* 副标题写清口径：用户在截图里问「这是什么都没写清楚」，
-       原先第二张只写「近 7 天新增」，看不出新增的是用户还是对话。
-*/
-    ahSub("ah-users-sub", fresh ? `近 7 天 +${fresh}` : "近 7 天没有新增");
-    ahSub("ah-new-sub", fresh ? `平均每天 ${(fresh / 7).toFixed(1)} 人` : "这一周没有新注册");
-    ahSub("ah-feedback-sub", `共收到 ${totalFb} 条`);
-    ahTrend(s?.daily);
+    ahNum("ah-req", Number(cur.requests) || 0, first);
+    ahNum("ah-p95", ms(cur.p95), false);
+    ahNum("ah-ttft", ms(cur.ttft), false);
+    ahNum("ah-degraded", Number(cur.degraded) || 0, first);
+    ahNum("ah-empty", pct(cur.empty_rate), false);
+    ahNum("ah-qc", Number(cur.qc_fail) || 0, first);
 
+    ahSub("ah-req-sub", `错误 ${Number(cur.errors) || 0} 次 · 错误率 ${pct(cur.error_rate)}`);
+    ahSub("ah-p95-sub", "响应头就绪即计时，不含正文传输");
+    ahSub("ah-ttft-sub", `样本 ${Number(cur.ttft_n) || 0} 次流式计划`);
+    ahSub("ah-degraded-sub", "超时、配额不足或未配置 Key");
+    ahSub("ah-empty-sub", `空 ${Number(cur.empty_retrieval) || 0} 次 / 请求 ${Number(cur.requests) || 0} 次`);
+    ahSub("ah-qc-sub", "自检打回、重排一次");
+    ahTrend(rt?.series);
+    await loadSlow();
+
+    /* 待办角标仍来自 /admin/stats 与启事列表：它们是「现在该处理什么」，
+       与运行指标无关，用户点名要换的只是上面那组大数字。 */
+    let pendingFb = 0;
     let pendingLf = 0;
+    try {
+      const s = await api("/admin/stats");
+      pendingFb = Number(s?.feedback?.pending ?? 0);
+      ahBadge("ah-badge-fb", pendingFb, "待回复");
+    } catch {
+      ahBadge("ah-badge-fb", 0, "待回复");
+    }
     try {
       const lf = await loadLostCounts();
       pendingLf = lf.pending;
-      ahNum("ah-review", lf.pendingText, true);
       ahBadge("ah-badge-lf", lf.pending, "待审核");
-      ahSub("ah-review-sub", `公告板 ${lf.approvedText} 条在展示`);
     } catch {
-      // 启事接口单独失败不该把整页数字清成「—」：其余三项已经拿到了
-      ahNum("ah-review", "—");
       ahBadge("ah-badge-lf", 0, "待审核");
-      ahSub("ah-review-sub", "通过后才上公告板");
     }
 
-    // 一句话总结今天有没有事要做 —— 数字是死的，这句是「现在该干什么」
+    // 一句话总结：先说要干什么，再说服务状态
     const sub = ahEl("ah-sub");
     if (sub) {
       const todo = [];
       if (pendingLf) todo.push(`${pendingLf} 条启事待审核`);
       if (pendingFb) todo.push(`${pendingFb} 条反馈待回复`);
+      const run = `近 1 小时 ${Number(cur.requests) || 0} 次请求，P95 ${ms(cur.p95)}`;
       sub.textContent = todo.length
-        ? `今天有 ${todo.join("、")}。`
-        : "暂时没有待处理的事，可以看看下面近 7 天的走势。";
+        ? `今天有 ${todo.join("、")}；${run}。`
+        : `暂时没有待处理的事；${run}。`;
     }
     ahSetLive("ok");
   } catch (e) {

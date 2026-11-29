@@ -15,9 +15,9 @@
     前端 JS 里抽取生成。**不要手改 JSON** —— 改了会被守卫生成覆盖。
 
 对外只有三个函数：
-    `resolve_place(name)`  地名 -> 点位（含别名与「知行楼B203」这类尾巴）
-    `plan_route(from, to)`  两点 -> {meters, minutes, via, legs}
-    `describe(...)`         把结果说成人话（在 study_agent 里调用）
+    `resolve_place(name)` 地名 -> 点位（含别名与「知行楼B203」这类尾巴）
+    `plan_route(from, to)` 两点 -> {meters, minutes, via, legs}
+    `describe(...)` 把结果说成人话（在 study_agent 里调用）
 """
 import json
 import math
@@ -103,7 +103,7 @@ def _js_round(x: float) -> int:
 def _adjacency() -> dict:
     """邻接表：id -> [{to, edge, len, pts}]。边双向可用，pts 按出发方向排好。
 
-    ★ 缓存：建表需计算 205 条边的折线长度（数千次 haversine），单次约 20ms；
+    缓存：建表需计算 205 条边的折线长度（数千次 haversine），单次约 20ms；
       缓存后整条路线降到 2ms 以内。返回的 dict 只读 —— 调用方要改必须
       `dict(ADJ)` 复制一份（`_route_via_nodes` 就是这么做吸附点的）。
     """
@@ -125,7 +125,7 @@ def _adjacency() -> dict:
 def dijkstra(src: str, dst: str, adj: dict) -> Optional[dict]:
     """图上两节点最短路。返回 {node_path, edge_path, meters} 或 None。
 
-    ★ 用线性扫描找最小而不是堆：节点只有 172 个，且前端也是这么写的 ——
+    用线性扫描找最小而不是堆：节点只有 172 个，且前端也是这么写的 ——
       平局时的取舍顺序要一致，否则同一条路两边算出不同折线（米数一样但
       「途经」列表会变）。
     """
@@ -173,7 +173,7 @@ def dijkstra(src: str, dst: str, adj: dict) -> Optional[dict]:
 def _slice_poly(pts: list, f: dict, t: dict) -> list:
     """取折线一段：从 f 所在段上的投影点走到 t 所在段上的投影点。
 
-    ★★★ **必须处理反向**（`t.seg_idx < f.seg_idx`）。若只写正向的
+    **必须处理反向**（`t.seg_idx < f.seg_idx`）。若只写正向的
       `range(f.seg_idx, t.seg_idx)`，反向时区间为空，函数退化成
       「f 点 → t 点」一条**直线** —— 比沿边走短几十米。
       同一条路的正反两个方向因此各算一次，一个走沿边、一个走直线：
@@ -258,7 +258,7 @@ def _build_legs(points: list) -> dict:
 def _pack(points: list, with_legs: bool = True) -> dict:
     """组装返回结构。
 
-    ★ `with_legs=False` 只算米数：`plan_route` 要比较 9 组候选吸附，
+    `with_legs=False` 只算米数：`plan_route` 要比较 9 组候选吸附，
       每组都算一遍「途经哪些地标」（18 个地标 × 全折线）是纯浪费 ——
       约占整个路线计算量的 3/4。最后只对最优的一条补 legs。
     """
@@ -470,10 +470,10 @@ def _levenshtein(a: str, b: str) -> int:
 def closest_place(name: str, max_dist: int = 1) -> str:
     """认不出的地名 -> 最像的那个点位名（差一个字以上就不猜）。
 
-    ★ 为什么值得单做一步：只回「没有『知型楼』这个点位」时，
+    为什么值得单做一步：只回「没有『知型楼』这个点位」时，
       使用者需自行判断哪个字打错。而打错一个字的场景
       （知型/知行、博闻/博文、载得/载德）比"凭空编一个楼名"常见得多。
-    ★ 只在**唯一**最近时才给建议：两个候选一样近（比如改一个字同时能变成
+    只在**唯一**最近时才给建议：两个候选一样近（比如改一个字同时能变成
       「东区餐厅」和「西区餐厅」）就宁可不猜 —— 猜错比不猜更让人困惑。
     """
     w = (name or "").strip()
@@ -500,7 +500,7 @@ def closest_place(name: str, max_dist: int = 1) -> str:
 def resolve_place(name: str) -> Optional[dict]:
     """地名 -> 点位 dict（含 name/type/lng/lat）。认不出返回 None。
 
-    匹配顺序与前端 `campus.js::findPlace` 一致：精确 -> 剥尾巴 -> 包含（长的优先）
+    匹配顺序与前端 `campus.js:findPlace` 一致：精确 -> 剥尾巴 -> 包含（长的优先）
     -> 简写还原（「博文」->「博文楼」）。**顺序不能换**：「图书馆停车场」必须
     先被精确命中，否则会被「图书馆」抢走。
     """

@@ -3,11 +3,11 @@
 为什么需要它：
     start-windows.bat 的 IPv4 选择逻辑是「猜哪张网卡能通手机」，
     而它依赖 `ipconfig` 的**文本输出格式**（中英文还不一样）。
-    实际运行上装没装 VMware、网卡顺序如何，没法在 CI 里复现，
+    实测上装没装 VMware、网卡顺序如何，没法在 CI 里复现，
     所以这里把那段批处理逻辑**用 Python 等价重写**一份，
     喂进几份模拟的 ipconfig 输出，断言它挑对了。
 
-⚠️ 这个文件与 start-windows.bat 第 6 节是**成对**的：
+这个文件与 start-windows.bat 第 6 节是**成对**的：
    改了那边，一定要回来改这里的 _pick_lan_ip，并重跑本测试。
    否则测试会「假绿」—— 测的是一份已经过时的逻辑。
 
@@ -44,20 +44,20 @@ WIFI_MARKERS = ("wi-fi", "wlan", "wireless")
 def _kind_of_heading(head: str) -> str | None:
     """给适配器标题行定类型。不是标题行返回 None。
 
-    ⚠️ 参数是 .bat 里 `for /f delims=:` 切出来的 **%%a** —— 即**冒号已被去掉**的
+    参数是 .bat 里 `for /f delims=:` 切出来的 **%%a** —— 即**冒号已被去掉**的
        前半段（例如 `无线局域网适配器 WLAN`）。所以这里不能依赖「行尾有没有冒号」。
 
-    ⚠️⚠️ 这里有两点要注意，都只在特定系统/数据下才暴露，务必看懂再改：
+    这里有两点要注意，都只在特定系统/数据下才暴露，务必看懂再改：
 
-    【问题 1】第一版只靠 "adapter" 认标题：
+    【问题 1】标题识别不能只靠 "adapter"：
       中文 Windows 的标题是「无线局域网适配器 WLAN:」——**不含 adapter**，
       于是 Wi-Fi 永远认不出来，全都落进默认的 ETH，
       「Wi-Fi 优先」这条策略在中文系统上**完全失效**。
-      （单测当时还绿着，因为 VMware 那条恰好被网段规则排掉、又恰好没有有线，
-        才侥幸落回正确答案 —— 典型的「靠运气绿」，比直接红更危险。）
+      （只靠一条样本可能侥幸通过：VMware 那条被网段规则排掉、又没有有线时，
+        会落回正确答案 —— 「靠运气绿」比直接红更危险。）
 
-    【问题 2】改成「冒号结尾就算标题行」之后：
-      `Connection-specific DNS Suffix  . :` 这种**属性行**也冒号结尾，
+    【问题 2】「冒号结尾就算标题行」也不够：
+      `Connection-specific DNS Suffix . :` 这种**属性行**也冒号结尾，
       于是它把刚识别出的 WIFI 状态**冲掉**，
       等真正的 IPv4 行到来时已经变回 ETH 了 —— 英文样本就是这么挂的。
 
@@ -101,7 +101,7 @@ def _accept(ip: str) -> bool:
 def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
     """返回 (选中的 IP, 所有见到的候选明细)。
 
-    ⚠️⚠️ 本函数必须**逐行等价**于 start-windows.bat 第 6 节那个 for /f 循环。
+    本函数必须**逐行等价**于 start-windows.bat 第 6 节那个 for /f 循环。
        最容易脱节的地方是「怎么从一行里取 IP」——
        历史上正是这里出的错（见下方 TRAP 3）。
 
@@ -109,15 +109,15 @@ def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
 
     旧 .bat 干过这件事：
         for /f "tokens=1,* delims=:" %%a in (...) do (
-          set "LINE=%%a %%b"                                  ← 冒号没了
-          for /f "tokens=2 delims=:" %%c in ("!LINE!") do ...  ← 再切一次，找不到冒号
+          set "LINE=%%a %%b" ← 冒号没了
+          for /f "tokens=2 delims=:" %%c in ("!LINE!") do ... ← 再切一次，找不到冒号
         )
     `%%a` 和 `%%b` 是**去掉分隔符**之后的两段，拼回 `%%a %%b` 并不能还原冒号。
     于是第二次 split 得到空字符串，LANIP 为空，脚本打开 `http://:5500/login.html`，
     浏览器报 NXDOMAIN —— 电脑和手机**全都打不开**。
 
-    ⚠️ 这个测试当时**没能发现**那个 bug，因为本函数按「原始行」直接处理，
-       从未重现「重建字符串再二次切分」这一步。所以现在这里也**模拟**那一步，
+    测试若只按「原始行」直接处理，就重现不了「重建字符串再二次切分」这一步，
+       那个 bug 会漏过去。所以这里也**模拟**那一步，
        并且专门加了一条「重建后必须仍有冒号」的断言。
     """
     wifi = None
@@ -317,8 +317,8 @@ def main() -> int:
     # 真实事故：LANIP 为空 -> 脚本打开 http://:5500/login.html
     #   -> 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN
     #   -> 电脑和手机**全都打不开**。
-    # 这个 bug 之所以能溜过原先的测试，是因为原先的实现用了
-    #   `set "LINE=%%a %%b"` 重建字符串再二次 delims=: 切分 —— 掩盖了冒号丢失。
+    # 这个 bug 能溜过测试，是因为用 `set "LINE=%%a %%b"` 重建字符串
+    #   再二次 `delims=:` 切分 —— 冒号丢失被掩盖了。
     # 所以这里对**所有**样本都断言：只要样本里存在可用的 IPv4，结果就不能为空。
     print("  --- 回归：结果不能是空串 / 不能带空格 ---")
     for name, text, expect, _why in CASES:

@@ -5,12 +5,12 @@
      · 表格渲染（周次条 / 节次列 / 课程卡片 / 南北区作息高亮）
      · 课程与活动的增删改（详情弹窗 / 表单）
      · 沿用上周
-     · 课表截图导入（走 AI）+ JSON/CSV 导入（本地解析）+ 结果核对弹窗
+     · Excel 时间表导入（后端解析）+ JSON/CSV 导入（本地解析）+ 结果核对弹窗
 
    依赖 planner-core.js —— 必须先引 core，再引本文件。
 
    所有「可能不在本页」的元素都走 onEl / onElBind。
-   本页是唯一三个弹窗（#modal / #scan-mask / #review-mask）和课表 DOM 齐全的页面，
+   本页是唯一三个弹窗（#modal / #scan-mask / #review-mask）齐全的页面，
    但为了和另外两页保持同一种写法（也防止以后有人把函数挪走），
    统一用安全取元素的习惯，不写裸 getElementById。
    ==================================================================
@@ -229,7 +229,8 @@ function renderChip(c, span) {
   const weekTip = wkLabel ? `上课周次：第 ${wkSet.weeks.join("、")} 周` : "";
 
   const title = [
-    bad ? "AI 识别存疑：" + c._uncertain.map(uncertainLabel).join("、") + "，点开补全" : "",
+    bad ? "AI 识别存疑（置信 " + Math.round((c._conf || 0.5) * 100) + "%）："
+      + c._uncertain.map(uncertainLabel).join("、") + "，点开补全" : "",
     spanTip,
     weekTip,
     isOnline ? "线上课，无需导航" : "",
@@ -511,8 +512,8 @@ function fillFromReuse(sel) {
 /* 教学楼输入时，把开始 / 结束时间换成该楼所在校区的作息。
 
  这两个输入框现在是**只读**的（用户改不了），所以这里无条件覆盖即可。
-    原先那句「只在用户没手动改过时间时才覆盖」的守卫不但没必要，本身还是个
-    真 bug：先选 A 楼（时间变成 A 区作息）再改选 B 楼时，输入框里的值已经不等于
+    「只在用户没手动改过时间时才覆盖」的守卫不但没必要，本身还是个
+    bug：先选 A 楼（时间变成 A 区作息）再改选 B 楼时，输入框里的值已经不等于
     基准节次时间了，守卫会判定为「用户改过」而拒绝更新 —— 时间就永远停在 A 区。
     只读之后不存在「用户改过」这种状态，一律按「当前节次 + 当前教学楼校区」
     重算，最省事也最不容易错。
@@ -562,7 +563,7 @@ function saveFromForm() {
     building,
     // 上课周次（选填）。留空 = 每周都上，与「读不到就当每周都上」的兜底一致。
     // 这一行**必须有**：下面编辑分支是 `courses[i] = obj` 的整体替换，
-    //    obj 里少了 weeks 就会把原先导入的周次**冲成空** ——
+    //    obj 里少了 weeks 就会把已导入的周次**冲成空** ——
     //    用户表现为「编辑一下课程，它就变成每周都上了」，极难排查。
     weeks: type === "activity" ? "" : v("f-weeks").trim(),
     lng: b ? b.lng : null,
@@ -574,12 +575,11 @@ function saveFromForm() {
   } else {
     // 一个时间点只允许一条：同一天同节次已占用就拦下来。
     //
-    // 修「添加的课会没显示」：
-    //   原先只比 `date + slot_order`，不看周次。于是会出现最气人的一种情况 ——
+    // 只比 `date + slot_order`、不看周次时会出现一种很难查的情况：
     //   这个格子**已经有一门课**，但它 weeks 只写「1-5周」，当前看的是第 6 周，
-    //   表格按周次把它藏了（看起来是空格、还带着「＋」），用户填完点添加却被告知
+    //   表格按周次把它藏了（看起来是空格、还带着「＋」），填完点添加却被告知
     //   「这个时间点已经有「高等数学」了」，而且**怎么找都找不到那门课**。
-    //   （就是卡在这里：格子空着、加不进去、也看不见到底是谁占了。）
+    //   （格子空着、加不进去、也看不见到底是谁占了。）
     //
     //   现在分两种情况：
     //     · 那条课本周看得到 -> 保持原提示（用户自己能看见，拦得合理）
@@ -643,8 +643,8 @@ function courseWeeks(c) {
    一条课程/活动记录是**每周重复**的 —— `date` 只说明它是星期几，`weeks` 才说明
    哪几周上。所以「删掉这一节」有两种完全不同的意思：
      · 只删这一次：把这周从 weeks 里摘掉，别的周照常上（临时停课、调课）
-     · 删全部    ：整条记录删掉，整个学期都不再出现（选错课、退课）
-   原先只有一个「删除」，点下去只能是「全删」；想停一周就得把整门课删掉
+     · 删全部 ：整条记录删掉，整个学期都不再出现（选错课、退课）
+   只有一个「删除」时，点下去只能是「全删」；想停一周就得把整门课删掉
    下周再加回来 —— 而加回来还得重新填教师/教室/周次。
    现在两个都给出来。
 
@@ -766,17 +766,17 @@ function goNav(building) {
   location.href = "nav.html?" + q.toString();
 }
 
-/* ---------- 导入课表（截图走 AI / 表格走后端解析 / JSON / CSV 走本地解析）----------
+/* ---------- 导入课表（表格走后端解析 / JSON / CSV 走本地解析）----------
 
-   三条路：
-     · 图片 → 交给后端智谱视觉模型读图，产出结构化课表 → 走「核对弹窗」
+   两条路：
      · 表格 → .xls/.xlsx 交给后端 pandas 解析（前端零依赖，装不了 SheetJS）
      · 文本 → 本地直接解析（不花 AI 额度，格式固定也不需要理解能力）
 
-   图片这条路一定要让用户过一眼：模型识别课表不是 100% 准，
-   所以识别存疑的格子会标黄 + 弹框列出，用户确认后才写进课表。
-   表格这条路同理 —— 数据本身是准的，但「哪格是哪门课」依赖系统的解析假设
-   所以也走同一套核对流程，让用户扫一眼再落库。
+   课表截图识别**已下线**：视觉模型逐格读表错得比对的还多，用户修错的
+     时间比自己排一遍更长。文件选择器不再收图片，选图片会被明确挡回。
+
+   表格这条路也让用户过一眼：数据本身是准的，但「哪格是哪门课」依赖系统的
+   解析假设，所以走核对流程，让用户扫一眼再落库。
 */
 
 function importTimetable() { onEl("file-import").click(); }
@@ -786,8 +786,10 @@ function handleImport(e) {
   e.target.value = "";                       // 允许连续选同一个文件
   if (!file) return;
 
+  // 截图识别已下线（产品决定：读表错得多，改错比手排更久）。选到图片时明确挡回，
+  // 不能静默什么都不做 —— 用户会以为按钮坏了。
   if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name)) {
-    scanTimetableImage(file);
+    toast("截图识别已下线：请在教务系统导出 Excel 时间表（.xls/.xlsx），或用 JSON / CSV 导入", "error");
     return;
   }
   // Excel 是二进制，走 readAsText 必然乱码，必须送后端解析。
@@ -835,42 +837,7 @@ function importSheetFile(file) {
   reader.readAsDataURL(file);
 }
 
-/* ----- 图片：交给视觉模型 ----- */
-
-/** 单张图片压到最长边 1600px / JPEG 0.82，避免 base64 过大被接口拒绝或拖慢 */
-function compressImage(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      // MAX / 质量都往上提了一档（1600→2200、0.82→0.92）。
-      // 原因：课表截图**格子密、字号小**，1600px + 0.82 压缩之后，
-      // 「知行楼B302」这种小字在模型眼里糊成一团 —— 模型会因此
-      // 编造课名（它不是读不到，是看不清又不想交白卷）。
-      // 2200px 对 GLM-4V 是安全的（它本身会把长边缩到 1120 左右处理），
-      // 而 0.92 的 JPEG 肉眼几乎无损，能保住笔画细节。
-      // 代价是 base64 体积涨约 60%（~100KB → ~160KB），单次请求多几百毫秒，
-      // 换来「识别得出来」，非常划算。
-      const MAX = 2200;
-      let { width: w, height: h } = img;
-      const scale = Math.min(1, MAX / Math.max(w, h));
-      w = Math.round(w * scale);
-      h = Math.round(h * scale);
-      const cv = document.createElement("canvas");
-      cv.width = w; cv.height = h;
-      const ctx = cv.getContext("2d");
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, w, h);            // 透明 PNG 转 JPEG 会变黑底，先铺白
-      ctx.drawImage(img, 0, 0, w, h);
-      resolve(cv.toDataURL("image/jpeg", 0.92));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("图片读取失败")); };
-    img.src = url;
-  });
-}
-
-/** 扫描进度条：真实进度拿不到，用一个「慢速逼近」的假进度条 + 文案轮播 */
+/** 解析进度条：真实进度拿不到，用一个「慢速逼近」的假进度条 + 文案轮播 */
 let scanTimer = null;
 function startScanUI() {
   const fill = document.querySelector("#scan-mask .scan-bar-fill");
@@ -882,10 +849,9 @@ function startScanUI() {
   fill.style.width = pct + "%";
 
   const STEPS = [
-    [15, "正在上传图片…"],
-    [32, "AI 正在读表头（星期 / 节次）…"],
-    [52, "AI 正在逐格识别课程名…"],
-    [70, "AI 正在辨认教学楼和教室…"],
+    [20, "正在上传文件…"],
+    [45, "正在解析表头（星期 / 节次）…"],
+    [70, "正在整理课程行…"],
     [85, "正在核对楼名是否在校园楼栋表里…"],
     [93, "快好了，正在整理结果…"],
   ];
@@ -904,46 +870,6 @@ function stopScanUI() {
   const fill = document.querySelector("#scan-mask .scan-bar-fill");
   fill.style.width = "100%";
   setTimeout(() => onEl("scan-mask").classList.remove("show"), 260);
-}
-
-/**
- * 把课表截图发给后端识别。
- * @param {File} file
- */
-async function scanTimetableImage(file) {
-  if (file.size > 12 * 1024 * 1024) {
-    toast("图片太大了（超过 12MB），请先压缩或裁一下再传", "error");
-    return;
-  }
-  startScanUI();
-  let dataUrl;
-  try {
-    dataUrl = await compressImage(file);
-  } catch (err) {
-    stopScanUI();
-    toast(String(err.message || "图片读取失败"), "error");
-    return;
-  }
-
-  try {
-    // 传当前周的周一，后端据此把「周三」换算成具体日期
-    const monday = weekDates()[0];
-    const res = await api("/planner/import-image", {
-      method: "POST",
-      body: { image: dataUrl, monday },
-    });
-    stopScanUI();
-
-    const found = (res.courses || []).map(toLocalCourse);
-    if (!found.length) {
-      toast((res.warnings && res.warnings[0]) || "没能从这张图里读出课程，换张更清晰的截图试试", "error");
-      return;
-    }
-    openReview(found, res.warnings || [], res.raw || "");
-  } catch (err) {
-    stopScanUI();
-    toast("识别失败：" + (err.message || "请稍后重试"), "error");
-  }
 }
 
 /**
@@ -1015,6 +941,10 @@ function toLocalCourse(r) {
     lng: b ? b.lng : null,
     lat: b ? b.lat : null,
     _uncertain: strictUncertain,    // 仅前端用，保存前会被剥掉
+    // 识别置信度：后端给了就用，没给就按存疑字段数折算（0.1~1）
+    _conf: Number.isFinite(Number(r.confidence))
+      ? Math.max(0.1, Math.min(1, Number(r.confidence)))
+      : Math.max(0.1, 1 - 0.22 * strictUncertain.length),
     // 识别度按「严格存疑」算；date 那种信息不全不算识别不准
     _probable: !strictUncertain.length,
     // 单独留个记号，核对弹窗可以温和地提一句（不标黄）
@@ -1173,10 +1103,10 @@ function openReview(list, warnings, raw) {
 /** 单行核对表格。
  *
  *  四栏字段各管各的，都是「后端拆好 + 用户可改」：
- *    name     课程名       必填（没它不给导入）
- *    building 教学楼       下拉选，选不出来可手输
- *    location 教室         手输（如 301 / B203）
- *    teacher  教师         选填，空着无所谓
+ *    name 课程名 必填（没它不给导入）
+ *    building 教学楼 下拉选，选不出来可手输
+ *    location 教室 手输（如 301 / B203）
+ *    teacher 教师 选填，空着无所谓
  *
  *  学校课表格子常把这一串印在一起（`数据库原理与应用-邱烨@知行楼B`），
  *  后端 `_split_cell_text()` 已经按 `-` / `@` 拆成四栏，这里只负责让用户改。
@@ -1500,11 +1430,11 @@ function confirmImport() {
 
   // 去重的 key 必须和「时间表怎么摆格子」用同一套规则：星期 + 节次。
   //
-  //   原先这里用 `${c.date}#${c.slot_order}` —— 具体日期。可渲染是按**星期**
-  //   往格子里挂的（见 renderGrid：`weekdayOf(c.date)` 决定放哪一列），
+  //   用 `${c.date}#${c.slot_order}`（具体日期）时，渲染却按**星期**
+  //   往格子里挂（见 renderGrid：`weekdayOf(c.date)` 决定放哪一列），
   //   于是同一门课「这周导一次、下周再导一次」，date 变了、星期和节次没变，
-  //   key 就不相等 → 被当成新课追加 → 两块叠在同一个格子里。
-  //   用户看到的就是「重复导入，课程会叠加」。
+  //   key 就不相等 → 被当成新课追加 → 两块叠在同一个格子里，
+  //   看起来就是「重复导入，课程会叠加」。
   const cellKey = c => `${weekdayOf(c.date)}#${Number(c.slot_order)}`;
   const byCell = new Map();          // 星期#节次 -> 该格已有的课（可能多条：真冲突）
   courses.forEach(c => {

@@ -26,13 +26,13 @@
 
    ## 管线（脚本在 gtest/，可复现）
 
-     capture_grid.mjs     用 center+zoom 精确网格截 2×2 张干净底图（z19/dpr2，
+     capture_grid.mjs 用 center+zoom 精确网格截 2×2 张干净底图（z19/dpr2，
                           roadshot.html 已关掉注记文字——注记是纯白字，会变假路）
-     extract_roads2.py    纯白分割 → 骨架化 → 矢量化 → 抽稀。
+     extract_roads2.py 纯白分割 → 骨架化 → 矢量化 → 抽稀。
                           验证这批折线离真实白路 **p50~p99 全 0.00 m**
-     merge2.py            与高德探测折线去重影（沿线每 2 m 采样查覆盖）
-     build_graph2.py      T 型接点插入 → 端点 2 m 聚类 → 建边 → 补接 → 跨隧道补桥
-     qa_graph.py          ★ 硬指标：整张图离真实白路多远
+     merge2.py 与高德探测折线去重影（沿线每 2 m 采样查覆盖）
+     build_graph2.py T 型接点插入 → 端点 2 m 聚类 → 建边 → 补接 → 跨隧道补桥
+     qa_graph.py 硬指标：整张图离真实白路多远
 
    ## 两条实现约束
 
@@ -60,8 +60,8 @@
        nodes: { v0: {lng, lat[, name]}, ... },
        edges: [ [a, b], [a, b, [[lng,lat],...]], ... ]
      }
-     edges: [a, b]                      a-b 是一段真实道路折线段
-     edges: [a, b, [[lng,lat], ...]]    a->b 中间还有这些顶点（**必须照这些点画**）
+     edges: [a, b] a-b 是一段真实道路折线段
+     edges: [a, b, [[lng,lat], ...]] a->b 中间还有这些顶点（**必须照这些点画**）
    ==================================================================
 */
 
@@ -473,7 +473,7 @@ const CAMPUS_LANDMARKS = [
   { name: "平远楼",   lng: 119.451086, lat: 26.005841 },
   { name: "致远楼",   lng: 119.451285, lat: 26.005003 },
   { name: "西区餐厅", lng: 119.446313, lat: 26.004715 },
-  /* ：坐标必须跟 campus.js 的 CAMPUS_PLACES 一致 ——
+  /* 坐标必须跟 campus.js 的 CAMPUS_PLACES 一致 ——
      那边把「西区」改名成「西区宿舍」并移到了西区楼群中心，这里跟着改，
      否则路线文字指引会在**旧位置**上判「途经西区宿舍」。
 */
@@ -759,7 +759,7 @@ function routeWithSnaps(from, to, f, t) {
  * 每端各留几个「差不多近」的候选路，两两组合取**总里程最短**的那条。
  *
  * @param {[number,number]} from [lng, lat]
- * @param {[number,number]} to   [lng, lat]
+ * @param {[number,number]} to [lng, lat]
  * @param {number} [maxSnap=120] 起终点允许离最近道路段的最大距离（米），
  *                               超过说明这个点路网覆盖不到，返回 null 走高德
  * @returns {null | {points:number[][], meters:number, nodeNames:string[],

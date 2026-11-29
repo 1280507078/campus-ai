@@ -1,6 +1,6 @@
 """待办：**没有时间点**的一件事。
 
-★★★ 与「时间表里的活动」的分工（这个模块的存在理由）：
+与「时间表里的活动」的分工（这个模块的存在理由）：
 
     · activity（courses.type="activity"）**必须占一个节次** —— 「什么时候做什么」；
     · todo **没有节次** —— 「有件事还没做」。
@@ -8,11 +8,11 @@
     两者是一条链，不是两套并列的数据：待办定了时间，就 `POST /{id}/place`
     「放进时间表」变成一条 activity，待办这边用 `course_id` 记住那次转化。
 
-⚠️ 所以这个文件里**没有**「节次」「开始时间」这类字段 —— 一旦加上，
+所以这个文件里**没有**「节次」「开始时间」这类字段 —— 一旦加上，
    待办就成了第二套日程，产品里会出现两个能放"非课程安排"的地方，
    用户第一步就不知道该往哪放。要改这条设计，先想清楚那件事怎么解释。
 
-⚠️ 也刻意**不做**倒计时 / 逾期红字 / 连续打卡 / 拖延统计。
+也刻意**不做**倒计时 / 逾期红字 / 连续打卡 / 拖延统计。
    那些是待办 App 的标准套路，但会把"没做完"变成压力源 ——
    会和情绪陪伴的定位直接打架（一边说「没做完也别太怪自己」，
    一边把没做完的事标红）。tools/test_todo.mjs 里有反向守卫盯着。
@@ -20,13 +20,14 @@
 import logging
 from datetime import date as ddate, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models.orm import User, Course, Todo, TimeSlot
-from models.schemas import TodoIn, TodoPatchIn, TodoPlaceIn, TodoOut, TodoSuggestOut
+from models.schemas import (TodoIn, TodoPatchIn, TodoPlaceIn, TodoOut,
+                            TodoSuggestOut, TodoBatchIn)
 from routers.auth import get_current_user
 
 logger = logging.getLogger(__name__)
@@ -70,11 +71,11 @@ def _course_map(db: Session, uid: int, todos: list[Todo]) -> dict[int, Course]:
 def _slot_labels(db: Session) -> dict[int, str]:
     """order_no -> 人看的节次名（「第一节」「第二节」…）。
 
-    ★ 必须用节次表里的 `label`，不能用 order_no 拼「第 N 节」：
+    必须用节次表里的 `label`，不能用 order_no 拼「第 N 节」：
       order_no 是排序序号，前面还排着 06:00、07:00 两个整点槽 ——
-      order_no=3 对应的是**第一节**（08:10-08:55）。待办页原来显示
-      「已安排 11-23 第 3 节」，而课表格子里同一格写的是「第一节」，
-      用户会以为放错了位置。
+      order_no=3 对应的是**第一节**（08:10-08:55）。按 order_no 拼「第 N 节」
+      时，待办页显示「已安排 11-23 第 3 节」，而课表格子里同一格写的是
+      「第一节」，会以为放错了位置。
     """
     return {int(s.order_no): (s.label or "").strip()
             for s in db.query(TimeSlot).all()}
@@ -83,9 +84,9 @@ def _slot_labels(db: Session) -> dict[int, str]:
 def _placed_label(c: Course, label: str) -> str:
     """「11-26 第一节 08:10-08:55」—— 已安排的那一格，人一眼知道在哪。
 
-    ★ 整点槽的 label 就是时间本身（06:00 / 07:00 / 18:00…），原来无条件拼进去，
-      待办页于是显示「已安排 11-26 18:00 18:00-19:00」，同一个时间印了两遍
-      。label 与 start_time 相同时只留时间段。
+    整点槽的 label 就是时间本身（06:00 / 07:00 / 18:00…），无条件拼进去时
+      待办页会显示「已安排 11-26 18:00 18:00-19:00」，同一个时间印了两遍。
+      label 与 start_time 相同时只留时间段。
     """
     day = (c.date or "")[5:]
     span = f"{c.start_time}-{c.end_time}"
@@ -134,13 +135,16 @@ def _sort_key(t: Todo):
 # ===========================================================================
 
 @router.get("/list")
-def list_todos(status: str = "all", user: User = Depends(get_current_user),
+def list_todos(status: str = Query("all", pattern="^(all|open|done)$"),
+               user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
     """读待办。
 
     Args:
         status: "open"（未完成）/ "done"（已完成）/ "all"（都取，默认）。
                 排序在前端分组显示时用得上：未完成在上、已完成可折叠。
+                写错（"doing"、"done "）直接 422：任意字符串都当 all 时，
+                  调用方以为筛过了，实际拿到全量，只有界面看着不对。
     """
     q = db.query(Todo).filter(Todo.user_id == user.id)
     if status == "open":
@@ -173,7 +177,7 @@ def patch_todo(todo_id: int, payload: TodoPatchIn,
                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """局部更新。勾上「完成」时记 done_at，取消勾选时把它清掉。
 
-    ⚠️ 只记 `done_at` 这一个时间戳，**不累计"连续完成天数"** ——
+    只记 `done_at` 这一个时间戳，**不累计"连续完成天数"** ——
     那是"打卡"，会把工具变成监督者（见文件头）。
     """
     t = _own_todo(db, user, todo_id)
@@ -196,7 +200,7 @@ def delete_todo(todo_id: int, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
     """删除待办。
 
-    ★ **不连带删除它放进时间表的那条活动。**
+    **不连带删除它放进时间表的那条活动。**
     因为「放进时间表」是一个**交付**动作：那条安排已经属于时间表了，
     用户在时间表页看到它、在那里删它。这里连带删掉，就成了"删了待办、
     课表里凭空少一节课"——一个查不出原因的删除。
@@ -205,6 +209,34 @@ def delete_todo(todo_id: int, user: User = Depends(get_current_user),
     db.delete(t)
     db.commit()
     return {"ok": True}
+
+
+@router.post("/batch")
+def batch_todos(payload: TodoBatchIn, user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    """批量标记完成 / 取消完成 / 删除。
+
+    只动**自己的**那几条：`user_id` 写在 WHERE 里，别人的 id 混进来
+      也只是"没匹配到"，不会跨账号改数据（越权在批量接口里最容易漏）。
+    一次事务：要么全改，要么全不改 —— 前端不用处理"改了一半"。
+    """
+    ids = [int(i) for i in (payload.ids or [])][:100]
+    if not ids:
+        return {"ok": True, "count": 0}
+
+    rows = (db.query(Todo)
+            .filter(Todo.user_id == user.id, Todo.id.in_(ids)).all())
+    if payload.action == "delete":
+        for t in rows:
+            db.delete(t)
+    else:
+        val = payload.action == "done"
+        for t in rows:
+            t.done = val
+            # 和单条 PATCH 同一口径：勾上记时间，取消就清掉
+            t.done_at = datetime.utcnow() if val else None
+    db.commit()
+    return {"ok": True, "count": len(rows)}
 
 
 # ===========================================================================
@@ -316,7 +348,7 @@ def _day_cn(iso: str, today: str) -> str:
 def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """给「放进时间表」挑一个空档：从未完成待办的角度，找最近的可行时间。
 
-    ★ 这一条是**别人家的待办做不到的**：别的待办 App 不知道你几点下课。
+    这一条是**别人家的待办做不到的**：别的待办 App 不知道你几点下课。
       这里直接复用 学业规划那个 `find_free_slots`（同一份占用计算，不另写一套），
       再用学校的节次表把空档落到具体"第几节"。
 
@@ -364,8 +396,8 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
                 if s0 >= lo and s1 <= hi and s1 > s0:
                     # 显示名要用节次表里的 label：
                     #   order_no 是**排序序号**，不是节次号 —— 3 对应的是「第一节」
-                    #   （前面还排着 06:00、07:00 两个整点槽）。原先写成「第 3 节」
-                    #   和课表格子里的叫法对不上，用户以为算错了。
+                    #   （前面还排着 06:00、07:00 两个整点槽）。写成「第 3 节」
+                    #   会和课表格子里的叫法对不上，看起来像算错了。
                     label = (sd.get("label") or "").strip()
                     label = label or f"{sd['start']}-{sd['end']}"
                     picked = {
@@ -381,9 +413,9 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
                     break
 
     if picked is not None:
-        # 找到建议也**不提前 return**：原先直接 return
+        # 找到建议也**不提前 return**：直接 return 时
         #   `free` 只装到「建议那一天」为止 —— 字段名叫 free（全部空档），
-        #   实际只给了前一半，前端要拿它画可选时段就会缺天。
+        #   实际只给了前一半，前端拿它画可选时段就会缺天。
         picked["free"] = free_all
         return picked
 

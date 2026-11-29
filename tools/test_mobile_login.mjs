@@ -16,7 +16,7 @@ const { chromium } = pw;
    机器上没有，直接报 “Executable doesn't exist”。这里显式指向已下载的那份；
    路径解析见 `_chrome_path.mjs`（Windows / Linux 都认）。 */
 const CHROME = chromePath();
-// 用法: node tools/test_mobile_login.mjs <局域网IP>   或设 CAMPUS_LAN
+// 用法: node tools/test_mobile_login.mjs <局域网IP> 或设 CAMPUS_LAN
 const LAN = process.argv[2] || process.env.CAMPUS_LAN;
 
 const results = [];

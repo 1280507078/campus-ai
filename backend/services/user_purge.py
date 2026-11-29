@@ -2,11 +2,11 @@
 
 ## 为什么单独抽一个服务
 
-注销原来手写了一张「要删哪几张表」的清单（Course / ChatSession / Assessment），
-每加一张带 `user_id` 的表就多一个「忘了加」的机会 —— 线上就漏过 `feedback`：
+手写「要删哪几张表」的清单（Course / ChatSession / Assessment）时，
+每加一张带 `user_id` 的表就多一个「忘了加」的机会 —— 漏掉 `feedback` 时，
 账号注销了，反馈正文（可能含学号、宿舍号）还留在库里，管理后台仍能看到。
 
-这里改成按 ORM 注册表**自动发现**所有带 `user_id` 列的模型：
+这里按 ORM 注册表**自动发现**所有带 `user_id` 列的模型：
   · 新增表不用改注销代码，天然被覆盖；
   · 删完**逐表 count 复核**，任何一张表还有残留就整体回滚并抛错 ——
     宁可注销失败让用户重试，也不能留下「账号没了、数据还在」。
@@ -38,7 +38,7 @@ class PurgeIncomplete(RuntimeError):
 def user_models() -> list:
     """所有带 `user_id` 列的 ORM 模型（按表名排序，不含 User 自己）。
 
-    ★ 用反射（`Base.registry.mappers`）而不是手写清单：新表自动纳入，
+    用反射（`Base.registry.mappers`）而不是手写清单：新表自动纳入，
       不会再出现「加了表、忘了加注销」这种隐私漏洞。
     """
     out = []
@@ -62,9 +62,9 @@ def purge_account(db, user, vector_purge=None) -> dict:
     """清除一个账号的全部数据；失败则回滚，不做「删一半」。
 
     参数：
-        db            SQLAlchemy Session
-        user          已加载的 User 实例（调用方负责先做数据输出）
-        vector_purge  可选，`callable(user_id, scope) -> bool`；
+        db SQLAlchemy Session
+        user 已加载的 User 实例（调用方负责先做数据输出）
+        vector_purge 可选，`callable(user_id, scope) -> bool`；
                       返回 False 视为向量未清理，直接抛 PurgeIncomplete，
                       **不碰** SQLite（账号仍可用，稍后可重试注销）。
 
@@ -73,7 +73,7 @@ def purge_account(db, user, vector_purge=None) -> dict:
 
     异常：
         PurgeIncomplete —— 向量未清 / 某表仍有残留（已回滚）
-        其它异常       —— 已回滚后原样抛出
+        其它异常 —— 已回滚后原样抛出
     """
     uid = int(user.id)
     # 注销后实例已从库里删掉，再读属性会触发 refresh 报错 —— 先取出来。
@@ -113,7 +113,7 @@ def purge_account(db, user, vector_purge=None) -> dict:
         #     · 别人对系统那些启事提交的 lost_claims 的 user_id 是**别人**，扫不到。
         #   结果：申请人打开「我的认领」，那条记录凭空消失（my_claims 是 inner join），
         #   库里则留下指向不存在启事的孤儿行。delete_item 里已经这么做了，
-        #   注销这条路原先漏了。
+        #   注销同样要清掉这些孤儿行。
         from models.orm import LostClaim, LostItem
         my_item_ids = [r[0] for r in
                        db.query(LostItem.id).filter(LostItem.user_id == uid).all()]

@@ -6,19 +6,26 @@
 
 /* ---------- 设计令牌 ---------- */
 :root {
+  /* 全站字体栈：优先装了的现代中文 UI 字体（MiSans / HarmonyOS Sans），
+     再退到系统自带（PingFang / 微软雅黑 UI）；三者字形宽度接近，
+     不会出现「数字用了一套、汉字又换一套」的错位。 */
+  --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Source Han Sans SC", "Noto Sans SC",
+               "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+               "Liberation Mono", monospace;
   /* 顶栏高度：导航页算「右栏最多能有多高」时要减掉它（.side-pane / .map-pane），
      课表页的表头 `sticky top` 也用它 —— 顶栏自己也是 `sticky top: 0`，
      表头必须落在它**下沿**，否则会被顶栏盖住（看着像"完全没固定"）。
 
      这个值**不是常数**，必须跟着顶栏的真实高度走。
-     注意点（验证问题：「显示 星期还要低一点，顶部导航栏挡住了」）：
-     这里原先写死 64px，而 64px 只对**不换行**的宽屏成立
-     （验证 1440×900 和 820×900 的顶栏都是 63.09px，四舍五入 64，正好）。
+     写死 64px 只对**不换行**的宽屏成立
+     （实测 1440×900 和 820×900 的顶栏都是 63.09px，四舍五入 64，正好）。
      但窄屏顶栏会 `flex-wrap: wrap` 换行（见下方 `@media (max-width: 640px)`），
      换行之后高度就**翻倍甚至三倍**了。验证值：
-         视口 1440 / 820   -> 63.09px   1 行   （logo + 导航同排）
-         视口 431~640      -> 89.44px   2 行   （logo 一行，导航整体折到下一行）
-         视口 <=430        -> 126.88px  3 行   （导航自己又折了一行）
+         视口 1440 / 820 -> 63.09px 1 行 （logo + 导航同排）
+         视口 431~640 -> 89.44px 2 行 （logo 一行，导航整体折到下一行）
+         视口 <=430 -> 126.88px 3 行 （导航自己又折了一行）
      于是手机端表头 `sticky top: 64px` 就顶到顶栏**内部**去了，
      正好压住「周一 9/21」那行 —— 用户看到的就是"被导航栏挡住"。
 
@@ -36,25 +43,29 @@
   --topbar-h: 68px;
 
   /* 主色 */
-  --brand: #6366f1;
-  --brand-2: #8b5cf6;
-  --brand-3: #ec4899;
-  --brand-soft: #eef2ff;
+  --brand: #0891b2;
+  --brand-2: #2563eb;
+  --brand-3: #8fd6ea;
+  --brand-soft: #ecfbfe;
   /* 实心填充（按钮 / 胶囊 / 进度条 / 自己的聊天气泡）用这一组，不是 --brand。
-     --brand 还要当描边与图标色用，黑夜下不能压暗；而满亮度的 #6366f1
-     一铺满按钮，在深色页面上就是一块发光的灯牌 —— 所以填充单开一档，
-     黑夜主题只改这三个值。 */
-  --brand-fill: var(--brand);
-  --brand-fill-2: var(--brand-2);
-  --brand-fill-3: var(--brand-3);
-  /* 主按钮的四色渐变另有两档：深紫与青。深色下一起压暗，
-     不然「紫 → 青」里那段青在暗底上最扎眼。 */
-  --brand-fill-deep: #4f46e5;
+     --brand 还要当描边与图标色用，黑夜下不能压暗；而一铺满按钮，
+     满亮度的青在深色页面上就是一块发光的灯牌 —— 所以填充单开一档，
+     黑夜主题只改这三个值。
+
+     整组用 600 档：青 #0891b2 / 蓝 #2563eb / 靛 #4f46e5
+     （500 档 #06b6d4 / #3b8df0 / #6366f1 在白底上偏亮）。
+     横幅（.hero）保持亮渐变，不用这组值。 */
+  --brand-fill: #0891b2;
+  --brand-fill-2: #2563eb;
+  --brand-fill-3: #4f46e5;
+  /* 主按钮的四色渐变另有两档：深青与蓝。深色下一起压暗，
+     不然「青 → 蓝」里那段青在暗底上最扎眼。 */
+  --brand-fill-deep: #0e7490;
   --brand-fill-go: #0f766e;
   /* 品牌/危险色当**小字**时用下面这两个，不要直接用 --brand / --danger：
-     #6366f1 在白底上只有 3.99:1，13px 文字不达 AA。--brand 只当底/边框/渐变。
-*/
-  --brand-text: #4f46e5;
+     --brand 现在是 #0891b2，白底上 3.68:1，13px 文字不达 AA。
+     --brand 只当底/边框/渐变。 */
+  --brand-text: #0a7288;
   --danger-text: #b91c1c;
 
   /* 功能色 */
@@ -70,15 +81,15 @@
   --card: #ffffff;
   --ink: #1a1f2e;
   --ink-soft: #5b6478;
-  --ink-faint: #646e85;          /* 无障碍：原为 #8b94a8，在白底上只有 3.04:1
-                                    低于 WCAG AA 对正文要求的 4.5:1。这个值最差 4.52:1。
+  --ink-faint: #646e85;          /* 无障碍：#8b94a8 在白底上只有 3.04:1，
+                                    低于 WCAG AA 对正文要求的 4.5:1；当前值最差 4.52:1。
 */
   --line: #e7eaf3;
   --line-2: #dbe1ef;            /* 控件描边：比 --line 深一档，白底上才看得出是按钮 */
 
   /* ---------- 主题令牌（浅色=白天为基准；护眼 / 黑夜在下方覆盖）----------
-     为什么要有这一层：这些颜色原先**写死在各个选择器里**（`background:#fff` 这类）
-     于是想做「白天 / 护眼 / 黑夜」就得改上百处、还极容易漏。现在反过来 ——
+     为什么要有这一层：颜色**写死在各个选择器里**（`background:#fff` 这类）时，
+     做「白天 / 护眼 / 黑夜」就得改上百处、还极容易漏。所以反过来 ——
      选择器只引用令牌，主题只改令牌，加一套主题就是加一个覆盖块。
 
      命名纪律：`--on-brand` 是「彩色底上的文字」，任何主题都是白（品牌色底不变深）。
@@ -108,14 +119,14 @@
   --on-brand: #fff;
 
   /* 品牌淡色 */
-  --brand-soft-2: #f5f3ff;
-  --brand-soft-3: #e5e9ff;
-  --brand-soft-4: #f0e9ff;
-  --brand-line: #dcd8ff;
-  --brand-line-2: #c3c7ff;
-  --brand-line-3: #cfd3ff;
-  --brand-chip-bg: #e0e7ff;
-  --brand-chip-ink: #4338ca;
+  --brand-soft-2: #f2fbfe;
+  --brand-soft-3: #e4f7fc;
+  --brand-soft-4: #eaf9fd;
+  --brand-line: #cdeef6;
+  --brand-line-2: #a8e0ef;
+  --brand-line-3: #bfe8f4;
+  --brand-chip-bg: #d6f1f9;
+  --brand-chip-ink: #0a7288;
 
   /* 状态淡色面板：bg（底）/ line（描边）/ ink（文字）三件套成组换，不要只换底
 */
@@ -157,20 +168,23 @@
   --shadow-sm: 0 1px 2px rgba(23, 30, 51, .04), 0 4px 12px rgba(23, 30, 51, .04);
   --shadow: 0 1px 2px rgba(23, 30, 51, .03), 0 10px 28px rgba(23, 30, 51, .07);
   --shadow-lg: 0 28px 68px rgba(23, 30, 51, .18);
-  --shadow-brand: 0 8px 20px rgba(99, 102, 241, .28);
-  --shadow-brand-lg: 0 14px 30px rgba(99, 102, 241, .34);
+  --shadow-brand: 0 8px 20px rgba(79, 70, 229, .28);
+  --shadow-brand-lg: 0 14px 30px rgba(79, 70, 229, .34);
   /* 卡片专用：卡片**不用描边**，靠这两层极柔阴影 + 与页面底的色差分层 */
   --shadow-card: 0 1px 2px rgba(23, 30, 51, .03), 0 6px 18px rgba(23, 30, 51, .05),
                  0 18px 44px rgba(23, 30, 51, .05);
 
   /* 聚焦环：**双环**（1px 实环 + 4px 淡环），比单圈糊光更"咬合"。
      输入框聚焦不再加 outline，全靠这一组阴影。 */
-  --ring: 0 0 0 1px var(--brand), 0 0 0 4px rgba(99, 102, 241, .30);
+  --ring: 0 0 0 1px var(--brand), 0 0 0 4px rgba(8, 145, 178, .22);
+  /* 输入框：默认描边是极淡的青色，聚焦时才亮起来（focus 环见 --ring）*/
+  --input-line: #d7eef5;
+  --input-bg: #f5fcff;
   --ring-danger: 0 0 0 1px var(--danger), 0 0 0 4px rgba(239, 68, 68, .24);
 
   /* 天气色：由 icons.js 的 weatherVisual 以内联 color 写进
      「今天」卡片的实况天气条。**必须是令牌** —— 内联样式改不了主题，
-     原先写死 #f59e0b / #475569，深色主题下阴天那条只有 2.13:1。
+     写死 #f59e0b / #475569 时，深色主题下阴天那条只有 2.13:1。
      浅色这一档都挑到 ≥4.5:1（晴 #b45309 而不是 #f59e0b）。
 */
   --wx-storm: #6d28d9;
@@ -209,7 +223,9 @@
 
 /* ---------- 护眼：暖调、低蓝光、降低亮度对比，久看不累 ---------- */
 html[data-theme="eye"] {
-  --brand-text: #4338ca;
+  /* 品牌小字最深会落在 --card-3（节次列那类「槽」）上，
+     该底色下这个值 5.0:1，13px 加粗字也够 AA。 */
+  --brand-text: #096a80;
   --danger-text: #9a3412;
   --bg: #e7ecdf;
   --card: #f5f8ef;
@@ -217,7 +233,7 @@ html[data-theme="eye"] {
   --card-3: #e4e9db;
   --ink: #2c3327;
   --ink-soft: #5a6450;
-  --ink-faint: #656c5a;          /* 无障碍：原 #88917b 在米绿底上 3.06:1 -> 现最差 4.54:1 */
+  --ink-faint: #606753;          /* 无障碍：原 #88917b 在米绿底上 3.06:1 -> 现最差 4.77:1（#e4e9db 底） */
   --line: #d5ddc7;
   --line-2: #c4cdb2;
   --bubble-ai: #e7ecdd;
@@ -231,10 +247,10 @@ html[data-theme="eye"] {
   --skel-1: #e7ecdf;  --skel-2: #f0f4ea;
 
   /* 品牌淡色整体往暖里收一点，免得蓝紫调在米绿纸上发"跳" */
-  --brand-soft: #e8eaf1;   --brand-soft-2: #eeeaf1;
-  --brand-soft-3: #e3e6ef; --brand-soft-4: #ece7f0;
-  --brand-line: #d3d6e4;   --brand-line-2: #bcbfd4;  --brand-line-3: #c8ccdd;
-  --brand-chip-bg: #dde1f2; --brand-chip-ink: #3f4694;
+  --brand-soft: #e9f1ef;   --brand-soft-2: #eef5f2;
+  --brand-soft-3: #e3ecf1; --brand-soft-4: #eaf1f4;
+  --brand-line: #d2e0e6;   --brand-line-2: #b8ccd6;  --brand-line-3: #c5d5dd;
+  --brand-chip-bg: #dae8ee; --brand-chip-ink: #2f6580;
 
   /* 状态淡色也要跟着暖化：只换底色不换这三个，浅绿/浅蓝的提示条
      会像贴错在米绿纸上 —— 三件套必须成组换。 */
@@ -277,17 +293,18 @@ html[data-theme="eye"] {
   --shadow-sm: 0 2px 8px rgba(44, 51, 39, .06);
   --shadow: 0 10px 30px rgba(44, 51, 39, .09);
   --shadow-lg: 0 24px 60px rgba(44, 51, 39, .16);
-  --ring: 0 0 0 4px rgba(99, 102, 241, .15);
+  --ring: 0 0 0 4px rgba(8, 145, 178, .18);
 }
 
 /* ---------- 黑夜：深墨蓝底 + 提亮文字，对比度按 WCAG 正文 ≥ 4.5:1 取 ---------- */
 html[data-theme="dark"] {
-  --brand-text: #a5b4fc;
+  --brand-text: #7dd3fc;
   --danger-text: #fca5a5;
   /* 实心填充压暗两档：色相不变、亮度从 67% 降到 50% 上下。
      白字压在上面的对比度仍有 6:1 以上，但整块不再「发光」。 */
-  --brand-fill: #46409f;   --brand-fill-2: #523d94;   --brand-fill-3: #83395f;
-  --brand-fill-deep: #3f3888;  --brand-fill-go: #17524b;
+  --brand-fill: #0b7c92;   --brand-fill-2: #2a63b8;   --brand-fill-3: #4548a8;
+  --brand-fill-deep: #0a6a7d;  --brand-fill-go: #17524b;
+  --input-line: #2b3a52;  --input-bg: #151b29;
   --bg: #10141f;
   --card: #1a2032;
   --card-2: #161b29;
@@ -312,10 +329,10 @@ html[data-theme="dark"] {
   --scroll: #39415a;  --scroll-hover: #4a5470;
   --skel-1: #1a2032;  --skel-2: #232a3f;
 
-  --brand-soft: #232a4d;   --brand-soft-2: #2a2550;
-  --brand-soft-3: #2d2f5c; --brand-soft-4: #33295c;
-  --brand-line: #3a3f6b;   --brand-line-2: #4a4f80;  --brand-line-3: #3d4372;
-  --brand-chip-bg: #2c3260; --brand-chip-ink: #b9c0ff;
+  --brand-soft: #1f3038;   --brand-soft-2: #22343d;
+  --brand-soft-3: #253a44; --brand-soft-4: #263c47;
+  --brand-line: #2b3f4a;   --brand-line-2: #35505e;  --brand-line-3: #2d4451;
+  --brand-chip-bg: #263c47; --brand-chip-ink: #b8d9e8;
 
   --ok-bg: #12261c;    --ok-line: #1f4a33;    --ok-ink: #7ee2a8;
   --ok-bg-2: #10281f;  --ok-line-2: #1c4430;  --ok-ink-2: #6fd39b;
@@ -359,7 +376,7 @@ html[data-theme="dark"] {
   --shadow-brand: 0 8px 20px rgba(0, 0, 0, .45);
   --shadow-brand-lg: 0 12px 26px rgba(0, 0, 0, .5);
 
-  --ring: 0 0 0 4px rgba(129, 140, 248, .28);
+  --ring: 0 0 0 4px rgba(8, 145, 178, .24);
 }
 
 /* 让表单控件（日期选择器、下拉、滚动条）跟随主题，
@@ -373,23 +390,23 @@ html, body { margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
-               "Segoe UI", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif,
-               "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla";
+  font-family: var(--font-sans), "Apple Color Emoji", "Segoe UI Emoji",
+               "Noto Color Emoji", "Twemoji Mozilla";
+  font-optical-sizing: auto;
   /* 背景三层光：紫（品牌）/ 青（操场、树叶）/ 柠檬（阳光）——
-     比原来的「紫+粉+绿」更透气，也不那么像后台系统。
+     比「紫+粉+绿」更透气，也不那么像后台系统。
      最底下再叠一层 24px 的点阵，很像校园笔记本的方格纸：
      极淡（.07 透明度），近看才看得见，远看只是"纸不假白"。
 */
   background:
-    radial-gradient(1000px 520px at 10% -10%, rgba(99, 102, 241, .17), transparent 62%),
+    radial-gradient(1000px 520px at 10% -10%, rgba(79, 70, 229, .17), transparent 62%),
     radial-gradient(900px 470px at 94% -6%, rgba(20, 184, 166, .13), transparent 60%),
     radial-gradient(760px 520px at 46% 112%, rgba(251, 191, 36, .12), transparent 62%),
-    radial-gradient(circle at 1px 1px, rgba(99, 102, 241, .105) 1px, transparent 0) 0 0 / 22px 22px,
+    radial-gradient(circle at 1px 1px, rgba(79, 70, 229, .105) 1px, transparent 0) 0 0 / 22px 22px,
     var(--bg);
   background-attachment: fixed;
   color: var(--ink);
-  line-height: 1.65;
+  line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* 数字全部等宽：表格里的分数、日期不会因为 1 比 0 窄而左右跳 */
@@ -402,7 +419,7 @@ body {
 /* 深色主题：点阵换成白点，光斑压暗（避免夜里一片发灰的雾） */
 html[data-theme="dark"] body {
   background:
-    radial-gradient(1000px 520px at 10% -10%, rgba(99, 102, 241, .20), transparent 62%),
+    radial-gradient(1000px 520px at 10% -10%, rgba(79, 70, 229, .20), transparent 62%),
     radial-gradient(900px 470px at 94% -6%, rgba(20, 184, 166, .12), transparent 60%),
     radial-gradient(760px 520px at 46% 112%, rgba(251, 191, 36, .07), transparent 62%),
     radial-gradient(circle at 1px 1px, rgba(255, 255, 255, .07) 1px, transparent 0) 0 0 / 22px 22px,
@@ -420,7 +437,7 @@ html[data-theme="dark"] .btn { font-weight: 600; }
 */
 html[data-theme="eye"] body {
   background:
-    radial-gradient(1000px 520px at 10% -10%, rgba(99, 102, 241, .13), transparent 62%),
+    radial-gradient(1000px 520px at 10% -10%, rgba(79, 70, 229, .13), transparent 62%),
     radial-gradient(900px 470px at 94% -6%, rgba(20, 184, 166, .10), transparent 60%),
     radial-gradient(760px 520px at 46% 112%, rgba(251, 191, 36, .10), transparent 62%),
     radial-gradient(circle at 1px 1px, rgba(90, 100, 80, .13) 1px, transparent 0) 0 0 / 22px 22px,
@@ -428,7 +445,14 @@ html[data-theme="eye"] body {
 }
 
 a { color: inherit; text-decoration: none; }
-h1, h2, h3, h4 { line-height: 1.35; }
+h1, h2, h3, h4 {
+  line-height: 1.3;
+  letter-spacing: -.012em;   /* 中文在大字号下字距会显松，收 1% 更紧凑 */
+  text-wrap: balance;        /* 标题不要只剩一个字换行 */
+}
+p, li, dd { text-wrap: pretty; }
+code, kbd, samp, pre { font-family: var(--font-mono); }
+::selection { background: color-mix(in srgb, var(--brand) 22%, transparent); }
 
 /* 正文里的 h2 是**卡片 / 小节标题**，字号仍是 17px（等于原 h3）——
    页头那个 24px 的大标题已经是 h1 了。
@@ -442,7 +466,7 @@ main h2 { font-size: 17px; }
 h2 { font-size: 24px; }
 h3 { font-size: 17px; }
 
-::selection { background: rgba(99, 102, 241, .18); }
+::selection { background: rgba(79, 70, 229, .18); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -454,8 +478,8 @@ h3 { font-size: 17px; }
 
 /* ---------- 键盘焦点可见（无障碍）----------
    用 :focus-visible 而不是 :focus：鼠标点按钮不该留焦点圈，键盘操作才显示。
-   原先只有 .btn / .hero-dot / .feature 三处写了焦点样式，输入框、导航链接
-   地图点位、弹窗关闭按钮统统没有 —— **纯键盘用户完全看不出焦点现在在哪**。
+   只给 .btn / .hero-dot / .feature 写焦点样式时，输入框、导航链接、
+   地图点位、弹窗关闭按钮都没有 —— **纯键盘用户完全看不出焦点在哪**。
    这里用 `:where()` 包起来是为了把权重压成 0：
    个别组件（如 .btn 自带光环）就能继续用更高权重覆盖，不用加 !important。
 */
@@ -504,7 +528,7 @@ h3 { font-size: 17px; }
 .topbar .logo .logo-mark {
   width: 28px; height: 28px; border-radius: 9px;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2) 55%, var(--brand-fill-3));
-  box-shadow: 0 6px 16px rgba(99, 102, 241, .38);
+  box-shadow: 0 6px 16px rgba(63, 125, 156, .34);
 }
 /* Y 艺术字 logo：方块本体由 SVG 绘制，这里只负责尺寸对齐 */
 .topbar .logo .logo-mark {
@@ -513,7 +537,7 @@ h3 { font-size: 17px; }
 }
 .topbar .logo .logo-mark .logo-svg {
   display: block; border-radius: 9px;
-  filter: drop-shadow(0 6px 16px rgba(99, 102, 241, .38));
+  filter: drop-shadow(0 6px 16px rgba(63, 125, 156, .34));
 }
 .topbar nav { display: flex; gap: 5px; align-items: center; }
 .topbar nav a {
@@ -521,7 +545,7 @@ h3 { font-size: 17px; }
   padding: 7px 13px; border-radius: 999px;
   transition: background .18s var(--ease), color .18s var(--ease), transform .18s var(--ease);
 }
-.topbar nav a:hover { color: var(--brand-text); background: rgba(99, 102, 241, .09); }
+.topbar nav a:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
 .topbar nav a.active {
   color: #fff; font-weight: 600;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2));
@@ -543,15 +567,12 @@ h3 { font-size: 17px; }
 .topbar a.user:hover {
   border-color: var(--brand);
   background: linear-gradient(135deg, var(--brand-soft-3), var(--brand-soft-4));
-  box-shadow: 0 4px 14px rgba(99, 102, 241, .22);
+  box-shadow: 0 4px 14px rgba(79, 70, 229, .22);
 }
 
 /* ---------- 顶栏导航项 ----------
-   这里原有一整套「二级子菜单」样式（.nav-group / .nav-sub / .nav-caret）
-   给「学业规划 → 课表 / 日程提醒 / 学业规划」做纯 CSS 悬停下拉。
-   后来改成了**一级平铺**（见 common.js 的 renderTopbar 注释：
-   多想一层只多一次点击，手机上更别扭），那套样式就成了死代码，已删除。
-   现在顶栏的所有项都是扁平的 .topbar nav a，共用上面那套胶囊样式。
+   顶栏是**一级平铺**，不做二级下拉：多想一层只多一次点击，手机上更别扭。
+   所有项都是扁平的 .topbar nav a，共用上面那套胶囊样式。
 */
 
 /* ---------- 顶栏：主题开关 ----------
@@ -569,7 +590,7 @@ h3 { font-size: 17px; }
   padding: 7px 13px; border-radius: 999px;
   transition: background .18s var(--ease), color .18s var(--ease);
 }
-.theme-btn:hover { color: var(--brand-text); background: rgba(99, 102, 241, .09); }
+.theme-btn:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
 .theme-ico { display: inline-flex; align-items: center; }
 .theme-label { white-space: nowrap; }
 
@@ -592,7 +613,7 @@ h3 { font-size: 17px; }
   padding: 8px 10px; border-radius: var(--r-sm);
   transition: background .16s var(--ease), color .16s var(--ease);
 }
-.theme-menu button:hover { color: var(--brand-text); background: rgba(99, 102, 241, .09); }
+.theme-menu button:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
 .theme-menu button.active { color: var(--brand-text); font-weight: 600; background: var(--brand-soft); }
 
 /* 中等宽度（<=900px）先去掉文字标签，只留图标 —— 这一档顶栏还是单行，
@@ -606,7 +627,7 @@ h3 { font-size: 17px; }
    （logo 那一行）的右侧空位。
    ------------------------------------------------------------------
    为什么非要这样：<=640 时顶栏是 flex-wrap 两行 —— 第一行 logo、第二行导航。
-   导航那一行已经排了「主页 / 学习规划 / 情绪陪伴 / 地图导航 / 我的 / 退出」，
+   导航那一行已经排了「主页 / 学业规划 / 情绪陪伴 / 地图导航 / 我的 / 退出」，
    验证**只差几 px 就折行**（这就是 .topbar nav 的 gap 与 padding 被反复收紧的原因）。
    再往导航行里塞一个控件，360px 附近会从两行变三行，`--topbar-h` 立刻作废、
    课表表头又会钻进顶栏底下。
@@ -704,9 +725,8 @@ h3 { font-size: 17px; }
 .page-head {  display: flex; align-items: flex-start; justify-content: space-between;
   gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
 }
-/* 页头标题是**这一页唯一的 h1**：原先 17 个页面里
-   只有 3 页有 h1，其余全从 h2 起 —— 读屏用户按标题跳转时，
-   听不出「这是页面的总标题」，文档大纲也是断的。
+/* 页头标题是**这一页唯一的 h1**：每页都从 h2 起时，
+   读屏用户按标题跳转听不出「这是页面的总标题」，文档大纲也是断的。
    字号要写死 24px：`h1` 没有全局字号规则，默认 2em = 32px。
 */
 .page-head h1 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; font-size: 24px; }
@@ -725,7 +745,7 @@ h3 { font-size: 17px; }
   font-family: inherit;
   padding: 10px 18px; border-radius: var(--r-sm); color: #fff;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2));
-  box-shadow: 0 8px 20px rgba(99, 102, 241, .26);
+  box-shadow: 0 8px 20px rgba(79, 70, 229, .26);
   transition: transform .12s var(--ease), box-shadow .22s var(--ease), filter .22s var(--ease);
   white-space: nowrap;
 }
@@ -746,7 +766,7 @@ h3 { font-size: 17px; }
 }
 /* 「已开启」状态（如日程提醒页的通知开关）。
    用绿调把它和普通 ghost 按钮区分开 —— 用户一眼能看出现在**是开着的**，
-   再点一下就是关闭，不至于像原来那样「点来点去都是开启」摸不着头脑。
+   再点一下就是关闭，不至于「点来点去都是开启」摸不着头脑。
 */
 .btn.ghost.btn-on {
   background: var(--ok-bg-2); color: var(--ok-ink-2); border-color: var(--ok-line-2);
@@ -766,7 +786,7 @@ h3 { font-size: 17px; }
   border: 1px solid rgba(231, 234, 243, .9);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  /* ：22 → 24。窄窗口（≤860）下容器左右只有 24，卡片再 22 的话
+  /* 22 → 24。窄窗口（≤860）下容器左右只有 24，卡片再 22 的话
      标题几乎贴着卡片上沿，用户截图说「上下方不还是很挤」。
      上下多 2px、四周统一，卡片里的第一行和最后一行都有落点。
 */
@@ -783,9 +803,9 @@ h3 { font-size: 17px; }
   color: var(--ink-soft); margin-bottom: 7px; letter-spacing: .2px;
 }
 .field input, .field select, .field textarea {
-  width: 100%; padding: 12px 14px; border: 1px solid var(--line);
+  width: 100%; padding: 12px 14px; border: 1px solid var(--input-line);
   border-radius: var(--r-sm); font-size: 14px; font-family: inherit;
-  background: var(--card-2); color: var(--ink);
+  background: var(--input-bg); color: var(--ink);
   transition: border-color .18s var(--ease), box-shadow .18s var(--ease), background .18s var(--ease);
 }
 .field input::placeholder, .field textarea::placeholder { color: var(--ink-faint); }
@@ -799,12 +819,12 @@ h3 { font-size: 17px; }
   padding-right: 38px;
 }
 .field input:focus, .field select:focus, .field textarea:focus {
-  outline: none; border-color: var(--brand); background: var(--card); box-shadow: var(--ring);
+  outline: none; border-color: #0891b2; background: var(--card); box-shadow: var(--ring);
 }
 .field input.input-bad { border-color: var(--danger); background: var(--danger-bg-2); }
 .field input.input-bad:focus { box-shadow: 0 0 0 4px rgba(239, 68, 68, .14); }
 
-/* 只读时间框（开始 / 结束）：值由「你点的节次 + 教学楼校区」决定，不让手改。
+/* 只读时间框（开始 / 结束）：值由「所选节次 + 教学楼校区」决定，不可手改。
    做成「填好的信息」而不是「可以输入的框」：底色压深一档、文字加重、去掉聚焦环，
    免得用户点进去发现打不了字还以为页面坏了。 */
 .field input.is-locked {
@@ -823,9 +843,9 @@ h3 { font-size: 17px; }
 /* ============================================================
    「我的」页
    ------------------------------------------------------------
-   原为七张卡片、三排常驻输入框：平时没人改密码，那三排框却一直
-   挡在页面上，手机要滚两屏才看得到「注销」。现在改成
-   *身份卡 + 设置行**：一行一件事，点开才是输入框（见下方 .dlg-*）。
+   用「身份卡 + 设置行」：七张卡片、三排常驻输入框时，平时没人改密码，
+   那三排框却一直挡在页面上，手机要滚两屏才看得到「注销」。
+   一行一件事，点开才是输入框（见下方 .dlg-*）。
 
    行高、分组间距都是固定值，不再往卡片里塞表单 ——
       一排输入框会把「设置」变成「填表」，那是两个东西。
@@ -851,7 +871,7 @@ h3 { font-size: 17px; }
   font-size: 22px; font-weight: 700; letter-spacing: .02em;
   color: var(--on-brand);
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2) 55%, var(--brand-fill-3));
-  box-shadow: 0 10px 22px rgba(99, 102, 241, .26);
+  box-shadow: 0 10px 22px rgba(79, 70, 229, .26);
   user-select: none;
 }
 .acc-hero-main { flex: 1 1 auto; min-width: 0; }
@@ -981,7 +1001,7 @@ p.acc-row-label { margin: 0; }
 }
 
 /* ---------- 心情日历（情绪档案页，改版） ----------
-   一格一天 = 一张油画棒表情脸（img/mood/*.webp，12 种）。
+   一格一天 = 一张油画棒表情球（img/mood/*.webp，12 种，同一批出图）。
    *没记录的日子不涂色**：涂灰会被看成「这天心情一般」，实际是「这天没记」。
    表情图统一裁成同一直径（gtest/build_mood_icons.py），所以这里只给宽高，不用再调。
    这一节 被「我的」页改版误删过一次（改版脚本按"账号设置页→主页"
@@ -1008,8 +1028,8 @@ p.acc-row-label { margin: 0; }
 .mcal-nav:hover { background: var(--card-2); color: var(--ink); }
 .mcal-nav:focus-visible { outline: none; box-shadow: var(--ring); }
 
-/* 日历整体限宽并居中。上限从 560 改到 800：桌面卡片内宽 976，
-   原来那本 620 的历摆在正中间，左右各空 200，看着像「白纸上贴了张小历」。
+/* 日历整体限宽并居中。上限 800：桌面卡片内宽 976，
+   620 的历摆在正中间时，左右各空 200，看着像「白纸上贴了张小历」。
    800 之后两侧各留 88 —— 还是「这一个月」的整块感，又不把脸摊散。
 */
 .mcal-week, .mcal-grid { max-width: 800px; margin-left: auto; margin-right: auto; }
@@ -1275,14 +1295,14 @@ body.sheet-open { overflow: hidden; }
    主页
    ============================================================ */
 /* 首屏轮播容器。
-   底色仍是品牌紫渐变 —— 万一实景图没加载出来（断网/图被删），
-   看到的还是原来那个紫色首页，不会变成一个白框。
+   底色是品牌渐变 —— 万一实景图没加载出来（断网/图被删），
+   看到的仍是渐变底，不会变成一个白框。
 */
 .hero {
   position: relative; overflow: hidden;
-  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 52%, #ec4899 100%);
+  background: linear-gradient(135deg, #06b6d4 0%, #6366f1 100%);
   color: #fff; border-radius: var(--r-xl); padding: 26px 34px 28px; margin-bottom: 18px;
-  box-shadow: 0 26px 60px rgba(99, 102, 241, .32);
+  box-shadow: 0 26px 60px rgba(6, 140, 180, .28);
   /* 给轮播图留出高度：太扁的话 cover 只能从实景图里抠出一条，
      石牌 / 门头这些关键地标会被裁掉。200px 是**下限** —— 再压
      校门石刻的「阳光学院」就开始切字了。
@@ -1299,18 +1319,27 @@ body.sheet-open { overflow: hidden; }
 }
 .hero-slide.is-active { opacity: 1; }
 .hero-slide--brand {
-  background-image: linear-gradient(135deg, #6366f1 0%, #8b5cf6 52%, #ec4899 100%);
+  background-image: linear-gradient(135deg, #06b6d4 0%, #6366f1 100%);
 }
-/* 实景图：原片已裁成 3:1，取景居中即可完整保留地标 */
+/* 实景图：原片已裁成 3:1，取景居中即可完整保留地标。
+   图片挂在 `html.img-ready` 之后（由 js/common.js 的 scheduleHeavyArt 打上）：
+     两张原图合计 260 KB，而轮播默认停在第一张渐变上 —— 绝大多数访问
+     根本看不到它们，却要为它们付首屏带宽。等 load 后的空闲时段再补，
+     正文与脚本先走；用户一点（或键盘一按）就立即补，轮播不会空着。
+     没打上这个类时，这一层是透明的，底下就是渐变那张，不会露出白块。 */
 .hero-slide--gate {
-  background-image: url("../img/hero-gate.jpg");
   background-position: center 46%;
 }
+html.img-ready .hero-slide--gate {
+  background-image: url("../img/hero-gate.jpg");
+}
 .hero-slide--library {
-  background-image: url("../img/hero-library.jpg");
   /* 30% 而不是居中：让「图书馆」牌匾落在首屏竖向的中间，
      不然正好被标题那一行压住。 */
   background-position: center 30%;
+}
+html.img-ready .hero-slide--library {
+  background-image: url("../img/hero-library.jpg");
 }
 
 /* 实景图上的压暗遮罩：实景照片明暗很跳，白字直接压上去会花，
@@ -1326,7 +1355,7 @@ body.sheet-open { overflow: hidden; }
     linear-gradient(180deg, rgba(10, 16, 32, .16) 0%, rgba(10, 16, 32, .34) 100%);
 }
 
-/* 高光光斑（原来那层白色径向光），压在图片之上、文字之下
+/* 高光光斑（白色径向光），压在图片之上、文字之下
 */
 .hero::after {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
@@ -1359,7 +1388,7 @@ body.sheet-open { overflow: hidden; }
   display: flex; align-items: center; gap: 8px;
 }
 /* 9×9 的按钮在触屏上难以点中（WCAG 2.5.8 要求至少 24×24）。
-   视觉圆点由 ::before 绘制，按钮本体透明、放大到 34×44。 */
+   视觉圆点由 :before 绘制，按钮本体透明、放大到 34×44。 */
 .hero-dot {
   position: relative; width: 34px; height: 44px; padding: 0; border: 0;
   background: transparent; cursor: pointer;
@@ -1375,10 +1404,11 @@ body.sheet-open { overflow: hidden; }
 .hero-dot.is-active::before { width: 18px; background: #fff; }
 .hero-dot:focus-visible { outline: 2px solid #fff; outline-offset: 0; border-radius: 8px; }
 
+
 /* 功能网格 */
-/* 功能卡从 3 张加到 5 张（+待办 / +每日鸡汤）。
-   不再写死 3 列 —— 5 张用 grid 会在第二行留一个空位，很怪。
-   改成 flex：卡片自己按 300~340px 排，3 张刚好一行，5 张就是 3 + 2 且第二行居中。
+/* 功能卡共 5 张（含待办 / 每日鸡汤）。
+   不写死 3 列 —— 5 张用 grid 会在第二行留一个空位。
+   用 flex：卡片自己按 300~340px 排，3 张刚好一行，5 张就是 3 + 2 且第二行居中。
 */
 .features {
   display: flex; flex-wrap: wrap; gap: 20px; justify-content: center;
@@ -1392,7 +1422,7 @@ body.sheet-open { overflow: hidden; }
 .feature::before {
   content: ""; position: absolute; top: -40px; right: -40px;
   width: 130px; height: 130px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, .14), transparent 70%);
+  background: radial-gradient(circle, rgba(79, 70, 229, .14), transparent 70%);
   transition: transform .32s var(--ease);
 }
 .feature:hover { transform: translateY(-6px); box-shadow: var(--shadow-lg); }
@@ -1459,13 +1489,15 @@ body.sheet-open { overflow: hidden; }
 .feature.quote .quote-next:focus-visible { outline: none; box-shadow: var(--ring); }
 
 /* ---------- 悬停渐变主题图 ----------
-   鼠标移到卡片上时，淡入一张与该功能相关的渐变插画（学业=课本/铅笔/定位针、
-   情绪=手掌托心、地图=晴天小雨的折叠校园地图）。
+   鼠标移到卡片上时，淡入一张与该功能相关的**彩铅手绘静物**插图
+   （学业=一摞课本/铅笔/闹钟/计划表、情绪=爱心信封/小花、地图=摊开的折叠
+   校园地图/红色图钉/指南针）。三张都是「纸上的静物」这一个语言：
+   彩色铅笔上色 + 可见纸纹，不放角色、不放风景拼贴。
 
    ## 三层结构，缺一层就会出问题
-     0 层  .feature-bg        —— 图片本体（HTML 里的空 div，背景图由下面按卡片指定）
-     0 层  .feature::after    —— 渐变遮罩（白 → 透明），保证深色文字压在图上仍读得清
-     1 层  .ico / h3 / p / .go —— 卡片原有内容，抬高一层压在遮罩之上
+     0 层 .feature-bg —— 图片本体（HTML 里的空 div，背景图由下面按卡片指定）
+     0 层 .feature:after —— 渐变遮罩（白 → 透明），保证深色文字压在图上仍读得清
+     1 层 .ico / h3 / p / .go —— 卡片原有内容，抬高一层压在遮罩之上
 
    ## 为什么遮罩要写成「上下 + 左右」两层渐变
    文案是**左对齐铺满整行**的，单层左右渐变压不住底部那行「进入 →」；
@@ -1473,9 +1505,10 @@ body.sheet-open { overflow: hidden; }
    右上角最透（露图片），正好对上卡片右边那圈原有的光晕位置。
 
    ## 图片文件
-   frontend/img/feature-{planner,emotion,map}.png —— 由 AI 生成后
-   裁掉了右下角水印、降到 615×410 再重新压缩（tools/crop_png.py、
-   tools/shrink_png.py，都是纯标准库实现）。换图只改下面三行的文件名即可。 */
+   frontend/img/feature-{planner,emotion,map}.webp —— AI 生成的彩铅手绘稿，
+   裁掉右下角平台水印、按 3:2 收到 615×410，再压成 WebP(q84)。
+   卡片实际是 328×240（≈1.37），`cover` 会左右各切掉约 27px：
+   主体都放在右半边，切掉的是左边的空白纸。换图只改下面三行的文件名即可。 */
 .feature .feature-bg {
   position: absolute; inset: 0; z-index: 0;
   background-repeat: no-repeat;
@@ -1501,14 +1534,32 @@ body.sheet-open { overflow: hidden; }
       rgba(255, 255, 255, .30) 60%,
       rgba(255, 255, 255, 0) 100%);
 }
+/* 地图那张的插画铺得最满（地图占卡片右侧七成、一直压到正文下面），
+   同一层遮罩压上去正文会浮不起来 —— 只有它需要左半边再白一档。 */
+.feature.map::after {
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, .06) 0%,
+      rgba(255, 255, 255, .40) 58%,
+      rgba(255, 255, 255, .74) 100%),
+    linear-gradient(100deg,
+      rgba(255, 255, 255, .88) 0%,
+      rgba(255, 255, 255, .58) 46%,
+      rgba(255, 255, 255, .06) 88%);
+}
 .feature:hover .feature-bg,
 .feature:focus-visible .feature-bg { opacity: 1; transform: scale(1); }
 .feature:hover::after,
 .feature:focus-visible::after { opacity: 1; }
 
-.feature.planner .feature-bg { background-image: url("../img/feature-planner.png"); }
-.feature.emotion .feature-bg { background-image: url("../img/feature-emotion.png"); }
-.feature.map .feature-bg { background-image: url("../img/feature-map.png"); }
+.feature.planner .feature-bg { background-image: url("../img/feature-planner.webp"); }
+.feature.emotion .feature-bg { background-image: url("../img/feature-emotion.webp"); }
+/* 地图这张主体（图钉 / 指南针）都在右侧，居中显示即可；
+   再往右偏会把左边的空白纸切光、图钉顶到卡片边缘。 */
+.feature.map .feature-bg {
+  background-image: url("../img/feature-map.webp");
+  background-position: center;
+}
 
 /* 系统开了「减弱动态效果」就不要做缩放/淡入位移，直接显示
 */
@@ -1524,8 +1575,8 @@ body.sheet-open { overflow: hidden; }
   display: flex; align-items: center; gap: 14px;
   background: var(--glass);
   backdrop-filter: blur(10px);
-  /* 边框必须用令牌：原写死 rgba(231,234,243,.9)（近白色）
-     黑夜模式下三张卡就顶着一圈刺眼的亮边（界面反馈验证）。
+  /* 边框必须用令牌：写死 rgba(231,234,243,.9)（近白色）时，
+     黑夜模式下三张卡会顶着一圈刺眼的亮边。
      --glass-line 各主题都有值（白天近白 / 黑夜 8% 白）。
 */
   border: 1px solid var(--glass-line);
@@ -1541,10 +1592,10 @@ body.sheet-open { overflow: hidden; }
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
   line-height: 1;
 }
-.stat .s-num { font-size: 20px; font-weight: 800; line-height: 1.2; }
-.stat .s-label { font-size: 12.5px; color: var(--ink-soft); }
+.stat .s-num { font-size: 22px; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; }
+.stat .s-label { font-size: 13px; color: var(--ink-soft); }
 /* 统计标签里的次要数字（如「教学楼 10 · 点位 45」里的后半段） */
-.stat .s-sub { color: var(--ink-soft); opacity: .7; }
+.stat .s-sub { font-size: 12.5px; color: var(--ink-soft); opacity: .78; }
 
 /* ============================================================
    登录 / 注册
@@ -1572,7 +1623,7 @@ body.sheet-open { overflow: hidden; }
   to { opacity: 1; transform: none; }
 }
 /* 卡片头：品牌缩成一行小字（左对齐），把首屏让给标题与表单。
-   原为一个居中大 logo + 21px 粗体，卡片一进来半屏都是品牌。
+   居中大 logo + 21px 粗体会让卡片一进来半屏都是品牌。
 */
 .auth-brand {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px;
@@ -1585,7 +1636,7 @@ body.sheet-open { overflow: hidden; }
 .auth-brand .logo-mark {
   width: 34px; height: 34px; border-radius: 11px;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2) 55%, var(--brand-fill-3));
-  box-shadow: 0 10px 24px rgba(99, 102, 241, .4);
+  box-shadow: 0 10px 24px rgba(79, 70, 229, .4);
 }
 .auth-brand .logo-mark {
   display: inline-flex; align-items: center; justify-content: center;
@@ -1593,7 +1644,7 @@ body.sheet-open { overflow: hidden; }
 }
 .auth-brand .logo-mark .logo-svg {
   display: block; border-radius: 11px;
-  filter: drop-shadow(0 10px 24px rgba(99, 102, 241, .4));
+  filter: drop-shadow(0 10px 24px rgba(79, 70, 229, .4));
 }
 /* 一面一句标题（「账号密码登录」/「手机扫码，安全登录」），由 login.js 随翻面改 */
 .auth-title {
@@ -1605,8 +1656,8 @@ body.sheet-open { overflow: hidden; }
 
 /* 右上角那张「贴纸」
    ------------------------------------------------------------
-   原一级切换是一整行双列页签（账号登录 / 扫码登录），占掉 56px。
-   现在改成**从卡片上沿探出来**的一张小贴纸：点一下整张卡翻面
+   一级切换用**从卡片上沿探出来**的一张小贴纸：一整行双列页签
+   （账号登录 / 扫码登录）要占掉 56px，贴在卡片上沿更省高度。点一下整张卡翻面
    （login.js 的 flipSwap 做 90° 翻转 + 换内容），二维码就"揭"出来了。
 
    它必须贴在 .auth-card **外面**（.auth-wrap 里）：卡上 overflow:hidden
@@ -1708,8 +1759,8 @@ body.sheet-open { overflow: hidden; }
 .auth-footer a { color: var(--ink-soft); font-size: 13px; transition: color .18s var(--ease); }
 .auth-footer a:hover { color: var(--brand-text); }
 /* 构建标识：方便确认"我跑的到底是哪一版"，排查"改了没生效"这类问题。
-   页脚现在只剩它一行（原前面还有「本系统需登录后使用」）
-     所以不做成紫色药丸 —— 单独一颗药丸看着像按钮。改成一行淡字。
+   页脚只有它一行。
+     不做成紫色药丸 —— 单独一颗药丸看着像按钮。用一行淡字。
 */
 .build-tag {
   display: inline-block; padding: 0;
@@ -1725,7 +1776,7 @@ body.sheet-open { overflow: hidden; }
   text-align: center; margin: 6px 0 0;
   font-size: 11.5px; color: var(--ink-soft); letter-spacing: .01em;
 }
-/* 旧版后端：用暖色明确提示，因为它意味着用户该换包了 */
+/* 后端版本过旧：用暖色明确提示，意味着需要换新包 */
 .backend-build.is-old {
   display: inline-block; width: 100%;
   color: var(--warn-ink); font-weight: 600;
@@ -1749,8 +1800,8 @@ body.sheet-open { overflow: hidden; }
   color: var(--ink-soft); transition: color .18s var(--ease);
 }
 .auth-subtabs button.active { color: var(--brand-text); }
-/* 选中的下划线不再画在按钮自己的 ::after 上 —— 那样切换时是"闪一下"。
-   改成一条独立的滑轨，由 moveSubtabRail() 量出宽度和位置，切页签时滑过去。 */
+/* 选中的下划线不画在按钮自己的 :after 上（那样切换时会"闪一下"），
+   而是一条独立的滑轨，由 moveSubtabRail() 量出宽度和位置，切页签时滑过去。 */
 .subtab-rail {
   position: absolute; left: 0; bottom: -1px; width: 0; height: 2.5px;
   border-radius: 2px;
@@ -1785,9 +1836,6 @@ body.sheet-open { overflow: hidden; }
 .code-note {
   margin: 7px 2px 0; font-size: 12px; line-height: 1.6; color: var(--ink-soft);
 }
-/* ：`.code-note.is-demo`（演示模式把验证码染成黄色）已删除 ——
-   演示模式本身没了，留着这条样式会让下次改版以为还有第三条发信路径。
-*/
 .auth-msg {
   margin: 0 0 10px; font-size: 12.5px; font-weight: 600; line-height: 1.6;
   color: var(--danger);
@@ -1896,6 +1944,10 @@ body.sheet-open { overflow: hidden; }
   margin: 14px 0 0; padding: 9px 11px;
   font-size: 11.5px; line-height: 1.65; color: var(--ink-faint);
   background: var(--card-2); border-radius: var(--r-sm);
+  /* 和上面的「请用手机浏览器扫码打开」「N 秒后失效」对齐 ——
+     那两行都是居中，这一块没写 text-align 时会继承成左对齐，
+     在一列居中的文字底下突然贴左，看着像没排完。 */
+  text-align: center;
 }
 
 /* ============================================================
@@ -1949,11 +2001,11 @@ body.sheet-open { overflow: hidden; }
   margin: 16px 0 0; font-size: 11.5px; color: var(--ink-faint);
   text-align: center;
 }
-/* 这里原还有一份 `.btn.ghost { margin-top: 9px;border: 1px solid var(--line) }`
-   和 `.btn.sm { padding: 7px 14px }` —— 是旧版遗留的重复定义，写在文件后半段，
-   把上面那份完整的 ghost 规则覆盖掉了。后果：全站 ghost 按钮**比实心按钮低 9px、
-   高 2px**，并排时肉眼可见「不齐」（测评结果页「换个测评 / 去倾诉一下」就是这样）。
-   ghost 的完整定义只保留上面那一处，不再往后面补同名变体。
+/* 不要再往后面补同名变体：后半段的 `.btn.ghost { margin-top: … }` /
+   `.btn.sm { padding: … }` 这类重复定义会覆盖上面那份完整的 ghost 规则，
+   全站 ghost 按钮就会**比实心按钮低 9px、高 2px**，并排时肉眼可见「不齐」
+   （测评结果页「换个测评 / 去倾诉一下」就是这样）。
+   ghost 的完整定义只保留上面那一处。
 */
 
 /* ============================================================
@@ -1976,7 +2028,7 @@ body.sheet-open { overflow: hidden; }
      这里只写 `position: sticky`，**不给 top**：
      PC 和手机两条分支的偏移量完全不同（PC 要减顶栏高度锚到视口，
      手机锚在 .tt-wrap 容器内顶部、top 为 0），
-     由上面媒体查询里的两条规则分别给。详见 .tt-wrap 那段长注释。
+     由上面媒体查询里的两条规则分不要给。详见 .tt-wrap 那段长注释。
 */
   position: sticky; z-index: 4;
   white-space: nowrap;
@@ -2109,7 +2161,7 @@ body.sheet-open { overflow: hidden; }
      · wrapper 自己随页面滚走时，表头跟着一起走 → 看起来「完全没固定」。
    验证（视口 1440×900，页面往下滚 400px）：
        滚之前 表头 top = 309px
-       滚之后 表头 top = -49px   ← 滚出屏幕了
+       滚之后 表头 top = -49px ← 滚出屏幕了
 
    ## 两条分支：PC 用 clip，手机用 auto
    PC 端表格宽度自适应（8 个星期列平分），**不需要横向滚动**，
@@ -2295,7 +2347,7 @@ body.sheet-open { overflow: hidden; }
    整列内容（节次名 + 南/北时间）统一水平居中、垂直居中于单元格。
    注意：这里不再用 !important —— 单元格的 padding 由 .timetable th,td 统一给，
    移动端覆盖放在文件末尾的媒体查询里，靠「后来者优先」生效即可。
-   （原带 !important 会把末尾媒体查询的覆盖反杀，见文件末尾那段说明。
+   （带 !important 会把末尾媒体查询的覆盖反杀，见文件末尾那段说明。
 */
 .slot-col { padding: 6px 8px; background: var(--card-3);
   font-size: 12px; color: var(--ink-soft); line-height: 1.35;
@@ -2306,8 +2358,8 @@ body.sheet-open { overflow: hidden; }
 .slot-times span { display: inline-flex; gap: 4px; align-items: baseline;
   white-space: nowrap; justify-content: center; }
 /* 当前所在区：放大 + 加粗 + 品牌色，一眼看出这节课按哪套作息走 */
-/* 小字一律 --brand-text；.muted 原用 opacity .5，深色下直接掉到 3:1 以下
-   改成 --ink-faint（它本身就是为"次要文字"调到达标的那个令牌）。
+/* 小字一律 --brand-text；.muted 不用 opacity（深色下掉到 3:1 以下），
+   用 --ink-faint（它本身就是为"次要文字"调到达标的那个令牌）。
 */
 .slot-times .on { color: var(--brand-text); font-weight: 700; font-size: 13px; }
 .slot-times .muted { color: var(--ink-faint); font-size: 10px; }
@@ -2325,7 +2377,7 @@ body.sheet-open { overflow: hidden; }
   border-color: var(--info-line);
 }
 .course-chip.type-activity:hover {
-  border-color: #06b6d4; box-shadow: 0 6px 14px rgba(6, 182, 212, .18);
+  border-color: #0891b2; box-shadow: 0 6px 14px rgba(8, 145, 178, .18);
 }
 .course-chip.type-activity b { color: var(--info-ink); }
 .chip-tag {
@@ -2345,7 +2397,7 @@ body.sheet-open { overflow: hidden; }
 }
 .ts-btn.on {
   background: var(--card); color: var(--brand-text);
-  box-shadow: 0 2px 8px rgba(99, 102, 241, .18);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, .18);
 }
 
 
@@ -2473,7 +2525,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
    不知道从哪说起的人，最需要的是一句能点的话。
    只在空对话时出现，发第一条就摘掉（见 emotion-chat.js 的 hideStarters）。
    观感必须和 `.chip`（学业规划、首页那排快捷问法）**一模一样**：浅品牌底 + 无描边。
-     这里原为「白底 + 1px 描边」，摆在白色输入框正上方就像输入框的兄弟
+     用「白底 + 1px 描边」时，它摆在白色输入框正上方就像输入框的兄弟
      可它只是一句点一下就发出去的完整话 —— 同一件事在两个页面不该长成两样。
      情绪页这排是真按钮，所以保留 `text-align:left`（换行时左对齐更好读）。
 */
@@ -2525,6 +2577,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 */
 #chat .msg { flex-wrap: wrap; }
 #chat .retry-row { flex: 0 0 100%; }
+#chat .suggest-row { flex: 0 0 100%; margin-top: 8px; }
 
 @media (max-width: 780px) {
   /* 16px 不是随便写的：iOS / 微信内置浏览器聚焦 font-size < 16px 的输入框时
@@ -2535,7 +2588,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 
 /* ---- 学业规划输入区----
-   原为单行 <input>，长句直接被裁掉；换成 textarea + 自动长高（三行封顶）。
+   用 textarea + 自动长高（三行封顶）：单行 <input> 会把长句直接裁掉。
    高度**不写死**：autoGrowPlanInput() 按实际行高算 3 行的像素值，
      这里只是 JS 万一没跑起来时的兜底。
 */
@@ -2559,7 +2612,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 /* 占位提示只许占**一行**：textarea 的 placeholder 会自动折行，
    而输入框空着时只有一行高，折出来的第二行会被裁掉半截 ——
-   截图里就是「据结构冲 90 分」被切掉一半。宁可末尾省略号，也别切一半。 */
+   截图里就是「据结构冲 90 分」被切掉一半。优先末尾省略号，也别切一半。 */
 .plan-composer #plan-msg::placeholder {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -2651,7 +2704,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 .plan-fail-act { margin-top: 8px; }
 
 /* ---- 学业规划：**对话框式**----
-   原为「生成设置」表单 + 生成按钮 + 结果框，现在整页只剩一个对话框。
+   整页只有一个对话框，不是「生成设置」表单 + 生成按钮 + 结果框。
    三处和普通聊天不一样，都是被"计划很长"逼出来的：
 
      1. `.plan-chat-box` 显式写回 `white-space: normal`。
@@ -2662,7 +2715,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
      2. AI 的气泡要**宽**（92%）：计划是分天分条写的，挤在 78% 里会拖得很长。
      3. AI 的气泡要 `pre-wrap`：塌成一段就没法照着执行了。
    调用记录（`.at-inline`）和正文一起包在 `.stack` 里 —— 谁答的就贴在谁下面，
-   而不是飘在页面别处（那正是旧版最让人看不出"这是个 Agent"的地方）。
+   而不是飘在页面别处（那样最让人看不出"这是个 Agent"）。
 */
 .plan-chat-box {
   /* 空对话时只有开场白 + 一排胶囊（约 300px），360 的下限会白占 60px；
@@ -2683,7 +2736,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 .msg .bubble.plan-text { white-space: pre-wrap; max-width: 100%; }
 
 /* ---- 计划正文：按天分块 ----
-   一周的计划原为一段两三千字的纯文本，七天的日期、时段、任务一样粗细
+   一周的计划若是一段两三千字的纯文本，七天的日期、时段、任务一样粗细
    想找"今天做什么"得从头扫到尾。这里把每一天包成一块、时间单独一列：
    扫左边一列就是时间轴，扫右边一列就是任务。
    时间列用 `tabular-nums` 且**定宽**：不定宽时「9:45」「14:00-16:00」
@@ -2735,6 +2788,12 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 /* 进到气泡里就不再需要下外边距 —— 间距由 .stack 的 gap 统一给 */
 .at-inline { margin: 0; }
+/* 一步的调用记录压成一行：单步若走「标题 + 计数 + 列表」那套盒子，
+   手机上这一块占掉近三分之一屏，而里面只有「读了一次课表」。
+   标题省掉（一行「✓ 读取我的时间表 · 读到 0 条」自己说得清），
+   aria-label 留在容器上，读屏仍然知道这是调用记录。 */
+.at-one { padding: 8px 11px; font-size: 12.5px; }
+.at-one .at-head { display: none; }
 
 .msg { margin-bottom: 12px; display: flex; animation: rise .26s var(--ease) both; }
 .msg .bubble {
@@ -2768,16 +2827,16 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
   touch-action: pan-x;
 }
 .chip-row::-webkit-scrollbar { display: none; }
-/* ：首屏那排胶囊搬进**开场白**里（`.msg.ai .stack`，跟着对话流走）。
+/* 首屏那排胶囊搬进**开场白**里（`.msg.ai .stack`，跟着对话流走）。
    ① 外边距归零 —— 上下间距由 `.stack` 的 gap 统一给，否则比气泡间隙大一倍；
    ② 允许换行 —— 它不再顶着输入框，折行不会把输入框往下挤
       （上面那条「窄屏不许换行」只对页面底部那排有效）。
 */
 .msg.ai .stack .chip-row { margin: 0; flex-wrap: wrap; overflow: visible; }
-/* 用户截图：「手机端就留『你有什么功能』，要不然放不下」——
-   5 颗在 390px 上折成 4~5 行，开场白被顶得很高。桌面仍给 5 颗；
-   窄屏只留第一颗（它是唯一"任何账号都用得上、且一点就答"的）。
-   用 display:none 而不是 opacity/visibility：那样既留空位、又能被 Tab 到。
+/* 窄屏只保留第一颗快捷提问：5 颗在 390px 上会折成 4~5 行，开场白被顶得很高。
+   桌面仍给 5 颗；窄屏保留的那一颗是任何账号都用得上、且一点就答的。
+   用 display:none 而不是 opacity/visibility：后者既留空位、又能被 Tab 到。
+   留一颗是刻意的取舍（放不下），不是没做完 —— 别再改成横滑或换行。
 */
 @media (max-width: 620px) {
   .msg.ai .stack .chip-row .chip:nth-child(n + 2) { display: none; }
@@ -2798,6 +2857,21 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 /* 点下去要有点反馈，否则会以为没点上（点了要等 1 分钟才出结果，更容易怀疑） */
 .chip:active:not(:disabled) { transform: scale(.97); }
 .chip:focus-visible { outline: none; box-shadow: var(--ring); }
+/* 「去导入时间表」是**链接**不是提问：外观跟胶囊一致，但不发消息、直接跳页。
+   去掉 a 默认的下划线与颜色，否则夹在一排提问里像是"另一种东西"。 */
+a.chip, a.chip:visited { text-decoration: none; color: var(--brand-text); }
+a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
+/* 课表为空时补的直达入口：单独一行，不占胶囊排（窄屏只显示第一颗胶囊，
+   塞进 .chip-row 就会被一起藏掉）。做得比胶囊轻 —— 它是补充，不是主操作。 */
+.plan-empty-link {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 8px;
+  /* `.stack` 是 flex column，子元素默认拉满整行 —— 不写 align-self 的话
+     这条虚线下划线会横贯整个气泡（截图里一眼就能看出"没做完"）。 */
+  align-self: flex-start;
+  font-size: 12.5px; color: var(--brand-text); text-decoration: none;
+  border-bottom: 1px dashed var(--brand-line-2); padding-bottom: 1px;
+}
+.plan-empty-link:hover { color: var(--brand-text); border-bottom-style: solid; }
 /* 正在回答上一条时置灰：这不是装饰，是**真的 disabled**，键盘也跳不过去 */
 .chip:disabled { opacity: .5; cursor: default; }
 .chip .h-ico { margin: 0; color: inherit; }
@@ -2870,6 +2944,21 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 .wait-step + .wait-step { margin-top: 2px; }
 
+/* 骨架：后端先算好的空档，按天排成小胶囊。
+   它比正文早到十几秒，作用是让等待面板「有东西可看」，不是最终答案。 */
+.wait-skel {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-top: 9px; padding-top: 8px;
+  border-top: 0.5px solid var(--line);
+}
+.wait-skel span {
+  font-size: 11.5px; line-height: 1.5;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.09));
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
 /* 日程提醒项 */
 .reminder {
   display: flex; align-items: center; gap: 12px;
@@ -2899,16 +2988,11 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 .map-layout { display: grid; grid-template-columns: 1fr 320px; gap: 20px; align-items: start; }
 
-/* ---- 导航页两栏：各自独立滚动，整页不再被路线越撑越长 ----
-   问题：原先右栏（导航设置 + 路线 + 点位列表）没有高度上限，
-        一旦「开始导航」出一二十条分步指引，右栏就比左栏高一大截，
-        把整个页面往下顶 —— 地图和输入框被推走，看路线得来回滚。
-   做法：宽屏（>1040px）时把两栏都锁在视口内，各给自己一个滚动条：
-        · 左栏 sticky 吸顶，滚页面时地图停在原地
-        · 右栏自己内部滚，路线再长也只撑它自己
-        这样「地图永远可见、输入框永远在手边」。
-   窄屏自动退回上下堆叠 + 整页滚动（见文末媒体查询），
-   否则手机上左右两栏各自滚会让内容被截得很碎。 */
+/* ---- 导航页两栏：左栏吸顶，右栏随整页滚动 ----
+   右栏（导航设置 + 路线 + 点位）不锁高度：一二十条分步指引会把卡片撑长，
+   交给整页滚动即可。锁成内部滚动区时，卡片底边必然在某一行正文中间切断，
+   不同屏高切在不同位置，读起来像排版坏了。
+   左栏地图 sticky 吸顶，滚页面时始终可见；窄屏上下堆叠（见文末媒体查询）。 */
 @media (min-width: 1041px) {
   .map-pane {
     position: sticky;
@@ -2918,19 +3002,9 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
   .map-pane #map { height: min(600px, calc(100vh - var(--topbar-h, 68px) - 150px)); }
 
   .side-pane {
-    /* 视口高 - 顶栏 - 页面上下留白，这就是右栏能给的最大高度 */
-    max-height: calc(100vh - var(--topbar-h, 68px) - 40px);
-    overflow-y: auto;
-    overscroll-behavior: contain;   /* 滚到底不要带着整个页面一起滚 */
-    /* 滚动条别太抢眼，避免贴边看着脏 */
-    scrollbar-width: thin;
-    scrollbar-color: var(--scroll) transparent;
+    /* 不锁高度，也不建内部滚动区（理由见上） */
+    overflow: visible;
   }
-  .side-pane::-webkit-scrollbar { width: 8px; }
-  .side-pane::-webkit-scrollbar-thumb {
-    background: var(--scroll); border-radius: 99px;
-  }
-  .side-pane::-webkit-scrollbar-track { background: transparent; }
 }
 
 .weather-tip {
@@ -3065,7 +3139,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 /* 实心按钮上的图标必须跟着**文字色**走：
    上面的 .h-ico 写死了 brand（紫），比 .btn 的 color:#fff 更具体，
    于是「去倾诉一下」「开始测评」这类紫底按钮上的图标是**紫的**，
-   跟背景几乎同色，用户的原话是「图标根本看不见，看着就像空着一样」。
+   跟背景几乎同色就看不见，像空着一样。
    用 inherit 让它跟着按钮文字色走：实心按钮 → 白；ghost 按钮（文字本来就是
    brand）→ 还是 brand，两种都不会错。
 */
@@ -3337,8 +3411,8 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 
 /* 选项按钮组：整行等分。
-   原为 flex + 自然宽度，四个选项只占左边一半，右边一大片空 —— 看着像没排完
-   点击热区也小。改成按档位数等分（四档 4 列 / 五档 5 列），每个选项都撑满一格。
+   flex + 自然宽度时四个选项只占左边一半，右边一大片空，看着像没排完，
+   点击热区也小。所以按档位数等分（四档 4 列 / 五档 5 列），每个选项撑满一格。
 */
 .quiz-item .opts {
   display: grid; gap: 10px;
@@ -3443,7 +3517,7 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 .toast .toast-ico svg { display: block; }
 .toast-ok .toast-ico { color: #4ade80; }
 .toast-error .toast-ico { color: #fca5a5; }
-.toast-info .toast-ico { color: #a5b4fc; }
+.toast-info .toast-ico { color: #7dd3fc; }
 .toast-error { background: rgba(153, 27, 27, .97); }
 .toast-ok { background: rgba(6, 95, 70, .97); }
 
@@ -3466,13 +3540,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
     display: flex; align-items: baseline; gap: 8px; min-width: 0;
   }
   .result-hero .rh-score .tag { margin-top: 0 !important; }
-  /* ：左右 16 → 24。手机 / 窄窗口下卡片原本几乎贴着屏幕边，
-     用户截图说「内容都顶到边上了」。上下仍 20，左右多留 6px。
-*/
+  /* 手机 / 窄窗口下左右留 24px：16px 时卡片几乎贴着屏幕边，内容像顶到边上。
+     上下仍 20。 */
   .container { padding: 20px 24px; }
-  /* 手机端首屏仍然是**一张轮播卡**：照片铺满整卡、文字压在图上。
-     为什么不再用「上图下文」：那样切到第二三张时只有一条 152px 的窄照片，
-     看着像顶部挂了张静态图，不像轮播（用户 报的「我要轮播图的」）。
+  /* 手机端首屏是**一张轮播卡**：照片铺满整卡、文字压在图上。
+     不用「上图下文」：那样切到第二三张时只有一条 152px 的窄照片，
+     看着像顶部挂了张静态图，不像轮播。
 
      地标为什么这次能露全：两张实景图另做了 460 宽的手机裁图
      （hero-gate-m.jpg / hero-library-m.jpg，只留石刻、牌匾那一段）。
@@ -3484,11 +3557,11 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
      描述句在手机上夹到 2 行，就是为了把文字块高度钉在这里。
 */
   .hero {
-    padding: 0; border-radius: 20px; min-height: 300px;
+    padding: 0; border-radius: 20px; min-height: 240px;
     display: flex; flex-direction: column; justify-content: flex-start;
   }
   .hero-slides { position: absolute; inset: 0; }
-  .hero-body { padding: 18px 20px 16px; }
+  .hero-body { padding: 14px 18px 12px; }
   /* 圆点放在卡片右下角（文字在上半部，不会撞上）。第一张是纯渐变，
      圆点必须落在卡片角上才像「切换」，悬在中间会显得飘。 */
   .hero-dots { right: 14px; bottom: 12px; top: auto; }
@@ -3499,8 +3572,11 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .hero #hero-user { margin-top: 7px; font-size: 12px; }
-  /* 文字块压到 110px 以内，就是为了让下面这条线留在地标之上：
-     CSS 里量过，卡片内 110px ≈ 37%，石刻从 45% 才开始。 */
+  /* 文字块压到 100px 以内（内边距 14/18/12 + 19px 标题 + 夹 2 行的描述），
+     卡片 240px 高时 ≈ 42%，而石刻从 45% 才开始 —— 还留 6~8px 的余量。
+     卡片从 300 降到 240 是为了让首屏多露出下面一张功能卡：
+     240 时 cover 的缩放比是 0.8（460×300 的手机裁图铺满 240 高），
+     再矮就会横向裁到石刻两侧的字。 */
   .hero-slide--gate::after,
   .hero-slide--library::after {
     background: linear-gradient(180deg,
@@ -3509,14 +3585,20 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
       rgba(10, 16, 32, .08) 60%,
       rgba(10, 16, 32, .24) 100%);
   }
-  /* 两张实景图的手机裁图（460 宽，只留地标那一段） */
+  /* 两张实景图的手机裁图（460 宽，只留地标那一段）。
+     同样等 `html.img-ready` 再挂 —— 手机上省的是 93 KB（65+28），
+     比桌面那张 3:1 原图（260 KB）省得更多。 */
   .hero-slide--gate {
-    background-image: url("../img/hero-gate-m.jpg");
     background-position: center 50%;
   }
+  html.img-ready .hero-slide--gate {
+    background-image: url("../img/hero-gate-m.jpg");
+  }
   .hero-slide--library {
-    background-image: url("../img/hero-library-m.jpg");
     background-position: center 46%;
+  }
+  html.img-ready .hero-slide--library {
+    background-image: url("../img/hero-library-m.jpg");
   }
   /* 第一张是纯渐变，文字在上半、下半会空一大片（实景那两张有照片撑着，不显空）。
      加两团柔光就有「底」了，不动内容也不改版式。 */
@@ -3524,7 +3606,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
     background-image:
       radial-gradient(240px 200px at 84% 94%, rgba(255, 255, 255, .20), transparent 72%),
       radial-gradient(210px 170px at 12% 98%, rgba(255, 255, 255, .12), transparent 70%),
-      linear-gradient(135deg, #6366f1 0%, #8b5cf6 52%, #ec4899 100%);
+      linear-gradient(135deg, #06b6d4 0%, #6366f1 100%);
   }
   .auth-card { padding: 28px 22px 22px; }
 }
@@ -3546,16 +3628,14 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   .topbar nav a { font-size: 13px; padding: 6px 7px; white-space: nowrap; }
   /* 账号入口 + 退出：靠右**成组**贴着放
      ------------------------------------------------------------------
-     验证问题：「移动端账号设置放退出旁边」。
-
-     原先只有 `#logout` 带 `margin-left: auto`，于是**只有退出**被推到最右、
-     「我的」被留在导航项后面，两者之间裂开一段随屏宽变大的空白 —— 验证：
+     只给 `#logout` 带 `margin-left: auto` 时，**只有退出**被推到最右、
+     「我的」留在导航项后面，两者之间裂开一段随屏宽变大的空白 —— 实测：
          390px -> 间距 11px
          412px -> 间距 33px
          430px -> 间距 51px
-     屏幕上看着就是两个不相干的控件，用户找不到"账号设置在哪"。
+     屏幕上看着就是两个不相干的控件，找不到"账号设置在哪"。
 
-     改法：把 `auto` 从 `#logout` 挪到**账号入口**上。这样 auto 会把
+     所以把 `auto` 放在**账号入口**上：auto 会把
      「我的 + 退出」整组一起顶到右边，两者始终紧挨（只隔一个 nav gap=2px），
      一眼就能看出「退出旁边那个就是账号设置」。
 
@@ -3574,20 +3654,17 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    顶栏换了行、变高了，而 `--topbar-h` 还停在 64px（只够 1 行的高度）。
    验证顶栏分**两档**（逐个像素扫 320~700px 量出来的真值）：
 
-       视口宽度        顶栏高度     几行    说明
-       >= 641px        63.09px     1 行    logo 与导航同排
-       <= 640px        92.27px     2 行    logo 1 行 + 导航整体折行
+       视口宽度 顶栏高度 几行 说明
+       >= 641px 63.09px 1 行 logo 与导航同排
+       <= 640px 92.27px 2 行 logo 1 行 + 导航整体折行
 
-   手机那档从 89.44 涨到 **92.27**，是因为本轮给顶栏加了「我的」账号入口
-   （20~65px 宽、带边框和 padding，比原的空格高一点）—— 所以变量也得
-   跟着从 92 提到 96。差 0.27px 虽然肉眼几乎看不出，但表头会被切掉一条边，
+   手机那档是 **92.27**：顶栏有「我的」账号入口
+   （20~65px 宽、带边框和 padding，比纯文字高一点）—— 所以变量取 96。差 0.27px 虽然肉眼几乎看不出，但表头会被切掉一条边，
    并且会被 tools/test_timetable_freeze.mjs 判失败。
 
-   这里**原有三档**：`<= 361px` 那档曾是 3 行、126.88px、变量给 130px。
-   新增账号入口「我的」之后，顺便把窄屏 nav 的 gap(4->2) 和 padding(6/11->6/7)
-   收窄，360px 从 **3 行变回 2 行**，验证高度回落到 2 行档
-   —— 所以 `<= 361px` 那条 `--topbar-h` 必须同步下调，
-   否则课表表头会被推到顶栏下方一大段空白里（上一轮出现过同样的问题）。
+   窄屏 nav 的 gap 取 2、padding 取 6/7，360px 能保持 **2 行**；
+   `<= 361px` 那条 `--topbar-h` 必须与之一致，
+   否则课表表头会被推到顶栏下方一大段空白里。
    测试只断言「变量 >= 实测高度」，**"给大了"它查不出来**，改动要人工复核。
 
    所以下面就按「实测值 + 余量」给两档。
@@ -3597,10 +3674,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
       不会像这次一样无声跑偏。
 
    断点必须和**真实换行点对齐**，不能用"顺手取整"的数。
-   注意点：第一版把第二档写成 `max-width: 430px`，想"多覆盖一点更保险"，
-   结果 390px 的普通手机被划进第三档，拿到 130px —— 而它顶栏只有 89.44px。
+   注意点：把第二档写成 `max-width: 430px` 想"多覆盖一点更保险"时，
+   390px 的普通手机被划进第三档，拿到 130px —— 而它顶栏只有 89.44px。
    表头因此被推到顶栏下方 **40px 的空白里**，看着像"悬浮在半空"，
-   比原的遮挡还怪。**余量要加在"值"上（92 而不是 89.44）
+   比不加余量时还怪。**余量要加在"值"上（92 而不是 89.44）
    不能加在"断点"上**。
 
    为什么**不**用 JS 把顶栏验证高度写回变量？
@@ -3622,8 +3699,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    断点跟着上面的账号入口一起从 361 挪到 381，保持两处对齐。
 */
 /* 641~780px 这一档顶栏会折成两行（logo 一行、导航整体一行），86.19px。
-   原 --topbar-h 在这一档还是默认的 68px —— 比顶栏本身还矮
-   课表表头就会钻进顶栏底下（和当初 "星期被顶栏挡住" 是同一个病因）。
+   --topbar-h 若停留在默认的 68px，比顶栏本身还矮，课表表头就会钻进顶栏底下。
    这条**必须排在下面 <=640 那条之前**：两条都是 `:root`、权重相同，
       靠源码顺序决定谁生效 —— 后面的 96px 要能盖掉这里的 92px。
 */
@@ -3913,7 +3989,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   transition: background .18s var(--ease), color .18s var(--ease),
               border-color .18s var(--ease);
 }
-.subnav-pill:hover { color: var(--brand-text); background: rgba(99, 102, 241, .1); }
+.subnav-pill:hover { color: var(--brand-text); background: rgba(79, 70, 229, .1); }
 .subnav-pill.active {
   color: #fff; font-weight: 600;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2));
@@ -3962,12 +4038,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 .rem-nav {
   flex: 0 0 auto; padding: 5px 12px; border-radius: 999px;
   font-size: 12.5px; font-weight: 500;
-  /* 小字用 --brand-text：#6366f1 压在 10% 紫底上只有 3.94:1 */
-  color: var(--brand-text); background: rgba(99, 102, 241, .1);
+  /* 小字用 --brand-text：#4f46e5 压在 10% 紫底上只有 3.94:1 */
+  color: var(--brand-text); background: rgba(79, 70, 229, .1);
   text-decoration: none;
   transition: background .16s var(--ease);
 }
-.rem-nav:hover { background: rgba(99, 102, 241, .2); }
+.rem-nav:hover { background: rgba(79, 70, 229, .2); }
 
 @media (max-width: 560px) {
   .rem-time { flex-basis: 62px; }
@@ -4006,10 +4082,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
      · 卡片、字号、间距同步收一档，避免「格子小了内容溢出来」
 
    这段**不能**放在 .timetable / .slot-col 那堆基础规则的前面。
-   注意点：第一版把它塞在课表基础样式旁边（文件中部），
-   结果**一条都没生效** —— 因为 `.slot-col { padding: 6px 8px !important }`
-   这类基础规则写在它**后面**，选择器权重相同、又都带 !important，
-   按「后来者优先」的规则，基础规则把媒体查询里的覆盖**反杀**了。
+   注意点：放到课表基础样式旁边（文件中部）会**一条都不生效** ——
+   `.slot-col { padding: 6px 8px !important }` 这类基础规则写在它**后面**，
+   选择器权重相同、又都带 !important，按「后来者优先」，
+   基础规则会盖掉媒体查询里的覆盖。
    验证症状：媒体查询里写了 padding: 4px 3px，computed style 拿到的
    还是 6px 8px；行高想压到 46px，实际每行还是 67px。
    修法有两步，缺一不可：
@@ -4029,9 +4105,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
      因为「PC 用 clip、手机用 auto」是个成对的分支，分开写容易改坏一边。 */
 
   /* 节次列宽度：
-     这是**验证调出来的下限**。第一版压到 62px
-     结果「南 10:55-11:45」这种最长的时间串直接放不下，
-     被单元格裁成「南 10:55-11:4」—— 比不缩还糟（截图亲眼确认过）。
+     这是**实测调出来的下限**。压到 62px 时
+     「南 10:55-11:45」这种最长的时间串直接放不下，
+     被单元格裁成「南 10:55-11:4」—— 比不缩还糟。
      78px 是「最长那串刚好放得下、又比桌面端 116px 窄 1/3」的值。
 */
   .timetable col.col-slot { width: 78px; }
@@ -4084,34 +4160,34 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    把它藏掉等于手机端彻底没有账号入口。所以这里不是"美化"，是在补功能。
 
    为什么不能只靠 CSS 把昵称缩短成「我的」？
-   JS 里原先把 `图标 + 昵称` 拼成**一个裸文本节点**，昵称外面没有元素包着，
-   选不中、也就缩不掉。所以 common.js 先把三段包成三个 span，CSS 才有的选。
+   把 `图标 + 昵称` 拼成**一个裸文本节点**时，昵称外面没有元素包着，
+   选不中、也就缩不掉。所以 common.js 先把三段包成三个 span，CSS 才有得选。
 
    三态（按断点切换）：
-     >= 641px   .u-name   全名胶囊（图标 + 昵称）—— 和改动前长得一样
+     >= 641px .u-name 全名胶囊（图标 + 昵称）—— 和改动前长得一样
      <= 640px .u-short 「我的」胶囊（图标 + 系统的）
-     <= 361px   .u-avatar 30px 圆形首字母头像 —— 窄机真的放不下文字了
+     <= 361px .u-avatar 30px 圆形首字母头像 —— 窄机真的放不下文字了
 
    ## 宽度预算是硬约束（，不是估算）
    顶栏在 <=640px 时 flex-wrap，第二行 nav 的可用宽 = 视口 - 28px padding：
 
-       视口    nav 可用   改动前需   改动前余   行数
-        360      332      338.08     -6.08    3 行（本身就溢出）
-        390      362      338.08     +23.92   2 行
+       视口 nav 可用 改动前需 改动前余 行数
+        360 332 338.08 -6.08 3 行（本身就溢出）
+        390 362 338.08 +23.92 2 行
 
    **天真的做法会把 390px 撑成 3 行**：直接加「图标 + 我的」胶囊是 43px，
    需要 381.08 > 362，最主流的机型反而多出一行、`--topbar-h` 又得重算。
    所以必须同时回收宽度：
 
-       padding 6/11 -> 6/8  : 390 需 351.08 ✅ / 360 需 351.08 ❌
-       + gap 4 -> 3         : 390 需 346.08 ✅ / 360 需 346.08 ❌
-       + 字号 13 -> 12.5    : 390 需 338.08 ✅ / 360 需 338.08 ❌ 差 6.08
+       padding 6/11 -> 6/8 : 390 需 351.08 ✅ / 360 需 351.08 ❌
+       + gap 4 -> 3 : 390 需 346.08 ✅ / 360 需 346.08 ❌
+       + 字号 13 -> 12.5 : 390 需 338.08 ✅ / 360 需 338.08 ❌ 差 6.08
      => 结论：360px 根本放不下 6 个**文字**胶囊，必须给窄机一个图标态。
 
        图标态 + padding 6/8 + gap 3 : 360 需 333.08 ❌ 差 1.08（就差 1px！）
        图标态 + padding 6/7 + gap 2 : 360 需 318.08 ✅ 余 13.92
                                       390 需 318.08 ✅ 余 43.92
-       项宽：主页(40) 学习规划(66) 情绪陪伴(66) 地图导航(66) I(30) 退出(40)
+       项宽：主页(40) 学业规划(66) 情绪陪伴(66) 地图导航(66) I(30) 退出(40)
 
    **连带影响（必须一起改，漏了就出 bug）**：
    ① 360px 从 3 行变 2 行后，`@media (max-width: 361px)` 那条 `--topbar-h`
@@ -4142,16 +4218,16 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 /* 窄机（<= 381px）：只剩一个圆形首字母头像，30px；导航项同步缩一档
    ------------------------------------------------------------------
    断点 380（不是 361）是**逐像素扫出来的**，别凭感觉改。
-   第一版系统按"361px 以下才用头像"写，结果 362~381px 这一段
+   按"361px 以下才用头像"写时，362~381px 这一段
    「我的」胶囊(65px) 需要 353.08px、而 nav 只有 334~353px，
    *整整 20px 的宽度被漏掉了** —— 375px（iPhone SE / 8，很常见）
    顶栏因此折成 3 行、从 92px 涨到 127.7px，课表表头又会被顶偏。
    扫 320~700 的真实变化点：
-       320~346px  头像态 需 318.08 vs nav 292~318  ❌ 3 行（老问题）
-       347~361px  头像态 需 318.08 vs nav 319~333  ✅ 2 行
-       362~380px  「我的」需 353.08 vs nav 334~352  ❌ 3 行（本轮引入）
-       381px      「我的」需 353.08 vs nav 353     ❌ 差 0.08（刀刃上）
-       382~640px  「我的」需 353.08 vs nav 354~612  ✅ 2 行
+       320~346px 头像态 需 318.08 vs nav 292~318 ❌ 3 行（老问题）
+       347~361px 头像态 需 318.08 vs nav 319~333 ✅ 2 行
+       362~380px 「我的」需 353.08 vs nav 334~352 ❌ 3 行（新增入口带来的）
+       381px 「我的」需 353.08 vs nav 353 ❌ 差 0.08（刀刃上）
+       382~640px 「我的」需 353.08 vs nav 354~612 ✅ 2 行
    把头像态的**上界提到 381** 一次覆盖两个坏段。
    为什么是 381 而不是 380：380 那版验证 381px 仍差 0.08px 折成 3 行 ——
    断点开闭区间和浏览器取整只差一个像素，卡在刀刃上。
@@ -4160,10 +4236,10 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    光切头像还不够：320px 时头像态仍需 318.08，而 nav 只有 292
    （差 26.08px）。导航项数和 gap 都已到底，只能动**字号**。
    验证（320px）：
-       13px / pad 7  需 318.08  ❌ 差 26
-       12.5px / 6    需 300.08  ❌ 差 8
-       12px / 5      需 282.08  ✅ 余 9.92   <- 选它，字号仍可读
-       11.5px / 4    需 264     ✅ 余 28
+       13px / pad 7 需 318.08 ❌ 差 26
+       12.5px / 6 需 300.08 ❌ 差 8
+       12px / 5 需 282.08 ✅ 余 9.92 <- 选它，字号仍可读
+       11.5px / 4 需 264 ✅ 余 28
    12px 是"放得下 + 还能看清"的平衡点，再小就不礼貌了。
    ------------------------------------------------------------------
 */
@@ -4197,7 +4273,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    为什么要两套：5 个食堂排 2 列就是 2+2+1，最后一行右边空一块
    ；而一行一个在 1320 宽的版面上
    又只剩四样小字，中间隔了半个屏幕。两套各有取舍，直接都做出来让人自己挑：
-     · row  一行一个 + 封面（默认，信息最密，永远排满）
+     · row 一行一个 + 封面（默认，信息最密，永远排满）
      · wall 档口最多的做整行大卡，其余 2×2（最好看，5 个正好铺满）
    选择记在 localStorage.canteenView，下次进来还是上次那套。
 
@@ -4387,7 +4463,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 .skel-line.w60 { width: 60%; }
 .skel-line.w40 { width: 40%; margin-top: 10px; }
 /* 食堂列表骨架是**横排**的：图标位是方块、右侧那条不需要「上间距」
-   （.w40 的 margin-top 是给情绪趋势/今日卡片那种「上下两条」用的，别动它） */
+   （.w40 的 margin-top 是给情绪趋势/今日卡片那种「上下两条」用的，不要动它） */
 .skel-ico {
   width: 36px; height: 36px; flex: none; border-radius: var(--r-md);
   background: linear-gradient(90deg, var(--skel-1), var(--skel-2), var(--skel-1));
@@ -4452,7 +4528,7 @@ table.sr-only { left: -9999px; }
    怎么过 / 待办 / 一句，用顶部胶囊切换。
    `.deck-pane` 定 min-height 是为了切换时不跳：三个面内容长度不同，
    不定高的话点一下标签整页会往上窜一截，看起来像点错了。
-   ：168 → 132。用户对比线上版（首页只有 hero + 三张功能卡）
+   168 → 132。用户对比线上版（首页只有 hero + 三张功能卡）
      反馈「太长」—— 这张卡原 205px 高，游客态只有一句话，白得像块空板。
      132 是三个面都能容下的最小值（一句面的引语 2 行 + 换一句按钮）；
      `.deck-pane` / `.deck-empty` / `.deck-quote-pane` 三处必须同值，
@@ -4460,7 +4536,7 @@ table.sr-only { left: -9999px; }
    ============================================================
 */
 .deck { margin-bottom: 20px; border-top: 4px solid var(--planner); }
-/* 游客态由 index.html::showUser 设 hidden；.card 是 flex，必须显式关掉，
+/* 游客态由 index.html:showUser 设 hidden；.card 是 flex，必须显式关掉，
    否则 [hidden] 会被 display:flex 盖过去（全站出现过一次同类问题）。
 */
 .deck[hidden] { display: none; }
@@ -4483,7 +4559,7 @@ table.sr-only { left: -9999px; }
 .deck-tab.is-on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
 .deck-tab:focus-visible { outline: none; box-shadow: var(--ring); }
 /* 三个面（怎么过 / 待办 / 一句）的空态高度必须一致：
-   原为 156 / 140 / 168 三个数，切页签整张卡会跳 20~30px
+   156 / 140 / 168 三个数时，切页签整张卡会跳 20~30px
    看起来像点错了或者页面重排了一下。
    统一到 168 —— 刚好放得下一句「一行半 + 作者 + 换一句」和两行空态说明。
 */
@@ -4606,8 +4682,8 @@ table.sr-only { left: -9999px; }
 .tn-leave.is-muted { font-size: 12.5px; color: var(--ink-faint); }
 .tn-go {
   align-self: flex-start; font-size: 13.5px; font-weight: 600;
-  /* 小字用 --brand-text 不用 --brand：#6366f1 在白底只有 4.46:1，
-     差 0.04 也是不达标（axe 会直接报）。
+  /* 小字用 --brand-text 不用 --brand：--brand 是 #0891b2，白底只有 3.68:1，
+     13px 正文不达标（axe 会直接报）。
 */
   color: var(--brand-text); text-decoration: none;
 }
@@ -4674,7 +4750,7 @@ table.sr-only { left: -9999px; }
 }
 .todo-add input::placeholder { color: var(--ink-faint); }
 .todo-add input:focus {
-  outline: none; border-color: var(--brand); background: var(--card); box-shadow: var(--ring);
+  outline: none; border-color: #0891b2; background: var(--card); box-shadow: var(--ring);
 }
 /* 三个控件在同一行：高度必须一致，否则「添加」会矮 4px、
    日期框会比文本框高 2px（原生 date 控件的内部盒子不同）。 */
@@ -4693,7 +4769,41 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 }
 .todo-hint { font-size: 12.5px; margin: 0 0 14px; }
 
+/* 新建表单的第二行：说明是可选的，所以比第一行矮一档，也不抢「添加」的视线 */
+.todo-add .todo-note-in { flex: 1 1 100%; height: 40px; font-size: 13.5px; }
+
+/* 搜索 + 批量入口：列表上面一条，不占整行高度 */
+.todo-tools { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
+.todo-tools input[type="search"] {
+  flex: 1 1 200px; min-width: 0; height: 36px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--card-2); color: var(--ink); font: inherit; font-size: 13.5px;
+}
+.todo-tools input[type="search"]:focus {
+  outline: none; border-color: #0891b2; background: var(--card); box-shadow: var(--ring);
+}
+.todo-tools input[type="search"]::placeholder { color: var(--ink-faint); }
+.todo-tools .btn.sm { height: 36px; }
+
+/* 批量条：只在批量模式下出现（已选几条、能做什么都写在上面） */
+.todo-batch {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 0 10px; padding: 8px 10px;
+  border: 1px dashed var(--line); border-radius: var(--r-sm);
+  background: var(--card-2);
+}
+.todo-batch[hidden] { display: none; }
+.tb-count { font-size: 13px; color: var(--ink-soft); margin-right: auto; }
+
 .todo-group { display: flex; flex-direction: column; }
+/* 分组标题：只做归类，不涂色、不排序施压（见 js/todo.js 文件头第二条约束） */
+.todo-group-head {
+  display: flex; align-items: baseline; gap: 8px;
+  margin: 16px 0 2px; font-size: 12.5px; font-weight: 600;
+  color: var(--ink-soft); letter-spacing: 0;
+}
+.todo-group-head:first-child { margin-top: 2px; }
+.tg-n { font-size: 11.5px; color: var(--ink-faint); font-weight: 500; }
 .todo-item {
   display: flex; align-items: flex-start; gap: 12px;
   padding: 12px 2px; border-top: 1px solid var(--line);
@@ -4718,6 +4828,11 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 
 .todo-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .todo-title { font-size: 15px; font-weight: 600; word-break: break-word; }
+/* 说明：第二行，比标题淡一档；换行保留，长说明也不会把行撑爆 */
+.todo-note {
+  margin: 0; font-size: 13px; color: var(--ink-soft);
+  line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+}
 .todo-src {
   margin-left: 8px; font-size: 11.5px; font-weight: 600;
   padding: 1px 8px; border-radius: 999px;
@@ -4731,6 +4846,34 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 .todo-due { display: inline-flex; align-items: center; gap: 4px; }
 
 .todo-acts { flex: none; display: flex; gap: 6px; align-items: center; }
+
+/* 批量模式：整行可点（点哪儿都算选中），选中的行给一层很轻的底色。
+   这里不给「选中」用重色 —— 它只是"待会儿要一起处理"，不是危险状态。 */
+.todo-item.is-pick { cursor: pointer; border-radius: var(--r-sm); padding-left: 6px; padding-right: 6px; }
+.todo-item.is-pick:hover { background: color-mix(in srgb, var(--card-2) 55%, transparent); }
+.todo-item.is-picked { background: var(--brand-chip-bg); }
+.todo-item.is-picked .todo-title { color: var(--brand-chip-ink); }
+
+/* 撤销条：固定贴底，6 秒后自己收走。压在 toast 下面一层不会挡住它 */
+.todo-undo {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px;
+  max-width: min(92vw, 460px);
+  padding: 10px 12px 10px 18px; border-radius: var(--r-md);
+  background: rgba(26, 31, 46, .96); color: #fff;
+  font-size: 13.5px; line-height: 1.5;
+  box-shadow: 0 16px 40px rgba(20, 24, 40, .3);
+  z-index: 190;
+}
+.todo-undo[hidden] { display: none; }
+.todo-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 深色条上那颗「撤销」：透明底 + 白字白边。
+   不用白底（硬编码 #fff 会破坏主题令牌约定，test_theme_guide.mjs 会拦）。 */
+.todo-undo .btn {
+  flex: none; background: transparent; color: #fff;
+  border-color: rgba(255, 255, 255, .55);
+}
+.todo-undo .btn:hover { background: rgba(255, 255, 255, .14); }
 
 /* 小号按钮：列表行里用，不要用大按钮把行撑高
 */
@@ -4749,8 +4892,12 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 /* 编辑表单里，内容那一栏吃掉剩余宽度（标题通常比日期长得多） */
 .te-row .tp-field:first-child { flex: 1 1 220px; min-width: 0; }
 .te-row .tp-field:first-child input { width: 100%; }
+.te-note { display: flex; margin-top: 8px; }
+.te-note input { width: 100%; }
 .te-tip { margin: 8px 0 0; font-size: 12.5px; }
 .tp-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-soft); }
+.tp-hint { margin: 8px 0 0; font-size: 12.5px; }
+.tp-hint[hidden] { display: none; }
 .tp-field select,
 .tp-field input {
   font: inherit; font-size: 13px; padding: 6px 9px; border-radius: var(--r-sm);
@@ -4760,6 +4907,7 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
   display: flex; align-items: center; gap: 6px;
   margin: 10px 0 0; font-size: 12.5px; color: var(--brand-text);
 }
+.tp-tip[hidden] { display: none; }
 .tp-tip svg { flex: none; }
 
 .todo-done-box { margin-top: 6px; }
@@ -4768,6 +4916,15 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 }
 .todo-done-all {
   display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 4px 0 0;
+}
+
+/* 手机上：三颗行内按钮并排会把标题挤成两三个字一行（用户报过）。
+   把操作挪到下一行、与正文左对齐，标题就占满整行 —— 只是换行，不删功能。 */
+@media (max-width: 640px) {
+  .todo-item { flex-wrap: wrap; }
+  .todo-body { flex: 1 1 calc(100% - 34px); }
+  .todo-acts { flex: 1 1 100%; margin-left: 34px; flex-wrap: wrap; }
+  .todo-undo { left: 12px; right: 12px; bottom: 16px; transform: none; max-width: none; }
 }
 
 /* 今日卡片里的待办那一行（有未完成待办时才出现） */
@@ -5001,6 +5158,11 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 .walk-tip {
   margin: 8px 0 0; font-size: 11.5px; line-height: 1.65; color: var(--ink-faint);
 }
+.walk-tip summary {
+  cursor: pointer; color: var(--ink-soft);
+}
+.walk-tip summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+.walk-tip p { margin: 6px 0 0; }
 
 /* 「自己点位置」的按下态：进入这个模式必须看得出来，
    否则用户不知道页面正等着用户点地图（会以为按钮没反应）。全程只用令牌。 */
@@ -5052,10 +5214,10 @@ body.walk-picking #map { cursor: crosshair; }
 
 /* 定位不准时的「你在哪？」—— 一排可点的楼名，**浮在地图下沿**。
    只在算法认不出位置时出现（JS 控制 hidden）。点一下就等于人工校正，
-     而且会被记住（localStorage: nav.mySpot），下次不用再点。
+     只对当次显示生效，不写入本地存储。
    为什么浮在地图上而不是排在按钮下面：按钮排已经在地图之外了，
      1400×900 的屏幕上常常要滚一屏才看得到 —— 而这个提示是"现在就要点"的。
-   虚线边框是刻意的：它表示"这里还需要你决定"，和普通面板区分开。
+   虚线边框是刻意的：它表示"这里还需要用户决定"，和普通面板区分开。
 */
 .map-wrap { position: relative; }
 .where-pick {
@@ -5071,11 +5233,15 @@ body.walk-picking #map { cursor: crosshair; }
   box-shadow: 0 8px 22px rgba(15, 23, 42, .18);
 }
 .where-pick[hidden] { display: none; }
+.where-pick.is-tip { cursor: pointer; justify-content: center; align-items: center; }
+.where-pick.is-tip:hover { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.where-pick.is-tip:focus-visible { outline: none; box-shadow: var(--ring); }
 .where-pick-t {
   flex: 0 0 auto; font-size: 12.5px; font-weight: 600;
   color: var(--ink); padding-top: 5px; white-space: nowrap;
 }
 .where-pick-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.where-pick-list[hidden] { display: none; }
 .where-chip {
   font-size: 12.5px; font-family: inherit; cursor: pointer;
   padding: 5px 11px; border-radius: 999px;
@@ -5190,7 +5356,7 @@ body.walk-picking #map { cursor: crosshair; }
 .adm-block-title .h-ico { color: var(--brand-text); }
 
 /* ---- KPI 行：9 个数字，宽屏 3 列 = 正好三行，
-       平板 2 列、手机 1 列。为什么从 4 列改成 3 列：9 个挤进 4 列会在最后一行
+       平板 2 列、手机 1 列。用 3 列而不是 4 列：9 个挤进 4 列会在最后一行
        留一张孤零零的卡，看着像页面少加载了一块。 ---- */
 .adm-kpis {
   display: grid; gap: 10px;
@@ -5203,12 +5369,12 @@ body.walk-picking #map { cursor: crosshair; }
   padding: 13px 14px; min-height: 86px;
   display: flex; flex-direction: column; gap: 2px;
 }
-.adm-kpi .k-label { font-size: 12.5px; color: var(--ink-soft); }
+.adm-kpi .k-label { font-size: 13px; color: var(--ink-soft); }
 .adm-kpi .k-num {
   font-size: 27px; font-weight: 800; line-height: 1.15;
   font-variant-numeric: tabular-nums;   /* 数字等宽，跳动时不抖 */
 }
-.adm-kpi .k-sub { font-size: 11.5px; color: var(--ink-faint); }
+.adm-kpi .k-sub { font-size: 12px; color: var(--ink-faint); }
 .adm-kpi.is-hot { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); }
 .adm-kpi.is-hot .k-num { color: var(--brand-text); }
 
@@ -5231,7 +5397,7 @@ body.walk-picking #map { cursor: crosshair; }
   border: 1px solid var(--line); border-radius: 14px; background: var(--card);
 }
 .adm-span2 { grid-column: span 2; }
-/* 整行那张（测评类型分布）：6 个量表的横条，一条一行，宽度不够会读不清 */
+/* 整行用（当前没卡片用，留着给以后的长表格）：3 列全占 */
 .adm-span3 { grid-column: span 3; }
 @media (max-width: 900px) {
   .adm-span2 { grid-column: span 2; }   /* 2 列时正好整行 */
@@ -5286,8 +5452,8 @@ html[data-theme="dark"] .adm-kpi {
 /* 有语义的卡片保留自己的描边（危险区、闪卡），别一起抹平 */
 .card.danger-zone { border-color: var(--danger-line); }
 
-/* 这里原还有一条 `.acc-card:hover` 的整卡提阴影。
-   「我的」页改成设置行之后，整张列表跟着鼠标抬起来是错的 ——
+/* 不给 `.acc-card:hover` 加整卡提阴影：「我的」页是设置行，
+   整张列表跟着鼠标抬起来是错的 ——
    该亮的是鼠标底下那**一行**（见 .acc-row:hover），不是整张卡。
 */
 
@@ -5311,7 +5477,7 @@ html[data-theme="dark"] .adm-kpi {
   outline: none; border-color: var(--brand); box-shadow: var(--ring);
 }
 .field input.input-bad:focus { border-color: var(--danger); box-shadow: var(--ring-danger); }
-/* 只读框本来就"不是输入"，别给它聚焦光环 */
+/* 只读框本来就"不是输入"，不要给它聚焦光环 */
 .field input.is-locked:focus { border-color: var(--line); box-shadow: none; }
 /* 兜底：全站**所有**输入框都走双环，不只 .field 里的那几个。
    验证待办表单的 #tf-title 压根不在 .field 里，radius 0
@@ -5341,7 +5507,7 @@ select:focus, textarea:focus {
   pointer-events: none;
   background: linear-gradient(90deg,
     transparent 0%,
-    rgba(99, 102, 241, .38) 18%,
+    rgba(63, 125, 156, .34) 18%,
     rgba(20, 184, 166, .34) 58%,
     rgba(251, 191, 36, .28) 82%,
     transparent 100%);
@@ -5354,7 +5520,7 @@ select:focus, textarea:focus {
                             transform .3s var(--ease-spring); }
 .topbar nav a:active { transform: scale(.96); }
 .topbar nav a.active {
-  box-shadow: 0 6px 16px rgba(99, 102, 241, .3), inset 0 1px 0 rgba(255, 255, 255, .3);
+  box-shadow: 0 6px 16px rgba(79, 70, 229, .3), inset 0 1px 0 rgba(255, 255, 255, .3);
 }
 .subnav-pill {
   transition: background .18s var(--ease), color .18s var(--ease),
@@ -5362,7 +5528,7 @@ select:focus, textarea:focus {
 }
 .subnav-pill:active { transform: scale(.955); }
 .subnav-pill.active {
-  box-shadow: 0 8px 18px rgba(99, 102, 241, .28), inset 0 1px 0 rgba(255, 255, 255, .32);
+  box-shadow: 0 8px 18px rgba(79, 70, 229, .28), inset 0 1px 0 rgba(255, 255, 255, .32);
 }
 
 /* 大屏的 KPI 卡与图表卡同样去边框（它们自己写了一层 border） */
@@ -5371,7 +5537,7 @@ select:focus, textarea:focus {
 .adm-live { border-color: var(--line); }
 
 /* ---------- ⑦ 功能卡：顶部色条保留"一功能一色" ---------- */
-/* 这里**不要**再给 .feature 叠一条统一渐变的 ::after：
+/* 这里**不要**再给 .feature 叠一条统一渐变的 :after：
    功能卡本来就有按功能区分的 border-top（学习蓝 / 地图青 / 情绪粉），
    叠一条渐变会在顶部出现「双色双条」，深色主题下尤其明显。
    那条 4px 是**装饰色条**不是边框，留着它反而更像校园卡片。
@@ -5456,23 +5622,23 @@ select:focus, textarea:focus {
   transform: rotate(-3deg);            /* 一点点手写倾斜 */
   transition: transform .5s var(--ease-spring);
 }
-/* 三档渐变：靛蓝 → 紫 → 深青。为什么不用 --brand 本身：
-   #6366f1 在白底当图形偏"淡"，深青收尾能把 Y 的收笔压住，
+/* 三档渐变：青 → 蓝 → 靛，与控件填充同源（降一档后的 600 段）。
+   不用 --brand 单色：单一深青当图形偏"闷"，靛蓝收尾能把 Y 的收笔压住，
    小尺寸下轮廓更清楚。深色主题换成更亮的一组，不要让 Y 沉进背景。
 */
-.brand-y .y-stop1 { stop-color: #4f46e5; }
-.brand-y .y-stop2 { stop-color: #7c3aed; }
-.brand-y .y-stop3 { stop-color: #0d9488; }
-html[data-theme="dark"] .brand-y .y-stop1 { stop-color: #a5b4fc; }
-html[data-theme="dark"] .brand-y .y-stop2 { stop-color: #c4b5fd; }
-html[data-theme="dark"] .brand-y .y-stop3 { stop-color: #5eead4; }
+.brand-y .y-stop1 { stop-color: #0891b2; }
+.brand-y .y-stop2 { stop-color: #2563eb; }
+.brand-y .y-stop3 { stop-color: #4f46e5; }
+html[data-theme="dark"] .brand-y .y-stop1 { stop-color: #67e8f9; }
+html[data-theme="dark"] .brand-y .y-stop2 { stop-color: #93c5fd; }
+html[data-theme="dark"] .brand-y .y-stop3 { stop-color: #a5b4fc; }
 html[data-theme="dark"] .fnum { color: rgba(var(--feat), .28); }
-html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0f766e; }
+html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0e7490; }
 /* 首屏标题压在实景照片上，深青收笔会沉进暗部 —— 这三档换成亮的一版，
    保证在暗照片上也读得出形状（对比度只针对图形，不参与正文判定）。 */
 .hero .brand-y .y-stop1 { stop-color: #ffffff; }
-.hero .brand-y .y-stop2 { stop-color: #ddd6fe; }
-.hero .brand-y .y-stop3 { stop-color: #99f6e4; }
+.hero .brand-y .y-stop2 { stop-color: #cffafe; }
+.hero .brand-y .y-stop3 { stop-color: #a5b4fc; }
 /* hover 时 Y 轻轻摆一下，和 logo 方块那一下同拍（都在 .logo:hover 里） */
 .topbar .logo:hover .brand-y,
 .auth-brand:hover .brand-y { transform: rotate(3deg) scale(1.06); }
@@ -5482,11 +5648,11 @@ html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0f766e; }
 .hero-title { min-width: 0; }
 .hero-title .brand-name { font-weight: 800; }
 
-/* ---------- ② 主按钮：紫 → 青双色 ---------- */
+/* ---------- ② 主按钮：青 → 靛双色 ---------- */
 /* 令牌单独给，不跟 --brand-text 走：--brand-text 在深色主题是**浅**紫，
    白字压上去就糊了。按钮底是"品牌渐变"，三套主题共用一个值才安全。 */
 :root {
-  --brand-deep: #4f46e5;
+  --brand-deep: #0e7490;
   --brand-go: #0f766e;
 }
 .btn:not(.ghost):not(.danger) {
@@ -5526,10 +5692,10 @@ html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0f766e; }
   to   { transform: translate3d(-10px, 8px, 0); }
 }
 /* ---------- ④ 功能卡：编号水印 ---------- */
-/* 编号水印用 **DOM 里的 .fnum**，不能用 ::after：
-   `.feature::after` 早就被「悬停插画的白色渐变遮罩」占着了（见上面
+/* 编号水印用 **DOM 里的 .fnum**，不能用 :after：
+   `.feature:after` 早就被「悬停插画的白色渐变遮罩」占着了（见上面
    「悬停渐变主题图」那一节，0 层遮罩 + 1 层内容）。系统一开始图省事
-   把编号写进 ::after，结果把遮罩的 inset/background 一起覆盖掉，
+   把编号写进 :after，结果把遮罩的 inset/background 一起覆盖掉，
    编号还被遮罩的 opacity:0 压得一个数都看不见。
    加一个空 span 最省事，也不影响卡片的语义和键盘操作。
 */
@@ -5549,8 +5715,8 @@ html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0f766e; }
 
 /* ---------- ⑤ 光斑跟随指针 ---------- */
 /* JS 只往卡片上写两个 CSS 变量（--mx / --my，百分比），
-   这里把原固定在右上的那团光改成跟着指针走。
-   JS 没跑（或触屏没有指针）时退回 74% 6%，也就是原位置。
+   这里让那团光跟着指针走。
+   JS 没跑（或触屏没有指针）时退回 74% 6%（右上）。
 */
 .feature::before {
   background: radial-gradient(220px 220px at var(--mx, 74%) var(--my, 6%),
@@ -5649,8 +5815,8 @@ html[data-theme="eye"] .hero::before {
    按钮是旧的品牌渐变、没有任何入场动效。这一轮把它拉到和全站同一套语言，
    并且修了两个真问题：
 
-     ① `.guide-count` 是 11.5px 小字，原用 --brand（#6366f1）压在
-        --brand-soft 上只有 3.99:1 —— 引导一弹出来就是不达标的。
+     ① `.guide-count` 是 11.5px 小字，用 --brand 压在
+        --brand-soft 上只有 3.99:1 —— 引导一弹出来就不达标。
      ② 引导弹在「刚登录的那一屏」，而这一屏的元素正在跑入场动画（rise-in）。
         高亮框只量了一次位置，动画还没停就偏了 —— 表现为光圈没框住按钮。
         JS 那边补了 0.7 秒的逐帧跟随（见 common.js 的 placeAndFollow）。
@@ -5698,21 +5864,21 @@ html[data-theme="eye"] .hero::before {
 .guide-spot {
   border-radius: 14px;
   box-shadow:
-    0 0 0 3px rgba(99, 102, 241, .55),
-    0 0 26px 6px rgba(99, 102, 241, .35),
+    0 0 0 3px rgba(79, 70, 229, .55),
+    0 0 26px 6px rgba(79, 70, 229, .35),
     0 0 0 9999px rgba(10, 14, 24, .62);
 }
 html[data-theme="dark"] .guide-spot {
   box-shadow:
     0 0 0 3px rgba(165, 180, 252, .55),
-    0 0 26px 6px rgba(99, 102, 241, .45),
+    0 0 26px 6px rgba(79, 70, 229, .45),
     0 0 0 9999px rgba(4, 7, 16, .70);
 }
 
 /* ---------- 按钮：和主按钮同一套双色渐变 ---------- */
 .guide-next {
   background-image: linear-gradient(115deg,
-    var(--brand-deep) 0%, var(--brand) 34%, #7c3aed 62%, var(--brand-go) 100%);
+    var(--brand-deep) 0%, #0891b2 34%, #2563eb 62%, #4f46e5 100%);
   background-size: 165% 100%;
   transition: transform .3s var(--ease-spring), background-position .6s var(--ease-out);
 }
@@ -5752,12 +5918,12 @@ html[data-theme="dark"] .guide-spot {
 .fb-state.is-replied { color: var(--ok-ink); }
 
 /* ============================================================
-   · 食堂档口改成「图墙」
+   · 食堂档口用「图墙」
    ------------------------------------------------------------
    档口卡上只剩两样字（门店名 + 主营品类），真正的信息量在照片里 ——
-   门头、价签、菜单全在照片上。原 78px 圆角缩略图配两行字
-   一屏大半是白，既认不出是哪家店，也浪费了这 63 张图。
-   所以整卡改成**上图下文**：照片铺满卡片宽度，名字与品类压在下面。
+   门头、价签、菜单全在照片上。78px 圆角缩略图配两行字时一屏大半是白，
+   既认不出是哪家店，也浪费了这 63 张图。
+   所以整卡用**上图下文**：照片铺满卡片宽度，名字与品类压在下面。
 
    比例用 4:5（竖）而不是 4:3：源照片是竖构图的门头照，
    4:3 横切会把招牌裁掉一半。
@@ -5796,7 +5962,7 @@ html[data-theme="dark"] .guide-spot {
   .stall-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .stall-name { font-size: 14px; }
   .stall-body { padding: 10px 12px 12px; }
-  /* 6 个楼层页签在 390 宽下会折成两行、把档口整体往下顶一格：改成一行横滑 */
+  /* 6 个楼层页签在 390 宽下会折成两行、把档口整体往下顶一格：所以一行横滑 */
   .floor-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .floor-tabs::-webkit-scrollbar { display: none; }
   .floor-tab { flex: none; }
@@ -5844,7 +6010,7 @@ html[data-theme="dark"] .guide-spot {
 */
 .sg-t { display: inline-flex; align-items: center; gap: 4px; font-size: 14.5px; font-weight: 700; color: #fff; }
 .sg-s { font-size: 12.5px; color: rgba(255, 255, 255, .84); }
-/* 横跨 2 列以上：文字挪到左边，压暗也改成从左往右 */
+/* 横跨 2 列以上：文字挪到左边，压暗也从左往右 */
 .stall-guide.is-wide { align-items: center; }
 .stall-guide.is-wide::before {
   background: linear-gradient(90deg, rgba(15, 23, 42, .8) 0%, rgba(15, 23, 42, .3) 62%, rgba(15, 23, 42, .1) 100%);
@@ -5852,13 +6018,27 @@ html[data-theme="dark"] .guide-spot {
 .stall-guide.is-wide .sg-body { padding: 20px 24px; }
 .stall-guide.is-wide .sg-t { font-size: 18px; }
 /* 没有照片可铺时退回普通卡片：白字放白底上等于没字 */
+/* 排满整行时没有补位卡，楼层之间仍要能走：
+   补一条**文字**入口（不是卡，不占一格的高度）。
+   为什么需要：东区 4 楼补到 8 个档口后刚好排满两行，补位卡按规矩不加，
+   于是「去 5 楼看看」整块消失 —— 用户会以为功能被撤了。 */
+.stall-next {
+  grid-column: 1 / -1;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  margin: 2px 0 0; padding: 11px 4px;
+  border: 0; border-top: 1px dashed var(--line);
+  background: none; cursor: pointer;
+  font: inherit; font-size: 13.5px; color: var(--brand-text);
+}
+.stall-next:hover { text-decoration: underline; }
+
 .stall-guide.is-plain { align-items: center; justify-content: center; }
 .stall-guide.is-plain::before { display: none; }
 .stall-guide.is-plain .sg-t { color: var(--ink); }
 .stall-guide.is-plain .sg-s { color: var(--ink-faint); }
 
 @media (max-width: 560px) {
-  /* 7 个品类胶囊在 390 宽下折两行会把档口整体往下顶：改成一行横滑 */
+  /* 7 个品类胶囊在 390 宽下折两行会把档口整体往下顶：所以一行横滑 */
   .cat-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
   .cat-chips::-webkit-scrollbar { display: none; }
   .cat-chip { flex: none; }
@@ -5913,10 +6093,10 @@ html[data-theme="dark"] .guide-spot {
 .mcal-week span { font-size: 11px; letter-spacing: .12em; color: var(--ink-faint); }
 .mcal-week span:nth-child(6), .mcal-week span:nth-child(7) { color: var(--brand-text); }
 
-.mcal-cell.has-mood img { filter: drop-shadow(0 5px 10px rgba(99, 102, 241, .18)); }
+.mcal-cell.has-mood img { filter: drop-shadow(0 5px 10px rgba(79, 70, 229, .18)); }
 
-/* 格子原为 1:1 —— 1440 下每格 99×99，一个月 6 行就是 594px
-   整页被撑到 1556px，用户反馈「控件太长」。
+/* 格子用 1:1 时，1440 下每格 99×99，一个月 6 行就是 594px，
+   整页被撑到 1556px，太长了。
    宽屏把格子压成 72px 高（宽度照旧铺满 7 列），表情 52→44 才塞得下；
    一行日期从 99 降到 72，整页矮 160px 左右，日期密度才对得上。
    手机（<900）不动：那里列宽本来就小，1:1 才是方的。
@@ -5967,13 +6147,13 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
 /* ============================================================
    · 让页面「更顺」的三件小事
    ------------------------------------------------------------
-   页面之间原为**硬切**：点导航，旧页直接消失、新页直接出现。
+   页面之间若**硬切**（点导航，旧页直接消失、新页直接出现），观感会一顿。
    这里只做一件事 —— 跨页柔和淡入（View Transitions）。
    Chrome 126+ 认这条 at-rule，其它浏览器整条忽略，等于没加。
 
    动手前先看有没有现成的：
       · 顶栏滚动浮起 = ⑧ `.topbar.is-scrolled`
-      · 首屏 stagger  = ⑥ `#main > ...` 的 rise-in
+      · 首屏 stagger = ⑥ `#main > ...` 的 rise-in
       这两样都已经有了，不要在这里再写一遍（写了两份只有一份生效，改的人看不见另一份）。
    ============================================================
 */
@@ -6041,13 +6221,13 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
      ② 360 宽时导航页的地图卡片比屏幕宽 6px —— grid 的 `1fr` 下限是
         min-content，地图把列撑破了，右侧被切掉一条。
 
-   所以：宽屏逐档放宽容器，窄屏把 grid 的列下限改成 0。
+   所以：宽屏逐档放宽容器，窄屏把 grid 的列下限设为 0。
    只放宽**容器**，不放宽正文：一行超过 ~72 个汉字，回行会串。
    hero 跟着抬高：实景图是 3:1，框宽了不抬就会被横切掉地标。
    ============================================================
 */
 
-/* ：宽屏放宽容器这两档**已撤回**。
+/* 宽屏放宽容器这两档**已撤回**。
    用户拿线上版（容器最大 1080）对比，说现在每个页面都"太长"：
    1440 下容器被放宽到 1200、hero 抬到 290，整块内容又宽又高，
    首屏装不下。线上口径就是 1080 + hero 260，这里跟它对齐。
@@ -6065,7 +6245,7 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
 }
 
 /* 管理端「数据大屏」：宽屏就该摊开，否则九宫格和图表全挤在中间一条。
-   KPI 跟着改成「标签在左、数字在右」的横排 —— 卡片从 300 拉到 440 宽后，
+   KPI 用「标签在左、数字在右」的横排 —— 卡片从 300 拉到 440 宽后，
    数字还堆在左上角的话，右边会空出一大块白，像没加载完。 */
 @media (min-width: 1440px) {
   .adm { max-width: 1400px; }
@@ -6128,7 +6308,7 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
    42px（1180 屏）到 102px（1920 屏）。看起来就是「这排卡往中间缩了一截」，
    左右边缘一条都对不上上面的 hero。
 
-   别改成 `justify-content: space-between` 就算完：那只是把空隙挪到
+   别用 `justify-content: space-between` 了事：那只是把空隙挪到
       卡片之间，第一张卡的左缘仍然对不齐 hero。要的是 **flex-basis: 0
       + flex-grow: 1**，让三张真平分满宽（每张 = (容器 - 2×gap) / 3）。
 
@@ -6143,10 +6323,10 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
 /* ============================================================
    · 主题切换缓慢过渡（整页快照交叉淡化）
    ------------------------------------------------------------
-   换主题是整页换色。原先 `data-theme` 一变就硬切，深色 ↔ 白天整屏白闪
-   一下，眼睛很累（需求原文：「太快了眼睛会难受」）。
+   换主题是整页换色。`data-theme` 一变就硬切时，深色 ↔ 白天整屏白闪
+   一下，眼睛很累。
 
-   第一版试的是「给全站元素加 0.6s 颜色过渡」，验证**不行**：
+   给全站元素加 0.6s 颜色过渡**不行**：
    逐帧采样下背景 600ms 就变完了，文字只走到 10%，到 1.2s 才收尾 ——
    中间那几帧是「深底 + 深灰字」，几乎看不见，比硬切更难受。
    （原因是深色主题还改了 font-weight / letter-spacing，触发重排，
@@ -6174,7 +6354,7 @@ html.theme-vt::view-transition-new(root) {
    · 短页面不再出现「上下两种底色」的接缝
    ------------------------------------------------------------
    现象：管理端反馈页在 1080×540 的窗口里，内容区以下换成另一种颜色，
-   一条横线把页面劈成两半（用户截图原话：「看起来像分割了似的」）。
+   一条横线把页面劈成两半，像被分割开。
 
    原因不是某个卡片，是 **body 没有撑满视口**：body 高度 = 内容高度
    （验证 461 < 540），它的背景只铺到 461，剩下 79px 露出 html 的默认
@@ -6229,7 +6409,7 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 
 /* ---- 窄屏答题选项：按列均分，别留「3 + 1」的孤儿 ----
    390 宽下四档题会排成 3+1、五档题排成 4+1，最后那个孤零零挂在第二行，
-   看着像没加载完；手指也更容易点错。窄屏改成网格：四档 2 列（2+2），
+   看着像没加载完；手指也更容易点错。窄屏用网格：四档 2 列（2+2），
    五档 3 列（3+2），两行都不空。>480 仍是原 flex 单行，桌面不变。
 */
 @media (max-width: 480px) {
@@ -6367,7 +6547,7 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 
 /* ---------- 注销结果页：逐条打勾 ----------
    每行 = 标记 + 名称 + 真实条数；服务端报告回来之前是「…」，回来后逐条变 ✓。
-   旧的 li::before 勾已经去掉（它会把每一行都先画上勾，等于在说假话）。 */
+   旧的 li:before 勾已经去掉（它会把每一行都先画上勾，等于在说假话）。 */
 .acc-done-list li { display: flex; align-items: baseline; gap: 8px; line-height: 1.85; }
 .acc-done-list li::before { content: none; }
 .acc-done-mark { flex: 0 0 14px; width: 14px; text-align: center; font-weight: 700; color: var(--ok-ink); }
@@ -6386,7 +6566,7 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 .acc-done.is-busy .acc-done-ico { background: var(--brand-soft); color: var(--brand-text); }
 .acc-spin {
   width: 20px; height: 20px; border-radius: 50%;
-  border: 2px solid rgba(99, 102, 241, .25); border-top-color: var(--brand);
+  border: 2px solid rgba(79, 70, 229, .25); border-top-color: var(--brand);
   animation: acc-spin .8s linear infinite;
 }
 @keyframes acc-spin { to { transform: rotate(360deg); } }
@@ -6558,10 +6738,10 @@ html.no-today-deck #today-deck { display: none; }
    并且只写 `html[data-theme="dark"]` 前缀 —— 白天与护眼完全不受影响。
    ============================================================ */
 
-/* 首屏品牌渐变：白天的紫粉（#6366f1 → #ec4899）在深色页面上亮得刺眼，
+/* 首屏品牌渐变：白天的青→靛（#06b6d4 → #6366f1）在深色页面上亮得刺眼，
    换成同色系的低明度版本，白字对比度仍 > 7:1，但不再是一块发光板。 */
 html[data-theme="dark"] .hero-slide--brand {
-  background-image: linear-gradient(135deg, #2f3070 0%, #3f2c69 52%, #6d2150 100%);
+  background-image: linear-gradient(135deg, #0b4a5e 0%, #17407a 52%, #2b2f7a 100%);
 }
 
 /* 功能卡：白天的遮罩是「白 → 透明」，深底上会把整张卡洗成灰雾；
@@ -6570,8 +6750,8 @@ html[data-theme="dark"] .feature::after {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .02) 0%,
       rgba(255, 255, 255, .05) 58%, rgba(255, 255, 255, .08) 100%),
-    linear-gradient(100deg, rgba(129, 140, 248, .10) 0%,
-      rgba(129, 140, 248, .03) 60%, transparent 100%);
+    linear-gradient(100deg, rgba(56, 189, 248, .10) 0%,
+      rgba(56, 189, 248, .03) 60%, transparent 100%);
 }
 html[data-theme="dark"] .feature:hover .feature-bg,
 html[data-theme="dark"] .feature:focus-visible .feature-bg {
@@ -6623,7 +6803,6 @@ textarea:not([class]):focus {
   position: fixed; left: 0; bottom: 0; z-index: 0;
   width: clamp(320px, 45vw, 700px);
   aspect-ratio: 1100 / 434;
-  background: url("../img/campus-hill-art.webp") left bottom / contain no-repeat;
   pointer-events: none;
   opacity: .95;
 }
@@ -6634,8 +6813,16 @@ textarea:not([class]):focus {
 @media (max-width: 640px) {
   .campus-deco { width: 78vw; }
 }
+/* 图片挂到 `html.img-ready` 之后（同首屏两张实景图，见 js/common.js）。
+   为什么值得动它：这张水印 113 KB，而且**面积最大**，在限速实测里
+   每页的 LCP 元素都是它 —— 一个几乎看不见的装饰件成了首屏最慢的一笔。
+   等 load 后空闲再挂上，LCP 就回到正文标题上；没挂上时这一层是透明的，
+   正文与卡片都不受影响（它 fixed + z-index 0，不占布局）。 */
+html.img-ready .campus-deco {
+  background: url("../img/campus-hill-art.webp") left bottom / contain no-repeat;
+}
 /* 深底上蓝灰线会沉下去：换一张线条更亮的版本；靠 filter 提亮会把线糊成灰雾 */
-html[data-theme="dark"] .campus-deco {
+html[data-theme="dark"].img-ready .campus-deco {
   background-image: url("../img/campus-hill-art-dark.webp");
   opacity: .9;
 }
@@ -6656,16 +6843,16 @@ html[data-theme="dark"] .campus-deco {
 */
 
 :root {
-  --y-r1: #6366f1;  --y-r2: #8b5cf6;  --y-r3: #ec4899;   /* 环的渐变 */
-  --y-b1: #6366f1;  --y-b2: #8b5cf6;  --y-b3: #a855f7;   /* 球的渐变 */
+  --y-r1: #0891b2;  --y-r2: #2563eb;  --y-r3: #4f46e5;   /* 环的渐变 */
+  --y-b1: #0891b2;  --y-b2: #2f7fe0;  --y-b3: #8fbdf5;   /* 球的渐变 */
 }
 html[data-theme="dark"] {
-  --y-r1: #4338ca;  --y-r2: #6d28d9;  --y-r3: #be185d;
-  --y-b1: #4f46e5;  --y-b2: #7c3aed;  --y-b3: #8b5cf6;
+  --y-r1: #0e7490;  --y-r2: #2f5fae;  --y-r3: #4c4fa8;
+  --y-b1: #0b7c92;  --y-b2: #2a63b8;  --y-b3: #4548a8;
 }
 html[data-theme="eye"] {
-  --y-r1: #4f46e5;  --y-r2: #6d28d9;  --y-r3: #9d174d;
-  --y-b1: #4f46e5;  --y-b2: #6d28d9;  --y-b3: #7e22ce;
+  --y-r1: #0e7490;  --y-r2: #2f5fae;  --y-r3: #4c4fa8;
+  --y-b1: #0e7490;  --y-b2: #2a63b8;  --y-b3: #4548a8;
 }
 
 /* ---------- 悬浮球 ---------- */
@@ -6716,7 +6903,7 @@ html[data-theme="eye"] {
   position: relative; width: 42px; height: 42px; border-radius: 50%;
   background: linear-gradient(135deg, var(--y-b1), var(--y-b2) 58%, var(--y-b3));
   display: grid; place-items: center;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, .32), inset 0 1.5px 0 rgba(255, 255, 255, .3);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, .32), inset 0 1.5px 0 rgba(255, 255, 255, .3);
 }
 .y-dot {
   position: absolute; right: 0; top: 0; width: 12px; height: 12px; border-radius: 50%;
@@ -6768,7 +6955,7 @@ html[data-theme="eye"] {
   width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%;
   background: linear-gradient(135deg, var(--y-b1), var(--y-b2) 58%, var(--y-b3));
   display: grid; place-items: center;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, .28);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, .28);
 }
 .y-head-txt { flex: 1; min-width: 0; }
 .y-head-txt b { display: block; font-size: 13.5px; line-height: 1.3; }
@@ -6875,7 +7062,7 @@ html[data-theme="eye"] {
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2));
   border-color: transparent; color: var(--on-brand);
   transform: scale(1.04);
-  box-shadow: 0 0 0 4px rgba(99, 102, 241, .16);
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, .16);
 }
 
 /* 语音状态条：只在「在听 / 在说」时出现 */
@@ -6933,7 +7120,7 @@ html[data-theme="eye"] {
 .y-form input::placeholder { color: var(--ink-faint); }
 .y-form input:focus {
   outline: none; border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, .12);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, .12);
 }
 .y-send {
   height: 38px; padding: 0 15px; border: 0; border-radius: 11px;
@@ -6980,9 +7167,9 @@ html[data-theme="eye"] {
 }
 
 /* ---------- 小窗：减少动效偏好下不播入场/抖动 ----------
-   （.seg-row / .seg-opt 那一组是旧「语音对话方式」的胶囊控件，
-    改成小窗里的选项卡后已无人使用，一并删掉 ——
-    留着它，下次改样式的人会以为页面上还有这个控件。）
+   （.seg-row / .seg-opt 是「语音对话方式」的胶囊控件，
+    小窗改用选项卡后已无引用，一并删掉 ——
+    留着会让人以为页面上还有这个控件。）
 */
 @media (prefers-reduced-motion: reduce) {
   .dlg-mask, .dlg { transition: none; }
@@ -6993,23 +7180,15 @@ html[data-theme="eye"] {
 /* ============================================================
    · 全站体感统一（尺寸层）
    ------------------------------------------------------------
-   已按用户要求**整体回退到 ag 的视觉尺寸**：
-      小按钮 32px、分段控件 32px、类型标签 28px、「← 返回主页」细边小胶囊、
-      时间表日期 10.5px —— 全部撤销，恢复 ag 的紧凑值。
-      原因：那批控件在每页都出现（筛选、切换、记下来、立即刷新、换一句…），
-      统一放大后整站看起来"又长又胖"；用户拿 ag 那版做基准，要求退回去。
-      保留下来的只有两处**不可见热区**：课表「＋」的透明方盒、轮播圆点的 24×24 盒子
-      —— 视觉与 ag 一致，但可点区满足 WCAG 2.5.8 的 24px 下限。
-   以后要再放大，先确认这是"观感"需求还是"可点"需求：
-      只是嫌难点，就用透明热区解决，别动视觉尺寸。
+   全站小控件维持 ag 的紧凑尺寸：小按钮 32px、分段控件 32px、类型标签 28px、
+      「← 返回主页」细边小胶囊、时间表日期 10.5px。
+      为什么不统一放大：这批控件在每页都出现（筛选、切换、记下来、立即刷新、
+      换一句…），放大之后整站看起来"又长又胖"，抢内容的位置。
+   只有两处是**不可见热区**，比视觉尺寸大：课表「＋」的透明方盒、轮播圆点的
+      24×24 盒子 —— 看着和 ag 一样，可点区满足 WCAG 2.5.8 的 24px 下限。
+   以后嫌难点，先分清是"观感"需求还是"可点"需求：只是点不准就用透明热区解决，
+      不要动视觉尺寸。
    ============================================================
-*/
-/* 用户要求「尺寸改回 ag」：这一段原本把全站小控件统一放大，
-   现在**视觉尺寸全部退回 ag** —— 小按钮、分段控件、类型标签、返回主页都不再加大。
-   只保留两处**看不见的**热区（不影响观感，也不改字形大小）：
-     · .cell .add 仍是 26/24 见方的透明盒子，加号字形与 ag 一样；
-     · .hero-dot 仍是 24×24 盒子，圆点由 ::before 画 8px，与 ag 完全一致。
-   WCAG 2.5.8 的可点区下限是 24px；这两处缩回去就点不到了，所以只有它们不回退。
 */
 .back-home {
   padding: 6px 14px; border-radius: 999px; margin-bottom: 14px;
@@ -7046,7 +7225,7 @@ html[data-theme="eye"] {
    ============================================================
 */
 /* 两个板块切换：公告板 / 发布。
-   原为左右并排，手机上表单被挤到最下面；改成一次只显示一个板块。
+   左右并排时手机上表单被挤到最下面，所以一次只显示一个板块。
    tab 的外观沿用站内的分段控件（浅底 + 选中白底），不另造一套。
 */
 .lf-tabs-wrap {
@@ -7158,14 +7337,11 @@ html[data-theme="eye"] {
 @media (max-width: 900px) {
   .lf-tabs-hint { display: none; }   /* 手机上这行会让 tab 换行，标记本身已经够明显 */
   .lf-side .card { position: static; }
-  /* ：「去这里」拿掉之后，地点胶囊和时间一行放得下了。
+  /* 「去这里」拿掉之后，地点胶囊和时间一行放得下了。
      原强制 flex-basis:100% 是为了给那颗按钮让位，现在会让时间单独掉一行。
 */
 }
 
-/* 账号管理页已删除，
-   原来那套 .au-* 样式一并清掉 —— 没人用的样式只会在下次改版时被误认为还在用。
-*/
 
 /* 管理端失物招领：只有审核列表（没有发布表单），整页收成 900 并居中。
    为什么连页头一起收：只收列表、页头还铺满的话，左侧标题和卡片左边缘对不齐，
@@ -7190,7 +7366,7 @@ html[data-theme="eye"] {
   display: block; width: 104px; height: 104px; padding: 0;
   border-radius: 10px; overflow: hidden;
   border: 1px solid var(--line); background: var(--chip-neutral-bg);
-  cursor: zoom-in;          /* ：<a> 改成 <button>，点了进灯箱看原图
+  cursor: zoom-in;          /* 是 <button> 不是 <a>，点了进灯箱看原图
 */
 }
 .lf-photo:focus-visible { outline: none; box-shadow: var(--ring); }
@@ -7333,13 +7509,13 @@ html[data-theme="eye"] {
 .lf-myclaim.is-accepted .lf-myclaim-contact { color: var(--brand-text); font-weight: 500; }
 
 /* ============================================================
-   第三轮细节修正
+   细节修正
    ============================================================
 */
 
 /* ---- ① 心情日历：表情尺寸只认一个变量 ----
    问题：≥1440 时只把 `.mcal-cell img` 放大到 56，`.mcal-face` 还是 44，
-   图片从格子里挂出去一截（18 号那张脸掉到 25 上面，用户截图：「不齐」）。
+   图片从格子里挂出去一截（那张脸掉到下一个日期上，看着不齐）。
    现在两者都读 `--mcal-face`，以后加断点只改这一个数，不会再分叉。 */
 .mcal-grid { --mcal-face: 52px; }
 .mcal-face,
@@ -7408,34 +7584,37 @@ html[data-theme="eye"] {
 /* ============================================================
    管理员主页
    ------------------------------------------------------------
-   四个数字一行、下面三张入口卡 —— 和用户主页一个节奏（.stats / .features
-   都是现成的），只在两处岔开：数字是四个（公共 .stats 写死三列），
-   入口卡没有实景图（那是用户主页的功能卡，后台不该有风景）。
+   六项运行指标按 3×2 排开，下面三张入口卡 —— 和用户主页同一节奏
+   （指标用公共 .stats，入口用 .features）；后台入口卡不放实景图。
    ============================================================
 */
 .stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .stats-4 + .features { margin-top: 24px; }
+.stats-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stats-6 + .features { margin-top: 24px; }
 @media (max-width: 860px) {
-  .stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats-4,
+  .stats-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* 390 也走两列：四张卡竖着排会把三张入口卡推到一屏之外。
+/* 390 也走两列：指标卡竖着排会把三张入口卡推到一屏之外。
    真正窄到 360 以下（老机型）才塌成一列。 */
 @media (max-width: 360px) {
-  .stats-4 { grid-template-columns: minmax(0, 1fr); }
+  .stats-4,
+  .stats-6 { grid-template-columns: minmax(0, 1fr); }
 }
 /* 没有实景图就别留那层遮罩：hover 时一块白渐变浮上来，看着像没加载完 */
 .feature.admin .feature-bg,
 .feature.admin::after { display: none; }
 
 /* ============================================================
-   管理员主页 · 第二轮（需求原文：「优化一下管理员主页」）
+   管理员主页
    ------------------------------------------------------------
    只做和「一眼」有关的四件事：
      ① 问候随时段变、日期放在标题上方 —— 先知道「今天几号」再谈数字；
      ② 入口卡右上角挂**待办数**，0 条时直接不挂（不要拿 0 制造噪音）；
      ③ 数字首屏从 0 滚到目标值，15 秒轮询时直接写值（看板每 15 秒跳一下很晃眼）；
-     ④ 底部补「近 7 天」三条迷用户趋势 —— 原首页下半屏空着一大片
-        而四个存量数字答不了「最近有没有人在用」。
+     ④ 底部补「近 7 天」三条迷你趋势 —— 四个存量数字答不了
+        「最近有没有人在用」。
    ============================================================
 */
 
@@ -7485,7 +7664,7 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
   margin-top: 3px; font-size: 11.5px; line-height: 1.4;
   color: var(--ink-faint);
 }
-/* 窄屏（两列时每张只剩 163px）改成上图下字：横排时图标吃掉 56px，
+/* 窄屏（两列时每张只剩 163px）用上图下字：横排时图标吃掉 56px，
    「近 7 天新增用户 / 平均每天 9.7 人」都被挤成两行，四张卡高矮不一。 */
 @media (max-width: 420px) {
   .stats-4 .stat { flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; }
@@ -7503,15 +7682,62 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
 }
-.ah-trend-head h2 { margin: 0; font-size: 16px; }
-.ah-trend-sub { margin: 4px 0 0; font-size: 12px; color: var(--ink-faint); }
-.ah-more {
-  font-size: 12.5px; font-weight: 600; color: var(--brand-text);
-  text-decoration: none; white-space: nowrap;
-}
-.ah-more:hover { text-decoration: underline; }
-.ah-more:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
+.ah-trend-head h2 { margin: 0; font-size: 17px; }
+.ah-trend-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-faint); }
 
+/* 最近慢请求：一行一条，路径占满、耗时与 id 靠右。
+   窄屏藏掉 id（12 位十六进制在 390 宽下会把路径挤成一两个字）。 */
+.ah-slow { margin-top: 24px; padding: 20px 22px 16px; }
+.ah-slow[hidden] { display: none; }
+.ah-slow-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.ah-slow-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 0.5px solid var(--line);
+  font-size: 12.5px;
+}
+.ah-slow-list li:first-child { border-top: 0; }
+
+/* 折叠：只露前 4 条，底部渐隐 + 轻微虚化，避免一屏全是 register 这种长列表 */
+.ah-slow-body { position: relative; }
+.ah-slow-body.is-long:not(.is-open) .ah-slow-list li:nth-child(n + 5) { display: none; }
+/* 第 4 条只露一条缝并虚化：一眼看出「下面还有」，又不占掉三整行 */
+.ah-slow-body.is-long:not(.is-open) .ah-slow-list li:nth-child(4) {
+  max-height: 19px; overflow: hidden;
+  opacity: .55; filter: blur(1.2px);
+  pointer-events: none; border-top-color: transparent;
+}
+.ah-slow-body.is-long:not(.is-open)::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 24px;
+  background: linear-gradient(to bottom, transparent, var(--card) 90%);
+  pointer-events: none;
+}
+.ah-slow-more {
+  /* 竖排：文字在上、v 形箭头在下（用户 要的样式） */
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  margin: 8px auto 0; padding: 4px 12px;
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--brand-text); background: none; border: 0; cursor: pointer;
+}
+.ah-slow-chev { transition: transform .25s var(--ease); }
+.ah-slow-more[aria-expanded="true"] .ah-slow-chev { transform: rotate(180deg); }
+.ah-slow-more:hover { text-decoration: underline; }
+.ah-slow-more:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
+.ah-slow-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-slow-path b { margin-right: 6px; font-weight: 500; color: var(--ink-faint); }
+.ah-slow-ms { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.ah-slow-rid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.ah-slow-empty { display: block !important; color: var(--ink-faint); }
+@media (max-width: 520px) {
+  .ah-slow-rid { display: none; }
+}
 .ah-sparks {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px 28px; margin-top: 16px;
@@ -7522,11 +7748,11 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
 .ah-spark-top {
   display: flex; align-items: baseline; justify-content: flex-start; gap: 8px;
 }
-.ah-spark-t { font-size: 12.5px; color: var(--ink-soft); }
-.ah-spark-n { font-size: 17px; font-variant-numeric: tabular-nums; }
+.ah-spark-t { font-size: 13px; color: var(--ink-soft); }
+.ah-spark-n { font-size: 18.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 「合计」要跟着数字走：只有一个裸数字时看不出它是 7 天的和还是今天的 */
 .ah-spark-v { display: inline-flex; align-items: baseline; gap: 4px; }
-.ah-spark-v i { font-style: normal; font-size: 11px; color: var(--ink-faint); }
+.ah-spark-v i { font-style: normal; font-size: 11.5px; color: var(--ink-faint); }
 .ah-bars {
   display: flex; align-items: flex-end; gap: 5px;
   height: 56px; margin-top: 9px;
@@ -7545,7 +7771,7 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
 .ah-bar.is-last { background: var(--brand); }
 .ah-days { display: flex; gap: 5px; margin-top: 6px; }
 .ah-days span {
-  flex: 1 1 0; text-align: center; font-size: 9.5px;
+  flex: 1 1 0; text-align: center; font-size: 10.5px;
   color: var(--ink-faint); font-variant-numeric: tabular-nums;
 }
 .ah-days span.is-last { color: var(--ink-soft); font-weight: 700; }
@@ -7624,7 +7850,7 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
               transform .18s var(--ease);
 }
 .lf-item:hover, .lf-mine-item:hover {
-  border-color: rgba(99, 102, 241, .38); box-shadow: var(--shadow-card);
+  border-color: rgba(63, 125, 156, .34); box-shadow: var(--shadow-card);
 }
 .lf-item:hover { transform: translateY(-1px); }
 .lf-item:focus-visible, .lf-mine-item:focus-visible { outline: none; box-shadow: var(--ring); }

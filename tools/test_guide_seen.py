@@ -215,7 +215,7 @@ check("刚登录有有效期", "GUIDE_FRESH_MS" in js and "age < GUIDE_FRESH_MS"
 check("隐私模式用 sessionStorage 兜底", "sessionStorage.getItem(guideSeenKey())" in js)
 check("标记键优先用 id、退到用户名", "u.username" in js)
 check("管理端有独立步骤，不再整段跳过",
-      'nav a[href="admin.html"]' in js and 'nav a[href="admin-feedback.html"]' in js
+      'nav a[href="admin-data.html"]' in js and 'nav a[href="admin-feedback.html"]' in js
       and "if (me && me.is_admin) return;" not in js)
 
 # ---------------------------------------------------------------------------

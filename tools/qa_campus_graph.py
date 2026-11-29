@@ -1,4 +1,4 @@
-"""★ 校内路网「贴路」硬指标守卫（本工程自带，随包交付）。
+"""校内路网「贴路」硬指标守卫（本工程自带，随包交付）。
 
 ## 这个脚本存在的唯一理由
 
@@ -22,8 +22,8 @@
 ## 依赖
 
 numpy / scipy / Pillow。参考底图在 `tools/refdata/`：
-    campus_shot.png   单张整屏截的高德干净底图（3000×3800，z18 / dpr 2）
-    campus_shot.json  页面回报的 bounds（**必须用页面回报值，不能自己算**）
+    campus_shot.png 单张整屏截的高德干净底图（3000×3800，z18 / dpr 2）
+    campus_shot.json 页面回报的 bounds（**必须用页面回报值，不能自己算**）
 """
 import json
 import math

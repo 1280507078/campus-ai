@@ -14,10 +14,10 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 
-# 原先这里是一份**硬编码的文件清单**，结果新增 check-lan.bat 时
-#    检查器根本没扫到它（跑完全绿，漏检），同时它也漏掉了 CRLF 错误。
-#    「清单式」在任何自动化里都是隐患：忘记登记 = 静默跳过 = 假绿。
-#    改成自动发现项目里所有 .bat，就不会再有「忘了加进来」这回事。
+# 自动发现项目里所有 .bat，不用**硬编码的文件清单**：
+#    清单式在任何自动化里都是隐患 —— 新增 check-lan.bat 时忘记登记，
+#    检查器根本没扫到它（跑完全绿、漏检），也漏掉 CRLF 错误。
+#    忘记登记 = 静默跳过 = 假绿。
 #
 #    排除 .git 等目录，避免扫到版本库内部的东西。
 _EXCLUDE_DIRS = {".git", ".codebuddy", "node_modules", "__pycache__", "screenshots"}
@@ -128,7 +128,7 @@ def check(path: pathlib.Path) -> list[str]:
     # 注意末尾那个孤零零的引号 —— 那就是线索。
     #
     # 原理：%%~dp0 展开后**自带结尾反斜杠**（...\frontend\）。
-    # 于是 "--dir "%%~dp0"" 展开成  --dir "C:\...\frontend\"
+    # 于是 "--dir "%%~dp0"" 展开成 --dir "C:\...\frontend\"
     # cmd 把「反斜杠+引号」当成**转义的引号**，闭合引号被吞，
     # 参数里就真的混进去一个引号字符，Python 按字面路径去找，自然找不到。
     # 正确做法：根本不要传路径 —— 上一行已经有 cd /d "%%~dp0"，
@@ -141,7 +141,7 @@ def check(path: pathlib.Path) -> list[str]:
 # 匹配 `--dir "%%~dp0"` / `--dir "%~dp0"` 这类「把自带反斜杠的路径塞进引号」的写法
 #
 # 正则要写成 `%{1,2}~dp0`：字面是「一到两个百分号，然后一个波浪号」。
-#    第一版写成了 `%~{1,2}dp0`，那是「一个百分号 + 一到两个波浪号」，
+#    写成 `%~{1,2}dp0` 是错的 —— 那是「一个百分号 + 一到两个波浪号」，
 #    永远匹配不上，检查形同虚设 —— 单测里重新引入 bug 却没报错才发现。
 #    量词必须挂在**百分号**上。
 _DIR_DP0 = re.compile(r'--dir\s+"%{1,2}~dp0\s*"', re.I)
@@ -203,7 +203,7 @@ def _check_rebuild_and_resplit(lines: list[str]) -> list[str]:
 def check_dependency_sync() -> list[str]:
     """检查「依赖探测清单」是否覆盖了 requirements.txt 里的必需包。
 
-    ⚠️ 这个检查来自一次真实事故（问题记录：「xls 还是不能识别」）：
+    这个检查来自一次真实事故（问题记录：「xls 还是不能识别」）：
 
       requirements.txt 当初只列了 pandas 的**引擎**（xlrd / openpyxl），
       忘了 pandas 本身；同时 start-windows.bat 的探测语句只 import

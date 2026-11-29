@@ -10,10 +10,10 @@
      任何一环出问题都只是「拿不到记忆」，绝不影响正常对话。
   2. **按用户隔离**：所有向量都带 payload.memory_scope（注册时生成的随机串），
      检索时强制按它过滤，保证 A 同学的情绪记录绝不会被 B 同学检索到。
-     ⚠️ **不要退回按 users.id 隔离**：id 没有 AUTOINCREMENT，注销后会被新用户
+     **不要退回按 users.id 隔离**：id 没有 AUTOINCREMENT，注销后会被新用户
      复用；一旦云端删除失败，新用户就会检索到前一个人的隐私（线上出过事故）。
      随机 scope 由数据库持久化，注销后不会再次出现，天然免疫 id 复用。
-     ⚠️ 注销账号时**必须**调 `delete_user_memory()`：scope 不重复只能保证
+     注销账号时**必须**调 `delete_user_memory()`：scope 不重复只能保证
      「不串号」，删不掉的数据仍然留在库里，属于没有履行的删除承诺。
   3. **集合按需创建**：首次写入时自动建集合。维度由实际用的 embedding
      模型决定（embedding-3 = 2048 维，embedding-2 = 1024 维），
@@ -23,6 +23,7 @@
 import asyncio
 import logging
 import re
+import threading
 import time
 import uuid
 
@@ -122,6 +123,8 @@ def _ensure_collection(dim: int, collection: str = COLLECTION) -> bool:
             logger.warning("Qdrant 集合 %s 维度 %s 与当前 %s 不符，重建集合。",
                            collection, existing, dim)
             client.delete_collection(collection)
+            # 换了 embedding 模型 = 换了一套语义空间，旧的检索结果缓存全部作废。
+            reset_docs_cache()
 
         client.create_collection(
             collection_name=collection,
@@ -144,7 +147,7 @@ def clear_all_memory() -> dict:
     什么时候需要它：
       · 演示/交付前要把环境恢复成"没有任何真实数据"；
       · 数据库被整体重建过（例如用 `CAMPUS_RESET_DB=1` 清库）——
-        ⚠️ 这种情况下**必须一起清向量库**：`users.id` 没有 AUTOINCREMENT，
+        这种情况下**必须一起清向量库**：`users.id` 没有 AUTOINCREMENT，
         清库后第一个新用户会拿到 id=1，而 id=1 这个人的历史向量还在集合里躺着，
         新用户就会检索到**上一个人的隐私片段**。这正是 auth.py 注销账号时
         反复强调"必须调 delete_user_memory"的同一个理由，只是清库这条路更容易被忘掉。
@@ -153,7 +156,7 @@ def clear_all_memory() -> dict:
         {"ok": bool, "before": 向量条数或 None, "error": 可选}
         —— 未配置 Qdrant 时返回 {"ok": False, "skipped": True}，不抛异常。
 
-    ⚠️ **只清 `emotion_memory`，不碰 `campus_docs`**。
+    **只清 `emotion_memory`，不碰 `campus_docs`**。
     校园文档是「公共知识库」，不是任何人的隐私数据；清库/换包时把它删掉，
     学业规划立刻无法回答任何办事流程问题，而且下次启动不会自动重建（需要重新导入）。
     要重置文档库请显式调用 `clear_docs()`。
@@ -176,7 +179,7 @@ def clear_all_memory() -> dict:
         _alive.discard(COLLECTION)
         logger.info("已清空 Qdrant 集合 %s（原有向量 %s 条）。", COLLECTION, before)
         # 立刻重建一个空集合，省得下一次对话时因为"集合不存在"报一次 warning
-        _ensure_collection(2048)
+        _ensure_collection(settings.EMBED_DIM)
         return {"ok": True, "before": before}
     except Exception as e:
         logger.warning("清空 Qdrant 失败：%s: %s", type(e).__name__, e)
@@ -209,11 +212,11 @@ def _ensure_user_index(client, collection: str = COLLECTION) -> None:
             logger.debug("创建 %s 索引时返回：%s: %s", field, type(e).__name__, e)
 
 
-async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 2048,
+async def add_memory(user_id: int, text: str, role: str = "user", dim: int = settings.EMBED_DIM,
                      scope: str = "") -> bool:
     """把一条对话写入长期记忆。失败返回 False（不抛异常）。
 
-    ★ `scope` 是账号的随机记忆隔离键（users.memory_scope），必须由调用方传入。
+    `scope` 是账号的随机记忆隔离键（users.memory_scope），必须由调用方传入。
       没有 scope 就**不写**：写进去也检索不到（检索端 fail-closed），
       不如直接跳过，省一次向量化调用。
     """
@@ -231,7 +234,7 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
         vecs = await glm_embed([text])
         if not vecs:
             # 「没拿到向量」（余额不足 / 网络失败）与「维度不对」（模型降级）
-            # 是两件事，日志必须分开：原先都报「维度不符」，排查时会被引到
+            # 是两件事，日志必须分开：都报「维度不符」时，排查会被引到
             # embedding-2 降级上去，而真实原因是 429 余额不足。
             logger.info("记忆没写入：embedding 不可用，本轮跳过（对话不受影响）。")
             return False
@@ -239,7 +242,7 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
             # 必须留日志：embedding-3 失败会自动退到
             #   embedding-2（1024 维），而集合是按 2048 建好的 —— 于是每条记忆
             #   都静默写不进去，用户只会觉得「AI 突然不记得我说过什么」，
-            #   日志里一条线索都没有。宁可吵一点，也要能查出是模型降级了。
+            #   日志里一条线索都没有。优先吵一点，也要能查出是模型降级了。
             logger.warning(
                 "记忆没写入：向量维度不符（期望 %s，实际 %s）。"
                 "通常是 embedding-3 降级到了 embedding-2。",
@@ -274,16 +277,16 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = 204
 
 
 async def search_memory(user_id: int, query: str, top_k: int = 3,
-                        min_score: float = 0.35, dim: int = 2048,
+                        min_score: float = 0.35, dim: int = settings.EMBED_DIM,
                         scope: str = "", role: str = "") -> list:
     """按语义检索该用户的历史记忆。
 
-    ★★ **fail-closed**：没有 `scope` 就返回空，绝不退回按 `user_id` 查。
+    **fail-closed**：没有 `scope` 就返回空，绝不退回按 `user_id` 查。
        `users.id` 会被复用（没有 AUTOINCREMENT），按 id 检索正是
        「新账号继承旧记忆」那条事故路径；宁可这次没有记忆，也不能串号。
 
-    ★ `role="user"` 时只取**用户自己说过的话**。情绪对话必须这么用：
-      以前连 AI 的回话一起检索，「记忆」里就混进了 AI 自己的安慰句，
+    `role="user"` 时只取**用户自己说过的话**。情绪对话必须这么用：
+      连 AI 的回话一起检索，「记忆」里会混进 AI 自己的安慰句，
        模型拿到后会把那当成「用户说过的事」。回话不是关于用户的证据。
 
     Returns:
@@ -375,7 +378,7 @@ def _is_missing_collection(e: Exception) -> bool:
 def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> bool:
     """删除某个用户的**全部**向量记忆（同步核心，可重试、删完验证）。
 
-    ⚠️⚠️ 为什么这个方法必须存在：
+    为什么这个方法必须存在：
       SQLite 的 `users.id` 是自增主键，但**没有 AUTOINCREMENT**，删掉最大的一行后
       新插入会**复用同一个 id**。而 Qdrant 里所有向量靠 payload 关联用户，
       如果注销时只删 SQLite、不删 Qdrant：
@@ -384,22 +387,22 @@ def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> 
       **"AI 没说出来" ≠ "数据不在"** —— 提示词约束只能限制输出，挡不住库，
       必须在存储层真删。
 
-    ★ 两把过滤器（`memory_scope` + `user_id`）用 `should` 合成**一个**条件：
+    两把过滤器（`memory_scope` + `user_id`）用 `should` 合成**一个**条件：
       · memory_scope 是当前隔离键，正常账号的向量都在它名下；
       · user_id 兜底早期（还没有 scope 字段时）写入的老向量。
       只删一把会留下另一把的残留，但**不代表要发两次请求** —— `should` 就是并集。
-      ★★ 一个往返 0.84 秒（跨洲，实测），注册按钮上原本等着 5 个：
+      一个往返 0.84 秒（跨洲，实测），注册按钮上原本等着 5 个：
         get_collection + 2×delete + 2×count ≈ 4~5 秒。合成后是 2 个 ≈ 1.9 秒。
-      ★★ 分开 count 再相加还有个数错了的问题：同一条向量 payload 里 scope 和
+      分开 count 再相加还有个数错了的问题：同一条向量 payload 里 scope 和
         user_id 都匹配，两遍都数到它 —— 「还剩 6 条」其实只有 3 条，
         而残留判定永远不通过，会白重试满 3 轮（那是 15 秒）。并集 count 才是真数。
 
-    ★ 语义（调用方**必须**区分两种 False）：
-      · 集合不存在 / 删后确认 0 条  -> True（清干净了）
-      · 未配置 Qdrant / 连不上     -> False（调用方结合 is_configured() 判断）
-      · 删了但**验证仍有残留**      -> False（绝不能当作成功）
+    语义（调用方**必须**区分两种 False）：
+      · 集合不存在 / 删后确认 0 条 -> True（清干净了）
+      · 未配置 Qdrant / 连不上 -> False（调用方结合 is_configured() 判断）
+      · 删了但**验证仍有残留** -> False（绝不能当作成功）
 
-    ★ 为什么删完还要 count 一遍：Qdrant 的 delete 返回 acknowledged，
+    为什么删完还要 count 一遍：Qdrant 的 delete 返回 acknowledged，
       只代表「收到了指令」，不代表「删完了」。线上实测出现过调用方以为
       清干净、实际向量还在的情况 —— 不验证就会把网络半途失败当成成功。
 
@@ -487,7 +490,7 @@ async def count_user_memory(user_id: int, scope: str = "") -> int | None:
     给 `services/data_export.py` 用：注销账号前要把这个人的数据**输出**出来，
     只报 SQLite 那几张表是不够的，向量库存了什么同样是用户数据的一部分。
 
-    ★ 与 `delete_user_memory` 用**同一批过滤字段**（memory_scope + user_id）：
+    与 `delete_user_memory` 用**同一批过滤字段**（memory_scope + user_id）：
       只数 user_id 会把「还没有 scope 时代写的老向量」算进去，
       只数 scope 又会漏掉老向量 —— 两把相加才是这个人的全部。
     """
@@ -505,7 +508,7 @@ async def count_user_memory(user_id: int, scope: str = "") -> int | None:
         scope = (scope or "").strip()
         if scope:
             # 两把过滤器要合成**一次** count（should = 并集），不能分别数再相加
-            #   ：新向量的 payload 同时带 user_id 和 memory_scope，
+            #   新向量的 payload 同时带 user_id 和 memory_scope，
             #   两次 count 都会数到它，注销页的「已删除 N 条记忆」直接翻倍。
             #   delete_user_memory_sync 里用的就是 should，这里对齐。
             flt = Filter(should=[
@@ -571,14 +574,14 @@ def docs_stats() -> dict:
     return info
 
 
-async def add_docs(chunks: list, dim: int = 2048, batch: int = 12) -> int:
+async def add_docs(chunks: list, dim: int = settings.EMBED_DIM, batch: int = 12) -> int:
     """把切好的文档块写入 campus_docs，返回实际写入条数。
 
     每块形如 `{"text": ..., "source": ..., "section": ..., "embed_text": ...}`。
     `text` 存进 payload（给模型/用户看），`embed_text` 只用来算向量 ——
     它带「《文档名》·小节 + 一句话结论」的上下文头，短查询靠它命中。
 
-    ★ 点 id 用 **uuid5(source|section|text)** 而不是随机 uuid4：
+    点 id 用 **uuid5(source|section|text)** 而不是随机 uuid4：
       这样重复导入同一份语料是**覆盖**而不是叠加，不会越导越多、也不会
       因为一次失败重跑就把知识库灌成 3 份（检索时前 4 条全是同一段话）。
     """
@@ -662,8 +665,8 @@ def _lex_anchored(query: str, text: str) -> bool:
 def _lex_cov(query: str, text: str) -> float:
     """问句的二字词有多大比例出现在这段文字里（0~1）。
 
-    ★ 2026-11-24 检索升级：字面锚点原来只当**开关**用（有/没有），
-      命中的那几段仍然纯按向量分数排序。于是「寒假放到几号」查到的三段里，
+    检索升级：字面锚点只当**开关**用（有/没有）时，命中的那几段仍然
+      纯按向量分数排序。「寒假放到几号」查到的三段里，
       含「寒假」「放假」的段落和只沾「时间」二字的段落谁排前面全看余弦分，
       模型读到的前 4 段可能把最相关的那段挤掉。
       这里把覆盖度算成一个**分数**参与排序，字面越贴越靠前。
@@ -682,7 +685,7 @@ DOCS_RANK_LEX = 0.28
 def _bm25_hits(query: str, top_k: int, mode: str = "hybrid") -> list:
     """把 BM25 结果整成与向量命中同构的 dict（见 `services/bm25_docs.py`）。
 
-    ★ 分数映射到同一量纲只是为了**展示与排序**的统一，不代表它等于余弦。
+    分数映射到同一量纲只是为了**展示与排序**的统一，不代表它等于余弦。
       哪一条能进候选仍由各自通道的门槛决定：向量看余弦，字面看覆盖度。
     """
     from services import bm25_docs
@@ -703,17 +706,88 @@ def _bm25_hits(query: str, top_k: int, mode: str = "hybrid") -> list:
     return out
 
 
+# ---------------------------------------------------------------------------
+# 文档检索结果缓存
+# ---------------------------------------------------------------------------
+# 为什么值得缓存：检索一次文档要跨洲访问 Qdrant（本项目用的是
+#   australia-southeast1 的免费实例），实测 `query_points` 单次 **413 ms**，
+#   而向量本身命中 `glm_embed` 的 LRU 后是 0 ms。也就是说——**同一句话再问
+#   一遍，仍然要花 400 多毫秒等一条完全一样的网络往返**，这 400ms 直接加在
+#   AI 回答的首字前面，是学生能实实在在感觉到的那一段。
+#
+# 为什么不担心「答旧内容」：检索是 (问句, 语料, 模型) 的纯函数。语料只在
+#   `rag_docs.ingest()` 时变，那里会调 `reset_docs_cache()`（以及 bm25 的
+#   reset）；换 embedding 模型会重建集合，`_ensure_collection` 里也会清。
+#   所以缓存的有效期只受 TTL 约束，不受数据变更影响。
+#
+# 为什么不缓存「降级结果」：向量不可用时返回的是字面检索的兜底结果，
+#   那是**故障态**。缓存它等于把一次 429 变成十分钟的「只能查字面」，
+#   恢复之后用户还在拿旧答案。只缓存走通向量通道的结果。
+_DOCS_CACHE_TTL = 600.0        # 10 分钟
+_DOCS_CACHE_MAX = 128          # 与 glm_embed 的 LRU 同量级
+_docs_cache: "dict[str, tuple[float, list]]" = {}
+_docs_cache_lock = threading.Lock()
+_docs_cache_hit = 0
+_docs_cache_miss = 0
+
+
+def reset_docs_cache() -> None:
+    """丢掉文档检索缓存（语料重新导入 / 集合重建后调用）。"""
+    with _docs_cache_lock:
+        _docs_cache.clear()
+
+
+def docs_cache_stats() -> dict:
+    """命中情况：管理页排查「为什么这次快了」时用得上。"""
+    with _docs_cache_lock:
+        return {"size": len(_docs_cache), "hit": _docs_cache_hit,
+                "miss": _docs_cache_miss, "ttl": int(_DOCS_CACHE_TTL)}
+
+
+def _docs_cache_get(key: str):
+    global _docs_cache_hit, _docs_cache_miss
+    now = time.monotonic()
+    with _docs_cache_lock:
+        item = _docs_cache.get(key)
+        if item is None:
+            _docs_cache_miss += 1
+            return None
+        at, hits = item
+        if now - at > _DOCS_CACHE_TTL:
+            _docs_cache.pop(key, None)
+            _docs_cache_miss += 1
+            return None
+        _docs_cache_hit += 1
+        # 交给调用方的是**副本**：下游（rerank / 提示词拼装）可能就地加字段，
+        #   共享同一批 dict 会让第二次命中的结果带着上一次的改动。
+        return [dict(h) for h in hits]
+
+
+def _docs_cache_put(key: str, hits: list) -> None:
+    with _docs_cache_lock:
+        if len(_docs_cache) >= _DOCS_CACHE_MAX:
+            # 先清过期的；都新鲜就丢最早写入的那条（不需要严格 LRU ——
+            #   命中率差异可以忽略，而维护一个双向链表不值得）。
+            now = time.monotonic()
+            for k in [k for k, (at, _) in _docs_cache.items()
+                      if now - at > _DOCS_CACHE_TTL]:
+                _docs_cache.pop(k, None)
+            if len(_docs_cache) >= _DOCS_CACHE_MAX:
+                _docs_cache.pop(next(iter(_docs_cache)), None)
+        _docs_cache[key] = (time.monotonic(), [dict(h) for h in hits])
+
+
 async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
-                     dim: int = 2048) -> list:
+                     dim: int = settings.EMBED_DIM) -> list:
     """检索校园文档。
 
     Returns:
         `[{"text","source","section","score"}]`，按分数降序；0~top_k 条。
         任何异常都返回 []（不抛），调用方据此决定「说不知道」还是「照常回答」。
 
-    ★ 这里**没有** user_id 过滤 —— 文档是公共知识。
+    这里**没有** user_id 过滤 —— 文档是公共知识。
 
-    ★★ **为什么光靠向量分数不够**（遇到的）：
+    **为什么光靠向量分数不够**（遇到的）：
       问「校园卡丢了怎么补」，向量检索给出的最高分是 0.458 —— 命中的是
       「毕业、学位证明书办理流程」，因为两者都带「补办证件」的语义。
       语料里根本没有校园卡这件事，但分数足够高，模型就会照着毕业证明的流程回答。
@@ -731,6 +805,13 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
     query = (query or "").strip()
     if not query or not is_configured():
         return []
+    # 缓存键带上决定结果的三个参数：同一句话、不同 top_k 是两次不同的检索。
+    #   问句做空白折叠（多个空格 -> 一个），大小写不折 —— 中文问句里的大小写
+    #   只出现在英文缩写上（「MBTI」「SCL-90」），折了反而不该共用结果。
+    _cache_key = f"{' '.join(query.split())}|{top_k}|{round(float(min_score), 3)}|{dim}"
+    _cached = _docs_cache_get(_cache_key)
+    if _cached is not None:
+        return _cached
     client = get_qdrant()
     if client is None or not _ensure_collection(dim, DOCS_COLLECTION):
         return []
@@ -784,7 +865,7 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
             seen.add(t)
             cos = float(getattr(h, "score", 0.0) or 0.0)
             # 锚点用**扩展后**的句子，不是原句。
-            #   原先用原句：「考研教室有吗」经词表补出「专座」，向量分 0.53
+            #   用原句时：「考研教室有吗」经词表补出「专座」，向量分 0.53
             #   （落在 0.40~0.56 这段），而原句里没有「专座」二字 —— 命中的
             #   《图书馆专座管理办法》因为没有字面锚点被丢掉，最后取到
             #   《新教务系统操作指南》0.43，答成「教务系统里有教室借用模块」。
@@ -807,9 +888,15 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
                 "mode": "vector",
             })
         out.sort(key=lambda x: x["score"], reverse=True)
+        # 候选定下来后先做一次**融合重排**：评测集上 R@1 0.856→0.876、
+        #   R@3 0.980→0.990（`tools/eval_docs.py --grid`）。重排只改顺序，
+        #   不改门槛 —— 答不出来的仍然答不出来，这条边界不能被重排绕过。
+        if out:
+            from services import rerank_docs
+            out = rerank_docs.rank(_expanded, out)
         # 向量没铺满 top_k 时用字面通道**填空位**（不改已有顺序）：
         #   短查询（「校历」「一卡通怎么充」）向量经常只给 1~2 条，空着的位置
-        #   本来也浪费。只追加、不插队 —— 向量排序是逐条实际运行调出来的。
+        #   本来也浪费。只追加、不插队 —— 字面结果排在向量候选之后。
         if len(out) < top_k:
             _have = {h["text"] for h in out}
             for _r in _bm25_hits(_expanded, top_k):
@@ -819,7 +906,11 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
                 _have.add(_r["text"])
                 if len(out) >= top_k:
                     break
-        return out[:top_k]
+        out = out[:top_k]
+        # 只在这一条返回路径上写缓存：上面的降级返回（字面兜底）与异常返回
+        #   都是故障态，缓存它们等于把一次失败延长十分钟。
+        _docs_cache_put(_cache_key, out)
+        return out
     except Exception as e:
         logger.warning("检索校园文档失败：%s: %s", type(e).__name__, e)
         return []
@@ -840,6 +931,7 @@ def clear_docs() -> dict:
             pass
         client.delete_collection(DOCS_COLLECTION)
         _dim_state.pop(DOCS_COLLECTION, None)
+        reset_docs_cache()
         logger.info("已清空文档库 %s（原有 %s 块）。", DOCS_COLLECTION, before)
         return {"ok": True, "before": before}
     except Exception as e:

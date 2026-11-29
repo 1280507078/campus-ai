@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>心情日历 · 小Y同学</title>
   <meta name="description" content="小Y同学：点一下当天的格子，记下这天的心情，一整月的心情排在一张日历上。" />
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。 -->
   <script>
     (function () {
@@ -20,16 +20,15 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <main id="main" class="container">
     <div class="page-head">
       <div>
         <h1><span class="h-ico" data-icon="sparkle" data-icon-size="22"></span>心情日历</h1>
-        <!-- 这一页只说心情。测评的分数曲线与明细 已搬到测评页，
-             此前的「下面那块是测评问卷的分数曲线」和页头的「上次结果」按钮
-             都没有对应的东西了（用户报的过期文案）。
+        <!-- 这一页只说心情。测评的分数曲线与明细在测评页：
+             本页不放「测评问卷的分数曲线」那块，页头也不放「上次结果」按钮。
 -->
         <p class="muted">每天点一下自己的心情，日历上就有了一张脸。只记你自己选的心情，不做判断、不预测。</p>
       </div>
@@ -43,7 +42,7 @@
 
     <!-- 心情日历：一格一天，点格子就能选/改那天的心情。
          没记录的日子**留白**，不涂灰 —— 涂灰会被看成「这天心情一般」。
-         表情图在 img/mood/*.webp，统一裁成同一直径（见 gtest/build_mood_icons.py）。
+         表情图在 img/mood/*.webp，12 张同一批出图、统一裁成同一直径（gtest/build_mood_icons.py）。
 -->
     <section class="card mcal-card">
       <div class="mcal-head">
@@ -118,17 +117,17 @@
       </div>
     </div>
   </div>
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
   <!-- 心情日历：心情清单 + 月历（纯函数，测试可直接调 moodMonthCells） -->
-  <script src="js/mood-data.js?v=20261126a"></script>
-  <script src="js/mood-calendar.js?v=20261126a"></script>
+  <script src="js/mood-data.js?v=20261129b"></script>
+  <script src="js/mood-calendar.js?v=20261129b"></script>
   <!-- 心情记录：日历下方那段"每天写两句"，与日历共用 moodIso -->
-  <script src="js/mood-notes.js?v=20261126a"></script>
-  <script src="js/emotion-archive.js?v=20261126a"></script>
+  <script src="js/mood-notes.js?v=20261129b"></script>
+  <script src="js/emotion-archive.js?v=20261129b"></script>
 
 </body>
 </html>

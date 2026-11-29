@@ -2,7 +2,7 @@
 
    跑法（先起后端，本树前端挂在 /app）：
      cd backend && PORT=8011 python main.py
-     node tools/audit_a11y.mjs                # 默认扫 http://127.0.0.1:8011/app
+     node tools/audit_a11y.mjs # 默认扫 http://127.0.0.1:8011/app
      CAMPUS_BASE=http://127.0.0.1:8000 node tools/audit_a11y.mjs
 
    ## 为什么单独做一个审计脚本，而不是塞进 test_site_smoke.mjs
@@ -10,15 +10,16 @@
    smoke 判的是「页面有没有报错/白屏」，是**能跑**；axe 判的是「看不看得见、
    读屏读不读得出来」，是**能用**。两者失败的后果完全不同：
    白屏一眼就发现，而「浅灰字放在白底上」这种事，视力正常的人在好显示器上
-   根本看不出来 —— 本项目就有复现：`--ink-faint` 原本是 #8b94a8，
-   对比度 3.04:1，低于 WCAG AA 正文要求的 4.5:1，修到 #646e85 才够。
+   根本看不出来 —— `--ink-faint` 若用 #8b94a8，对比度只有 3.04:1，
+   低于 WCAG AA 正文要求的 4.5:1；#646e85 才够。
    这种问题靠人眼看着改是改不干净的，必须有机器逐条算。
 
-   ## 两轮扫描：浅色 + 黑夜
+   ## 三轮扫描：浅色 + 护眼 + 黑夜
 
    主题是**令牌覆盖**实现的（同一个类名换个 CSS 变量），所以浅色跑通不代表
-   黑夜也通 —— 深色底上再压一层 40% 透明的字，对比度很容易掉下去。
-   只挑三页跑黑夜：它们承载了全站 90% 的文字（登录 / 首页 / 学业规划）。
+   另外两套也通：护眼是暖纸色底，黑夜是深底，同一种灰字在两套底上的对比度
+   完全不同。护眼与黑夜各只挑三页：它们承载了全站 90% 的文字
+   （登录 / 首页 / 学业规划），其余页面与它们共用令牌。
 
    ## 结果怎么读
 
@@ -53,11 +54,13 @@ const PAGES = [
   'index.html', 'plan.html', 'planner.html', 'reminder.html', 'account.html',
   'emotion-chat.html', 'emotion-quiz.html', 'emotion-result.html',
   'login.html', 'scan-confirm.html', 'feedback.html', 'forgot.html',
-  'admin.html', 'admin-feedback.html',
+  'admin-data.html', 'admin-feedback.html',
   'todo.html', 'canteen.html', 'emotion-trend.html',
 ];
-/* 黑夜主题只扫这三页（承载全站绝大部分文字）。其余页面的文字样式与它们共用令牌。 */
-const DARK_PAGES = ['login.html', 'index.html', 'planner.html'];
+/* 护眼与黑夜各只扫这三页（承载全站绝大部分文字）。其余页面共用令牌。 */
+const THEME_PAGES = ['login.html', 'index.html', 'planner.html'];
+const DARK_PAGES = THEME_PAGES;
+const EYE_PAGES = THEME_PAGES;
 
 const RULE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
@@ -96,7 +99,8 @@ async function runGroup(ctx, pages, theme) {
       const v = res.violations || [];
       const bad = v.filter(x => x.impact === 'critical' || x.impact === 'serious');
       const mark = bad.length ? '[FAIL]' : (v.length ? '[WARN]' : '[PASS]');
-      console.log(`  ${mark} ${(theme === 'dark' ? '黑夜 ' : '') + name}`.padEnd(34)
+      const label = { dark: '黑夜 ', eye: '护眼 ' }[theme] || '';
+      console.log(`  ${mark} ${label + name}`.padEnd(34)
         + `严重=${bad.length} 全部=${v.length}`);
       for (const x of v) {
         const nodes = (x.nodes || []).map(n => n.target && n.target.join(' ')).filter(Boolean);
@@ -122,7 +126,22 @@ async function runGroup(ctx, pages, theme) {
   }
 }
 
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+/* 时钟与时区固定：节次列里「当前这一段作息」的那几行（`.slot-times .on`）
+   只在作息时间内的某几行出现 —— 同一份代码夜里扫就少一种状态、白天扫才看得见。
+   固定到周一 09:00（学校所在时区），每次扫描的 DOM 完全一致，结果只取决于代码。
+   只冻结 Date，不接管定时器：页面里的动画与异步渲染照常推进。 */
+const FIXED_NOW = new Date('2026-11-23T09:00:00+08:00');
+async function auditContext(extra = {}) {
+  const c = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    timezoneId: 'Asia/Shanghai',
+    ...extra,
+  });
+  await c.clock.setFixedTime(FIXED_NOW);
+  return c;
+}
+
+const ctx = await auditContext();
 if (token) {
   await ctx.addInitScript((t) => { try { localStorage.setItem('token', t); } catch {} }, token);
 }
@@ -130,8 +149,18 @@ if (token) {
 console.log('--- 浅色主题 ---');
 await runGroup(ctx, PAGES, 'light');
 
+console.log('\n--- 护眼主题（暖纸底：同一套令牌，对比度要重算）---');
+const eyeCtx = await auditContext();
+await eyeCtx.addInitScript((t) => {
+  try {
+    localStorage.setItem('theme', 'eye');
+    if (t) localStorage.setItem('token', t);
+  } catch {}
+}, token);
+await runGroup(eyeCtx, EYE_PAGES, 'eye');
+
 console.log('\n--- 黑夜主题（令牌覆盖后重新算对比度）---');
-const darkCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const darkCtx = await auditContext();
 await darkCtx.addInitScript((t) => {
   try {
     localStorage.setItem('theme', 'dark');
@@ -227,7 +256,7 @@ await browser.close();
 const bad = all.filter(x => x.impact === 'critical' || x.impact === 'serious');
 console.log('\n' + '='.repeat(64));
 console.log(`  规则集合: ${RULE_TAGS.join(' / ')}（WCAG 2.1 A + AA）`);
-console.log(`  扫描页面: 浅色 ${PAGES.length} 页 + 黑夜 ${DARK_PAGES.length} 页`);
+console.log(`  扫描页面: 浅色 ${PAGES.length} 页 + 护眼 ${EYE_PAGES.length} 页 + 黑夜 ${DARK_PAGES.length} 页`);
 if (all.length) {
   const byRule = {};
   for (const x of all) {

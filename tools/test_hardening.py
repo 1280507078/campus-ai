@@ -12,7 +12,7 @@
 ## 钉住的东西
 
 1. **「离图书馆最近的是哪个」不许 500**：没有类目词时 quick_answer 返回 None，
-   原来直接塞进 `PlanResponse(plan: str)` → pydantic 校验失败。
+   直接塞进 `PlanResponse(plan: str)` 会 pydantic 校验失败。
 2. **认领状态机是单向的**：婉拒后不能撤回再申请（否则防骚扰形同虚设）、
    通过/婉拒之后不能改判、同一人对同一条只能有一条申请（唯一索引兜底）。
 3. **改密码要能把旧 token 踢下线**：token 里带 `ver`，改密 +1。
@@ -23,7 +23,7 @@
 7. **打包清单与打包排除表必须一致**：分叉 = 用户对着清单找不到文件。
 8. **接口层的四道闸**：课表导入体积/频率、待办 PATCH 长度、天气 adcode。
 
-⚠️ 全程临时库 + 关掉向量库与模型，不碰 backend/campus_ai.db、不发真邮件。
+全程临时库 + 关掉向量库与模型，不碰 backend/campus_ai.db、不发真邮件。
 """
 from __future__ import annotations
 
@@ -271,7 +271,7 @@ def main() -> int:
         # ------------------------------------------------------------------
         # `courses.date` 是这门课**第一次出现**的那天，`weeks` 才说明哪几周上。
         # 一门「每周一 08:10」的课 date 永远是第 1 周。
-        # 原先 GET 按 Course.date BETWEEN start AND end 过滤，单日查询查不到它 ——
+        # GET 按 Course.date BETWEEN start AND end 过滤时，单日查询查不到它 ——
         # 首页今日卡片正是 `?start=今天&end=今天`，于是整学期都显示「今天没有安排」，
         # 而课表页（一次拉整学期）却是对的。两个页面给出相反答案。
         c.post("/api/planner/timetable",
@@ -295,7 +295,7 @@ def main() -> int:
         check("★ 学期外不返回（寒假里不该显示出每周一）",
               not (_out.get("courses") or []), str(_out)[:80])
 
-        # 待办「建议时段」也吃过同一个亏：只查未来 7 天，长期课一条都不在
+        # 待办「建议时段」同理：只查未来 7 天时，长期课一条都不在
         # courses 里，于是把建议排在上课时间上。这里直接看同一天的空档。
         _sg = c.get("/api/todo/suggest", headers=hd).json()
         _hit = [f for f in (_sg.get("free") or []) if f.get("date") == "2026-11-23"]
@@ -319,7 +319,7 @@ def main() -> int:
         check("★ 上课日期 2026-13-40 → 422", r.status_code == 422, str(r.status_code))
         check("  并且指到具体哪一条", "第 1 项" in r.text, r.text[:80])
 
-        # 空目标：原先被替换成「全面提升成绩」，因为带「成绩」被判成文档题
+        # 空目标：被替换成「全面提升成绩」时，带「成绩」会被判成文档题
         # 用户什么都没说，却收到一段「学分认定怎么申请」外加出处。
         r = c.post("/api/planner/plan", json={"goal": "   ", "days": 1}, headers=hd)
         check("★ 空目标 → 400（不替用户编一个目标去查手册）",
@@ -413,7 +413,7 @@ def main() -> int:
         rl.reset()
         rl.allow("mailday:a@b.com", 10, 86400)
         # 必须把开始时间往回拨：不拨的话它「刚创建」，
-        #   新旧实现都删不掉它，这条断言恒真、对回归零敏感度。
+        #   任何实现都删不掉它，这条断言恒真、对回归零敏感度。
         #   拨 2 小时之后，只有「按每个键自己的窗口清理」才能留住它。
         rl._windows["mailday:a@b.com"]["start"] -= 7200
         for i in range(600):
@@ -438,9 +438,9 @@ def main() -> int:
         gen = (ROOT / "tools" / "gen_structure.py").read_text(encoding="utf-8")
         pack_path = Path("C:/Users/z1280/WorkBuddy/2026-10-12-11-02-53/gtest/pack_zip.py")
 
-        # 期望值内联在这里：原先只读项目外的 pack_zip.py
+        # 期望值内联在这里：只读项目外的 pack_zip.py 时，
         #   文件不存在就 SKIP 且**不计失败** —— 这条守卫在最需要它的机器上
-        #   （换机器 / CI）静默失效。现在先验清单脚本自己，再做两侧交叉比对。
+        #   （换机器 / CI）静默失效。所以先验清单脚本自己，再做两侧交叉比对。
         EXPECTED_DIRS = {".git", ".codebuddy", "node_modules", "__pycache__",
                          "screenshots", ".pytest_cache", ".mypy_cache", ".venv",
                          "venv", "dist", "build", "certs",
@@ -489,8 +489,8 @@ def main() -> int:
 
         print("\n⑧ 发信密钥不是代码里的默认值")
         # ------------------------------------------------------------------
-        # 真调一次 _ensure_secret_key：原先只读 settings
-        #   而 config 在 import 时就已经换过了 —— 把整个函数删掉这条也还是绿的。
+        # 真调一次 _ensure_secret_key：只读 settings 时，
+        #   config 在 import 时就已经换过了 —— 把整个函数删掉这条也还是绿的。
         #   用临时 .env，不碰本机 backend/.env。
         import shutil as _sh
         import tempfile as _tf
@@ -571,7 +571,7 @@ def main() -> int:
           f"close@{_close_at} / search@{_model_at}")
 
     # ---------------- ⑩ Embedding 熔断 ----------------
-    # 余额不足时 embedding 返回 429，原先的行为是每条消息都白等两次（约 3 秒）
+    # 余额不足时 embedding 返回 429，每条消息都白等两次（约 3 秒）
     # 而情绪页是流式接口，这 3 秒正好卡在**首字之前**（验证单路首字 9.9 秒）。
     # 8 路并发时同一秒能打出 6 次无效请求。熔断 + 探路窗口负责止损。
     def _fn(rel: str, marker: str) -> str:
@@ -586,7 +586,9 @@ def main() -> int:
     _glm_src = (ROOT / "backend" / "services" / "glm.py").read_text(encoding="utf-8")
     for token in ("_EMBED_BACKOFF", "_embed_down_until", "_embed_probe_until"):
         check(f"glm.py 有 {token}", token in _glm_src)
-    _emb = _fn("services/glm.py", "async def glm_embed")
+    # 熔断判断在 `_embed_remote` 里：`glm_embed` 先查缓存，命中就不进这一层。
+    #   口径不变 —— 「发请求之前」必须判熔断与探路窗口。
+    _emb = _fn("services/glm.py", "async def _embed_remote")
     _down = _emb.find("now < _embed_down_until")
     _probe = _emb.find("now < _embed_probe_until")
     _http = _emb.find("httpx.AsyncClient")
@@ -595,9 +597,12 @@ def main() -> int:
           f"down@{_down} probe@{_probe} http@{_http}")
     check("★ 成功一次就清零（不等冷却结束）", "_embed_down_until = 0.0" in _emb)
     check("★ 失败后进入冷却", "time.monotonic() + _EMBED_BACKOFF" in _emb)
+    _main = _fn("services/glm.py", "async def glm_embed")
+    check("★ 缓存命中在打上游之前（重复问句不算第二次向量）",
+          _main.find("_cache_get(k)") < _main.find("_embed_one"))
 
     # 「没拿到向量」（余额/网络）与「维度不符」（模型降级）必须分开记：
-    # 原先两者都报「维度不符」，排查会被引到 embedding-2 降级上去。
+    # 两者都报「维度不符」时，排查会被引到 embedding-2 降级上去。
     for fn_name in ("async def add_memory", "async def search_memory"):
         _b = _fn("services/qdrant.py", fn_name)
         _empty = _b.find("if not vecs")
@@ -641,6 +646,33 @@ def main() -> int:
     _pp_src = (ROOT / "frontend" / "js" / "planner-plan.js").read_text(encoding="utf-8")
     check("★ 计划页走流式接口", "/planner/plan/stream" in _pp_src)
     check("★ 真实进度会替换轮播文案", ".wait-step" in _common_src or "wait-step" in _pp_src)
+
+    # ---- ⑨ 静态资源压缩 ----
+    # style.css 386 KB、common.js 121 KB，每个页面都要下。不压的话首屏最大的一笔
+    #   开销就是它们；压了大约只剩 1/7。这条防的是「哪天换个后端又把中间件丢了」。
+    print("\n--- ⑨ 静态资源 gzip ---")
+    from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
+    _main_src = (ROOT / "backend" / "main.py").read_text(encoding="utf-8")
+    check("★ main.py 装了 GZipMiddleware",
+          "add_middleware(GZipMiddleware" in _main_src)
+    check("★ 没自定义排除表（用默认值，SSE 才不会被压）",
+          "exclude_content_types" not in _main_src
+          and "text/event-stream" in DEFAULT_EXCLUDED_CONTENT_TYPES)
+    with TestClient(app) as c:
+        plain = c.get("/app/css/style.css",
+                      headers={"Accept-Encoding": "identity"})
+        # 用 stream + iter_raw 拿**解压前**的字节：httpx 的 .content 会自动解压，
+        #   拿它比大小永远是「一样大」。
+        with c.stream("GET", "/app/css/style.css",
+                      headers={"Accept-Encoding": "gzip"}) as gz:
+            gz_raw = b"".join(gz.iter_raw())
+            gz_enc = gz.headers.get("content-encoding")
+        check("★ 带 gzip 的请求拿到压缩体", gz_enc == "gzip", str(gz_enc))
+        check("★ 不带 gzip 的请求原样返回（老客户端不能被压坏）",
+              not plain.headers.get("content-encoding"))
+        check("★ 压完明显变小（386KB -> 百来 KB）",
+              0 < len(gz_raw) < len(plain.content) * 0.5,
+              f"{len(gz_raw)} vs {len(plain.content)}")
 
     # 注销会触发一次「数据输出」，在本机 data_export/ 留一份 JSON。那是测试账号的
     # 假数据，不该攒在开发目录里（虽然打包时已排除），跑完自己清掉。

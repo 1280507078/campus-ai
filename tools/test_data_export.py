@@ -15,7 +15,7 @@
      `tools/gen_structure.py` **两个文件**各维护一份，
      两处不同步会导致排除规则失效，因此两边都断言（打包脚本不在包内时跳过）。
 
-⚠️ 测试全程用**临时数据库 + 临时导出目录**，不碰 `backend/campus_ai.db`，
+测试全程用**临时数据库 + 临时导出目录**，不碰 `backend/campus_ai.db`，
    也不往 `backend/data_export/` 里丢垃圾。
 """
 from __future__ import annotations
@@ -159,8 +159,8 @@ DX.EXPORT_DIR = _bak
 print("\n--- ④ 静态守卫：顺序与排除规则 ---")
 auth_src = (BACKEND / "routers" / "auth.py").read_text(encoding="utf-8")
 i_audit = auth_src.find("data_export.audit_user")
-# -h 起删除动作搬进 services/user_purge.purge_account（全表自动清除），
-# 所以这里的位置守卫改为「输出必须先于 purge_account 调用」；
+# 删除动作在 services/user_purge.purge_account（全表自动清除），
+# 所以位置守卫是「输出必须先于 purge_account 调用」；
 # 真正的 db.delete(user) 在 user_purge.py 里，另行断言存在。
 i_purge = auth_src.find("purge_account(db, user")
 check("★ auth.py 里「输出」必须出现在清除 **之前**",

@@ -117,16 +117,16 @@ console.log("\n--- ③ 硬编码表面色已迁到令牌 ---");
 const afterTokens = css.slice(css.indexOf("* { box-sizing: border-box; }"));
 const bgWhite = afterTokens.match(/background:\s*#fff\b/g) || [];
 // 允许剩下的两类，都是**彩色实底上的白点**（跟着主题翻就没对比度了）：
-//   ① 主视觉轮播的当前页白点（.hero-dot.is-active::before）
-//   ② 「显示小Y」开关的圆钮（.y-switch label::after，轨道是 --brand-fill）
+//   ① 主视觉轮播的当前页白点（.hero-dot.is-active:before）
+//   ② 「显示小Y」开关的圆钮（.y-switch label:after，轨道是 --brand-fill）
 check("★ 令牌区之后只剩主视觉白点 + 开关圆钮这两处 `background: #fff`",
   bgWhite.length === 2, "还剩 " + bgWhite.length + " 处");
 check("★ 开关圆钮保持 #fff（彩底白点，不随主题翻）",
   /\.y-switch label::after \{[^}]*background: #fff/.test(afterTokens));
 check("★ mask-image 里的 #000 保持原样（改掉会让遮罩失效）",
   countIn(afterTokens, "mask-image: linear-gradient(90deg, transparent 0, #000") === 2);
-// 白点改由 ::before 绘制：按钮本体放大到 34×44 只为扩大点击热区（WCAG 2.5.8），
-// 视觉圆点仍在 ::before 上，颜色仍然是 #fff（这一处永远不跟主题翻转）。
+// 白点改由 :before 绘制：按钮本体放大到 34×44 只为扩大点击热区（WCAG 2.5.8），
+// 视觉圆点仍在 :before 上，颜色仍然是 #fff（这一处永远不跟主题翻转）。
 check("★ 主视觉上的白点（.hero-dot）保持 #fff",
   afterTokens.includes(".hero-dot.is-active::before { width: 18px; background: #fff; }"));
 check("彩色底上的白字仍写 color: #fff（不能跟着主题翻）",
@@ -169,7 +169,7 @@ check("★ 监听了 prefers-color-scheme 的变化",
 check("★ 系统偏好变化只在 auto 档生效（显式选过的主题不被系统改掉）",
   /if \(getThemeSetting\(\) !== "auto"\) return;/.test(common));
 check("icons.js 加了「跟随系统」图标", /\bcontrast:\s*`/.test(icons));
-// ★ 联合类型必须覆盖全部图标名：加了个图标却忘了往 @param 里补一个 `|"xxx"`，
+// 联合类型必须覆盖全部图标名：加了个图标却忘了往 @param 里补一个 `|"xxx"`，
 //   编辑器和 tsc 就会把合法的 icon("xxx") 报成参数类型错误 —— 加 food 时遇到过。
 //   所以这里**反过来**从 PATHS 里点名，逐个核对联合类型里有没有。
 const iconUnion = /@param \{([^}]*)\}\s*name/.exec(icons);
@@ -198,12 +198,14 @@ check("★ 引导键也不在清理前缀里",
    ⑥ 防闪烁：每页 head 里都要有、且在样式表之前
    ============================================================ */
 console.log("\n--- ⑥ 防闪烁内联脚本 ---");
-// ：新增 feedback.html / admin.html / emotion-trend.html（13 -> 16）。
+// 新增 feedback.html / admin-data.html / emotion-trend.html（13 -> 16）。
 // 这个数字是**故意写死**的：多出来的页面必须有人确认它是故意加的，
 // 而不是某个脚本误生成的文件。
 // 找回密码独立成页：forgot.html
 // 失物招领三页与管理员主页：lostfound.html / admin-home.html / admin-lostfound.html
-check(`frontend 下有 ${PAGES.length} 个页面`, PAGES.length === 22);
+// 数据页改名：admin.html -> admin-data.html；admin.html 留成跳板（旧链接不撞 404），
+//   所以这里多算一页（22 -> 23）。跳板同样要有防闪烁脚本：跳过去之前也会闪。
+check(`frontend 下有 ${PAGES.length} 个页面`, PAGES.length === 23);
 for (const f of PAGES) {
   const s = read("frontend/" + f);
   const hasInline = /localStorage\.getItem\("theme"\)/.test(s);
@@ -259,20 +261,20 @@ check("引导步骤指向的都是真实存在的页面",
   common.includes("nav a.user"));
 
 /* 管理端那套：顶栏只有「数据 / 反馈」，用户导览的功能卡一个都不在 ——
-   原先整段跳过，结果管理员既看不到引导、guide_seen_at 也永远是空。
-   现在两套步骤并存，管理员登录后照样弹一次并写库。
+   整段跳过时，管理员既看不到引导、guide_seen_at 也永远是空。
+   所以两套步骤并存，管理员登录后照样弹一次并写库。
 */
 check("★ 管理员不再被整段跳过（maybeShowGuide 里没有 is_admin 早退）",
   !/if \(me && me\.is_admin\) return;/.test(common));
 check("★ 管理端有自己的步骤（数据 / 趋势 / 反馈）",
-  common.includes('nav a[href="admin.html"]') &&
+  common.includes('nav a[href="admin-data.html"]') &&
   common.includes('nav a[href="admin-feedback.html"]') &&
   common.includes('[data-guide="admin-trend"]'));
-check("★ 管理端页面认得出来（GUIDE_PAGES 里有 admin.html / admin-feedback.html）",
-  /"admin\.html": "admin"/.test(common) &&
+check("★ 管理端页面认得出来（GUIDE_PAGES 里有 admin-data.html / admin-feedback.html）",
+  /"admin-data\.html": "admin"/.test(common) &&
   /"admin-feedback\.html": "admin-feedback"/.test(common));
 check("★ 数据大屏「近 7 天走势」卡带 data-guide（框整张卡，不只框画布）",
-  read("frontend/admin.html").includes('data-guide="admin-trend"'));
+  read("frontend/admin-data.html").includes('data-guide="admin-trend"'));
 check("★ 账号页对管理员保留「使用引导」卡（只收起反馈卡）",
   /const fbCard = el\("card-feedback"\);/.test(read(ACCOUNT_JS)) &&
   countIn(read(ACCOUNT_JS), '"card-guide"') === 0);
@@ -288,7 +290,7 @@ const guideText = common.slice(gsStart, gsEnd > gsStart ? gsEnd : gsStart + 2000
 check("★ 引导里这个功能叫「时间表」（界面口径）", guideText.includes("时间表导入一次"));
 check("★ 引导文案不含「课表」", countIn(guideText, "课表") === 0);
 check("★ 引导文案不含「评委」", countIn(guideText, "评委") === 0);
-// ：管理员登录落的是 admin-home，引导却还指着数据大屏的 #ad-kpis，
+// 管理员登录落的是 admin-home，引导却还指着数据大屏的 #ad-kpis，
 // 结果整份引导退化成「只指顶栏」。现在两页各有一套，锚点必须落在自己页上。
 check("★ 管理员主页有独立引导标识（不再借用数据大屏那套）",
   /"admin-home\.html": "admin-home"/.test(common));

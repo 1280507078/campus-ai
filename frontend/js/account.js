@@ -2,7 +2,7 @@
 /* 「我的」页：身份卡 + 设置行。
 
  页面只摆**一行一件事**；改昵称、改密码、选说话方式都点开一个小窗（见 openDialog）。
- 这样做的原因不是好看：原先三排输入框常驻，平时没人改密码，它们却一直占着页面
+ 这样做的原因不是好看：三排输入框常驻时，平时没人改密码，它们却一直占着页面，
  手机上要滚两屏才看到「注销」。
 
  好几条守卫脚本按**字符串**认这里的东西（tests 里的 account 断言）：
@@ -660,8 +660,7 @@ el("row-voice").addEventListener("click", openVoice);
 /* ============================================================
    小Y语音助手：显不显示（开关）
    ------------------------------------------------------------
-   需求原话：「地图页的小Y语音助手要不要显示，不要就没这功能，不挡屏幕」。
-     所以这个开关管的是**看不看得见**（那颗球整个不出现），
+   这个开关管的是**看不看得见**（那颗球整个不出现），
      不是"念不念出来"—— 念不念由地图页里说「别念了 / 念给我听」控制。
    名字统一叫「小Y语音助手」，不再写
      「地图页的小Y助手」—— 用户在外面认的是这个叫法。
@@ -808,7 +807,7 @@ el("btn-delete").addEventListener("click", openDelete);
    视角切换（管理员）
    ------------------------------------------------------------
    「当前在哪个视角」由 common.js 在每页加载时写进 localStorage.adminView
-   （admin-home.html / admin.html / admin-feedback.html / admin-lostfound.html
+   （admin-home.html / admin-data.html / admin-feedback.html / admin-lostfound.html
    记 admin，其它页面记 user）。
    不这么记的话，个人页没法知道自己是从哪边点进来的 —— URL 上看不出来。
    ============================================================ */
@@ -886,7 +885,7 @@ function showAccountPurge() {
       <p class="acc-done-elapsed" id="acc-done-elapsed" aria-live="polite">已用时 0 秒…</p>
       <ul class="acc-done-list" id="acc-done-list">
         <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">时间表与课程</span><span class="acc-done-num">…</span></li>
-        <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">情绪对话与情绪测评</span><span class="acc-done-num">…</span></li>
+        <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">情绪陪伴与情绪测评</span><span class="acc-done-num">…</span></li>
         <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">意见反馈与回复</span><span class="acc-done-num">…</span></li>
         <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">AI 记忆（向量库里的片段）</span><span class="acc-done-num">…</span></li>
       </ul>
@@ -930,7 +929,7 @@ function showAccountPurge() {
       // 文字记录是另一张表（mood_notes）：注销时也要逐条报告，不能悄悄删
       { label: "心情记录", tables: ["mood_notes"] },
       { label: "学业规划对话", tables: ["plan_chats"] },
-      { label: "情绪对话与情绪测评", tables: ["chat_sessions", "assessments"] },
+      { label: "情绪陪伴与情绪测评", tables: ["chat_sessions", "assessments"] },
       { label: "意见反馈与回复", tables: ["feedback"] },
       { label: "AI 记忆（向量库里的片段）", vectors: true },
     ];

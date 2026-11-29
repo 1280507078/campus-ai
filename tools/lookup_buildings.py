@@ -6,10 +6,10 @@
       生活类点位（宿舍/食堂/快递等）与 CAMPUS_PLACES 对应。
 
 用法（在项目根目录执行）：
-    python tools/lookup_buildings.py                  # 用默认列表（教学楼 + 生活类点位）
-    python tools/lookup_buildings.py 明德楼 至善楼     # 查你指定的楼名
-    python tools/lookup_buildings.py --city 350100 商德楼   # 指定城市
-    python tools/lookup_buildings.py --places         # 只查生活类点位（宿舍/食堂/快递…）
+    python tools/lookup_buildings.py # 用默认列表（教学楼 + 生活类点位）
+    python tools/lookup_buildings.py 明德楼 至善楼 # 查你指定的楼名
+    python tools/lookup_buildings.py --city 350100 商德楼 # 指定城市
+    python tools/lookup_buildings.py --places # 只查生活类点位（宿舍/食堂/快递…）
 
 要点：
   1. 搜索词会自动加上学校名前缀（默认「阳光学院」），

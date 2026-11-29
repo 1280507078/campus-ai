@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>登录 · 小Y同学</title>
   <meta name="description" content="小Y同学：整学期时间表、AI 学业规划、校园地图导航、情绪陪伴与学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <!-- 与首页同一张校园线稿：卡片居中，正好压在主建筑正前方 -->
@@ -64,7 +64,7 @@
         <h2 class="auth-title" id="auth-title">账号密码登录</h2>
         <p class="auth-sub" id="auth-sub">登录后即可保存课表、情绪记录与常用路线</p>
       <!-- 登录失效 / 账号已注销的常驻说明（由 login.js 按 sessionStorage 填入）。
-           此前两种都只用 toast 一闪而过，用户还没读完就消失；注销是需要解释清楚的状态。
+           两种都只用 toast 一闪而过时，还没读完就消失；注销是需要解释清楚的状态。
 -->
       <div class="auth-notice" id="auth-notice" role="status" hidden></div>
 
@@ -165,10 +165,10 @@
         </div>
 
       </div>
-      <p class="auth-footer"><span class="build-tag">构建 2026-11-26-a</span></p>
+      <p class="auth-footer"><span class="build-tag">构建 2026-11-29-b</span></p>
       <!-- 后端版本：由 /api/ping 自报，登录后自动填充。
-           为什么要显示这个：改完 bug 让用户「重新解压再用」时，用户无从判断
-           自己到底有没有换成新代码 —— 新旧版本从界面上看一模一样。
+           为什么要显示这个：让人「重新解压再用」时，无从判断
+           自己有没有换成新代码 —— 新旧版本从界面上看一模一样。
            把后端自报的构建标记摆在登录页，用户一眼就能确认，不用再靠猜。
 -->
         <p class="backend-build" id="backend-build" hidden></p>
@@ -176,12 +176,12 @@
     </div>
   </main>
 
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/qrcode.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/qrcode.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
-  <script src="js/login.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
+  <script src="js/login.js?v=20261129b"></script>
 </body>
 </html>

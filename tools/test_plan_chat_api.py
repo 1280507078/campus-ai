@@ -14,20 +14,20 @@
    前端的 localStorage 是可以被随手改的（F12 一行代码），
    所以 role 只能是 user/assistant、content 必须是字符串、单条有字数上限、
    trace 只留「工具名 / 成败 / 是否命中 / 一句摘要」。
-   ★ 这条尤其重要：trace 里原本带着工具**原始参数和返回值**，
+   这条尤其重要：trace 里原本带着工具**原始参数和返回值**，
      那些东西可能含课表位置、待办内容，不该被当成日志塞进另一张表。
 
 **3. 12 条上限两端必须一致。**
    前端 `PLAN_CHAT_KEEP`（少存点，localStorage 有配额）与后端
    `MAX_CHAT_MESSAGES`（少存点，别把 SQLite 当对象存储）如果对不上，
    就会出现「刚聊的两句，换个设备打开没了」——而且两边各自看起来都没错。
-   ⚠️ 跨语言，静态检查看不出来，所以在这里比对。
+   跨语言，静态检查看不出来，所以在这里比对。
 
 **4. 注销 / 数据导出必须带上 plan_chats。**
    与待办同一类问题：加了新表，忘了在 auth 的注销循环里加 ——
    结果就是「注销成功，但你的伴学对话还躺在库里」。跨文件，静态看不出来。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ import routers.planner as planner_mod                    # noqa: E402
 def mkuser(client) -> tuple[dict, int]:
     """注册 + 登录，返回（可用的两个头, user_id）。
 
-    ⚠️ 两个头都发：托管网关会改写 Authorization，后端优先读 X-Campus-Token。
+    两个头都发：托管网关会改写 Authorization，后端优先读 X-Campus-Token。
     头字典里不要塞非字符串的自定义键 —— httpx 会把它当请求头发出去并报错。
     """
     u = "pc%d" % random.randint(10000000, 99999999)

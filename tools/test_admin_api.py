@@ -24,8 +24,8 @@
 **5. 情绪档案页与结果页共用同一份画图代码。**
    两份实现迟早对不上（同一个数画成两种样子）。这里钉「只有一个 buildTrendChart」。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
-⚠️ 向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
 """
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ def main() -> int:
           str(getattr(err, "status_code", "")))
     check("拒绝理由是中文、能看懂", err is not None and "个字" in str(err.detail), str(getattr(err, "detail", ""))[:30])
 
-    # ：超长正文在 **schema 层** 就被 `Field(max_length=1000)` 挡住
+    # 超长正文在 **schema 层** 就被 `Field(max_length=1000)` 挡住
     #   （与 orm.Feedback 的列宽 / 前端 maxlength 三处对齐）。SQLite 不校验
     #   VARCHAR 长度，换 MySQL 后超长是 `1406 Data too long` → 500；
     #   在入参层挡住，两种库都返回 422。submit() 里的长度检查保留为第二道闸。
@@ -159,7 +159,23 @@ def main() -> int:
           all(r.content for r in rows) and len(rows) == 2)
 
     print("== 5. 管理端统计 ==")
-    s = stats(db=db)
+    # 这个接口逐数字发 count 时一次 47 条 SQL；管理页 10 秒
+    #   刷新一次，10 个并发就能把 P95 从 21ms 推到 200ms+。聚合后是 18 条。
+    #   这里直接数 SQL：只靠肉眼 review 迟早会退回逐条 count。
+    from sqlalchemy import event as _sa_event
+    _q = {"n": 0}
+
+    def _count_sql(*_a, **_k):
+        _q["n"] += 1
+
+    _bind = db.get_bind()
+    _sa_event.listen(_bind, "before_cursor_execute", _count_sql)
+    try:
+        s = stats(db=db)
+    finally:
+        _sa_event.remove(_bind, "before_cursor_execute", _count_sql)
+    check("★ 统计走聚合查询（≤25 条 SQL；拆分写法是 47 条）",
+          _q["n"] <= 25, f"{_q['n']} 条")
     check("统计返回六组 + daily",
           all(k in s for k in ("users", "courses", "plans", "emotion", "todos", "feedback", "daily")),
           str(list(s.keys()))[:60])
@@ -210,8 +226,8 @@ def main() -> int:
 
     print("== 6.5 看板只认用户数据：管理员自己点出来的不算 ==")
     # 需求：「数据不要识别管理员，识别的是用户的数据」。
-    # 原先只排了「注册用户 / 活跃 / 有课表」，其余（课程条数、伴学对话、待办、反馈
-    # 每日走势）还带着管理员自己点着玩的数据 —— 答辩时那些数字不可信。
+    # 只排「注册用户 / 活跃 / 有课表」时，其余（课程条数、伴学对话、待办、反馈
+    # 每日走势）会带着管理员自己的操作数据 —— 那些数字不可信。
     from models.orm import Todo, Course, PlanChat
 
     base = stats(db=db)
@@ -245,8 +261,8 @@ def main() -> int:
           "plans/assessments 走势应与插入前一致")
 
     print("== 6.6 数据页：只有大屏，反馈是**另一个页面** ==")
-    admin_html = read(FRONTEND / "admin.html")
-    admin_js2 = read(FRONTEND / "js" / "admin.js")
+    admin_html = read(FRONTEND / "admin-data.html")
+    admin_js2 = read(FRONTEND / "js" / "admin-data.js")
     check("★ 数据页只有「数据」这一块（反馈已经搬走）",
           'id="ad-data"' in admin_html and 'id="ad-fb"' not in admin_html)
     check("  反馈逻辑也确实从 admin.js 里摘掉了（不留两份实现）",
@@ -254,11 +270,24 @@ def main() -> int:
     common_js = read(FRONTEND / "js" / "common.js")
     nav_admin = common_js.split("const NAV_ADMIN = `", 1)[-1].split("`;", 1)[0]
     check("★ 管理员顶栏两个入口指向**两个页面**",
-          'href="admin.html"' in nav_admin and 'href="admin-feedback.html"' in nav_admin)
+          'href="admin-data.html"' in nav_admin and 'href="admin-feedback.html"' in nav_admin)
     check("★ 管理员顶栏只有「数据」「反馈」，没有用户那四项",
           not any(x in nav_admin for x in ("index.html", "planner.html",
                                            "emotion-chat.html", "nav.html")),
           nav_admin.replace("\n", " ").strip()[:70])
+    # 管理页名单必须和磁盘上的 admin*.html **完全一致**。
+    #数据页 admin.html -> admin-data.html 改名后，识别用的是
+    #   逐个枚举的正则，没跟上 —— 数据页被当成用户页：顶栏换成用户那四项、
+    #   「← 返回主页」指向用户欢迎页（线上截图才发现）。名单只维护一处，
+    #   这条断言负责在「新增/改名管理页」时立刻变红。
+    _admin_block = common_js.split("const ADMIN_PAGES = [", 1)[-1].split("];", 1)[0]
+    _declared = set(re.findall(r'"(admin[\w-]*\.html)"', _admin_block))
+    _on_disk = {p.name for p in FRONTEND.glob("admin*.html")}
+    check("★ 管理页名单与磁盘上的 admin*.html 完全一致（新增/改名只改一处）",
+          _declared == _on_disk,
+          f"名单 {sorted(_declared)} vs 磁盘 {sorted(_on_disk)}")
+    check("★ 数据页算管理页（漏了它，顶栏和「返回主页」都会变成用户的）",
+          "admin-data.html" in _declared and "isAdminPagePath" in common_js)
     check("★ ECharts 走本地文件（演示机没外网也要能开，不许外链 CDN）",
           "js/vendor/echarts.min.js" in admin_html
           and not re.search(r'<script[^>]+src="https?://', admin_html))
@@ -275,11 +304,22 @@ def main() -> int:
           "data-theme" in admin_js2 and "MutationObserver" in admin_js2
           and "prefers-color-scheme" in admin_js2 and '"storage"' in admin_js2)
 
+    # 数据页叫 admin-data.html，与其它管理页（admin-home / admin-feedback /
+    #   admin-lostfound）同一套命名。
+    #   旧链接（书签、发出去的地址）必须还能用：
+    #   留一个跳板，且**带上 location.search** —— 线上分享链接是 ?sharecode=…，
+    #   丢掉它会被网关挡成 403，跳板就等于没有。
+    _stub = read(FRONTEND / "admin.html")
+    check("★ 老地址 admin.html 留了跳板（旧链接不撞 404）",
+          "admin-data.html" in _stub and "location.replace" in _stub)
+    check("★ 跳板保留查询串（?sharecode=… 丢了会被网关挡成 403）",
+          "location.search" in _stub)
+
     print("== 6.7 管理员登录后落在「数据 + 反馈」，不看用户的欢迎页 ==")
     # 需求：欢迎页 / 今日怎么过 / 三张功能卡「是给用户看的」，
     # 管理员要的是数据 + 反馈。所以登录落地页和首页都要按 is_admin 分流。
     idx_html = read(FRONTEND / "index.html")
-    # ：管理员有了自己的主页 admin-home.html（「账号管理」同轮删除）
+    # 管理员有了自己的主页 admin-home.html（「账号管理」同轮删除）
     check("★ 首页认出管理员就送去 admin-home.html",
           "adminHome" in idx_html and 'location.replace("admin-home.html")' in idx_html)
     check("★ 留了 ?view=user 的口子（否则管理员在用户页点「主页」会被弹回来，死胡同）",
@@ -287,13 +327,13 @@ def main() -> int:
     login_js = read(FRONTEND / "js" / "login.js")
     check("★ 登录成功后管理员直接进自己的主页（不再先闪一下用户首页）",
           'u.is_admin ? "admin-home.html" : "index.html"' in login_js)
-    # 个人页那张"管理后台"卡改成**视角切换**，
-    # 管理页标题条只留一个刷新（"看用户界面"挪到个人页那张卡上）。
+    # 个人页那张"管理后台"卡做**视角切换**，
+    # 管理页标题条只留一个刷新（"看用户界面"在个人页那张卡上）。
     acc_html = read(FRONTEND / "account.html")
     acc_js = read(FRONTEND / "js" / "account.js")
     # 管理员也有自己的 5 步引导，所以「新手引导」入口必须留着（可重看）；
     #   只有「意见反馈」收起来 —— 用户是**收**反馈的那一方。
-    #   「我的」页改成设置行后，引导入口不再是整张卡（没有 card-guide），
+    #   「我的」页是设置行，引导入口不是整张卡（没有 card-guide），
     #   认的是那一行自己（id=btn-replay-guide）；判断的意思没变。
     # 引导那一行**默认可见**（HTML 上不许带 hidden）；反馈那一行由 JS 按身份收起。
     _gi = acc_html.find('id="btn-replay-guide"')
@@ -331,8 +371,8 @@ def main() -> int:
 
     print("== 6.8 反馈页：独立页面，装的是**收到的**反馈 ==")
     # 原句：「把管理员接收反馈放这里，而不是管理员再提交反馈」。
-    # 顶栏「反馈」原先指向 feedback.html（用户提交页），管理员点进去看到的是一张
-    # 「给谁提意见」的表单 —— 完全不是用户要的东西。
+    # 顶栏「反馈」若指向 feedback.html（用户提交页），管理员点进去看到的是一张
+    # 「给谁提意见」的表单 —— 不是管理员要的东西。
     fb_admin_html = read(FRONTEND / "admin-feedback.html")
     fb_admin_js = read(FRONTEND / "js" / "admin-feedback.js")
     check("★ 独立页 admin-feedback.html 存在，且有自己的筛选与列表",
@@ -356,32 +396,31 @@ def main() -> int:
     check("★ 三张入口卡是 <a href>，不是 div + onclick（右键新开 / 读屏链接列表都靠它）",
           ah_html.count('<a class="card feature admin') == 3
           and 'onclick="location.href' not in ah_html)
-    # 用户先问「为什么两个有颜色一个没」、再要「颜色换换，样式统一一下」：
-    # `.card` 在去边框那波里把 border-color 设成 transparent，单靠 `.feature`
-    # 的默认色会被盖掉，所以基础色必须自己显式写一遍；而三张卡**只用一个色**，
-    # 不再分 .todo / .map 各上一色（后台三色并排像来自三个系统）。
+    # 三张卡**只用一个色**，不分 .todo / .map 各上一色（三色并排像来自三个系统）：
+    # `.card` 把 border-color 设成了 transparent，单靠 `.feature` 的默认色会被
+    # 盖掉，所以基础色必须自己显式写一遍。
     check("★ 三张入口卡统一品牌色（不再一卡一色）",
           ".feature.admin { border-top-color: var(--brand); }" in css_txt
           and ".feature.admin.todo" not in css_txt
           and ".feature.admin.map" not in css_txt)
-    check("★ 数字卡写清口径（近 7 天新增**用户** + 每张都有副标题）",
-          "近 7 天新增用户" in ah_html
-          and ah_html.count('class="s-sub"') == 4
-          and "ah-users-sub" in ah_js and "ah-feedback-sub" in ah_js)
+    check("★ 六张运行指标卡各写清口径（每张都有副标题）",
+          "运行质量" in ah_html
+          and ah_html.count('class="s-sub"') == 6
+          and "ah-req-sub" in ah_js and "ah-qc-sub" in ah_js)
     check("★ 待办为 0 时不挂角标（挂个 0 只会让人以为有事）",
           'id="ah-badge-fb"' in ah_html and 'id="ah-badge-lf"' in ah_html
           and "el.hidden = true" in ah_js)
-    # 卡片叫「实时数据 / 用户反馈」；描述里不许出现「答辩」——
+    # 卡片叫「数据看板 / 用户反馈」（与顶栏、页面 h1 同名）；描述里不许出现「答辩」——
     # 这是给学生日常用的，不是给评委看的展板（用户截图圈出了这句话）。
-    check("★ 两张卡叫「实时数据」「用户反馈」，文案不再提答辩",
-          "<h2>实时数据</h2>" in ah_html and "<h2>用户反馈</h2>" in ah_html
+    check("★ 两张卡叫「数据看板」「用户反馈」，文案不再提答辩",
+          "<h2>数据看板</h2>" in ah_html and "<h2>用户反馈</h2>" in ah_html
           and "答辩" not in ah_html)
-    check("  顶栏同步改名（实时数据 / 用户反馈），不是卡片一套、导航另一套",
-          ">实时数据</a>" in read(FRONTEND / "js" / "common.js")
+    check("  顶栏同步改名（数据看板 / 用户反馈），不是卡片一套、导航另一套",
+          ">数据看板</a>" in read(FRONTEND / "js" / "common.js")
           and ">用户反馈</a>" in read(FRONTEND / "js" / "common.js"))
-    check("★ 近 7 天三条趋势直接吃 /admin/stats 的 daily，不另开接口",
+    check("★ 近 24 小时三条趋势吃 /admin/runtime 的 series",
           'id="ah-trend"' in ah_html and ah_html.count('class="ah-spark"') == 3
-          and "s?.daily" in ah_js and "/admin/stats" in ah_js)
+          and "rt?.series" in ah_js and "/admin/runtime" in ah_js)
 
     print("== 7. 静态守卫（跨文件，跑起来看不出来的那些）==")
     main_py = read(BACKEND / "main.py")
@@ -397,7 +436,7 @@ def main() -> int:
 
     auth_py = read(BACKEND / "routers" / "auth.py")
     # 注销清理已抽到 services/user_purge.py：按 ORM 自动发现所有带 user_id 的表，
-    # 所以这里不再逐表点名，改为钉「自动发现 + 逐表复核」这两个机制在。
+    # 所以这里不逐表点名，钉的是「自动发现 + 逐表复核」这两个机制。
     purge_py = read(BACKEND / "services" / "user_purge.py")
     check("注销按 ORM 自动发现带 user_id 的表（新增表不会漏）",
           "Base.registry.mappers" in purge_py
@@ -414,17 +453,17 @@ def main() -> int:
     acc = read(FRONTEND / "account.html")
     check("「我的」页有跳转到反馈页的按钮", 'href="feedback.html"' in acc)
     check("「我的」页有视角切换入口（只有管理员看得到，默认 hidden）",
-          'id="card-view"' in acc and 'hidden' in acc and 'href="admin.html"' in acc)
+          'id="card-view"' in acc and 'hidden' in acc and 'href="admin-data.html"' in acc)
 
-    admin_html = read(FRONTEND / "admin.html")
+    admin_html = read(FRONTEND / "admin-data.html")
     check("管理页有「没有访问权限」兜底块", 'id="ad-denied"' in admin_html)
     check("管理页没有把密码写进页面", "zrc666" not in admin_html)
 
     fb_js = read(FRONTEND / "js" / "feedback.js")
-    admin_js = read(FRONTEND / "js" / "admin.js")
+    admin_js = read(FRONTEND / "js" / "admin-data.js")
     check("反馈页提交走 /feedback（不是直接写库/写假数据）", 'api("/feedback"' in fb_js)
     check("反馈页能拉自己的历史", "/feedback/mine" in fb_js)
-    # ：反馈拆成独立页后，这两条要跟着指到 admin-feedback.*
+    # 反馈拆成独立页后，这两条要跟着指到 admin-feedback.*
     fb_admin_js2 = read(FRONTEND / "js" / "admin-feedback.js")
     fb_admin_html2 = read(FRONTEND / "admin-feedback.html")
     check("反馈页的回复走 PATCH /admin/feedback/{id}", '"/admin/feedback/" + id' in fb_admin_js2)
@@ -433,8 +472,8 @@ def main() -> int:
     check("管理页不写死统计数据（全部来自接口）", 'api("/admin/stats"' in admin_js)
 
     common = read(FRONTEND / "js" / "common.js")
-    # 截取范围按「导航模板结束」切，不按固定字数：原先写死 1400 字
-    #   后来在 renderTopbar 里补了 aria-current 与无障碍注释，窗口就被挤出去了，
+    # 截取范围按「导航模板结束」切，不按固定字数：写死 1400 字时，
+    #   renderTopbar 里补了 aria-current 与无障碍注释之后窗口被挤出，
     #   4 个入口只数到 2 个 —— 断言判的是「有没有第 5 个入口」，不该被注释长短影响。
     nav_block = common.split("function renderTopbar")[1].split('const bar = document.createElement')[0]
     # 用户视角「主页」的 href 是 ${homeHref}（管理视角回后台、用户视角回用户主页），
@@ -452,22 +491,32 @@ def main() -> int:
     stats_src = (BACKEND / "routers" / "admin.py").read_text(encoding="utf-8")
     check("统计里算了心情记录（moods 组）", '"moods"' in stats_src and "Mood" in stats_src)
     check("情绪均值只收有 depression 的记录（SCL-90 不再当 0 分）",
-          "phq_recent" in stats_src and 'if "depression" in (r.result or {})' in stats_src)
+          "phq_recent" in stats_src and '"depression" in (r or {})' in stats_src)
     check("纵轴满分按记录里的 max 推，不写死", "emo_max" in stats_src and '"maxScore"' in stats_src)
     check("各量表次数分布（byScale）", '"byScale"' in stats_src and "SCALE_LABELS" in stats_src)
     check("记心情也算「活跃」（否则只用日历的人永远不算活跃）",
-          "active |= _users_of(db, Mood" in stats_src)
+          "Mood, Mood.created_at" in stats_src and "union_all" in stats_src)
+    # 失物招领 才补进看板：审核队列和「待回复反馈」是同一类事，
+    #   漏了它，看板上就唯独缺"有东西等人审"这件事。
+    # 三档（待审 / 板上在找 / 已解决）必须能相加，饼心才敢写总数。
+    check("心情文字也计数（moods.notes，不和打卡混在一起）",
+          "notes_total" in stats_src and '"notes"' in stats_src)
+    check("失物招领进看板（lostfound 组，三档能相加）",
+          '"lostfound"' in stats_src and "lf_pending" in stats_src
+          and '"onBoard"' in stats_src and "lf_approved_closed" in stats_src)
 
-    admin_html = (ROOT / "frontend" / "admin.html").read_text(encoding="utf-8")
-    admin_js = (ROOT / "frontend" / "js" / "admin.js").read_text(encoding="utf-8")
-    # 先剥 HTML 注释：注释里会解释「原来写死满分 12」，直接查会误判
+    admin_html = (ROOT / "frontend" / "admin-data.html").read_text(encoding="utf-8")
+    admin_js = (ROOT / "frontend" / "js" / "admin-data.js").read_text(encoding="utf-8")
+    # 先剥 HTML 注释：注释里会解释「满分 12」这件事，直接查会误判
     admin_visible = re.sub(r"<!--[\s\S]*?-->", "", admin_html)
     check("大屏标题不再写死「满分 12」", "满分 12" not in admin_visible)
     check("大屏有「测评类型分布」图", 'id="ch-scales"' in admin_html)
-    # 「心情打卡」是日历上点过的表情；「心情记录」是后来加的文字（mood_notes）
+    # 「心情打卡」是日历上点过的表情；「心情记录」是文字（mood_notes）
     check("KPI 里有「心情打卡」", '"心情打卡"' in admin_js)
     check("情绪图纵轴跟 maxScore 走", "Number(e.maxScore) || 27" in admin_js)
     check("测评类型分布画成横条（量表名是长中文）", "function drawScales" in admin_js)
+    check("大屏有「失物招领状态」图卡", 'id="ch-lost"' in admin_html)
+    check("KPI 里有「失物招领」", '"失物招领"' in admin_js and "function drawLost" in admin_js)
 
     db.close()
     try:

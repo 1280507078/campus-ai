@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>数据看板 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
+</head>
+<body>
+  <!--    管理员的两件事拆成两个页面：
+        admin-data.html 数据（ECharts 大屏） ← 本页
+        admin-feedback.html 反馈（收到的反馈 + 回复）
+      两块挤在一页里（大屏在上、列表在下）会又高又杂，也不好单独把某一页发给别人看。
+      顶栏由 common.js 的 renderTopbar("admin") 注入（NAV_ADMIN）：
+      主页 / 数据 / 反馈 / 失物招领。
+-->
+  <main id="main" class="container adm">
+    <header class="adm-head">
+      <div class="adm-head-main">
+        <h1 class="adm-title">数据看板</h1>
+        <p class="adm-sub">全站用户数据 · 每 10 秒自动刷新 · 口径不含管理员账号</p>
+      </div>
+      <div class="adm-head-actions">
+        <span class="adm-live" id="adm-live" data-state="wait">
+          <i class="adm-dot" aria-hidden="true"></i>
+          <span id="adm-live-text">连接中…</span>
+        </span>
+        <button class="btn ghost sm" id="ad-refresh" type="button">
+          <span class="h-ico" data-icon="compass" data-icon-size="15"></span> 立即刷新
+        </button>
+
+      </div>
+    </header>
+
+    <!-- 非管理员 / 未登录时只显示这一块，数据与反馈区一律不渲染 -->
+    <!-- 会话失效横幅：账号被注销 / token 过期时压在数据上面，
+         不把已经看到的数字一把抹掉（用户往往正想看「删完之后还剩什么」）。 -->
+    <div class="adm-auth-lost" id="ad-auth-lost" role="status" hidden>
+      <span class="aal-ico" aria-hidden="true">!</span>
+      <span class="aal-body">
+        <b class="aal-title">登录已失效</b>
+        <span class="aal-text">请重新登录后再看数据。</span>
+      </span>
+      <a class="btn sm" href="login.html">重新登录</a>
+    </div>
+
+    <div class="card" id="ad-denied" hidden>
+      <h2 class="acc-title" id="ad-denied-title">没有访问权限</h2>
+      <p class="muted acc-note-top" id="ad-denied-msg">
+        这个页面只有管理员账号可以打开。
+      </p>
+      <div class="row" style="gap:10px; flex-wrap:wrap;">
+        <a class="btn ghost sm" href="account.html" id="ad-denied-back">回到我的</a>
+        <a class="btn sm" href="login.html" id="ad-denied-login" hidden>重新登录</a>
+      </div>
+    </div>
+
+    <div id="ad-body" hidden>
+      <!-- ================= 一、数据 ================= -->
+      <section class="adm-block" id="ad-data">
+        <h2 class="adm-block-title">
+          <span class="h-ico" data-icon="target" data-icon-size="18"></span>数据
+        </h2>
+
+        <div class="adm-kpis" id="ad-kpis"></div>
+
+        <div class="adm-grid">
+          <!-- data-guide：首次引导「趋势与分布」那一步要框住整张卡（不只是画布） -->
+          <figure class="adm-card adm-span2" data-guide="admin-trend">
+            <figcaption class="adm-cap">近 7 天走势</figcaption>
+            <div class="adm-chart" id="ch-daily"></div>
+          </figure>
+          <figure class="adm-card">
+            <figcaption class="adm-cap">反馈类型分布</figcaption>
+            <div class="adm-chart" id="ch-fbkind"></div>
+          </figure>
+          <figure class="adm-card">
+            <figcaption class="adm-cap">用户构成</figcaption>
+            <div class="adm-chart" id="ch-users"></div>
+          </figure>
+          <figure class="adm-card">
+            <figcaption class="adm-cap">待办完成率</figcaption>
+            <div class="adm-chart" id="ch-todo"></div>
+          </figure>
+          <!-- 失物招领：审核队列要和「待回复反馈」一起看，别漏了这一件事 -->
+          <figure class="adm-card">
+            <figcaption class="adm-cap">失物招领状态</figcaption>
+            <div class="adm-chart" id="ch-lost"></div>
+          </figure>
+          <figure class="adm-card">
+            <!-- 满分不能写死：精简版是 27（16 题），8 题版是 12。
+                 标题里写「满分 12」时，完整版这句话就是错的。
+-->
+            <figcaption class="adm-cap">情绪状态（近 30 天均值）</figcaption>
+            <div class="adm-chart" id="ch-emotion"></div>
+          </figure>
+          <!-- 五种测评各做了几次：答辩会问「真的有人用完整版吗」
+               这张**必须紧跟在情绪卡后面占 2 列**：整行（span3）会把上一行
+                 剩下的一格空着，页面上就是一块白 —— 用户指着那块空白
+                 说「把下面这个放上去一起，要不然空着」。1 + 2 = 3，正好填满。
+-->
+          <figure class="adm-card adm-span2">
+            <figcaption class="adm-cap">测评类型分布（累计）</figcaption>
+            <div class="adm-chart" id="ch-scales"></div>
+          </figure>
+        </div>
+
+        <p class="adm-note" id="ad-generated"></p>
+      </section>
+
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
+  <!-- ECharts 用**本地文件**，不走 CDN：演示机常常没外网，走 CDN 会白屏
+-->
+  <script src="js/vendor/echarts.min.js?v=20261129b"></script>
+  <script src="js/admin-data.js?v=20261129b"></script>
+</body>
+</html>

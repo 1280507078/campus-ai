@@ -18,11 +18,13 @@ import asyncio
 import os
 import socket
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -30,9 +32,9 @@ from routers import (auth, planner, emotion, map_weather, canteen, todo,
                      feedback, admin, lostfound)
 
 # ---- 日志配置 ----
-# 原先整个项目没有 basicConfig，导致各模块里已经写好的 logger.info / logger.warning
-# **一条都打不出来**（默认 root logger 等级是 WARNING，且没配 handler）。
-# 结果是「AI 识别失败」这类问题发生时后端一片安静，只能靠前端猜，非常难排查。
+# 各模块用 logger.info / logger.warning 记录问题，必须在这里配一次 basicConfig；
+# 不配时 root logger 等级是 WARNING 且没有 handler，这些日志一条都不会输出，
+# 「AI 识别失败」这类问题在后端没有痕迹，只能从前端猜。
 #
 # 这里统一开 INFO。刻意**不加 force=True**：uvicorn 自己也会配 logging，
 # force=True 会把它的 handler 一起冲掉，反而让访问日志消失。
@@ -44,6 +46,21 @@ logging.basicConfig(
 )
 # httpx 每次请求打一行 INFO，会把识别过程的关键日志淹掉，压到 WARNING
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# 每行日志带上请求 id：拿着响应头里的 X-Request-Id，能在日志里找到同一条请求的
+# 全部输出。只改应用自己的 handler，不动 uvicorn 的访问日志格式。
+try:
+    from services import trace as _trace
+
+    _fmt = logging.Formatter(
+        "%(asctime)s [%(levelname)s] [%(rid)s] %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    for _h in logging.getLogger().handlers:
+        _h.addFilter(_trace.LogFilter())
+        _h.setFormatter(_fmt)
+except Exception as _e:                          # noqa: BLE001 —— 日志格式失败不阻断启动
+    print(f"[提示] 日志未启用请求 id：{type(_e).__name__}: {_e}", file=sys.stderr)
 
 # backend/ 的绝对路径；frontend/ 与它同级
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -61,7 +78,7 @@ def _api_port() -> int:
       · CAMPUS_API_PORT 是**本项目自己**的覆盖手段，由 start-windows.bat 在
         8000 被占用时写入。它排第一，本机「双击即用」的行为就一个字都不会变。
 
-      · PORT 是**云平台 / 容器沙箱的通用约定**（新增，2026-10-14 build o）。
+      · PORT 是**云平台 / 容器沙箱的通用约定**（新增，build o）。
         这类环境里 CAMPUS_API_PORT 根本不存在，所以走不到第一条，正好落到
         这里。不认它的后果不是「端口差一点」而是**致命**：服务会听在一个
         平台没开放的口子上，外部一律连不上，整站打不开 —— 而本机怎么试都
@@ -79,19 +96,19 @@ def _api_port() -> int:
 async def _warm_docs() -> None:
     """启动自检：学校文档语料没进向量库就补进去。
 
-    ★★★ 为什么必须有这一步：
-      语料导入原本是个**手工**命令（`cd backend && python -m services.rag_docs`）。
-      于是换一台机器、或者换一个 Qdrant 实例部署时，集合是空的 ——
+    为什么必须有这一步：
+      语料导入若是**手工**命令（`cd backend && python -m services.rag_docs`），
+      换一台机器或换一个 Qdrant 实例部署时集合就是空的 ——
       而系统**不会报任何错**：检索返回空 → 走「手册里没写」的拒答口径 →
-      学生看到「手册里没写」，运维看到「一切正常」。
-      这种错比直接崩掉难查一百倍（崩了至少知道要看日志），所以改成启动自检。
+      学生看到「手册里没写」，运维看到「一切正常」，比直接崩掉更难查。
+      放进启动流程自检，空集合当场补录。
 
-    ★ 为什么放后台任务、不用 await：
+    为什么放后台任务、不用 await：
       `ingest()` 要调 embedding，47 篇 175 块要十几秒。启动时 await 它，
       健康检查（Dockerfile 里 30 秒一次）会连着超时，容器被判不健康。
       放后台先能服务，导完自然会好。
 
-    ★ 判据是「集合为空 **或** 语料指纹变了」：
+    判据是「集合为空 **或** 语料指纹变了」：
       只判空的话，语料新增了文档但集合非空时，新文档永远进不去库。
     """
     from services import qdrant as Q
@@ -189,16 +206,56 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 静态资源压缩。
+#
+# 为什么需要：style.css 一份 386 KB、common.js 121 KB、nav.js 122 KB，
+#   每个页面都要下载这几样（本地没有构建链、也就没有压缩产物）。校园网/手机
+#   流量下这是首屏最大的一笔开销，而它们压缩后大约只剩 1/7。
+# 为什么放 GZipMiddleware 而不是预压缩文件：零构建是硬约束（不引入打包器），
+#   中间件在进程内做，部署到任何环境都生效；StaticFiles 照样带 ETag，
+#   回头客走 304，不会每次重压。
+# SSE 不会被压：Starlette 默认排除 text/event-stream
+#   （DEFAULT_EXCLUDED_CONTENT_TYPES），情绪对话/计划流式照旧逐段到达。
+#   compresslevel 用 6 不用 9：9 对 CSS 只多省几个百分点，CPU 却翻倍。
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+
 
 # 基础安全响应头。
 # 用 SAMEORIGIN 而不是 DENY：部分预览环境会把站点嵌在同源 iframe 中，
 # DENY 会使页面无法显示。
 @app.middleware("http")
 async def _security_headers(request, call_next):
-    resp = await call_next(request)
+    from services import metrics, trace
+
+    # 单请求追踪：外部传了就沿用（网关/前端可以带），没有就本地生成。
+    #   放在最外层：后面任何一条日志都能靠 %(rid)s 串起来。
+    rid = trace.accept(request.headers.get("X-Request-Id"))
+    token = trace.set_id(rid)
+    t0 = time.perf_counter()
+    try:
+        resp = await call_next(request)
+    except Exception:
+        trace.reset(token)
+        raise
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers["X-Request-Id"] = rid
+    # 运行质量：只记 /api/* 的业务请求（探针 /api/ping 不计入，否则监控自己
+    # 就成了最大流量来源）。计时到「响应头就绪」为止 —— 流式接口另有首字埋点。
+    path = request.url.path
+    if path.startswith("/api/") and path != "/api/ping":
+        try:
+            ms = (time.perf_counter() - t0) * 1000
+            metrics.record_request(ms, resp.status_code)
+            # 慢请求留样本。流式接口不进来：它们本来就要几十秒，
+            #   首字延迟已由 ttft 单独度量，混在一起会把列表刷满。
+            if ms >= metrics.SLOW_MS and not path.endswith("/stream"):
+                metrics.record_slow(request.method, path, ms,
+                                    resp.status_code, rid)
+        except Exception: # noqa: BLE001 指标不能影响业务
+            pass
+    trace.reset(token)
     return resp
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
@@ -223,10 +280,9 @@ app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 
 # ---- 构建标记：只从「一个地方」读，不再硬编码 ----
 #
-# 为什么要这么绕：原先构建号是**硬编码在这个文件里**的字符串，同时包里还有一个
-# 构建标记文件，启动脚本也会把它印在横幅上。于是同一件事有两个来源，打包时改了
-# 一个忘了另一个，就会出现「横幅说 h、接口说 g」—— 而构建号的全部意义就是
-# **判断到底跑的哪份代码**，它自己都对不上就毫无意义了。
+# 构建号以 `backend/build.txt` 为唯一来源。写在代码里会与包内的构建标记、
+# 启动横幅形成多个来源，打包时改一个忘一个，就会出现「横幅说 h、接口说 g」；
+# 构建号的意义是判断实际运行的哪份代码，自身必须一致。
 #
 # 为什么不用 .package_marker：那个文件是**另一个用途**，由 database.py 在每次
 #    启动时用「核心源码最新 mtime」**自动覆写**，用来检测「换了新包」并清库。
@@ -234,7 +290,7 @@ app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 #    手写的 "-h" 启动后被覆写成时间戳 "1790492747"）。
 #    所以展示用的版本号另放一个文件：build.txt，只由打包脚本写。
 #
-# 读不到时给一个显眼的 UNKNOWN，而不是悄悄回落到旧号 —— 宁可显眼地报未知，
+# 读不到时给一个显眼的 UNKNOWN，而不是悄悄回落到旧号 —— 优先显眼地报未知，
 # 也不要给出一个「看起来正常但可能是错的」版本号。
 def _build_tag() -> str:
     build = Path(__file__).resolve().parent / "build.txt"
@@ -270,9 +326,9 @@ def root():
 def ping():
     """前端的「找后端」探针：无需登录、必定 200。
 
-    以前前端用 /api/auth/me 探测，未登录时返回 401，浏览器控制台会留一条红色
-    报错（虽然功能正常，但演示时容易被误认为出错）。改用这个公开端点后，
-    探测既准确又干净。静态文件服务器不会有 /api/ping，仍能区分前后端。
+    未登录探测不应走需要鉴权的端点：返回 401 会让浏览器控制台留下红色报错，
+    功能正常却容易被误认为出错。这个公开端点只回 200，探测干净；
+    静态文件服务器没有 /api/ping，仍能区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
     新旧代码从外部**看不出区别**：用户反馈「表格还是不能识别」时，
@@ -285,7 +341,7 @@ def ping():
         "port": _api_port(),
         # 构建标记：与前端 login.html 页脚的「构建 20xx-xx-xx-x」对齐
         "build": _build_tag(),
-        # 后端具备的关键能力，用来区分新旧版本（老版本没有这些键）
+        # 后端具备的关键能力，前端据此判断后端是否缺少这些接口
         "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks",
                      # 反馈通道 + 管理后台（统计/回复）
                      "feedback", "admin-stats"],

@@ -2,8 +2,8 @@
 """发信自检：确认 backend/.env 里的 SMTP 能不能真的把邮件发出去。
 
 跑法：
-    python tools/check_mail.py                  # 只看配置填全了没有，不连网
-    python tools/check_mail.py you@example.com  # 真发一封测试邮件到该地址
+    python tools/check_mail.py # 只看配置填全了没有，不连网
+    python tools/check_mail.py you@example.com # 真发一封测试邮件到该地址
 
 ## 为什么需要这个脚本
 

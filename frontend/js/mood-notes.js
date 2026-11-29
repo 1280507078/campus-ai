@@ -72,7 +72,7 @@ function mnoteStashDraft(day) {
 function mnoteAutoGrow() {
   const ta = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("mnote-text"));
   if (!ta) return;
-  /* ：MIN 从 168 收到 112 —— 168 是 6 行（28px 行距）+ 内边距，
+  /* MIN 从 168 收到 112 —— 168 是 6 行（28px 行距）+ 内边距，
      空框就有 182px 高，占掉小半屏，用户反馈「太长」。112 = 恰好 4 行，
      随手记两句够用；内容多了仍然自动长到 MAX。
 */
@@ -201,7 +201,7 @@ async function mnoteLoad() {
     mnoteFetched = new Set(Object.keys(map));
     mnoteIndexed = true;
   } catch (e) {
-    // 读不到就保持空列表，但要说清是"没取到"而不是"你没写过"
+    // 读不到就保持空列表，但要说清是"没取到"而不是"用户没写过"
     err = "记录没取到，刷新一下试试：" + (/** @type {Error} */ (e).message || "");
   }
   mnotePaintCount();

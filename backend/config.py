@@ -27,6 +27,22 @@ class Settings(BaseSettings):
     # 想要更准可在 .env 覆盖成 glm-4v / glm-4v-plus（按量计费）。
     GLM_VISION_MODEL: str = "glm-4v-flash"
 
+    # ===== Embedding（向量化：文档检索 + 情绪长期记忆）=====
+    # 为什么单独拎出来：对话可以一直用免费档（glm-4-flash），但**向量化没有免费档**，
+    #   智谱的 embedding-2/3 按 token 计费，余额一归零，整条检索链路就哑了
+    #   （日志刷 429 / 1113「余额不足或无可用资源包」），而对话完全正常，
+    #   很容易被误判成"代码坏了"。所以这里允许整体换一家。
+    #
+    # 换服务商必须同时改 EMBED_DIM，并**重建 Qdrant 的两个集合**：
+    #   集合的维度是建的时候定死的，旧集合与新模型对不上，写入会整批跳过
+    #   （日志：文档块向量维度不符）。当前线上用的就是硅基流动 bge-m3（1024 维）。
+    #
+    # 三个都留空 = 保持老行为：走智谱，embedding-3（2048）失败再退 embedding-2（1024）。
+    EMBED_BASE_URL: str = ""                    # 例：https://api.siliconflow.cn/v1/
+    EMBED_API_KEY: str = ""                     # 留空 = 复用 GLM_API_KEY
+    EMBED_MODEL: str = ""                       # 例：BAAI/bge-m3
+    EMBED_DIM: int = 2048                       # 必须等于 EMBED_MODEL 的输出维度
+
     # ===== Qdrant Cloud（情绪陪伴长期记忆检索）=====
     QDRANT_URL: str = ""                        # TODO: 填入 Qdrant Cloud 地址
     QDRANT_API_KEY: str = ""                    # TODO: 填入 Qdrant Cloud Key
@@ -55,7 +71,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 天
 
     # ===== 管理员账号（首次启动自动创建）=====
-    # 只用来进 admin.html / /api/admin/*：看全站统计、看用户反馈。
+    # 只用来进 admin-data.html / /api/admin/*：看全站统计、看用户反馈。
     # 这是**默认值**，正式对外时请改 .env：
     #       ADMIN_USERNAME=...
     #       ADMIN_PASSWORD=...
@@ -74,21 +90,20 @@ class Settings(BaseSettings):
     DEMO_PASSWORD: str = "demo123456"
 
     # ===== 发信：找回密码的验证码 =====
-    # 用户要求「弄好邮箱就可以直接用邮箱了，把演示模式去掉」。
-    #   原先没配 SMTP 时还有个 EMAIL_CODE_DEBUG=1 的演示模式（验证码直接回给
-    #   页面）。现在**只有一条路**：填了这四项就真发，没填就 503 明说没配。
-    #   为什么要去掉：演示模式一旦留在代码里，部署时忘了关就等于把任意账号的
-    #   验证码公开发给任何能访问页面的人 —— 这个风险不该靠"记得关开关"来防。
+    # 只有一条路：填了这四项就真发，没填就 503 明说没配。
+    #   不提供「开发模式」（把验证码直接回给页面）：那种开关一旦在部署时忘了关，
+    #   等于把任意账号的验证码公开发给任何能访问页面的人 —— 这个风险不该靠
+    #   "记得关开关"来防。
     # QQ 邮箱举例（设置 → 账户 → 开启 SMTP → 生成授权码，不是登录密码）：
-    #   SMTP_HOST=smtp.qq.com  SMTP_PORT=465  SMTP_USER=you@qq.com  SMTP_PASS=授权码
+    #   SMTP_HOST=smtp.qq.com SMTP_PORT=465 SMTP_USER=you@qq.com SMTP_PASS=授权码
     # 163 邮箱：smtp.163.com，同样要授权码（不是网页登录密码）。
     SMTP_HOST: str = ""
     SMTP_PORT: int = 465
     SMTP_USER: str = ""
     SMTP_PASS: str = ""
-    SMTP_FROM: str = ""            # 留空 = 用 SMTP_USER
+    SMTP_FROM: str = "" # 留空 = 用 SMTP_USER
     SMTP_FROM_NAME: str = "小Y同学"
-    EMAIL_CODE_TTL_MIN: int = 10   # 验证码有效期（分钟）
+    EMAIL_CODE_TTL_MIN: int = 10 # 验证码有效期（分钟）
 
     # ===== 演示内容 =====
     # 全新库（第一次启动）要不要自动写一份示例数据：待办 / 心情 / 失物招领 /
@@ -193,7 +208,7 @@ def _ensure_secret_key() -> None:
         except OSError:
             pass
         log.warning("SECRET_KEY 还是默认值，已生成随机密钥并写回 .env")
-    except OSError as e:                       # 只读盘 / 权限不足
+    except OSError as e: # 只读盘 / 权限不足
         log.warning("SECRET_KEY 是默认值且写不进 .env（%s），本次运行改用随机密钥；"
                     "重启后旧登录会失效", e)
     # 无论有没有写成功，本次进程都用这个值

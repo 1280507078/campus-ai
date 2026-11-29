@@ -7,7 +7,7 @@
  心情是「我觉得今天怎么样」，测评是「量表分数怎么变」，混在一页会被读成同一件事。
 
  ## 数据
-   GET /emotion/moods?days=400   一次取够，翻月只在本地重绘（见 mood-calendar.js）
+   GET /emotion/moods?days=400 一次取够，翻月只在本地重绘（见 mood-calendar.js）
  渲染逻辑全在 `mood-calendar.js`，这里只负责「进来、验登录、拉数据」。
 */
 

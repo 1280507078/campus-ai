@@ -13,7 +13,7 @@ class User(Base):
     hashed_password = Column(String(128), nullable=False)
     nickname = Column(String(64), default="")
     # 管理员标记。**不是**「权限等级」那一套：只有 0/1，用来决定能不能进
-    # /api/admin/* 与 admin.html。默认 False，普通注册永远是普通用户 ——
+    # /api/admin/* 与 admin-data.html。默认 False，普通注册永远是普通用户 ——
     # 页面上也没有任何「把自己变成管理员」的入口，只能由 seed_admin 在
     # 启动时按配置创建（否则谁都能提权）。
     is_admin = Column(Boolean, default=False, nullable=False, server_default="0")
@@ -51,20 +51,20 @@ class User(Base):
 class EmailCode(Base):
     """找回密码的邮箱验证码（一次一用、十分钟过期、错五次作废）。
 
-    ★ 只存**哈希**：库里是 ` sha256(盐 + 明文码)`。虽然 6 位数字离线穷举很快，
+    只存**哈希**：库里是 ` sha256(盐 + 明文码)`。虽然 6 位数字离线穷举很快，
       但验证码十分钟就过期、且错了五次直接作废，真正的闸门在接口的试错计数上；
       存哈希的意义是「拿到库文件也读不出别人正在用的码」。
-    ★ 带 user_id 因此注销会被 services/user_purge 自动扫到 —— 邮箱是个人信息，
+    带 user_id 因此注销会被 services/user_purge 自动扫到 —— 邮箱是个人信息，
       账号注销后不该在库里留一条孤儿。
-    ★ 换邮箱 / 重新发码时把旧码 `used_at` 置上（作废），不做物理删除：
+    换邮箱 / 重新发码时把旧码 `used_at` 置上（作废），不做物理删除：
       出问题时能看出"这个账号在什么时候申请过几次码"。
     """
     __tablename__ = "email_codes"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
                      index=True, nullable=False)
-    email = Column(String(128), index=True, default="")   # 发送时用的地址（留档）
-    purpose = Column(String(16), default="reset")         # reset（将来可扩 register）
+    email = Column(String(128), index=True, default="") # 发送时用的地址（留档）
+    purpose = Column(String(16), default="reset") # reset（将来可扩 register）
     code_hash = Column(String(64), nullable=False)
     salt = Column(String(32), nullable=False)
     expires_at = Column(DateTime, nullable=False)
@@ -85,16 +85,16 @@ class TimeSlot(Base):
     """
     __tablename__ = "time_slots"
     id = Column(Integer, primary_key=True, index=True)
-    order_no = Column(Integer, unique=True, nullable=False)   # 排序序号 1..N
-    label = Column(String(32), nullable=False)                # 显示名，如 "第一节" / "07:00"
-    start_time = Column(Time, nullable=False)                 # 基准开始时间（南区）
-    end_time = Column(Time, nullable=False)                   # 基准结束时间（南区）
-    period_type = Column(String(16), default="hour")          # hour / class
-    region = Column(String(8), default="both")                # both / south / north（南北区作息不同）
-    start_south = Column(String(8), default="")               # 南区开始 "08:10"（空=同基准）
-    end_south = Column(String(8), default="")                 # 南区结束
-    start_north = Column(String(8), default="")               # 北区开始（空=同基准）
-    end_north = Column(String(8), default="")                 # 北区结束
+    order_no = Column(Integer, unique=True, nullable=False) # 排序序号 1..N
+    label = Column(String(32), nullable=False) # 显示名，如 "第一节" / "07:00"
+    start_time = Column(Time, nullable=False) # 基准开始时间（南区）
+    end_time = Column(Time, nullable=False) # 基准结束时间（南区）
+    period_type = Column(String(16), default="hour") # hour / class
+    region = Column(String(8), default="both") # both / south / north（南北区作息不同）
+    start_south = Column(String(8), default="") # 南区开始 "08:10"（空=同基准）
+    end_south = Column(String(8), default="") # 南区结束
+    start_north = Column(String(8), default="") # 北区开始（空=同基准）
+    end_north = Column(String(8), default="") # 北区结束
 
 
 class Course(Base):
@@ -108,15 +108,15 @@ class Course(Base):
     __tablename__ = "courses"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
-    date = Column(String(10), index=True, nullable=False)   # ""
-    type = Column(String(8), default="course")              # course / activity
-    slot_order = Column(Integer, index=True, default=0)     # 对应 time_slots.order_no；活动可为 0
-    start_time = Column(String(8), default="")              # "08:10"
-    end_time = Column(String(8), default="")                # "08:55"
+    date = Column(String(10), index=True, nullable=False) # ""
+    type = Column(String(8), default="course") # course / activity
+    slot_order = Column(Integer, index=True, default=0) # 对应 time_slots.order_no；活动可为 0
+    start_time = Column(String(8), default="") # "08:10"
+    end_time = Column(String(8), default="") # "08:55"
     name = Column(String(64), nullable=False)
     teacher = Column(String(32), default="")
-    location = Column(String(64), default="")               # 教室，如 "博文楼-301"
-    building = Column(String(32), default="")               # 教学楼，如 "博文楼"
+    location = Column(String(64), default="") # 教室，如 "博文楼-301"
+    building = Column(String(32), default="") # 教学楼，如 "博文楼"
     # 上课周次（**原始中文串**，如 "2-3,6-8周(全部) 19周(全部)"）。
     #
     # 为什么存原始串而不是解析后的数组：
@@ -129,7 +129,7 @@ class Course(Base):
     # 经纬度保留（导航用），但表单不再让用户手填，由教学楼自动查表赋值
     lng = Column(String(24), default="")
     lat = Column(String(24), default="")
-    day = Column(Integer, nullable=True)                    # 旧字段，仅兼容历史数据，新代码不再写
+    day = Column(Integer, nullable=True) # 旧字段，仅兼容历史数据，新代码不再写
     created_at = Column(DateTime, default=datetime.utcnow)
 
     owner = relationship("User", back_populates="courses")
@@ -160,7 +160,7 @@ class Assessment(Base):
 class Mood(Base):
     """心情记录：用户在心情日历上**自己点的那一个心情**。
 
-    ⚠️ 和 Assessment（测评问卷）是**两件事**，不要合并：
+    和 Assessment（测评问卷）是**两件事**，不要合并：
        - Assessment 是 8 道题的分数（抑郁 / 焦虑两个维度），是量表；
        - Mood 只是一个心情标签（开心 / 平静 / 难过 …），是用户的主观选择。
     把两者塞一张表里，就会出现「没做问卷就没法记录心情」，
@@ -187,7 +187,7 @@ class Mood(Base):
 class MoodNote(Base):
     """心情记录：某一天写下的一段话（"今天为什么这样、后来怎么变的"）。
 
-    ⚠️ 与 Mood 分开存，别合并成一张表：
+    与 Mood 分开存，别合并成一张表：
       · Mood 是日历上的一个脸，一天一条、必须从固定集合里选；
       · MoodNote 是「想写就写」的补充，可以只写字不选脸。
     合成一张会出现「没点心情就不能写字」—— 而心情糟的时候，
@@ -228,9 +228,9 @@ class Canteen(Base):
     id = Column(Integer, primary_key=True, index=True)
     key = Column(String(32), unique=True, index=True, nullable=False)
     name = Column(String(32), nullable=False)
-    short = Column(String(16), default="")            # 缩略名，如「东区」
-    floors = Column(Integer, default=1)               # 楼层数；1 = 不分层
-    order_no = Column(Integer, default=0)             # 展示顺序
+    short = Column(String(16), default="") # 缩略名，如「东区」
+    floors = Column(Integer, default=1) # 楼层数；1 = 不分层
+    order_no = Column(Integer, default=0) # 展示顺序
     note = Column(String(128), default="")
 
     stalls = relationship("Stall", back_populates="canteen",
@@ -251,9 +251,9 @@ class Stall(Base):
                         index=True, nullable=False)
     floor = Column(Integer, default=1)
     name = Column(String(64), nullable=False)
-    hours = Column(String(64), default="")            # "10:30-13:30,16:30-19:30"
-    price = Column(Integer, nullable=True)            # 人均（元）；None = 未采集
-    signature = Column(String(64), default="")        # 招牌菜，逗号分隔
+    hours = Column(String(64), default="") # "10:30-13:30,16:30-19:30"
+    price = Column(Integer, nullable=True) # 人均（元）；None = 未采集
+    signature = Column(String(64), default="") # 招牌菜，逗号分隔
     photo = Column(String(160), default="")
     note = Column(String(128), default="")
     order_no = Column(Integer, default=0)
@@ -264,7 +264,7 @@ class Stall(Base):
 class Todo(Base):
     """待办：**没有时间点的**一件事。
 
-    ★★★ 与 courses 里 `activity` 的分工（本模块最重要的一条设计约束）：
+    与 courses 里 `activity` 的分工（本模块最重要的一条设计约束）：
 
         · activity（时间表里的活动）**必须占一个节次** —— 它回答的是
           「什么时候做什么」；
@@ -273,7 +273,7 @@ class Todo(Base):
     两者不是两套并列的数据，而是**同一条链**：待办一旦定了时间，就
     「放进时间表」变成一条 activity，这里用 `course_id` 记住那次转化。
 
-    ⚠️ **不要把待办做成另一套日程**（给它加节次、让它出现在课表网格里）。
+    **不要把待办做成另一套日程**（给它加节次、让它出现在课表网格里）。
     那样产品里就会出现两个「能放非课程安排」的地方，用户第一步就不知道该往哪放，
     而费力做的「放进时间表」也失去了意义。
     """
@@ -283,10 +283,10 @@ class Todo(Base):
                      index=True, nullable=False)
     title = Column(String(128), nullable=False)
     note = Column(String(500), default="")
-    # 截止日期（可空）。⚠️ 只用于**显示和排序**，不做倒计时、不做逾期红字 ——
+    # 截止日期（可空）。只用于**显示和排序**，不做倒计时、不做逾期红字 ——
     # 那会和情绪陪伴的定位直接打架（一边说「没做完也别太怪自己」，
     # 一边把没做完的事标红）。见 tools/test_todo.mjs 的反向守卫。
-    due_date = Column(String(10), default="")          # ""，空 = 没有截止
+    due_date = Column(String(10), default="") # ""，空 = 没有截止
     done = Column(Boolean, default=False, nullable=False)
     done_at = Column(DateTime, nullable=True)
     # 这条是谁建的："user"（手填）/"agent"（AI 从一句话里抽出来的）。
@@ -304,26 +304,26 @@ class Todo(Base):
 class PlanChat(Base):
     """学业规划的对话记录（一人一条，整体覆盖写）。
 
-    ★ 为什么单独一张表，不复用 `ChatSession`：
+    为什么单独一张表，不复用 `ChatSession`：
       ChatSession 是**情绪陪伴**的会话（按会话分组、与向量记忆配套），
       这里存的是伴学页一屏聊天记录的**快照**，结构完全不同。
       混用会让「清空情绪对话」和「清空伴学对话」互相影响 ——
       而这两件事必须能分开清（需求：情绪和伴学是两个东西，不许混）。
 
-    ★ 为什么是"一人一条、整体覆盖"，不按消息逐条存：
+    为什么是"一人一条、整体覆盖"，不按消息逐条存：
       对话是**有序的**。逐条存就要处理乱序到达、重复写入、中间删除，
       而这一页的诉求只是"换台设备还能接着看" —— 覆盖写是最省事也最不会错的做法。
       `messages` 里存 JSON 数组，结构与前端 `planMessages` 完全一致
       （role / content / trace），前端读到就能直接渲染。
 
-    ⚠️ 这是**个人数据**：注销账号必须删（routers/auth.py）、数据输出必须带上
+    这是**个人数据**：注销账号必须删（routers/auth.py）、数据输出必须带上
       （services/data_export.py）。少一处就是隐私泄漏。
     """
     __tablename__ = "plan_chats"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
                      unique=True, index=True, nullable=False)
-    messages = Column(Text, default="[]")     # JSON 数组字符串
+    messages = Column(Text, default="[]") # JSON 数组字符串
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
@@ -345,15 +345,15 @@ class Feedback(Base):
     __tablename__ = "feedback"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind = Column(String(16), default="suggest")     # suggest / bug / ux / other
+    kind = Column(String(16), default="suggest") # suggest / bug / ux / other
     content = Column(Text, nullable=False)
-    contact = Column(String(64), default="")         # 可选，用户自己留的邮箱/微信
-    page = Column(String(32), default="")            # 页面标识，不是完整 URL
+    contact = Column(String(64), default="") # 可选，用户自己留的邮箱/微信
+    page = Column(String(32), default="") # 页面标识，不是完整 URL
     # 管理员回复。空串 = 还没回复（不用额外的 status 字段：有没有回复
     # 就是唯一的状态，多一个字段就多一个能对不上的地方）。
     reply = Column(Text, default="")
     replied_at = Column(DateTime, nullable=True)
-    replied_by = Column(Integer, nullable=True)      # 回复的管理员 user_id，便于追责
+    replied_by = Column(Integer, nullable=True) # 回复的管理员 user_id，便于追责
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
@@ -377,21 +377,21 @@ class LostItem(Base):
     # 发布人。**允许为空**：管理员代发（比如保卫处送来一卡通）时没有发布人，
     # 而且注销账号时这一列会被 user_purge 自动带走，不留孤儿数据。
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind = Column(String(8), default="lost")          # lost / found
+    kind = Column(String(8), default="lost") # lost / found
     title = Column(String(80), nullable=False)
     detail = Column(Text, default="")
-    place = Column(String(64), default="")            # 地点（自由文本：图书馆 / 博文楼 201）
-    contact = Column(String(64), default="")          # 仅本人与管理员可见
-    status = Column(String(8), default="open")        # open / closed
+    place = Column(String(64), default="") # 地点（自由文本：图书馆 / 博文楼 201）
+    contact = Column(String(64), default="") # 仅本人与管理员可见
+    status = Column(String(8), default="open") # open / closed
     # 审核。
-    #   pending  = 未审核，只有发布者和管理员看得到
+    #   pending = 未审核，只有发布者和管理员看得到
     #   approved = 已审核，出现在公告板
     # 老库补列时 server_default 用 approved：本轮之前发的启事都是直接公开的，
     # 不能因为加审核就把它们从公告板上抹掉。
     review_status = Column(String(10), default="pending", nullable=False,
                            server_default="approved", index=True)
     reviewed_at = Column(DateTime, nullable=True)
-    reviewed_by = Column(Integer, nullable=True)      # 审核的管理员 id，便于追责
+    reviewed_by = Column(Integer, nullable=True) # 审核的管理员 id，便于追责
     # 图片：JSON 数组字符串（最多 3 个相对 URL，见 routers/lostfound.py 的校验）。
     # 不建单独的图片表：一条启事的图片就是它的一部分，没有「一张图属于多条启事」
     # 这种查询，拆表只会多一次 join。
@@ -406,7 +406,7 @@ class LostClaim(Base):
 
     ## 为什么必须有这张表
 
-    2026-11-19 用户问：「失物招领只能本人和管理员看到联系方式，丢失的人
+    用户问：「失物招领只能本人和管理员看到联系方式，丢失的人
     该怎么联系捡到的人？」—— 这是个真实的**断点**：`to_out` 把 contact
     置空之后，浏览者看到「仅本人可见」就没有下一步了。
     `lostfound.py` 的注释里写的「管理员牵线」其实没有实现，
@@ -417,7 +417,7 @@ class LostClaim(Base):
 
     ## 三档状态，都是单向的
 
-        applied  申请人填了线索，等发布者确认
+        applied 申请人填了线索，等发布者确认
         accepted 发布者确认「是我的」→ 双方互见联系方式
         rejected 发布者婉拒「不是我的」→ 申请人**不能再申请**（防骚扰）
 
@@ -436,8 +436,8 @@ class LostClaim(Base):
                      index=True, nullable=False)
     # 申请人。带 user_id 就会被 user_purge 自动发现，注销时整行一起清掉。
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    message = Column(String(200), default="")     # 一句线索：什么特征、什么时候看到的
-    contact = Column(String(64), default="")      # 申请人留的，只给这条启事的发布者看
+    message = Column(String(200), default="") # 一句线索：什么特征、什么时候看到的
+    contact = Column(String(64), default="") # 申请人留的，只给这条启事的发布者看
     status = Column(String(10), default="applied", nullable=False,
                     server_default="applied", index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -450,3 +450,23 @@ class LostClaim(Base):
     __table_args__ = (
         UniqueConstraint("item_id", "user_id", name="uq_lost_claim_item_user"),
     )
+
+
+class MetricMinute(Base):
+    """运行质量的分钟快照（保留 24 小时）。
+
+    只服务管理页的「运行质量」：请求量 / P95 / 首字 / 降级 / 空检索 / 质检失败。
+    表里没有用户维度 —— 这是运维数据，不参与注销清理，也不含任何个人信息。
+    """
+    __tablename__ = "metric_minutes"
+    id = Column(Integer, primary_key=True)
+    # UTC 分钟键，形如 2026-11-27T00:05；唯一，重复写入走「查到就更新」
+    minute = Column(String(16), unique=True, index=True, nullable=False)
+    requests = Column(Integer, default=0, nullable=False, server_default="0")
+    errors = Column(Integer, default=0, nullable=False, server_default="0")
+    p95_ms = Column(Integer, default=0, nullable=False, server_default="0")
+    ttft_ms = Column(Integer, default=0, nullable=False, server_default="0")
+    degraded = Column(Integer, default=0, nullable=False, server_default="0")
+    empty_retrieval = Column(Integer, default=0, nullable=False, server_default="0")
+    qc_fail = Column(Integer, default=0, nullable=False, server_default="0")
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)

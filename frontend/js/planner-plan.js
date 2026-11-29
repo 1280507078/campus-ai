@@ -1,33 +1,30 @@
 // @ts-check
 /* 学业规划 · 学业规划子页（**对话式**）
    ------------------------------------------------------------------
-   这一页现在就是**一个对话框**：用户在下面说，Agent 在上面答。
+   这一页就是**一个对话框**：用户在下面说，Agent 在上面答。
 
-   改造原因（用户 原话）：
-     「这里使用 AI agent，对话框方式，其他样式去掉」
-
-   之前的样子是一张「生成设置」表单 —— 学习目标、计划天数、年级、专业四个控件，
-   加一个「生成计划」按钮，下面再挂一个结果框和一块独立的「Agent 调用记录」。
-   问题是：**它看起来像一个表单工具，而不是一个 Agent。**
+   为什么是对话而不是表单：一张「生成设置」表单（学习目标 / 计划天数 / 年级 /
+   专业 + 一个「生成计划」按钮，下面再挂结果框和独立的「Agent 调用记录」）
+   **看起来像一个表单工具，而不是一个 Agent。**
    哪怕后台真的在调工具，用户感受到的也只是"填表 → 等 → 出结果"，
    跟"和一个会自己查资料的人对话"完全是两种心理模型。
 
-   现在改成对话之后，几件事跟着变了：
+   对话形态下几件事跟着定了：
      · 说目标就是打字，不再是"填输入框"；
-     · **天数从话里认**（「排 3 天」「排两周」都认，没说就沿用上一轮，默认 7 天）
-       —— 因为下拉框已经被撤掉了，见 detectDays()；
+     · **天数从话里认**（「排 3 天」「排 5 天」都认；超过 7 天按 MAX_PLAN_DAYS 截断，
+       没说就沿用上一轮，默认 7 天）
+       —— 下拉框已撤掉，见 detectDays()；
      · Agent 的工具调用记录**挂在它自己那条回答里**，而不是飘在页面别处 ——
        "谁答的就贴在谁下面"，这一句比任何说明都直白；
-     · 支持多轮：前面说过的话会一起发上去，所以「改成两周」「再细一点」接得上。
+     · 支持多轮：前面说过的话会一起发上去，所以「改成 5 天」「再细一点」接得上。
 
    依赖 planner-core.js（courses 状态 / api / onEl / stripLocal）。
 
-   这里有一个必须记住的问题（更早一轮修的，别改回去）：
-      生成计划时**必须把当前课表一并传给后端**。
-      早期这里只发了 `{goal, days}`，后端只能去数据库读 Course 表 ——
-      而用户「刚导入还没点保存」时库里是空的，AI 于是回答
-      「你还没有添加任何课程，目前你的课表是空的」，看起来像是白填了。
-      现在 body 里带上 courses，所见即所得。
+   生成计划时**必须把当前课表一并传给后端**：
+      只发 `{goal, days}` 时，后端只能去数据库读 Course 表 ——
+      而「刚导入还没点保存」时库里是空的，AI 于是回答
+      「你还没有添加任何课程，目前你的课表是空的」，看起来像白填了。
+      body 里带上 courses 才是所见即所得。
    ==================================================================
 */
 
@@ -37,7 +34,7 @@
 
 /** 对话记录存本地：换页回来还能看到上一次排的计划。 */
 const PLAN_CHAT_KEY = "plan_chat_history";
-/** 原先用的天数。用户不说天数时沿用 —— 下拉框没了，只能靠这个记住。 */
+/** 上一次用的天数。不说天数时沿用 —— 靠这个记住。 */
 const PLAN_DAYS_KEY = "plan_days";
 
 /* ===========================================================================
@@ -77,7 +74,7 @@ function sanitizePlanMessages(raw) {
     const one = { role: role, content: content };
     if (role === "assistant" && Array.isArray(m.trace)) one.trace = m.trace;
     // 失败标记：刷新 / 换设备后「重试这一句」还得在，否则用户只能重打一遍。
-    // 云端只存 `failed`（原话不重复存 —— 上一句 user 就是它），
+    // 云端只存 `failed`（原文不重复存 —— 上一句 user 就是它），
     //    本地则连 `retry` 一起存，重试时优先用本地那份。
     if (role === "assistant" && m.failed === true) {
       one.failed = true;
@@ -94,16 +91,15 @@ function sanitizePlanMessages(raw) {
 /**
  * 从输入里认「要排几天」。
  *
- * 为什么需要它：下拉框被撤掉了（需求："其他样式去掉"），
- * 但天数是个**真参数**（决定 Agent 排几天、也决定发给后端的天数），不能丢。
- * 于是改成从自然语言里认 —— 这本来也更符合"对话"这件事。
+ * 为什么需要它：天数是个**真参数**（决定 Agent 排几天、也决定发给后端的天数），
+ * 不能丢。所以从自然语言里认 —— 这本来也更符合"对话"这件事。
  *
  * 认的顺序是**从具体到笼统**，先数字后汉字：
  *   「3 天」/「三天」/「2周」/「两周」/「半个月」/「一个月」
- * 都认不出来就**沿用原先**（比如追问「再细一点」时不该跳回 7 天）。
+ * 都认不出来就**沿用上一次**（比如追问「再细一点」时不该跳回 7 天）。
  *
  * @param {string} text 用户这一轮说的话
- * @param {number} [prev] 原先用的天数
+ * @param {number} [prev] 上一次用的天数
  * @returns {number} 1~30 之间的天数
  */
 function detectDays(text, prev) {
@@ -289,9 +285,9 @@ function traceChips(m) {
       .map(chipOf), content);
   }
   if (tools.indexOf("find_free_slots") >= 0) {
-    // 「记成待办」原先只挂在没有调用记录的计划上（textChips 那条路）。
-    //   可正常排出来的计划**都有** find_free_slots 的 trace，于是最有用的一颗
-    //   在真实对话里从来没出现过。这里按内容判：真排出了「日期 + 时段」才给，
+    // 「记成待办」不能只挂在没有调用记录的计划上（textChips 那条路）：
+    //   正常排出来的计划**都有** find_free_slots 的 trace，那样最有用的一颗
+    //   永远不会出现。这里按内容判：真排出了「日期 + 时段」才给，
     //   只列空档（「这周哪天空」）不给 —— 那时候没有任务可记。
     const hasPlan = /(第\s*1\s*天|\d{4}-\d{2}-\d{2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号])/.test(content)
       && /\d{1,2}:\d{2}\s*[-–—~]\s*\d{1,2}:\d{2}/.test(content);
@@ -468,7 +464,7 @@ function planDateISO(line, nowDate) {
   return "";
 }
 
-/*一行是不是「这一天的开头」：（周一）/  / 第 3 天 / 周一：
+/* 一行是不是「这一天的开头」：（周一）/ / 第 3 天 / 周一：
 */
 function isPlanDayLine(line) {
   // 先剥行首的列表符号。AI 不可用时的本地兜底计划写成「· 第 6 天」，
@@ -509,11 +505,11 @@ function afterDayTitle(line) {
 /* ==================== 纯函数区结束 ==================== */
 /* ---------------------------------------------------------------------------
    这两个 `let` 必须放在纯函数区**后面**。
-      第一版写在前面（`let planDays = DAYS_DEFAULT;` 在 `const DAYS_DEFAULT = 7;` 之前），
-      结果是**整个页面全哑** —— `const`/`let` 有"暂时性死区"，声明语句执行到之前
+      放在前面（`let planDays = DAYS_DEFAULT;` 在 `const DAYS_DEFAULT = 7;` 之前）会让
+      **整个页面全哑** —— `const`/`let` 有"暂时性死区"，声明语句执行到之前
       访问就抛 `ReferenceError: Cannot access 'DAYS_DEFAULT' before initialization`，
       而它发生在脚本顶层，于是后面所有函数都没定义、按钮点了没反应。
-      静态检查（甚至只读代码）都看不出来，是真浏览器 e2e 抓到的。
+      静态检查（甚至只读代码）都看不出来，只有真浏览器 e2e 能抓到。
    ===========================================================================
 */
 
@@ -537,7 +533,7 @@ let planBrief = "";
 */
 const PLAN_GREETING =
   "你好，我是小Y，你的学业规划助手。直接说目标就行 —— 比如「期末数据结构冲 90 分，顺便把六级过了」。\n"
-  + "我会先查你的时间表和空档再排；想排几天直接说（「排 3 天」「排两周」都行），不说就按 7 天来。\n"
+  + "我会先查你的时间表和空档再排；想排几天直接说（「排 3 天」「排 5 天」都行，一次最多 7 天），不说就按 7 天来。\n"
   + "引用学校手册的回答，点上面的「查看依据」能展开原文自己核对 —— 手册里没写的，我会直说没写。";
 
 /** 窄屏版：390 宽下上面三段会折成 9~10 行，开场白变成一堵墙，胶囊和输入框全被顶下去。
@@ -619,9 +615,9 @@ function traceHtml(trace) {
     const label = TOOL_LABELS[s.tool] || s.tool;
     const summary = escapeHtml(s.summary || "");
     // 三种状态要画出区别，不能都是绿勾：
-    //   · ok === false  跑失败了（红）—— 「Agent 说它查了」否则无法证伪
+    //   · ok === false 跑失败了（红）—— 「Agent 说它查了」否则无法证伪
     //   · hit === false 跑通了但没这条（灰）—— 拒答时画成绿勾等于说「查到了」
-    //   · 其余          拿到东西了（绿）
+    //   · 其余 拿到东西了（绿）
     const bad = s.ok === false;
     const miss = !bad && s.hit === false;
     const ico = bad ? "⚠️" : miss ? "○" : "✓";
@@ -632,6 +628,16 @@ function traceHtml(trace) {
       + snippetsHtml(s.snippets)
       + `</li>`;
   }).join("");
+
+  // 只有一步时压成一行：单步也走「标题 + 计数 + 列表」那套盒子，
+  //   手机上占掉近三分之一屏，而里面只有「读了一次课表」。
+  //   一行「✓ 读取我的时间表 · 读到 0 条」自己说得清，标题省掉；
+  //   aria-label 留在容器上，读屏仍然知道这是调用记录。
+  if (steps.length === 1) {
+    const only = escapeHtml(TOOL_LABELS[steps[0].tool] || steps[0].tool);
+    return `<div class="agent-trace at-inline at-one" aria-label="Agent 调用记录：${only}">`
+      + `<ol class="at-list">${items}</ol></div>`;
+  }
 
   return `<div class="agent-trace at-inline">`
     + `<div class="at-head">Agent 调用记录`
@@ -655,8 +661,8 @@ const PLAN_REST_LINE = /^(?:休息|午休|午餐|午饭|晚饭|晚餐|吃饭|机
 /* 计划正文 -> 带一点排版的 HTML。
 
  模型输出的计划是 **Markdown 味的纯文本**：「**10月15日（周四）：**」这样的
- 小标题、`- ` 开头的条目。原先它躺在一个纯文本框里，星号就是星号；
- 现在进了对话气泡（字号更大、更显眼），再让 `**` 裸着就很像"没渲染出来"。
+ 小标题、`- ` 开头的条目。进了对话气泡（字号更大、更显眼）之后，
+ `**` 若裸着就很像"没渲染出来"。
 
  安全边界：**先 `escapeHtml` 再替换**。顺序反了就是自己给自己开一个 XSS 口子
     （计划正文里可以出现任意用户输入的内容）。这里只认 `**加粗**` 一种记号，
@@ -671,7 +677,7 @@ function planTextHtml(text) {
 
   const lines = esc.split("\n");
   // 只有**真的分天**的正文才进分块渲染。问答、能力清单、拒答这些没有日期行，
-  // 走原先的直出 —— 否则一句「你好」也会被包进一个 plan-day 里。
+  // 走纯文本直出 —— 否则一句「你好」也会被包进一个 plan-day 里。
   // 只有一天、但那天带着时段（「周六上午 08:00-10:00 复习英语」）也算计划：
   //   单点时段（「周六上午去图书馆复习英语」）排出来就是一天三条，
   //   卡在 2 天以上会让它退回纯文本，时间列全丢。
@@ -734,9 +740,9 @@ function planLineHtml(line) {
   const s = String(line || "").trim();
   // 时间**不必顶格**：兜底计划（AI 超时那版）写的是
   //   「- 上午 08:00-10:05：攻难点」「- 已有安排：10:50-11:35 计算机网络」，
-  //   时间前面还有时段词或「已有安排：」。原先要求紧跟列表符，这些行一条都进不了
+  //   时间前面还有时段词或「已有安排：」。要求紧跟列表符时，这些行一条都进不了
   //   左列，整份兜底计划看起来像没有时间轴的流水账。
-  //   `[^\d:：]{0,6}` 卡住前缀长度且不许含数字，避免把正文里的「如果 9 点」也算进去。
+  //   `[^\d:]{0,6}` 卡住前缀长度且不许含数字，避免把正文里的「如果 9 点」也算进去。
   // 前缀要**单独捕获**：「已有安排：10:05-10:50 计算机网络」是**课**，不是任务。
   //   前缀一旦被整段吃掉，这一行和「08:00-10:00 过一遍范围」长得一模一样 ——
   //   用户扫下来会以为十点那格是自习，可那是上课。
@@ -745,7 +751,7 @@ function planLineHtml(line) {
     const tag = (m[1] || "").trim();
     const what = m[3].replace(/^[：:，,、\s]+/, "");
     // 先判「这是不是休息/吃饭」再排版：带时段的「12:00-13:00 午餐和休息」
-    //   原先会走进普通任务那一支，和「复习数据结构」长得一模一样 ——
+    //   会走进普通任务那一支，和「复习数据结构」长得一模一样 ——
     //   一眼扫下来会以为一天排了三段学习。
     if (PLAN_REST_LINE.test(what)) {
       return '<div class="plan-rest">' + m[2].replace(/\s/g, "") + " "
@@ -764,7 +770,7 @@ function planLineHtml(line) {
     return '<div class="plan-rest">' + planBold(s) + "</div>";
   }
   // 单个钟点（没有区间）：「- 23:30 上床 —— 比目标晚半小时」。
-  //   作息计划（早睡早起）每一行都是这种形状。原先它落进最后那条 .plan-note
+  //   作息计划（早睡早起）每一行都是这种形状。落进最后那条 .plan-note 时
   //   时间不进左列，整张作息表看起来像几段说明，不像时间表。
   const m1 = s.match(/^(?:[-·*•]|\d+[.、)])\s*(?:([^\d:：]{0,6})\s*[：:]?\s*)?(\d{1,2}:\d{2})\s+(\S.*)$/);
   if (m1) {
@@ -804,7 +810,7 @@ function planMsgHtml(m, extra, idx) {
 }
 
 /**
- * 「重试这一句」：摘掉失败那条，把原话重新发一次。
+ * 「重试这一句」：摘掉失败那条，把原文重新发一次。
  *
  * 为什么要连上面那句 user 一起摘：`sendPlan()` 会重新 push 一条 user，
  * 不摘的话对话里会出现两条一模一样的话，看起来像自己说了两遍。
@@ -814,8 +820,8 @@ function planMsgHtml(m, extra, idx) {
 function retryPlan(idx) {
   const m = planMessages[idx];
   if (!m || m.failed !== true) return;
-  // 原话优先用本地存的 `retry`；从云端读回来的那条只有 `failed`，
-  // 这时取**紧接着的上一条 user** —— 它就是原先发出去的那句。
+  // 原文优先用本地存的 `retry`；从云端读回来的那条只有 `failed`，
+  // 这时取**紧接着的上一条 user** —— 它就是当时发出去的那句。
   const prev = planMessages[Number(idx) - 1];
   const q = String(m.retry
     || (prev && prev.role === "user" ? prev.content : "")
@@ -838,7 +844,7 @@ function retryPlan(idx) {
  * 为什么要剔：问「明天有几节课」，答完底下又摆一句「明天有几节课」，
  * 点下去问的还是同一件事 —— 看起来像系统没在听。
  *
- * @param {object} m   刚渲染的这条 AI 消息
+ * @param {object} m 刚渲染的这条 AI 消息
  * @param {number} idx 它在本轮 planMessages 里的下标
  */
 function pickChips(m, idx) {
@@ -876,7 +882,18 @@ function followupHtml(m, idx) {
 function greetChipsHtml() {
   if (planMessages.length) return "";
   const tpl = onEl("plan-chips-tpl");
-  return tpl && tpl.innerHTML ? tpl.innerHTML : "";
+  const html = tpl && tpl.innerHTML ? tpl.innerHTML : "";
+  if (!html) return "";
+  const n = (typeof courses !== "undefined" ? courses : []).filter(c => c.name).length;
+  if (n) return html;
+  // 课表空着时，开场白会劝「先回时间表页导入」—— 但页面上没有直达入口，
+  //   得自己去找那个页签。这里补一条直达链接。
+  //   不塞进 `.chip-row`：窄屏那条规则只显示第一颗胶囊，
+  //     塞进去在手机上就被一起藏掉了；放在胶囊下面单独一行，两种宽度都看得见。
+  return html
+    + '<a class="plan-empty-link" href="planner.html">'
+    + '<span class="h-ico" data-icon="upload" data-icon-size="14"></span>'
+    + '去导入课程 →</a>';
 }
 
 /*已经做过逐字晕开的消息条数（见 renderPlanChat 末尾）。
@@ -923,7 +940,7 @@ function renderPlanChat() {
 /* ===========================================================================
    开场简报
    ---------------------------------------------------------------------------
-   为什么值得做：原先的开场白是**放之四海皆准**的一句话（"说说你的目标"）
+   为什么值得做：开场白若是**放之四海皆准**的一句话（"说说用户的目标"），
    谁来都是这句。而这一页实际已经握着系统的时间表、待办和天气 ——
    先说出来，用户第一眼就明白"它读的是我的数据，不是模板"。
 
@@ -990,7 +1007,7 @@ function pushPlanMsg(msg) {
 /* ===========================================================================
    对话的云端同步
    ---------------------------------------------------------------------------
-   原先只写 localStorage：换台电脑、换个浏览器、清一次缓存，对话就没了。
+   只写 localStorage 时，换台电脑、换个浏览器、清一次缓存，对话就没了。
    现在同时写一份到账号名下（`PUT /api/planner/chat`，一人一条、整体覆盖）。
 
    为什么还用 localStorage：它是**离线兜底**。
@@ -1048,7 +1065,9 @@ function updatePlanTip() {
   const tip = onEl("plan-tip");
   if (!tip) return;
   const n = (typeof courses !== "undefined" ? courses : []).filter(c => c.name).length;
-  const how = "想改天数直接说「排 3 天」或「排两周」。";
+  // 上限是 MAX_PLAN_DAYS=7（后端 `_plan_days_of` 截断并追加 MAX_PLAN_NOTE），
+  // 所以这里不能再举「排两周」——用户照说一句，拿到的还是 7 天。
+  const how = "想改天数直接说「排 3 天」「排 5 天」；一次最多 7 天，更长就下周说「接着排这周」。";
   tip.textContent = n
     ? `已读到你的 ${n} 条时间表安排 —— Agent 会避开上课时间，只往空档里排。${how}`
     : `当前时间表为空也没关系 —— 直接说「周六 18-19 点上钢琴课」这类话，`
@@ -1058,7 +1077,7 @@ function updatePlanTip() {
 /* ===========================================================================
    等待体验
    ---------------------------------------------------------------------------
-   与「AI 倾听对话」页同一套口径（用户 定的，这里是照搬不是新发明）：
+   与「情绪陪伴」页同一套口径（用户定的，这里是照搬不是新发明）：
      ① **不要省略号** —— 一串点点看着像卡死，也像敷衍；
      ② 要给出**大概还要多久**，让人心里有数；
      ③ 措辞要有**温度**。
@@ -1080,7 +1099,7 @@ function etaKey(kind) { return ETA_KEY + "_" + (kind || "plan"); }
 
 /* 等待文案**按问句类型分三套**。
    用户截图：「虽然回答是正确的但思考时的文案该修改」——
-   问「什么时候放寒假」，气泡里却在说"在算未来几天的空档，算完就给你排每天的安排"，
+   问「什么时候放寒假」，气泡里却在说"在算未来几天的空档，算完就给用户排每天的安排"，
    答的实际是校历，跟排计划毫无关系，看着像答错了题。
 
    此处分组**只用来选文案**，不参与路由（路由仍是后端 route_of()）：
@@ -1090,7 +1109,7 @@ const ASK_KIND = {
   // 「冲 90 分」「考到 85」这类**目标句**必须算 plan。它们一个"排/计划/安排"都不带，
   //   却被这一页最常发的东西撞上：验证「期末数据结构冲 90 分」判成 quick
   //   气泡报「大概还要 13 秒」，实际跑了 54 秒 —— 用户等到 13 秒就开始怀疑卡死了。
-  //   报时间这件事，宁可一开始报长，也不要先骗一次再改口。
+  //   报时间这件事，优先一开始报长，也不要先骗一次再改口。
   plan: /排|计划|规划|安排|作息|复习|冲刺|备考|复盘|提分|刷题|背单词|冲\s*[0-9一二三四五六七八九十]|考\s*[0-9]+\s*分/,
   docs: /手册|流程|办理|材料|规定|手续|申请|补办|补卡|学分|休学|转学|退学|复学|校历|图书馆|报修|一卡通|报销|放假|假期|寒假|暑假|开学|节日/,
 };
@@ -1177,7 +1196,7 @@ function rememberMs(ms, kind) {
  它只是 DOM 上的临时节点，回复到了就摘掉。
 
  @param {number} estMs 预估耗时
- @param {string} kind   问句类型（plan / docs / quick），只影响文案
+ @param {string} kind 问句类型（plan / docs / quick），只影响文案
  @returns {{stop: () => void, stage: (text: string) => void}}
    `stage()` 喂**真实**进度（后端 SSE 推过来的「算出 7 天共 31.5 小时空档」），
    一有它就不再显示轮播文案 —— 真话永远比安抚语好。
@@ -1203,6 +1222,8 @@ function showPlanWaiting(estMs, kind) {
   const t0 = Date.now();
   /** @type {string[]} */
   const stages = [];
+  /** 骨架：后端先算好的「哪天有几段空档」。没有就留空，不占位。 */
+  let skelHtml = "";
 
   const paint = () => {
     const left = Math.ceil((estMs - (Date.now() - t0)) / 1000);
@@ -1212,7 +1233,7 @@ function showPlanWaiting(estMs, kind) {
     const body = stages.length
       ? stages.slice(-5).map(s => `<span class="wait-step">✓ ${escapeHtml(s)}</span>`).join("")
       : `${escapeHtml(head)}<span class="wait-eta">${escapeHtml(tail)}</span>`;
-    bubble.innerHTML = body;
+    bubble.innerHTML = body + (skelHtml ? `<div class="wait-skel">${skelHtml}</div>` : "");
     box.scrollTop = box.scrollHeight;
   };
   paint();
@@ -1224,6 +1245,20 @@ function showPlanWaiting(estMs, kind) {
       const t = String(text || "").trim();
       if (!t || stages[stages.length - 1] === t) return;   // 重复的查询不重复打勾
       stages.push(t);
+      paint();
+    },
+    /* 骨架：后端把「哪天有几段空档」先算完推过来（几百毫秒），
+       正文还在模型那边。先给一行总览 + 每天的段数，页面就不是空的。 */
+    skeleton(data) {
+      const days = Array.isArray(data && data.days) ? data.days : [];
+      if (!days.length) return;
+      const total = days.reduce((n, d) => n + ((d.slots || []).length), 0);
+      stages.push(`空档已算出：${days.length} 天、${total} 段`);
+      skelHtml = days.map((d) => {
+        const md = String(d.date || "").slice(5).replace("-", "/");
+        const n = (d.slots || []).length;
+        return `<span>${escapeHtml(md)} 周${escapeHtml(d.weekday || "")} · ${n} 段</span>`;
+      }).join("");
       paint();
     },
   };
@@ -1252,7 +1287,7 @@ function showPlanWaiting(estMs, kind) {
 
 /**
  * 把胶囊整体设成可用/不可用（跟发送按钮同步）。
- * @param {boolean} busy 是否正在等原先的回答
+ * @param {boolean} busy 是否正在等上一轮的回答
  */
 function setChipsBusy(busy) {
   const row = onEl("plan-chips");
@@ -1303,7 +1338,7 @@ function askQuick(btn) {
  为什么必须有这个：
    输入框原为单行 `<input>`，而目标是长句
    （「期末数据结构冲 90 分，顺便把六级过了」）—— 后半截直接被裁掉，
-   连滚动条都没有，用户的原话是「输入框字显示不全，能不能滚动」。
+   连滚动条都没有，输入框里的字显示不全。
    换成 textarea 后如果不定高，它又会一直保持 rows=1 的高度，
    所以每敲一个字就现算一次内容高度。
 
@@ -1357,7 +1392,7 @@ async function sendPlan() {
   const btn = onEl("btn-plan-send");
   if (!input || !btn) return;
 
-  // 防重入：原先还在排的时候，回车 / 点发送 / 点胶囊都可能再进来一次。
+  // 防重入：还在排的时候，回车 / 点发送 / 点胶囊都能再进来一次。
   //   不管住的话就是**并发两轮请求**，各自跑一次 4 轮工具调用（还都烧额度），
   //   回答还会乱序贴进对话里。按钮 disabled 挡不住回车（内联的 onkeydown 照跳）。
   if (btn.disabled) return;
@@ -1365,7 +1400,7 @@ async function sendPlan() {
   const text = input.value.trim();
   if (!text) { toast("先说点什么吧，比如「期末数据结构冲 90 分」", "info"); return; }
 
-  // 天数从这句话里认（认不出来沿用原先）。必须在发请求**之前**算好。
+  // 天数从这句话里认（认不出来沿用上一次）。必须在发请求**之前**算好。
   planDays = detectDays(text, planDays);
   try { localStorage.setItem(PLAN_DAYS_KEY, String(planDays)); } catch (e) { /* 忽略 */ }
 
@@ -1385,7 +1420,7 @@ async function sendPlan() {
   // 发送期间禁止重复点击，避免连点产生多轮请求
   const originalHtml = btn.innerHTML;
   btn.disabled = true;
-  // 问流程却写「正在排」，等于告诉用户"我以为你要排计划"
+  // 问流程却写「正在排」，等于告诉用户"我以为用户要排计划"
   btn.textContent = askKind === "plan" ? "正在排" : "正在查";   // 不带省略号
   setChipsBusy(true);                      // 胶囊跟着按钮一起置灰（同一个理由）
 
@@ -1399,7 +1434,7 @@ async function sendPlan() {
   let failed = false;
   try {
     // 走流式：阶段进度一边跑一边显示，正文最后一次性给。
-    //   后端如果是旧版 / 代理吃掉流，apiStream 会自动退回「当普通 JSON 用」。
+    //   后端版本过旧 / 代理吃掉流时，apiStream 会自动退回「当普通 JSON 用」。
     const data = await apiStream("/planner/plan/stream", {
       body: {
         goal: text,
@@ -1413,17 +1448,19 @@ async function sendPlan() {
         courses: (typeof courses !== "undefined" ? courses : [])
           .filter(c => c.name || c.building)
           .map(stripLocal),
-        // 多轮上下文：后端只取其中的 user 原话，用来读懂「改成两周」这类短追问
+        // 多轮上下文：后端只取其中的 user 原文，用来读懂「改成两周」这类短追问
         history,
       },
       // 阶段进度：真话（「算出 7 天共 31.5 小时空档」），不是轮播文案
       onEvent: (ev) => {
-        if (ev && ev.event === "stage" && ev.data && ev.data.text) wait.stage(ev.data.text);
+        if (!ev || !ev.data) return;
+        if (ev.event === "skeleton") wait.skeleton(ev.data);
+        else if (ev.event === "stage" && ev.data.text) wait.stage(ev.data.text);
       },
     });
     plan = String(data.plan || "").trim();
     trace = Array.isArray(data.trace) ? data.trace : [];
-    // 空回答也是失败：原先这里给一句「换个说法再问一次」，等于让用户自己重打。
+    // 空回答也是失败：给一句「换个说法再问一次」等于让用户自己重打。
     // 统一走失败气泡 + 重试按钮，路径只有一条。
     if (!plan) {
       failed = true;
@@ -1472,6 +1509,9 @@ async function sendPlan() {
 
 /** 清空对话：记录、天数、估算全归零（估算留着会让下一轮的第一个提示秒数很怪）。 */
 function clearPlanChat() {
+  // 清空是不可撤销的：本地和云端那份一起清（见下面的 savePlanChat），
+  //   误点一下整屏对话就没了。和「情绪对话」「删除课程」保持一致，先问一句。
+  if (!window.confirm("清空这页的对话？\n清空后不能恢复，之前排的计划也要重新说一次。")) return;
   planMessages = [];
   planDays = DAYS_DEFAULT;
   try {

@@ -18,7 +18,7 @@
   · 落到 quick 的 -> 真调 `_quick_reply`，答案里不许出现"认不出/反问"的迹象；
   · 落到 plan / docs / local_ask 的 -> 记下来（它们由模型或本地规则答，离线测不了）。
 
-⚠️ 天气类不真调（要打高德接口）：只断言它落 weather 快路。
+天气类不真调（要打高德接口）：只断言它落 weather 快路。
 """
 from __future__ import annotations
 

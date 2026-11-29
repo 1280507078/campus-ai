@@ -8,7 +8,7 @@
  *
  * 用法（两个场景都覆盖）：
  *   · vm 沙箱里跑页面脚本 → `Object.assign(sandbox, loadWeekHelpers())`
- *   · 直接 eval 某段源码     → `Object.assign(globalThis, loadWeekHelpers())`
+ *   · 直接 eval 某段源码 → `Object.assign(globalThis, loadWeekHelpers())`
  *
  * common.js 顶层会跑 guardGate() / bindKeyboardActivation() / PWA 注入那段，
  * 所以用 Proxy 万能桩吞掉所有 DOM 副作用，只把纯函数捞出来。

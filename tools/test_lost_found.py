@@ -16,15 +16,15 @@
    外链 / `../` 一律拒；删启事要把文件也删掉（不然 uploads/ 会越攒越多）。
 
 **4. 只有本人能关 / 删自己的启事。**
-   账号管理（列表 / 重置密码 / 注销别人）已于 2026-11-18 整体删除：
-   这一组断言反过来钉「后台没有这些接口」，防止哪天又被加回来。
+   后台不提供账号管理（列表 / 重置密码 / 注销别人）：这一组断言反过来钉
+   「这些接口不存在」，防止哪天又被加回来。
 
 **5. 注销要带上新表。**
    `lost_items` 有 user_id，`user_purge` 应该自动发现它 —— 真跑一次
    **用户自己**注销（DELETE /auth/account），断言启事与图片被删、账号登不进去。
 
 **6. 用户侧入口真的接上了。**
-   地图页页签、食堂页页签都指向 lostfound.html（地图按钮排不再放，用户要求）；
+   地图页页签、食堂页页签都指向 lostfound.html（地图按钮排里不放）；
    公告与发布是两个可切换板块；「我发布的」有标记；「我的发布」有状态标记。
 
 **7. 识图只用免费模型，而且宁缺毋滥。**
@@ -33,8 +33,8 @@
    模型说 `item=false`、标题是「教室」、或只有一个 `kind=其他` 时，
    一律返回 ok=false —— 宁可让用户自己写，也别把「其他」两个字填进标题。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
-⚠️ 向量库必须断掉：`.env` 指向真实云实例，临时库的 user_id 会误删真人的记忆。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+向量库必须断掉：`.env` 指向真实云实例，临时库的 user_id 会误删真人的记忆。
 """
 from __future__ import annotations
 
@@ -113,10 +113,9 @@ def main() -> int:
           and 'data-act="go-board"' not in lf_js)
     check("发布按钮居中（.lf-form-actions 用 justify-content:center）",
           "justify-content: center" in lf_css and ".lf-form-actions" in lf_css)
-    # 交接提示（用户先问「防骗的提示那种要不要放一个」，紧接着
-    # 又指着它说「这是大学不是社会」）：转账 / 验证码 / 付款码是社会上的
-    # 防电诈话术，放在校园公告板上既不像学生写的，也把同学关系说成了互相提防。
-    # 后来又圈出「证件交给宿管或保卫处」说「这个不要」—— 提示只留「当面还」。
+    # 交接提示只留「当面还」：转账 / 验证码 / 付款码是社会上的防电诈话术，
+    # 放在校园公告板上既不像学生写的，也把同学关系说成了互相提防；
+    # 「证件交给宿管或保卫处」同理不写。
     # 提示仍在两个板块外面（切到「发布」也看得到），也不做可关闭。
     safety = lf_html.split('class="lf-safety"', 1)[1].split("</p>", 1)[0]
     check("★ 公告板上面有一条交接提示（多半能找回来 / 约在食堂图书馆见一面）",
@@ -181,7 +180,7 @@ def main() -> int:
           and "去这里" not in card_src)
     check("地点胶囊还在（去掉的是按钮，不是地点）",
           "lf-place" in lf_js and "data-icon=\"pin\"" in lf_js)
-    # 这句原先对所有非本人显示，看完没有任何下一步 ——
+    # 这句若对所有非本人显示，看完没有任何下一步 ——
     #   「想认领就去点位找人 / 管理员牵线」两条路都不成立（place 不是保管点，
     #   管理员页也没有牵线功能）。现在换成按 myClaim 分流的五种说法。
     check("★ 不再有「联系方式仅本人与管理员可见」这句死胡同",
@@ -196,7 +195,7 @@ def main() -> int:
     check("★ 申请人先交自己的联系方式，通过后才拿到对方的（单向）",
           "只给这条启事的发布者看" in lf_js and "lf-myclaim-contact" in lf_js)
     # 用户指着认领表单的输框说「怎么可能每个东西都这样」：
-    #   占位提示原先写的是「卡套是深蓝色的，背面贴了一张小熊贴纸…」——
+    #   占位提示若写成「卡套是深蓝色的，背面贴了一张小熊贴纸…」——
     #   一条**具体物品**的例子，套在雨伞/保温杯/耳机上全不对劲，还像被人预填过。
     #   占位只能讲「该写哪类细节」，不能预设物品。这条守住它。
     claim_ph = lf_js.split("function lfClaimFormHtml", 1)[-1].split("</textarea>", 1)[0]
@@ -216,9 +215,9 @@ def main() -> int:
     check("★ 账号管理页与脚本都已删除",
           not (FRONTEND / "admin-accounts.html").exists()
           and not (FRONTEND / "js" / "admin-accounts.js").exists())
-    check("★ 管理员有主页（概览数字 + 三个入口）",
-          'id="ah-users"' in ah_html and 'id="ah-feedback"' in ah_html
-          and 'id="ah-review"' in ah_html and "admin.html" in ah_html
+    check("★ 管理员有主页（运行指标 + 三个入口）",
+          'id="ah-req"' in ah_html and 'id="ah-p95"' in ah_html
+          and 'id="ah-qc"' in ah_html and "admin-data.html" in ah_html
           and "admin-feedback.html" in ah_html and "admin-lostfound.html" in ah_html)
     check("管理员主页自己不调账号接口",
           "/admin/users" not in ah_js and "/admin/stats" in ah_js)
@@ -242,8 +241,10 @@ def main() -> int:
           'href="admin-home.html"' in common_js
           and "admin-accounts.html" not in common_js
           and ">账号管理</a>" not in common_js)
-    check("adminView 标记认得管理主页",
-          "admin(?:-home|-feedback|-lostfound)" in common_js)
+    # 名单不能再用「逐个枚举」的正则：数据页改名成 admin-data.html 后漏认，
+    #   顶栏与「返回主页」一起变成用户的（线上发现）。
+    check("adminView 标记认得管理页（名单含 <a>/nav 判断，不是硬编码正则）",
+          "ADMIN_PAGES" in common_js and "admin-data.html" in common_js)
     # 需求原文：「回到的是管理员的主页，在用户视图的才是回到用户视图的主页」
     check("★ 顶栏按视角切换，「主页」落点跟着变",
           "showAdminNav" in common_js and "homeHref" in common_js
@@ -266,8 +267,8 @@ def main() -> int:
           "router = APIRouter(dependencies=[Depends(get_current_user)])" in lf_src)
     check("管理员侧路由挂了 get_admin_user",
           "admin_router = APIRouter(dependencies=[Depends(get_admin_user)])" in lf_src)
-    # 账号管理整体删除：后台只剩「看数字 + 回反馈 / 审核启事」。
-    #   管理器接口一旦回来，就等于任何管理员都能重设别人密码、删别人账号。
+    # 后台只做「看数字 + 回反馈 / 审核启事」：账号管理接口一旦回来，
+    #   就等于任何管理员都能重设别人密码、删别人账号。
     check("★ 后台没有账号管理接口（/users 已删）",
           '@router.get("/users"' not in admin_src
           and '@router.delete("/users' not in admin_src
@@ -405,6 +406,73 @@ def main() -> int:
         check("默认列表不含已解决的", all(x["id"] != item["id"] for x in r.json()))
         r = c.get("/api/lostfound?status=all", headers=bob)
         check("status=all 能翻到已解决的", any(x["id"] == item["id"] for x in r.json()))
+
+        # ---- 「有没有人捡到 X」：真查公告板，且只列还没解决的 ----
+        #   「能不能问某某物品有没有拾获，把已解决的排除掉」——这一段钉三件事：能查到 / 已解决的不列只报数 / 没过的审核也不列。
+        # 三条都**直接写库**：走发布接口会撞「6 条/分钟」的限流（上面已经用掉
+        #   几次），而这一段要验的是**检索口径**，不是发布接口 —— 发布与审核
+        #   在本文件前面已经各验过一遍了。
+        from database import get_session_factory
+        from models.orm import LostItem, User as UserRow
+        s = get_session_factory()()
+        try:
+            uid = int(s.query(UserRow).filter(UserRow.username == "lf_alice")
+                      .one().id)
+
+            def add_found(title: str, place: str, detail: str = "",
+                          status: str = "open", review: str = "approved") -> int:
+                row = LostItem(user_id=uid, kind="found", title=title,
+                               detail=detail, place=place, contact="wx:alice",
+                               status=status, review_status=review)
+                s.add(row)
+                s.commit()
+                s.refresh(row)
+                return int(row.id)
+
+            umb_open = add_found("黑色折叠伞", "图书馆", "三楼自习区捡到")
+            umb_closed = add_found("蓝格长柄伞", "博文楼", "201 教室",
+                                   status="closed")
+            cup_pending = add_found("白色保温杯", "食堂", review="pending")
+        finally:
+            s.close()
+
+        def ask_plan(q: str) -> str:
+            r = c.post("/api/planner/plan", json={"goal": q}, headers=bob)
+            assert r.status_code == 200, r.text
+            return r.json()["plan"]
+
+        p_umb = ask_plan("有没有人捡到我的伞")
+        check("★「有没有人捡到我的伞」列出公告板上未解决的招领",
+              "黑色折叠伞" in p_umb and "图书馆" in p_umb, p_umb[:60])
+        check("★★ 已解决的招领**不列**，只报数（用户明确要求）",
+              "蓝格长柄伞" not in p_umb and "已解决" in p_umb
+              and "1 条" in p_umb)
+        p_cup = ask_plan("有没有人捡到保温杯")
+        check("★ 没审核的启事也不进答案（和公告板同一条线）",
+              "白色保温杯" not in p_cup and "现在没有" in p_cup, p_cup[:60])
+        p_none = ask_plan("有人捡到耳机吗")
+        check("★ 没有就明说「现在没有」，并给出三条出路",
+              "现在没有" in p_none and "寻物启事" in p_none and "挂失" in p_none)
+        p_entry = ask_plan("我手机丢了")
+        check("★ 只丢了东西（没问有没有人捡到）仍回入口文案，不查库",
+              "这类事走**失物招领**页" in p_entry
+              and "公告板上现在有" not in p_entry)
+        check("前提：伞那条仍是 open、已解决那条确实在库里、保温杯那条未审核",
+              any(x["id"] == umb_open and x["status"] == "open"
+                  for x in c.get("/api/lostfound?status=open", headers=bob).json())
+              and any(x["id"] == umb_closed
+                      for x in c.get("/api/lostfound?status=closed", headers=bob).json())
+              and any(x["id"] == cup_pending and x["reviewStatus"] == "pending"
+                      for x in c.get("/api/lostfound/mine", headers=alice).json()))
+
+        # 抽取本身也钉一下：词表外的东西要能退到中心词（不影响上面的接口）。
+        from services import lostfound_search as LS
+        check("物品抽取：同义词一起搜（说「伞」，启事写「雨伞」也能中）",
+              "雨伞" in LS.item_terms("有没有人捡到我的伞")[1][0])
+        check("物品抽取：说不出物品名就不搜全表",
+              LS.item_terms("有没有人捡到东西") == ("", []))
+        check("物品抽取：生词退到中心词（折叠自行车 → 自行车）",
+              ["自行车"] in LS.item_terms("有没有人捡到黑色折叠自行车")[1])
 
         # ---- 管理员不能发布（只审核）----
         r = c.post("/api/admin/lostfound", json={"kind": "found", "title": "管理员发的",
@@ -578,7 +646,20 @@ def main() -> int:
               c.post(f"/api/lostfound/{item['id']}/claims",
                      json={"message": "x", "contact": "y"}).status_code == 401)
 
-        # ---- 账号管理已整体删除：接口应当不存在 ----
+        # `_claims_of` 不带 for_user 时返回的是 {"applied": n, "handled": m}
+        #    整个 dict，管理列表却直接把它丢给 claim_count → int(dict) TypeError。
+        #    之前跑到这里时那条启事还没人申请；一旦有申请，管理列表整页 500
+        #    （角标也跟着消失）。
+        r = c.get("/api/admin/lostfound?status=all&review=all", headers=adm)
+        rows = r.json() if r.status_code == 200 else []
+        hit = next((x for x in rows if x["id"] == item["id"]), None)
+        check("★★ 管理列表里有「有人认领」的启事时仍是 200（int(dict) 会整页 500）",
+              r.status_code == 200 and hit is not None
+              and isinstance(hit.get("claimCount"), int)
+              and (hit["claimCount"] + hit.get("handledCount", 0)) >= 1,
+              f"{r.status_code} {r.text[:80]}")
+
+        # ---- 后台不提供账号管理：这些接口应当不存在 ----
         check("★ /api/admin/users 已不存在（404，不是 403）",
               c.get("/api/admin/users", headers=adm).status_code == 404)
 
@@ -647,8 +728,8 @@ def main() -> int:
     check("配置就是 flash 时原样用它", chain_free == ("glm-4v-flash",), str(chain_free))
 
     # ①b 课表识图走的是 glm_vision 的**默认链**（vision.py 没传 models）。
-    #    那条链原先补了 glm-4v / glm-4v-plus，flash 一失败就静默切付费 ——
-    #    测试时发现，已改成只 flash。这条守卫防止再被加回来。
+    #    那条链若补上 glm-4v / glm-4v-plus，flash 一失败就会静默切付费。
+    #    所以只留 flash，这条守卫防止再被加回来。
     from services import glm as _glm
     check("★ glm_vision 的默认链只有免费 flash（课表识图也不许切付费）",
           tuple(_glm.FREE_VISION_MODELS) == ("glm-4v-flash",), str(_glm.FREE_VISION_MODELS))

@@ -5,19 +5,19 @@
 为什么要有这份语料：
     档口清单在 `canteens.json`（食堂页的数据源），而 AI 的检索语料是
     `backend/data/campus_docs/*.md`。两边不通时，学生问「东区餐厅有什么档口」，
-    模型只能检索到手手册里那句话 ——「学校手册里没有写」，而系统里明明有 63 个档口。
+    模型只能检索到手手册里那句话 ——「学校手册里没有写」，而系统里明明有几十个档口。
 
 为什么是「生成」而不是手写：
     档口会增删、名字会改。手写一份文档，改一次 JSON 就得记得改一次 md，
     迟早对不上。这里以 JSON 为唯一源，md 是派生物；
     `tools/test_canteen_docs.py` 会重新生成一遍与它比对，不一致直接失败。
 
-⚠️ 价位与营业时间**不采集**（见 canteens.json 的 `_stall_fields`），
+价位与营业时间**不采集**（见 canteens.json 的 `_stall_fields`），
    所以语料里也不写 —— 编一个价格/时间是会被学生当场发现的那种错。
 
 用法：
-    python tools/gen_canteen_docs.py            # 重新生成
-    python tools/gen_canteen_docs.py --check    # 只比对，不写（测试用）
+    python tools/gen_canteen_docs.py # 重新生成
+    python tools/gen_canteen_docs.py --check # 只比对，不写（测试用）
 """
 import json
 import sys

@@ -10,7 +10,7 @@
     python make_hero.py [原图目录]
 
     原图目录默认取脚本旁的 hero-src/，里面按下面 JOBS 的文件名放原片。
-    ⚠️ 原片（手机拍摄的照片）**没有打进压缩包**，只在 pack 时把裁好的
+    原片（手机拍摄的照片）**没有打进压缩包**，只在 pack 时把裁好的
        hero-*.jpg 放进 frontend/img/。想重新裁，把原片放回 hero-src/ 即可。
 """
 from PIL import Image

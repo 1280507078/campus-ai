@@ -8,7 +8,7 @@
  *
  * ## 答案的两种形状
  *   普通量表：`answers[i] = 分值 / 选项 key`（number | string）
- *   DISC    ：`answers[i] = { most, least }`
+ *   DISC ：`answers[i] = { most, least }`
  * 计分函数各自认自己的形状，引擎不管。
  */
 
@@ -21,7 +21,7 @@ function quizPlan(scaleId) {
   const s = quizScale(scaleId);
   if (!s) return null;
   let items = [];
-  if (scaleId === "phq-lite" || scaleId === "phq-full") items = phqItems(scaleId);
+  if (scaleId === "phq-full") items = phqItems(scaleId);
   else if (scaleId === "scl90") items = SCL_ITEMS;
   else if (scaleId === "mbti") items = MBTI_ITEMS;
   else if (scaleId === "disc") items = DISC_SETS;
@@ -61,7 +61,7 @@ function quizProgress(scaleId, answers) {
  * @param {any[]} answers
  */
 function quizScore(scaleId, answers) {
-  if (scaleId === "phq-lite" || scaleId === "phq-full") return scorePhq(scaleId, answers);
+  if (scaleId === "phq-full") return scorePhq(scaleId, answers);
   if (scaleId === "scl90") return scoreScl90(answers);
   if (scaleId === "mbti") return scoreMbti(answers);
   if (scaleId === "disc") return scoreDisc(answers);

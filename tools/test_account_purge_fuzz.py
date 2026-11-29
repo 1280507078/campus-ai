@@ -18,7 +18,7 @@
   5. 向量删除失败时整体回滚：账号与数据原样保留，重试后能删干净；
   6. 注销后新建账号（SQLite 会复用 id）拿不到任何旧数据。
 
-⚠️ 全程用临时库 + 内存向量库，不碰 backend/campus_ai.db，也不联网。
+全程用临时库 + 内存向量库，不碰 backend/campus_ai.db，也不联网。
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@
  2. **一天一条**，改就是覆盖（后端 PUT 是 upsert）。同一天点两次不会出现两个脸。
  3. **翻月不重新请求**：一次取 400 天，翻页只做本地重绘。
  4. **不能给未来记心情**：还没过完的一天不该被先定义（后端也挡了）。
- 5. 星期从**周一**起（和原先的日历一致，国内日历习惯）。
+ 5. 星期从**周一**起（国内日历习惯）。
 */
 
 /** 当前显示的年月（m 从 0 起） */
@@ -110,8 +110,8 @@ function renderMoodCalendar() {
 /* 点格子 = **选中那一天**，不弹记录面板。
 
  需求：点日期就直接跳到那一天（格子高亮、下面的心情记录跟着换到那天），
- 记心情统一走底部那颗大按钮 —— 原先一点格子就弹面板，想翻看前几天
- 记过什么会被面板挡住，得先关掉才能看。
+ 记心情统一走底部那颗大按钮 —— 一点格子就弹面板时，想翻看前几天
+ 记过什么会被挡住，得先关掉才能看。
 */
 function wireMoodCells() {
   const box = document.getElementById("tr-cal");
@@ -164,7 +164,7 @@ function openMoodSheet(day) {
     el.setAttribute("aria-pressed", on ? "true" : "false");
   });
 
-  // 上一次保存失败的红字要清掉：它原先只在 catch 里写
+  // 上一次保存失败的红字要清掉：它只在 catch 里写、从不删除时，
   //   从不删除，下次打开面板还挂着，看起来像"这次一点就失败了"。
   const errBox = document.getElementById("mood-sheet-err");
   if (errBox) errBox.textContent = "";

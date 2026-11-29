@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>时间表 · 学业规划 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <main id="main" class="container">
@@ -32,15 +32,15 @@
         <p class="muted">导入或手动排每周时间表，点课程直达教学楼导航；排课占用会同步到「学业规划」。</p>
       </div>
       <div class="row">
-        <button class="btn ghost" data-guide="timetable-import" onclick="importTimetable(event)" title="支持时间表截图 / Excel 时间表（.xls .xlsx）/ JSON / CSV">
+        <button class="btn ghost" data-guide="timetable-import" onclick="importTimetable(event)" title="支持 Excel 时间表（.xls .xlsx）/ JSON / CSV">
           <span class="h-ico" data-icon="upload" data-icon-size="16"></span>导入时间表
         </button>
         <button class="btn" data-save-timetable onclick="saveTimetable()">保存时间表</button>
-        <input type="file" id="file-import" accept="image/*,.xls,.xlsx,.xlsm,.json,.csv,.txt" style="display:none" onchange="handleImport(event)" />
+        <input type="file" id="file-import" accept=".xls,.xlsx,.xlsm,.json,.csv,.txt" style="display:none" onchange="handleImport(event)" />
       </div>
     </div>
 
-    <!-- 学习规划的四个视图：顶栏只有一个「学习规划」入口（直达本页课表），
+    <!-- 学业规划的四个视图：顶栏只有一个「学业规划」入口（直达本页课表），
          待办 / 日程提醒 / 学业规划 就从这里切过去。四个 href 都保留，功能一个没少。
          可见文案必须与线上版一致（时间表 / 日程提醒 / 学业规划）：
             旧的叫法只活在代码与历史注释里，页面上一个字都不出现。
@@ -81,10 +81,7 @@
           <tbody id="tt-body"><!-- JS 生成 --></tbody>
         </table>
       </div>
-      <p class="muted" style="margin-top:10px;">
-        点格子里的「＋」添加，点卡片看详情并导航。「导入时间表」可以直接传
-        <b>时间表截图</b>，AI 认出来的会填进格子，没认全的<b>标黄</b>提醒你补。
-      </p>
+      <p class="muted" style="margin-top:10px;">点格子里的「＋」添加，点卡片看详情并导航。「导入时间表」支持 <b>Excel 时间表</b>（.xls/.xlsx）和 JSON / CSV：导入后先弹核对表，确认后才写进格子，存疑的会<b>标黄</b>提醒你补。</p>
     </div>
   </main>
 
@@ -97,13 +94,13 @@
     </div>
   </div>
 
-  <!-- 截图导入：AI 识别进度 -->
+  <!-- 文件解析进度（Excel / JSON / CSV；截图识别已下线） -->
   <div class="modal-mask" id="scan-mask">
     <div class="modal modal-narrow">
-      <h2><span class="h-ico" data-icon="wand" data-icon-size="20"></span>正在识别时间表截图…</h2>
-      <p class="muted" style="margin:6px 0 16px;">视觉模型正在逐格读图，通常需要 10-30 秒，请别关页面。</p>
+      <h2><span class="h-ico" data-icon="wand" data-icon-size="20"></span>正在解析时间表…</h2>
+      <p class="muted" style="margin:6px 0 16px;">正在读取你选的文件，通常几秒就好，请别关页面。</p>
       <div class="scan-bar"><div class="scan-bar-fill"></div></div>
-      <p class="muted" id="scan-step" style="margin-top:12px; min-height:20px;">正在上传图片…</p>
+      <p class="muted" id="scan-step" style="margin-top:12px; min-height:20px;">正在读取文件…</p>
     </div>
   </div>
 
@@ -120,14 +117,14 @@
   <!-- 教学楼候选（表单里用 <input list> 引用，可下拉选也可自由输入） -->
   <datalist id="building-list"><!-- JS 填充 --></datalist>
 
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/campus.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/campus.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
   <!-- 注意顺序：core 必须在页脚本之前，页脚本依赖 core 里的 onEl / bootPlanner -->
-  <script src="js/planner-core.js?v=20261126a"></script>
-  <script src="js/planner-timetable.js?v=20261126a"></script>
+  <script src="js/planner-core.js?v=20261129b"></script>
+  <script src="js/planner-timetable.js?v=20261129b"></script>
 </body>
 </html>

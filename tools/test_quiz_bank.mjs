@@ -41,7 +41,7 @@ for (const f of FILES) vm.runInContext(read(f), ctx, { filename: f });
 
 const M = vm.runInContext(`({
   scales: QUIZ_SCALES, groups: QUIZ_GROUPS, scaleOf: quizScale,
-  phq: PHQ_ITEMS, phqLite: PHQ_LITE_ITEMS, phqItems, scorePhq, gradePhq,
+  phq: PHQ_ITEMS, phqItems, scorePhq, gradePhq,
   scl: SCL_ITEMS, sclF: SCL_FACTORS, scoreScl: scoreScl90, sclAdvice, sclGrade,
   visible: quizVisibleScales(),
   mbti: MBTI_ITEMS, mbtiTypes: MBTI_TYPES, scoreMbti,
@@ -52,25 +52,23 @@ const M = vm.runInContext(`({
 
 /* ---------------- ① 五个量表 ---------------- */
 console.log("\n--- ① 量表清单 ---");
-check(M.scales.length === 6, `共 6 个量表（含 1 个已下线的旧版，实际 ${M.scales.length}）`);
-check(M.visible.length === 5, `测评中心显示 5 个（retired 的旧版被过滤，实际 ${M.visible.length}）`);
-check(M.scales.filter((s) => s.retired).map((s) => s.id).join() === "phq-lite",
-  "下线的只有旧的 8 题版（老结果还要能读）");
+check(M.scales.length === 5, `共 5 个量表（实际 ${M.scales.length}）`);
+check(M.visible.length === 5, `测评中心显示 5 个（实际 ${M.visible.length}）`);
+check(M.scales.every((s) => !s.retired), "没有遗留的 retired 量表（旧版 8 题已整体删除）");
 check(M.groups.length === 2 && M.groups[0].key === "regular" && M.groups[1].key === "fun",
   "两组：常规 / 趣味");
 const ids = M.scales.map((s) => s.id);
-check(JSON.stringify(ids) === JSON.stringify(["phq-lite", "phq-full", "scl90", "mbti", "disc", "big5"]),
+check(JSON.stringify(ids) === JSON.stringify(["phq-full", "scl90", "mbti", "disc", "big5"]),
   `id 顺序 = ${ids.join(" / ")}`);
 check(M.scales.every((s) => s.count > 0 && s.minutes > 0 && s.desc && s.sub),
   "每个都有了题数、时长、说明");
-check(M.scales.filter((s) => s.group === "regular").length === 3, "常规组 3 个（旧 8 题 / 精简 16 题 / 完整 SCL-90）");
-check(M.visible.filter((s) => s.group === "regular").length === 2, "常规组对外 2 个：精简（16 题）+ 完整（SCL-90）");
+check(M.scales.filter((s) => s.group === "regular").length === 2, "常规组 2 个（精简 16 题 / 完整 SCL-90）");
+check(M.visible.filter((s) => s.group === "regular").length === 2, "常规组 2 个：精简（16 题）+ 完整（SCL-90）");
 check(M.scales.filter((s) => s.group === "fun").length === 3, "趣味组 3 个（MBTI / DISC / 大五）");
 
 /* ---------------- ② 题数必须与声明一致 ---------------- */
 console.log("\n--- ② 题数对齐（页面上的承诺） ---");
 const real = {
-  "phq-lite": M.phqLite.length,
   "phq-full": M.phq.length,
   scl90: M.scl.length,
   mbti: M.mbti.length,
@@ -80,15 +78,14 @@ const real = {
 for (const s of M.scales) {
   check(s.count === real[s.id], `${s.id}：声明 ${s.count} 题，题库实际 ${real[s.id]} 题`);
 }
-check(real["phq-full"] === 16, "PHQ 完整 = 9（抑郁）+ 7（焦虑）= 16 题");
-check(real["phq-lite"] === 8, "旧版 = 8 题");
+check(real["phq-full"] === 16, "PHQ = 9（抑郁）+ 7（焦虑）= 16 题");
 check(real["scl90"] === 90, "SCL-90 = 90 题");
 check(real.mbti === 93, "MBTI = 93 题（完整版题量）");
 check(real.disc === 28, "DISC = 28 组");
 check(real.big5 === 60, "大五 = 60 题");
-// 精简版必须是完整版的前 4 题（两个维度各 4），否则两套分数没法对比
-check(M.phqLite.length === 8 && M.phqLite.every((it) => it.n <= 4),
-  "精简版 = 完整版里每个维度的前 4 题");
+// 现役只有 16 题一版：9 抑郁 + 7 焦虑
+check(M.phq.filter((it) => it.d === "depression").length === 9, "抑郁维度 9 题");
+check(M.phq.filter((it) => it.d === "anxiety").length === 7, "焦虑维度 7 题");
 
 /* ---------------- ③ MBTI ---------------- */
 console.log("\n--- ③ MBTI ---");
@@ -154,16 +151,16 @@ check(r5.dims.every((d) => d.pct >= 0 && d.pct <= 100), "百分比在 0~100");
 
 /* ---------------- ⑤.5 PHQ 计分 ---------------- */
 console.log("\n--- ⑤.5 PHQ 计分 ---");
-const rp8 = M.scorePhq("phq-lite", new Array(8).fill(3));
-check(rp8.depression === 12 && rp8.anxiety === 12, `精简全选 3 分 → 抑郁 12 / 焦虑 12（实际 ${rp8.depression}/${rp8.anxiety}）`);
-check(rp8.max === 12, "精简版满分 12");
+const rpAll = M.scorePhq("phq-full", new Array(16).fill(3));
+check(rpAll.depression === 27 && rpAll.anxiety === 21, `全选 3 分 → 抑郁 27 / 焦虑 21（实际 ${rpAll.depression}/${rpAll.anxiety}）`);
+check(rpAll.max === 27, "满分 27");
 const full = new Array(16).fill(0); full[8] = 2;      // 第 9 题（抑郁维度第 9 条）
 const rp16 = M.scorePhq("phq-full", full);
 check(rp16.selfHarm === 2, `完整版第 9 题得分被单独带出来（selfHarm=${rp16.selfHarm}）`);
-check(M.scorePhq("phq-lite", new Array(8).fill(0)).selfHarm === 0, "精简版没有第 9 题（selfHarm 恒 0）");
-check(M.gradePhq(9, "depression", "phq-full").level === "轻度", "PHQ-9 原切点：9 分 = 轻度");
-check(M.gradePhq(15, "depression", "phq-full").level === "中重度", "PHQ-9 原切点：15 分 = 中重度");
-check(M.gradePhq(12, "anxiety", "phq-full").level === "中度", "GAD-7 原切点：12 分 = 中度");
+check(M.scorePhq("phq-full", new Array(16).fill(0)).selfHarm === 0, "全选 0 分时第 9 题 selfHarm = 0");
+check(M.gradePhq(9, "depression").level === "轻度", "PHQ-9 原切点：9 分 = 轻度");
+check(M.gradePhq(15, "depression").level === "中重度", "PHQ-9 原切点：15 分 = 中重度");
+check(M.gradePhq(12, "anxiety").level === "中度", "GAD-7 原切点：12 分 = 中度");
 
 /* ---------------- ⑤.6 SCL-90 ---------------- */
 console.log("\n--- ⑤.6 SCL-90 ---");
@@ -217,7 +214,7 @@ for (const s of M.scales) {
 }
 check(M.blank("disc").length === 28 && typeof M.blank("disc")[0] === "object",
   "DISC 的空白答案是对象 {most, least}");
-check(M.progress("phq-lite", M.blank("phq-lite")).done === 0, "初始进度 0");
+check(M.progress("phq-full", M.blank("phq-full")).done === 0, "初始进度 0");
 check(M.progress("disc", M.disc.map(() => ({ most: "D", least: "" }))).done === 0,
   "DISC 只标了「最像」不算完成（要两个都选）");
 

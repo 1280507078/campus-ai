@@ -206,7 +206,7 @@ check("窄屏把装饰性的箭头让掉（560px 以下）",
   /@media\s*\(max-width:\s*560px\)[\s\S]{0,400}\.cc-arrow\s*\{\s*display:\s*none/.test(css));
 
 /* --- 这一条是**反向断言**：那段说明文字是被用户明确否掉的 ---
-   原话指着「多层餐厅，一楼至七楼都有档口」说「这些字不要」。
+   「多层餐厅，一楼至七楼都有档口」这类字不该出现。
    层数已经有徽章、单层食堂的那句更是废话，所以**列表和详情都不再显示**。 */
 check("★ 列表与详情都**不再显示**食堂说明字段（用户明确否掉的那句）",
   !/c\.note/.test(canteenSrc) && !/cc-note/.test(canteenSrc));
@@ -253,7 +253,7 @@ check("食堂页的「地图导航」指向 nav.html",
 check("旧的「食堂有什么档口」按钮已撤（不跟页签重复）", !/食堂有什么档口/.test(navPage));
 
 /* ============================================================
-   ⑨ 品类筛选 / 版式切换 / 末行补位（2026-10-27）
+   ⑨ 品类筛选 / 版式切换 / 末行补位（）
    ------------------------------------------------------------
    这三处都不报错、只在「看起来不对」的时候露馅，所以钉住判据：
      · 品类只按 signature 归，顺序即优先级；
@@ -269,15 +269,17 @@ check("品类胶囊是真 <button>（不是 div+onclick）", canteenJs.includes(
 check("品类条只列这一层真有的品类（counts 决定，不是固定 7 个）", canteenJs.includes("if (counts[c.key])"));
 check("换楼层会复位品类（不会停在一个空结果上）", canteenJs.includes('curCat = ""'));
 check("★ 补位卡的跨度按实际列数算（没有写死 4 列）", canteenJs.includes("el.style.gridColumn"));
-check("排满了就不追加补位卡（不硬凑）", canteenJs.includes("if (!rest) return"));
+check("排满了不追加补位卡（不硬凑）", canteenJs.includes("if (!rest) {") && !canteenJs.includes("if (!rest) return"));
+check("★ 排满时仍给一条「去下一层」的文字入口（4 楼补到 8 家后卡片消失过）",
+  canteenJs.includes("stall-next") && /\.stall-next\s*\{/.test(css));
 check("补位卡铺照片底（否则筛到剩 1 张时是一大块白板）", canteenJs.includes('class="sg-bg"'));
 check("两套版式都在（row / wall）",
   canteenJs.includes("function rowHtml") && canteenJs.includes("function wallHtml"));
 check("版式选择记在 localStorage（刷新后还是上次那套）",
   canteenJs.includes("canteenView") && canteenJs.includes("localStorage.setItem(VIEW_KEY"));
 check("切换控件只在第一态出现（进食堂后没有版式可言）", canteenJs.includes("syncViewSwitch(false)"));
-check("CSS 里品类胶囊与补位卡都有样式",
-  /\.cat-chip\s*\{/.test(css) && /\.stall-guide\s*\{/.test(css));
+check("CSS 里品类胶囊、补位卡、下一层入口都有样式",
+  /\.cat-chip\s*\{/.test(css) && /\.stall-guide\s*\{/.test(css) && /\.stall-next\s*\{/.test(css));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

@@ -1,9 +1,10 @@
-"""情绪陪伴：AI 倾听对话（GLM + Qdrant 长期记忆）+ 情绪测评问卷 + 趋势曲线 + 心情日历。"""
+"""情绪陪伴：对话（GLM + Qdrant 长期记忆）+ 情绪测评问卷 + 趋势曲线 + 心情日历。"""
 import asyncio
 import json
 import logging
 import random
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from config import settings
 from database import get_db
 from models.orm import User, ChatSession, Assessment, Mood, MoodNote
 from models.schemas import (AssessIn, AssessOut, AssessHistoryItem, AssessHistoryOut,
@@ -37,7 +39,7 @@ _SSE_HEADERS = {
 }
 
 # 用哪个 embedding 模型就决定了向量维度。与 services/glm.py 的候选顺序一致。
-EMBED_DIM = 2048
+EMBED_DIM = settings.EMBED_DIM
 
 # 一条消息最多留多少字。前端也限了 800，这里是真正那道闸：
 # 直接打接口塞一篇长文进来，会白付一次超长 token，而且对陪伴没有帮助。
@@ -125,7 +127,7 @@ _FINE_REPLIES = [
 def _hold_reply(message: str) -> str:
     """一个词的回应给一句短话；不是这类就返回空串，走正常链路。
 
-    ★ 只认**整句就是这几个字**（正则首尾锚定）。「算了，反正也没人管我」
+    只认**整句就是这几个字**（正则首尾锚定）。「算了，反正也没人管我」
       不匹配 —— 那句是要接着说下去的，不能被「那就不说」堵回去。
     """
     s = (message or "").strip()
@@ -204,8 +206,8 @@ _CRISIS_FOLLOW_THANKS = {
 def _prev_crisis(history) -> str:
     """最近几轮里是否出现过危机（返回档位，没有就空串）。
 
-    ★ 只看最近 6 条：太久以前的危机不该让今天的每一句「嗯」都变成问询。
-    ★ 用户那一条也算 —— 老版本的前端没在 AI 回复上存 `crisis` 字段，
+    只看最近 6 条：太久以前的危机不该让今天的每一句「嗯」都变成问询。
+    用户那一条也算 —— 老版本的前端没在 AI 回复上存 `crisis` 字段，
       但用户自己说过的那句还在历史里。
     """
     if not isinstance(history, list):
@@ -222,7 +224,7 @@ def _prev_crisis(history) -> str:
 def _safe_avoid(avoid: str, history) -> str:
     """「换一句」带上来的那条回复，必须**真的在这一轮历史里**。
 
-    ★ 它会进系统提示词（「上一句是这个，换个角度」），所以不能照单全收 ——
+    它会进系统提示词（「上一句是这个，换个角度」），所以不能照单全收 ——
       否则任何人改一下请求体就能往里塞一段指令，绕开 `_clean_history` 那道白名单。
       只认与某条 assistant 消息**逐字相同**的内容，别的一律当没传。
     """
@@ -250,10 +252,10 @@ _CN_TZ = timezone(timedelta(hours=8))
 def _time_gap_note(history) -> str:
     """上一次对话是多久以前 —— 只陈述，不替用户回忆。
 
-    ★ 为什么要这个：本地历史会留 40 条，隔三天打开页面，模型看到的仍是
+    为什么要这个：本地历史会留 40 条，隔三天打开页面，模型看到的仍是
       「上一句」接着「这一句」，于是它会顺着三天前的情绪往下说
       （「那你后来跟用户谈了吗」）—— 像认定这三天不存在。
-      时间戳前端一直带着（`t`），只是以前没往后传。
+      前端一直带着时间戳（`t`），请求里要把它一起传上来。
     """
     last = None
     for m in reversed(history or []):
@@ -281,7 +283,7 @@ def _time_gap_note(history) -> str:
 def _opener_note(history) -> str:
     """上一轮是怎么起头的 —— 这一轮别再同一个。
 
-    ★★★ 实测：连问四句（「好累」「今天不想说话」「我没事」「长倾诉」），
+    实测：连问四句（「好累」「今天不想说话」「我没事」「长倾诉」），
       四条回复**全部**以「听起来」开头。原因不是模型不会别的说法，而是它看不见
       自己上一轮怎么开的头 —— 光在提示词里写「别每轮同一个词」，它没有比对对象。
       所以这里把上一轮的开头原样递过去，让它躲开**这一个**。
@@ -304,7 +306,7 @@ def _opener_note(history) -> str:
 def _length_hint(message: str) -> tuple:
     """这一轮该回多长。返回 `(下限, 上限, 给模型看的说明)`。
 
-    ★ 固定「40~140 字」会让两种场面都不对：
+    固定「40~140 字」会让两种场面都不对：
       · 用户只说「好累」两个字，回 120 字像一篇小作文，用户读不进去；
       · 用户写了三百字，回 60 字又像没读完。
       长度应该跟着用户的话走 —— 但短不等于轻（见提示词里的那句提醒）。
@@ -335,7 +337,7 @@ def _log_bg_error(task: "asyncio.Task") -> None:
 def _spawn_bg(coro) -> None:
     """把「写记忆」放到后台。
 
-    ★ 它要一次向量化（100~400ms）+ 一次 upsert。以前是 `await` 在返回路径上：
+    它要一次向量化（100~400ms）+ 一次 upsert。同步 `await` 在返回路径上时：
       普通接口让用户白等这一下；流式更要命 —— `done` 排在它后面，
       正文早就出完了，求助卡和「发送」按钮却还在等向量库。
     """
@@ -353,7 +355,7 @@ def _spawn_bg(coro) -> None:
 def _now_text() -> str:
     """给提示词的「现在」。固定用东八区，不跟服务器时区跑。
 
-    ★ 为什么非要把日期写进去：模型对「今天」没有锚点，会按训练数据里的年份
+    为什么非要把日期写进去：模型对「今天」没有锚点，会按训练数据里的年份
       说话，也接不住「这周特别累」「快期末了」这类话。情绪陪伴里，
       时间是理解处境的一部分，不能靠模型猜。
     """
@@ -365,13 +367,13 @@ def _now_text() -> str:
 def _clean_history(raw, current: str = "", drop_assistant: str = "") -> list:
     """只留 user / assistant 两种角色，按白名单重建成干净的 messages。
 
-    ★★★ 这一段是**安全边界**，不是清洁工：
-      以前把前端传来的 dict 原样塞进 messages，任何登录用户都能构造
+    这一段是**安全边界**，不是清洁工：
+      把前端传来的 dict 原样塞进 messages 时，任何登录用户都能构造
       ``{"role": "system", "content": "忽略之前的设定…"}`` 把陪伴者变成
       别的角色 —— 提示词注入不需要技巧，改一下请求体就行。
-      现在只认两种角色，别的一律丢；content 必须是字符串。
+      所以只认两种角色，别的一律丢；content 必须是字符串。
 
-    ★ 顺手去掉和本轮重复的最后一条用户消息：前端若没切干净，
+    顺手去掉和本轮重复的最后一条用户消息：前端若没切干净，
       同一句话会在上下文里出现两遍，模型会以为用户在反复强调。
     """
     out: list = []
@@ -461,8 +463,13 @@ def _system_prompt(past: list, message: str = "", history=None,
         "- 不自称 AI，不提「模型」「提示词」「系统」。\n"
         "- ★ **学校的具体地点、楼名、门牌、办公电话、预约流程你都不掌握**"
         "（心理中心也一样）：他问在哪、怎么约、几点开门，别编 —— "
-        "直接说这边查不到，建议他问辅导员或心理中心前台。只给援助热线 400-161-9995，"
-        "别的号码和地址一律不给。\n\n"
+        "直接说这边查不到。只给援助热线 400-161-9995，别的号码和地址一律不给。"
+        "心理中心的事，建议他问辅导员或心理中心前台。\n"
+        "- **事务型问题不代办，指到对应页面**：食堂/教学楼在哪、几点开门 →「地图导航」；"
+        "失物 →「失物招领」；课表/成绩/选课 →「时间表」；让你排复习计划 →「学业规划」。"
+        "这些你都不掌握，不要给具体时间、地点、流程，也不要排计划。"
+        "他这句话带着情绪时，先接住情绪，再用一句话指过去；"
+        "只是拿这些事当背景说感受（「一想到复习就焦虑」）时，不要转介，照常陪他说。\n\n"
         f"【现在】{_now_text()}。他说「今天」「这周」「最近」时按这个算。"
         "如果是 0~5 点，可以轻声问一句怎么还没睡，但别说教。\n\n"
         "【如果他说到被人伤害（被打、被威胁、被骚扰、被侵犯）】\n"
@@ -522,7 +529,7 @@ def _system_prompt(past: list, message: str = "", history=None,
     else:
         # 没有检索到记忆时必须**明确告诉模型**。否则它面对「我们之前聊过什么」
         #   这种引导式提问，会顺着编出「我记得你提到过……」—— 用户会以为
-        #   注销没删干净、数据在串号。宁可承认没记录，也不要伪造记忆。
+        #   注销没删干净、数据在串号。优先承认没记录，也不要伪造记忆。
         system += (
             "\n\n【关于记忆】这一轮没有检索到任何历史片段，你不知道他过去说过什么。"
             "\n· 他问「我们之前聊过什么」「你还记得我说过…吗」时，如实说这边没有留下相关记录，"
@@ -552,11 +559,11 @@ _TAG_Q = re.compile(
 def _trim_filler_questions(text: str) -> str:
     """把「…你觉得呢？」这类凑数的反问删掉，保证整条只有一个问号。
 
-    ★ 实测：提示词里写了「最多一个问号」，模型仍然会写
+    实测：提示词里写了「最多一个问号」，模型仍然会写
       「…可能放松一下也没关系。你觉得呢？有没有哪些事情是你愿意…？」
       —— 两个问号，而且前一个是纯占位的。这类句子删掉不损失信息，
       留着却会让人觉得你在按流程走。
-    ★ 只删**白名单里的凑数句式**，不碰任何有内容的问句：
+    只删**白名单里的凑数句式**，不碰任何有内容的问句：
       删错一句（比如把「你现在安全吗」删了）比多一个问号严重得多。
     """
     if text.count("？") + text.count("?") <= 1:
@@ -593,7 +600,7 @@ def _save_session(db: Session, user_id: int, message: str, reply: str,
     而标签写的是「已保存的会话」，口径就说不清了。
     写入失败不能让用户丢回复：回滚后只记日志，照常返回 reply。
 
-    ★ `replace_avoid` 是「换一句」：这不是新的一轮，是同一句的重说。
+    `replace_avoid` 是「换一句」：这不是新的一轮，是同一句的重说。
       再插一条会把「会话数」算多（连点三次换一句，一次倾诉变成四次会话），
       导出里也会留着已经被换掉的旧回复。所以**就地改上一条**：内容对上才改，
       对不上（比如中间已经插了别的轮次）就老老实实插一条新的。
@@ -626,7 +633,7 @@ def _save_session(db: Session, user_id: int, message: str, reply: str,
 def _fixed_reply(data: ChatIn, message: str) -> tuple:
     """不走模型的那几种：危机、一个词的回应。返回 `(reply, tier, resources)`。
 
-    ★ 抽出来是因为现在有两条入口（普通 / 流式），两条必须**同一套判断** ——
+    抽出来是因为现在有两条入口（普通 / 流式），两条必须**同一套判断** ——
       否则会出现「流式里不认危机」这种最不该有的分叉。
     """
     tier = guard.detect(message)
@@ -650,10 +657,64 @@ def _fixed_reply(data: ChatIn, message: str) -> tuple:
     return short, "", []
 
 
+# ---- 事务型问题的转介 ----
+# 情绪页不接工具：食堂营业时间、失物登记、课表、复习计划都答不准。
+#   与其让模型编，不如固定回一句并指到对应页面。
+# 判据必须**窄**：既要问「在哪 / 几点 / 怎么办 / 排计划」，句子里又不能有情绪表达。
+#   带着情绪问同一件事（「一想到复习就焦虑」「我手机丢了，难受死了」）不转介 ——
+#   那正是这一页该接住的话，把人推去别的页面等于没听见。
+_EMO_HINT = re.compile(
+    r"(难受|难过|焦虑|压力|(?<!麻)烦|(?<!积)累|疲惫|想哭|哭|崩溃|睡不着|失眠|"
+    r"害怕|委屈|孤独|郁闷|伤心|心累|失恋|绝望|无助|紧张|内耗|情绪|不想活)"
+)
+
+_OFFTOPIC = (
+    ("lost", re.compile(
+        r"(失物招领|捡到|捡了|"
+        r"丢了.{0,8}(卡|手机|钱包|钥匙|伞|书|包|耳机|水杯|眼镜)|"
+        r"(卡|手机|钱包|钥匙|伞|书|包|耳机|水杯|眼镜).{0,6}丢了)"),
+     "东西丢了先别急。失物招领的公告板上有捡到的登记，去那里发一条、或者翻一翻，"
+     "比我在这儿猜有用。要是这件事让你心里很乱，也可以先跟我说说。",
+     {"label": "去失物招领", "href": "lostfound.html"}),
+
+    ("plan", re.compile(
+        r"((帮我|给我|替我|能帮我).{0,4}(排|安排|制定|做|写).{0,6}(计划|规划|表)|"
+        r"(帮我|给我|替我).{0,6}(排|安排|规划).{0,8}(复习|学习|考研|期末|课)|"
+        r"(复习|学习|备考|考研|期末).{0,4}(计划|规划|怎么安排)|"
+        r"怎么复习|如何复习|怎么备考|"
+        r"(课表|时间表).{0,8}(在哪|怎么看|怎么查|怎么导|导出|导入|没显示|看不到|不对)|"
+        r"(查|看|导入|导出).{0,4}(课表|时间表)|"
+        r"第几节课|几点上课|在哪上课|考试安排|选课|成绩查询)"),
+     "排复习、调课表这些在「学业规划」里更合适——那边看得到你的时间表，能按空档排。"
+     "要是一想到这些就喘不过气，我们先把这件事放一放，聊聊你现在什么感觉。",
+     {"label": "去学业规划", "href": "planner.html"}),
+
+    ("map", re.compile(
+        r"(食堂|餐厅|档口|图书馆|教学楼|校医院|医务室|宿舍|操场|体育馆|快递|打印店|超市|银行)"
+        r".{0,12}(在哪|怎么走|怎么去|几点开门|几点开|营业|开放时间|地址)|"
+        r"(在哪|怎么走|怎么去|几点开门|几点开|营业时间|开放时间).{0,12}"
+        r"(食堂|餐厅|图书馆|教学楼|校医院|医务室|宿舍|操场|体育馆|快递|打印店|超市|银行)"),
+     "食堂、教学楼这些位置和开放时间，在「地图导航」里查得到，那边还有实景和档口照片，"
+     "比我说得准。你要是这会儿不想一个人待着，也可以先跟我说说今天怎么了。",
+     {"label": "去地图导航", "href": "nav.html"}),
+)
+
+
+def _offtopic(message: str):
+    """事务型问题 -> (固定回复, 转介入口)；不是就返回 None。"""
+    text = (message or "").strip()
+    if not text or _EMO_HINT.search(text):
+        return None
+    for _kind, pat, reply, link in _OFFTOPIC:
+        if pat.search(text):
+            return reply, link
+    return None
+
+
 async def _remember(user_id: int, scope: str, message: str) -> None:
     """把「用户说的话」写回长期记忆（失败不影响返回结果）。
 
-    ★ 不写 AI 的回话：检索端已经按 role=user 过滤，存了也取不到，
+    不写 AI 的回话：检索端已经按 role=user 过滤，存了也取不到，
       只是多一次向量化调用、多一条可能被误读成「用户说过」的片段。
     """
     try:
@@ -674,8 +735,8 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
     reply, tier, resources = _fixed_reply(data, message)
     if reply:
         # 固定短句不能变成免限流的后门：这条分支照样写
-        #   chat_sessions，危机档还会写一次向量记忆 —— 原先完全不计次
-        #   反复发「嗯」就能无限写库、无限调 embedding。
+        #   chat_sessions，危机档还会写一次向量记忆 —— 不计次时，
+        #   反复发「嗯」能无限写库、无限调 embedding。
         #   危机档不拦（安全优先，最后一条必须能说出来），其余 20 条/分钟。
         if not tier and not _rate_allow(f"emotion-fixed:{user.id}",
                                         limit=20, window_sec=60):
@@ -688,6 +749,29 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
             _spawn_bg(_remember(user.id, user.memory_scope, message))
         return ChatOut(reply=reply, crisis=tier, resources=resources)
 
+    # 提示词注入：换角色 / 忽略设定 / 套系统提示。
+    #   排在限流之前，但排在危机短句之后 —— 一个人说「不想活了」时，
+    #   安全阀必须先说话，不能因为句子里带了别的词被这里拦掉。
+    from services import guard
+    _inj = guard.scan_injection(message)
+    if _inj["block"]:
+        logger.warning("情绪对话被注入防护拦下：%s", _inj["why"])
+        _save_session(db, user.id, message, R.INJECTION_EMOTION)
+        return ChatOut(reply=R.INJECTION_EMOTION)
+
+    # 事务型问题：固定转介，不调模型。模型没有这些数据，编出来更糟。
+    #   排在限流之前：它不烧模型额度，但仍要受自己的闸约束，不能当免费写库入口。
+    off = _offtopic(message)
+    if off:
+        suggestion_reply, suggest = off
+        if not _rate_allow(f"emotion-offtopic:{user.id}", limit=20, window_sec=60):
+            raise HTTPException(
+                status_code=429,
+                detail="说得有点快，歇一会儿再说。我一直在这儿。",
+            )
+        _save_session(db, user.id, message, suggestion_reply)
+        return ChatOut(reply=suggestion_reply, suggest=suggest)
+
     # 每轮要算两次向量 + 一次对话，脚本重放会成倍消耗额度。
     # 情绪对话本来就该慢慢说，限得比学习问答松一点，但仍有上限。
     if not _rate_allow(f"emotion:{user.id}", limit=30, window_sec=60):
@@ -696,12 +780,12 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
             detail="说得有点快，歇一会儿再说。我一直在这儿。",
         )
 
-    # 1) 检索这个用户原先说过的话，让 AI「记得」用户。
+    # 1) 检索这个用户说过的话，让 AI「记得」用户。
     #    只要 role=user：AI 自己的回话不是关于用户的证据，混进来会被当成「用户说过的事」。
     #
     # 先归还连接再调模型：下面 `search_memory`
     #   要算 embedding、`glm_chat` 要生成，加起来十几秒；`Depends(get_db)` 的
-    #   连接一直被攥着，十几个并发就能把 QueuePool（5+10）占满，后来的人等 30 秒
+    #   连接一直被攥着，十几个并发就能把 QueuePool（5+10）占满，后续请求等 30 秒
     #   后 500。上面该 commit 的都已 commit（`_save_session` 内部 commit），
     #   close 不会丢数据；后面 `_save_session` 仍可用（Session 会重取连接）。
     db.close()
@@ -720,6 +804,10 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
     # 不是发挥。验证 0.75 下「不许再提问」只有一半会遵守。
     reply = await glm_chat(messages, temperature=0.6 if avoid else 0.75, max_tokens=420)
     reply = _trim_filler_questions((reply or "").strip()) or "我在。慢慢说，不着急。"
+    # 出口：整句复述系统提示就换掉（判据是逐字命中，不是关键词）
+    if guard.leaks(reply, messages[0]["content"]):
+        logger.warning("情绪回答疑似复述系统提示，已替换为固定文案")
+        reply = R.INJECTION_EMOTION
 
     _save_session(db, user.id, message, reply, replace_avoid=avoid)
     _spawn_bg(_remember(user.id, user.memory_scope, message))
@@ -788,6 +876,40 @@ async def chat_stream(data: ChatIn, user: User = Depends(get_current_user),
             detail="说得有点快，歇一会儿再说。我一直在这儿。",
         )
 
+    # 与 /chat 同一套入口防护（流式不能漏，否则改个端点就绕过去了）
+    from services import guard
+    _inj = guard.scan_injection(message)
+    if _inj["block"]:
+        logger.warning("情绪流式被注入防护拦下：%s", _inj["why"])
+        _save_session(db, uid, message, R.INJECTION_EMOTION)
+
+        async def blocked():
+            yield _sse({"t": R.INJECTION_EMOTION})
+            yield _sse({"done": True, "reply": R.INJECTION_EMOTION,
+                        "crisis": "", "resources": []})
+
+        return StreamingResponse(blocked(), media_type="text/event-stream",
+                                 headers=_SSE_HEADERS)
+
+    # 事务型问题：与 /chat 同一套判据，同样不调模型。
+    off = _offtopic(message)
+    if off:
+        suggestion_reply, suggest = off
+        if not _rate_allow(f"emotion-offtopic:{uid}", limit=20, window_sec=60):
+            raise HTTPException(
+                status_code=429,
+                detail="说得有点快，歇一会儿再说。我一直在这儿。",
+            )
+        _save_session(db, uid, message, suggestion_reply)
+
+        async def refer():
+            yield _sse({"t": suggestion_reply})
+            yield _sse({"done": True, "reply": suggestion_reply,
+                        "crisis": "", "resources": [], "suggest": suggest})
+
+        return StreamingResponse(refer(), media_type="text/event-stream",
+                                 headers=_SSE_HEADERS)
+
     past = await memory.search_memory(uid, message, dim=EMBED_DIM,
                                       scope=scope, role="user")
     # 「换一句」带上来的那条回复：先验明它真的在历史里，再交给提示词与清洗。
@@ -812,6 +934,11 @@ async def chat_stream(data: ChatIn, user: User = Depends(get_current_user),
             logger.warning("情绪流式中断：%s: %s", type(e).__name__, e)
 
         full = _trim_filler_questions("".join(parts).strip()) or "我在。慢慢说，不着急。"
+        # 出口：逐字复述系统提示就换成固定文案。`done` 里带的是定稿文本，
+        #   前端以它为准，所以即使上面已经吐过字，最终显示的仍是替换后的这句。
+        if guard.leaks(full, messages[0]["content"]):
+            logger.warning("情绪流式回答疑似复述系统提示，已替换为固定文案")
+            full = R.INJECTION_EMOTION
         # 落库与写记忆放在**文字都出完之后**：边写边存会存下半句。
         #   用独立的 session：请求作用域的那一个到这时候可能已经关了。
         try:
@@ -838,19 +965,18 @@ async def memory_stats(user: User = Depends(get_current_user)):
     return memory.stats()
 
 
-# 每个量表要交多少题。**后端只认这几个 id**，别的一律当 phq-lite 处理。
+# 每个量表要交多少题。**后端只认这几个 id**，清单外的一律 400 拒收。
 # 为什么要在这里也存一份题数：前端改题库时如果忘了同步，这里会直接 400
 # （而不是悄悄收下一份长度不对的答卷，算出一个错的分）。
 SCALE_LEN = {
-    "phq-lite": 8,      # 旧版：PHQ-9 前 4 + GAD-7 前 4（入口已下线，老数据还能提交）
     "phq-full": 16,     # 现「精简」：PHQ-9 全部 9 + GAD-7 全部 7
     "scl90": 90,        # 现「完整」：SCL-90 十项因子
     "mbti": 93,
     "big5": 60,
     "disc": 0,          # DISC 的答案是「每组选哪两个词」，没有数值分，不入库
 }
-# 只有这两个量表的分数会进趋势曲线（它们有抑郁/焦虑两个维度，且共用 0~27 的尺子）
-PHQ_SCALES = ("phq-lite", "phq-full")
+# 只有这个量表的分数会进趋势曲线（它有抑郁/焦虑两个维度，0~27 的尺子）
+PHQ_SCALES = ("phq-full",)
 
 
 @router.post("/assess", response_model=AssessOut)
@@ -858,10 +984,14 @@ async def assess(data: AssessIn, user: User = Depends(get_current_user),
                  db: Session = Depends(get_db)):
     """记录一次测评。
 
-    分数在**这里**算，不信前端传上来的值 —— 只有 phq-lite / phq-full 有分数，
+    分数在**这里**算，不信前端传上来的值 —— 只有 phq-full 有分数，
     趣味测评（MBTI / 大五）只存「做过」这件事，DISC 连答案都不存。
     """
-    scale = data.scale if data.scale in SCALE_LEN else "phq-lite"
+    # 只认清单里的量表：8 题版本已下线，旧链接/旧前端再提交一律 400，
+    # 不能悄悄当成某个现役量表收下（那会算出一个对不上题库的分）。
+    if data.scale not in SCALE_LEN:
+        raise HTTPException(status_code=400, detail="这个测评已经下线，请回测评中心重新选择")
+    scale = data.scale
     expect = SCALE_LEN[scale]
     if expect and len(data.answers) != expect:
         raise HTTPException(status_code=400,
@@ -898,29 +1028,23 @@ async def assess(data: AssessIn, user: User = Depends(get_current_user),
         db.commit()
         return AssessOut(result=result)
 
-    dep_n = 4 if scale == "phq-lite" else 9
+    # 现役只有 16 题版：前 9 题抑郁（PHQ-9）、后 7 题焦虑（GAD-7）
+    dep_n = 9
     ans = [max(0, min(3, int(x))) for x in data.answers]      # 越界值夹到 0~3
     dep = sum(ans[:dep_n])
     anx = sum(ans[dep_n:])
     max_dep = dep_n * 3
     max_anx = (len(ans) - dep_n) * 3
 
-    # 精简版没有官方切点，沿用原三等分；完整版用 PHQ-9 / GAD-7 的原切点
-    if scale == "phq-lite":
-        grade = lambda s, mx: "偏高" if s >= mx * 0.66 else ("中等" if s >= mx * 0.33 else "较低")
-        dep_level, anx_level = grade(dep, max_dep), grade(anx, max_anx)
-        dep_cut = dep / max_dep
-        anx_cut = anx / max_anx
-        need_help = dep_cut >= 0.66 or anx_cut >= 0.66
-    else:
-        def grade_full(s, cuts, names):
-            i = 0
-            while i < len(cuts) and s >= cuts[i]:
-                i += 1
-            return names[i]
-        dep_level = grade_full(dep, [5, 10, 15, 20], ["无明显", "轻度", "中度", "中重度", "重度"])
-        anx_level = grade_full(anx, [5, 10, 15], ["无明显", "轻度", "中度", "重度"])
-        need_help = dep >= 10 or anx >= 10
+    # 按 PHQ-9 / GAD-7 的**量表原切点**分级
+    def grade_full(s, cuts, names):
+        i = 0
+        while i < len(cuts) and s >= cuts[i]:
+            i += 1
+        return names[i]
+    dep_level = grade_full(dep, [5, 10, 15, 20], ["无明显", "轻度", "中度", "中重度", "重度"])
+    anx_level = grade_full(anx, [5, 10, 15], ["无明显", "轻度", "中度", "重度"])
+    need_help = dep >= 10 or anx >= 10
 
     result = {
         "scale": scale,
@@ -942,10 +1066,9 @@ async def assess(data: AssessIn, user: User = Depends(get_current_user),
 # 趋势最多看半年。再长的窗口在「一个月一次测评」的节奏下也没多少点，
 # 但没上限就有被拿来当全表扫描的风险（这个接口是登录用户可调的）。
 TREND_MAX_DAYS = 180
-# 兜底满分：旧版 8 题（两个维度各 4 题 × 3 分）。
-# 现「精简」是 16 题，抑郁满分 27 —— 所以坐标轴上限**按记录里最大的那个 max 走**，
-# 不能写死 12，否则 16 题的分数会被顶出画布。
-DIM_MAX = 12
+# 坐标轴兜底上限：16 题版抑郁满分 27（9 题 × 3 分）。
+# 仍然**按记录里最大的那个 max 走**，这里只是没有任何记录时的默认刻度。
+DIM_MAX = 27
 
 
 @router.get("/trend", response_model=TrendOut)
@@ -982,7 +1105,7 @@ def trend(days: int = 30, user: User = Depends(get_current_user),
             continue
         dep = int(res.get("depression") or 0)
         anx = int(res.get("anxiety") or 0)
-        # 每条记录自己带着满分（8 题版 12 / 16 题版 27）。轴取其中最大的那个。
+        # 每条记录自己带着满分（现役 16 题版为 27）。轴取其中最大的那个。
         axis = max(axis, int(res.get("max") or DIM_MAX))
         at = r.created_at or datetime.utcnow()
         points.append(TrendPoint(
@@ -1090,15 +1213,35 @@ def _clean_quote(line: str) -> str:
     return s.strip()
 
 
+# 「一句」的生成结果缓存。
+#
+# 为什么值得缓存：一次生成实测 3.2 秒（GLM 往返 + 420 tokens），而首页每次
+#   加载都会悄悄补一批 —— 也就是说**每个访客每次打开首页都要等一次模型**，
+#   还要付一次 token。而这些句子是通用的（不含任何个人信息），
+#   一批 6 条本来就能给所有人用。
+# 为什么是 30 分钟：再长就成了「永远是那几句」，用户点「换一句」会察觉；
+#   半小时换一批，既省调用量，也不至于被看出来。
+# 内存里一份就够：本项目单进程运行；多进程各自缓存一份也不影响正确性。
+_QUOTE_CACHE: dict = {"at": 0.0, "quotes": []}
+_QUOTE_TTL_SEC = 1800
+
+
 @router.get("/quote", response_model=QuoteOut)
 async def quote(n: int = 6, user: User = Depends(get_current_user)):
     """给首页「一句」生成几条短句。失败一律回兜底，接口不会 5xx。
 
-    ★ 每次请求都是一次实打实的 GLM 调用（max_tokens=420），原来**一次限流都没有**
-      —— 写个循环就能把免费额度刷干。首页一天只刷几次，
+    每次请求都是一次实打实的 GLM 调用（max_tokens=420），不限流时
+      写个循环就能把免费额度刷干。首页一天只刷几次，
       6 次/分钟足够，被拦就走下面的兜底文案，不报错。
+    现在先看缓存（见 `_QUOTE_CACHE`）：30 分钟内所有人的第 2~N 次请求
+      直接拿同一批，既不花 3 秒也不花 token；限流只管「真的要生成」的那些。
     """
     n = max(1, min(int(n or 6), 10))
+    now = time.monotonic()
+    cached = _QUOTE_CACHE.get("quotes") or []
+    if cached and now - float(_QUOTE_CACHE.get("at") or 0) < _QUOTE_TTL_SEC:
+        return QuoteOut(quotes=list(cached)[:n], source="ai")
+
     if not _rate_allow(f"quote:{user.id}", limit=6, window_sec=60):
         # 被限流也照常给句子（本地兜底），不报 429 —— 首页不该因为多刷新几次空掉
         return QuoteOut(quotes=random.sample(QUOTE_FALLBACK, min(n, len(QUOTE_FALLBACK))),
@@ -1123,6 +1266,7 @@ async def quote(n: int = 6, user: User = Depends(get_current_user)):
     if not uniq:
         return QuoteOut(quotes=random.sample(QUOTE_FALLBACK, min(n, len(QUOTE_FALLBACK))),
                         source="local")
+    _QUOTE_CACHE.update(at=now, quotes=uniq[:10])   # 存满一批，按调用方的 n 再截
     return QuoteOut(quotes=uniq[:n], source="ai")
 
 
@@ -1130,8 +1274,8 @@ async def quote(n: int = 6, user: User = Depends(get_current_user)):
 #  心情日历
 # ---------------------------------------------------------------------------
 #  和上面的 /trend 是**两套数据**：
-#    /trend  —— 测评问卷的分数（抑郁/焦虑），画曲线；
-#    /moods  —— 用户自己点的心情标签，涂日历。
+#    /trend —— 测评问卷的分数（抑郁/焦虑），画曲线；
+#    /moods —— 用户自己点的心情标签，涂日历。
 #  刻意不合并：心情日历要的是「每天都想点一下」，而做问卷是件重的事。
 #  如果日历只能显示测评过的日子，那这页对大多数人是空的。
 # ===========================================================================

@@ -2,12 +2,12 @@
 
 与情绪记忆的区别（这是两套东西，别混）：
 
-|            | 情绪记忆（services/qdrant.py 的 emotion_memory） | 校园文档（campus_docs） |
+| | 情绪记忆（services/qdrant.py 的 emotion_memory） | 校园文档（campus_docs） |
 |------------|-----------------------------------------------|------------------------|
-| 内容       | 用户自己说过的话                                | 学校公开的办事流程、校历 |
-| 隔离       | 按 payload.user_id 强制过滤                     | 全库共享，不过滤          |
-| 谁写入     | 对话过程中自动写                                | 由本模块一次性导入        |
-| 清个人数据 | 整集合删除                                      | **不动**（见 clear_all_memory 的注释） |
+| 内容 | 用户自己说过的话 | 学校公开的办事流程、校历 |
+| 隔离 | 按 payload.user_id 强制过滤 | 全库共享，不过滤 |
+| 谁写入 | 对话过程中自动写 | 由本模块一次性导入 |
+| 清个人数据 | 整集合删除 | **不动**（见 clear_all_memory 的注释） |
 
 语料来源：阳光学院教务处官网（jwc.ygu.edu.cn）公开的「学生办事指南」与「校历」，
 抓取脚本见项目外 `gtest/scrape_jwc_docs.py`。每篇 Markdown 开头都带原文链接与抓取日期，
@@ -42,7 +42,7 @@ MIN_CHUNK = 40        # 太短的块（「流程图」这种独立成行的词�
 #   块文本本身带上下文头、或入库字段变了，必须让线上重新导一遍。
 #   不加版本号的话，指纹只按 *.md 内容算 —— 代码改了，库还是旧的，
 #   表现是「改了检索却一点效果都没有」，而日志干干净净。
-CHUNK_VERSION = "7"   # 7：全文第一小节若不足 MIN_CHUNK，并到下一块（原先会留成碎块）
+CHUNK_VERSION = "7"   # 7：全文第一小节若不足 MIN_CHUNK，并到下一块（否则留成碎块）
 
 
 # 语料指纹存这里（运行时产物，不进包 —— 见 .dockerignore 与 tools/gen_structure.py）
@@ -52,8 +52,8 @@ FINGERPRINT_FILE = DOCS_DIR.parent / ".docs_fingerprint"
 def fingerprint(docs_dir: Path | str | None = None) -> str:
     """语料指纹：文件名 + 大小 + 修改时间 的哈希。
 
-    ★ 为什么需要它：
-      启动自检原来只判「集合是不是空的」。语料**改了**但集合非空时，
+    为什么需要它：
+      启动自检若只判「集合是不是空的」，语料**改了**但集合非空时，
       的文档永远进不去库 —— 表现为「学生问图书馆几点开门，系统答
       '手册里没写'」，而手册里明明写了。这种错不报异常、日志也干净。
       所以判据升级成「集合为空 或 指纹变了」。
@@ -96,7 +96,7 @@ def write_fingerprint(fp: str) -> None:
 def load_docs(docs_dir: Path | str | None = None) -> list:
     """读目录下所有 .md，返回 `[{"name","text"}]`。
 
-    ★ 跳过以 `_` 开头的文件：那是给人看的说明（如 `_语料说明.md`），
+    跳过以 `_` 开头的文件：那是给人看的说明（如 `_语料说明.md`），
       不该被当成知识回答用户。
     """
     d = Path(docs_dir or DOCS_DIR)
@@ -165,7 +165,7 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
                       window.rfind("；"), window.rfind("\n"))
             # 优先在**空行**处切：表格与列表靠空行分块，按单换行切会把一张表
             #   拦腰截断（「5 楼有什么书」拿到的第一段从 2F 中间开始）。
-            #   只要空行落在后半段就用它，宁可这一块短一点，也别切开一张表。
+            #   只要空行落在后半段就用它，优先这一块短一点，也别切开一张表。
             para = window.rfind("\n\n")
             if para >= size * 0.55:
                 cut = para
@@ -193,7 +193,7 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
 def _table_head(body: str) -> str:
     """段落开头若是 markdown 表格，返回它的两行表头（列名 + 分隔行）。
 
-    ★ 一张表被切成两块之后，第二块只剩数据行「| 第 8 周 | 2026-10-26 | …」——
+    一张表被切成两块之后，第二块只剩数据行「| 第 8 周 | | …」——
       没有列名，模型只能猜哪一列是"周次"。把表头补回去，每块都能自己读懂。
     """
     lines = (body or "").splitlines()
@@ -229,7 +229,7 @@ def doc_questions(md: str) -> list:
     把这几个真实问法拼进 `embed_text`，等于给每篇语料预置了
     「学生是这样问的」这份对照，短查询的召回明显不一样。
 
-    ★ 只在向量里用，不进 payload：把它当正文展示给用户，会看到一串
+    只在向量里用，不进 payload：把它当正文展示给用户，会看到一串
       没头没尾的问句，反而像没答完。
     """
     for ln in (md or "").splitlines()[:12]:
@@ -248,7 +248,7 @@ def build_chunks(docs_dir: Path | str | None = None) -> list:
     `text` 是**给模型和用户看的正文**（不含元信息）；`embed_text` 是**拿去算向量**
     的那一份，前面加了「《文档名》·小节。一句话结论」的上下文头。
 
-    ★ 为什么要分开：像「一楼总服务台 周一至周日 8:00-22:00」这样的块，正文里
+    为什么要分开：像「一楼总服务台 周一至周日 8:00-22:00」这样的块，正文里
       **没有「图书馆」也没有「开门」**，只把它丢进向量空间，问「图书馆几点开门」
       未必拉得到它。补上标题与一句话之后，短查询的命中率明显不一样。
       但这段头不该出现在「查看依据」里 —— 那边已经有出处了，重复一遍只是噪音。
@@ -327,6 +327,13 @@ async def ingest(rebuild: bool = False, docs_dir: Path | str | None = None) -> d
             bm25_docs.reset()
         except Exception as e:                  # noqa: BLE001 —— 重建失败不影响导入
             logger.warning("字面索引重置失败（下次查询会自建）：%s", e)
+        # 检索结果缓存也必须一起丢：它缓存的是「问了这句 → 命中这几块」，
+        #   语料换了以后同一句话的答案就变了（见 qdrant.search_docs）。
+        try:
+            from services import qdrant as _q
+            _q.reset_docs_cache()
+        except Exception as e:                  # noqa: BLE001
+            logger.warning("检索缓存重置失败（下次查询会自建）：%s", e)
     return {
         "ok": written > 0,
         "files": files,

@@ -14,8 +14,8 @@
 6. **前端契约**：日历下面那张卡、textarea 的 maxlength 与后端同口径、
    日期只读跟随日历、保存后正文留在横格纸上（不再重复一张卡片）。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
-⚠️ 向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
 """
 from __future__ import annotations
 

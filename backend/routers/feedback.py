@@ -72,7 +72,7 @@ def submit(data: FeedbackIn, user: User = Depends(get_current_user),
            db: Session = Depends(get_db)):
     """提交一条反馈。
 
-    ★ 校验必须在这里做（而不是只靠前端 `maxlength`）：前端限制只是提示，
+    校验必须在这里做（而不是只靠前端 `maxlength`）：前端限制只是提示，
       F12 改一下就能绕过。下限 4 个字是为了挡住「不好用」这类没法处理的反馈 ——
       这不是刁难用户，是「一句话反馈」既帮不到用户，也帮不到。
     """
@@ -88,7 +88,7 @@ def submit(data: FeedbackIn, user: User = Depends(get_current_user),
             detail=f"太长了（最多 {CONTENT_MAX} 字），把最关键的一段留下就好",
         )
 
-    # 提交也要限流：原先只挡长度不挡频率，写个循环就能把
+    # 提交也要限流：只挡长度不挡频率时，写个循环就能把
     #   管理后台刷成几千条 —— 真正需要回复的反馈会被挤到第二页之后。
     from services.rate_limit import allow as _rate_allow
     if not _rate_allow(f"feedback:{user.id}", limit=5, window_sec=60):

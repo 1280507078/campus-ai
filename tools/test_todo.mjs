@@ -47,6 +47,7 @@ const jsSrc = stripJs(js);
 const css = read("frontend/css/style.css");
 const today = read("frontend/js/today-card.js");
 const todaySrc = stripJs(today);
+const COMMON = stripJs(read("frontend/js/common.js"));
 
 /* ============================================================
    ① 页面与全站约定
@@ -77,7 +78,7 @@ for (const f of WANT) {
 }
 
 /* ============================================================
-   ③ ★★ 待办**不是**第二套日程
+   ③ 待办**不是**第二套日程
    ============================================================ */
 console.log("\n--- ③ 待办不是第二套日程（节次只属于「放进时间表」）---");
 check("★ 新建待办的表单里**没有**节次选择器（只有标题 + 截止日期）",
@@ -102,7 +103,7 @@ check("冲突（409）时保留表单让用户改，不是一关了之",
   /catch[\s\S]{0,320}render\(\)/.test(jsSrc));
 
 /* ============================================================
-   ④ ★★ 不接情绪：不做倒计时 / 逾期标红 / 打卡
+   ④ 不接情绪：不做倒计时 / 逾期标红 / 打卡
    ============================================================ */
 console.log("\n--- ④ 不接情绪（产品红线）---");
 const BANNED = ["还剩", "剩余", "天后", "逾期", "超期", "已过期", "打卡", "streak", "overdue", "daysLeft", "priority"];
@@ -169,6 +170,112 @@ check("回车即保存（列表页改一条不该非用鼠标不可）",
 check("保存成功后给一句「已保存」", /toast\("已保存"\)/.test(jsSrc));
 check("编辑态下不显示那三个行操作按钮（表单里有保存/取消，不重复）",
   /<div class="todo-acts">\$\{editing \? "" : `/.test(jsSrc));
+
+/* ============================================================
+   ⑦ 说明（note）全流程：能写、能改、列表里能看见
+   ============================================================ */
+console.log("\n--- ⑦ 说明：添加 / 编辑 / 列表三处都要有 ---");
+check("添加表单里有说明输入框（可选）",
+  /id="tf-note"/.test(pageSrc) && /<label[^>]*for="tf-note"/.test(page));
+check("编辑表单里有说明输入框",
+  /id="te-note"/.test(jsSrc) && /<label for="te-note"/.test(jsSrc));
+check("★ 新增时把 note 一起发出去（后端字段一直有，前端不传就等于没有）",
+  /body: \{ title: title, due_date: due \|\| "", note: note \|\| "" \}/.test(jsSrc));
+check("★ 编辑时也发 note（PATCH 只改传上来的字段）",
+  /note: \(noteEl && noteEl\.value\) \|\| ""/.test(jsSrc));
+check("★ 列表里显示说明（写了却看不见，等于白写）",
+  /function noteHtml/.test(jsSrc) && /class="todo-note"/.test(jsSrc));
+check("说明有换行/长文本的排版（pre-wrap + 断词）",
+  /\.todo-note\s*\{[^}]*white-space:\s*pre-wrap/.test(css));
+
+/* ============================================================
+   ⑧ 搜索 + 按日期分组
+   ============================================================ */
+console.log("\n--- ⑧ 搜索 + 分组 ---");
+check("搜索框有 label（无障碍）",
+  /id="tf-q"/.test(pageSrc) && /<label[^>]*for="tf-q"/.test(page));
+check("★ 搜索同时匹配标题和说明", /t\.title \+ " " \+ \(t\.note \|\| ""\)/.test(jsSrc));
+check("搜不到时有专门的空态 + 清空搜索（不是「还没有待办」）",
+  /emptySearchHtml/.test(jsSrc) && /clearSearch\(\)/.test(jsSrc));
+check("★ 分组按日期归类（今天/明天/本周/以后/没定日期）",
+  /label: "今天"/.test(jsSrc) && /label: "明天"/.test(jsSrc)
+  && /label: "本周"/.test(jsSrc) && /label: "没定日期"/.test(jsSrc));
+check("★ 分组只是归类，没有按天数排序或算剩余天数的代码",
+  !/Math\.(ceil|round|floor)\([^)]*due/.test(jsSrc) && /bucketOf/.test(jsSrc));
+check("搜索时不再分组（结果少，分组更碎）", /if \(KEY\.trim\(\)\)/.test(jsSrc));
+
+/* ============================================================
+   ⑨ 批量：勾几条一起完成 / 删除
+   ============================================================ */
+console.log("\n--- ⑨ 批量操作 ---");
+check("★ 批量走一个接口（不是前端循环发 N 次 PATCH）",
+  /api\("\/todo\/batch", \{ method: "POST", body: \{ ids: ids, action: "done" \} \}\)/.test(jsSrc));
+check("批量条只在批量模式下出现（默认 hidden，不挤占列表）",
+  /id="todo-batch" hidden/.test(pageSrc) && /bar\.hidden = true/.test(jsSrc));
+check("★ 选中状态用 role=checkbox + aria-checked（读屏能读出来）",
+  /class="todo-check todo-pick"[^>]*role="checkbox"[^>]*aria-checked=/.test(jsSrc));
+check("全选 / 标记完成 / 删除 三个动作都在批量条里",
+  /function pickAll/.test(jsSrc) && /function batchDone/.test(jsSrc)
+  && /function batchRemove/.test(jsSrc));
+check("批量模式退出会清掉选中（不会带着上次的勾去删）",
+  /function togglePicking[\s\S]{0,120}pickedIds\.clear\(\)/.test(jsSrc));
+check("搜索词一变就清空选中（免得删掉看不见的行）",
+  /KEY = q\.value \|\| "";[\s\S]{0,120}pickedIds\.clear\(\)/.test(jsSrc));
+
+/* ============================================================
+   ⑩ 撤销：删除 / 勾选都能退回来
+   ============================================================ */
+console.log("\n--- ⑩ 撤销 ---");
+check("★ 删除是「先藏起来、到点才真删」（undo 才能原样回来）",
+  /const pendingDel = new Set\(\)/.test(jsSrc)
+  && /pendingDel\.add\(id\)/.test(jsSrc) && /showUndo\(text, \(\) =>/.test(jsSrc));
+check("撤销条是固定条 + 一颗「撤销」按钮（不是只能等它消失）",
+  /id="todo-undo"/.test(pageSrc) && /onclick="undoLast\(\)"/.test(pageSrc));
+check("★ 撤销删除只是把 id 拿掉再拉一次列表（服务端没动过，course_id / AI 标记都在）",
+  /for \(const id of ids\) pendingDel\.delete\(id\);[\s\S]{0,80}refresh\(\)/.test(jsSrc));
+check("★ 撤销窗口被刷新 / 关页打断时，删除记在本地、下次任意一页加载时补发",
+  /todoDelMark\(\[id\]\)/.test(jsSrc) && /todoDelMark\(ids\)/.test(jsSrc)
+  && /todoDelPending\(\)/.test(jsSrc) && /todoDelFlushPromise/.test(jsSrc));
+check("★ 补发走批量删除、成功后清记录、失败留着下次再试",
+  /function todoDelFlush/.test(COMMON)
+  && /action: "delete"/.test(COMMON) && /todoDelUnmark\(ids\)/.test(COMMON));
+check("★ 补发不依赖 pagehide（卸载阶段的请求实测发不出去）",
+  !/addEventListener\("pagehide"/.test(jsSrc) && !/keepalive: true/.test(jsSrc));
+check("勾选也有撤销（再点一下改回去）", /已完成「/.test(jsSrc) && /改回来了/.test(jsSrc));
+
+/* ============================================================
+   ⑪ 放进时间表：节次下拉要知道哪一节已经被占
+   ============================================================ */
+console.log("\n--- ⑪ 放进时间表：不再靠 409 试错 ---");
+check("★ 选日期时会去查那一天的真实占用（不是把全部节次都列出来）",
+  /function loadDayBusy/.test(jsSrc) && /\/planner\/timetable\?start=\$\{date\}&end=\$\{date\}/.test(jsSrc));
+check("★ 被占的节次在下拉里 disabled，并写清被谁占了",
+  /who \? " disabled"/.test(jsSrc) && /已有「/.test(jsSrc));
+check("换日期只刷新下拉与提示（整页重绘会把选择器关掉）",
+  /onchange="onPlaceDate\(\)"/.test(jsSrc) && /slotEl\.innerHTML = slotOptionsHtml/.test(jsSrc));
+check("★ 进页面只拉 /todo/list：节次表与建议时段按需取（大多数访问根本不排时间）",
+  !/api\("\/planner\/slots"\)/.test(slice("async function loadAll", "let slotsLoading"))
+  && /async function ensureSlots/.test(jsSrc)
+  && /Promise\.all\(\[ensureSlots\(\), loadSuggest\(\)\]\)/.test(jsSrc));
+check("★ 建议时段一次页面只试一次（失败就当没有建议，不反复打服务端）",
+  /suggestTried = true/.test(jsSrc) && /if \(SUGGEST \|\| suggestTried\) return/.test(jsSrc));
+check("★ 搜索重绘不把「已完成」的折叠区关回去（一个字就关掉像点错了）",
+  /function paintList/.test(jsSrc) && /wasOpen\) \{[\s\S]{0,80}next\.open = true/.test(jsSrc));
+check("当前选的节次被占时自动落到第一个空着的",
+  /const free = SLOTS\.find\(\(s\) => !busy\.get\(Number\(s\.order_no\)\)\)/.test(jsSrc));
+check("这一天排满时说人话（不是留一个空下拉让人瞎试）",
+  /这一天每一节都排满了/.test(jsSrc));
+
+/* ============================================================
+   ⑫ 手机端：操作不能挤标题
+   ============================================================ */
+console.log("\n--- ⑫ 手机端行内按钮换行 ---");
+const mobileCss = (css.match(/@media \(max-width: 640px\) \{[\s\S]*?\n\}/g) || [])
+  .find((b) => /\.todo-acts/.test(b)) || "";
+check("★ 窄屏下三颗行内按钮换到下一行（标题不再被挤成两三个字一行）",
+  /\.todo-acts\s*\{[^}]*flex: 1 1 100%/.test(mobileCss), mobileCss.slice(0, 80));
+check("换行后与正文左对齐（不是贴在最左边）",
+  /\.todo-acts\s*\{[^}]*margin-left:\s*34px/.test(mobileCss));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

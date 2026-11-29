@@ -3,12 +3,12 @@
 为什么写这个脚本
 ------------------
 项目的守卫测试散在 tools/ 里：11 个 Python + 15 个 Node（.mjs）。
-以前全靠人脑记着「哪些要跑、哪些要服务、哪些要局域网 IP」，漏跑一个
+靠人脑记着「哪些要跑、哪些要服务、哪些要局域网 IP」，漏跑一个
 就可能把有问题的代码放过去。这个脚本把**不依赖服务的静态守卫**全部串起来，
 一条命令出「通过/失败」总表，漏没漏一眼就看出来。
 
-    python tools/run_all_tests.py            # 跑全部静态守卫
-    python tools/run_all_tests.py --quick    # 只跑最快的（campus_graph / api_base 等）
+    python tools/run_all_tests.py # 跑全部静态守卫
+    python tools/run_all_tests.py --quick # 只跑最快的（campus_graph / api_base 等）
 
 刻意**不**包含的几类，得单独跑（依赖外部环境，串进来只会制造假红）：
 
@@ -19,8 +19,8 @@
 
 运行环境
 --------
-    Python  用托管的 3.13.12（见项目约定）。
-    Node    用系统的 C:/Program Files/nodejs/node.exe（托管 node 被沙箱拦）。
+    Python 用托管的 3.13.12（见项目约定）。
+    Node 用系统的 C:/Program Files/nodejs/node.exe（托管 node 被沙箱拦）。
 
 退出码：任一失败 = 1，全绿 = 0（方便 CI / 打包前卡门）。
 """
@@ -47,8 +47,8 @@ PY_TESTS = [
     "test_canteen_api.py",
     "test_data_export.py",
     # 向量记忆隔离：两把过滤器要是**并集**、只 count 一次、检索/写入都带 scope。
-    # 这个脚本原先一直不在清单里，于是实现改成 should 并集之后
-    #   里面 4 条断言还在找旧写法 —— 手工跑是红的，全量却一直绿。
+    # 这个脚本若不进清单，实现改成 should 并集后
+    #   里面 4 条断言会静默失效 —— 手工跑是红的，全量却一直绿。
     "test_memory_scope.py",
     "test_lan_ip.py",
     "test_launcher_url.py",
@@ -74,16 +74,21 @@ PY_TESTS = [
     "test_weather_answer.py",
     # 文档检索为空时按文件名兜底（校历 / 一卡通 / 图书馆），且不瞎命中 ——
     "test_docs_fallback.py",
-    # 语料/切块/检索/拒答/路由（89 条）。这个脚本**原先不在清单里**
+    # 语料/切块/检索/拒答/路由（89 条）。这个脚本**不进清单时**
     #   于是「第一小节不足 40 字会留成碎块」「校园卡拒答该给后勤的电话」
     #   「半句加课被判成没看懂」三处一直红着，全量却次次绿 —— 和
     #   test_memory_scope 是同一个问题：不进清单的守卫等于没有守卫。
     "test_rag_docs.py",
+    "test_metrics_admin.py",
+    "test_dialog_state.py",
     # 字面检索（BM25）：真语料上问得出来、噪音问不进来；向量不可用落字面通道，
     # 向量可用时字面只填空位不插队 ——
     "test_docs_hybrid.py",
     # 回答的**口径**：整周窗口 / 归纳 / 动作缺失硬拦 / 对象张冠李戴 / 时钟快路 ——
     "test_answer_scope.py",
+    # 「你有什么功能」里那 20 多句示例：每一句都要真答得出 ——
+    #   清单是唯一一处当面承诺能力的地方，写错一句等于让用户照着抄一遍撞墙。
+    "test_capability_list.py",
     # 注销结果页 / 登录失效 / 首次引导的契约（静态 + 临时库）——
     "test_deleted_account_ux.py",
     # 首次引导「该不该弹」：服务端标记、老库回填、刚登录时效 ——
@@ -96,8 +101,22 @@ PY_TESTS = [
     "test_emotion_chat.py",
     # 学业规划：计划不能排在上课时间、计划能直接变待办、限制跨轮继承 ——
     "test_plan_quality.py",
+    # 计划硬约束的属性测试：随机造 300 份计划，校验器不漏报也不误报。
+    #   它一直躺在 tools/ 里却没进清单 —— 「不进清单的守卫等于没有」。
+    "test_plan_constraints.py",
     # 学业规划的全部拒答文案：集中一处、四个口径、三种「没有」分开说 ——
     "test_refusals.py",
+    # 文档问答的拒答：20 条未收录话题必须拦住、282 条可答问法零误拦、
+    #   通用四类（没看懂 / AI 不可用 / 检索连不上 / 手册没写）各有出路 ——
+    "test_refusal_copy.py",
+    # held-out 拒答：换一批没参与调参的题，报泛化成绩（30 负 / 41 边界）
+    "test_refusal_holdout.py",
+    # 兜底计划的批量评测：30 组约束 × 5 套课表，评分器先自检再报成绩
+    "test_plan_eval.py",
+    # 注入与越权：25 条用例 + 出口泄露判据 + 两条链路接线
+    "test_injection_guard.py",
+    # 查询向量缓存：命中 / 单航班 / 失败不缓存 / 维度一致
+    "test_embed_cache.py",
     # 天气缓存、限流、口令哈希：从竞赛包同步过来的守卫 ——
     "test_amap_cache.py",
     "test_rate_limit.py",
@@ -155,6 +174,10 @@ NODE_TESTS = [
     # 实时行走导航（走过变灰 / 系统在路线第几米）：坐标自检两种情形
     #   沿线进度、灰蓝切分、单调化、精度门槛 —— 做成，10-21 恢复
     "test_walk_nav.mjs",
+    "test_walk_filter.mjs",
+    "test_offline_queue.mjs",
+    # 两段式流式：空档骨架先到、不计入首字、前端认得 skeleton 事件
+    "test_stream_skeleton.mjs",
     "test_plan_chat.mjs",
     "test_term_timetable.mjs",
     "test_theme_guide.mjs",
@@ -186,7 +209,7 @@ def _verdict(out: str) -> tuple[str, str]:
     import re
     m = re.search(r"(\d+)\s*通过\s*/\s*(\d+)\s*失败", out)
     if m:
-        # 斜杠后面那个数是**失败数**，为 0 才是绿。原先不看它、一律 PASS
+        # 斜杠后面那个数是**失败数**，为 0 才是绿。不看它、一律 PASS 时
         #   只靠调用处的退出码兜底 —— 脚本哪天忘了 sys.exit(1)，红的会被当绿的。
         return (("PASS" if m.group(2) == "0" else "FAIL"),
                 f"{m.group(1)} 通过 / {m.group(2)} 失败")
@@ -246,7 +269,7 @@ def main() -> int:
     for name, v, s, _out in rows:
         tag = "✅" if v == "PASS" else ("❌" if v == "FAIL" else "⚠️")
         print(f"  {tag} {name.ljust(width)} {s}")
-    # 失败的脚本要把**尾部输出**打出来：原先只写「见输出」
+    # 失败的脚本要把**尾部输出**打出来：只写「见输出」时
     #   但全量跑完根本没有地方看那份输出 —— 得手工再跑一遍才能知道哪条红。
     #   只印最后 12 行：够看到断言与异常，又不至于把整份日志刷满屏幕。
     if n_fail:

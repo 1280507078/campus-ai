@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>我的 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261126a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261126a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261126a" />
+  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261126a" />
+  <link rel="stylesheet" href="css/style.css?v=20261129b" />
 </head>
 <body>
   <main id="main" class="container acc-page">
@@ -31,16 +31,16 @@
         <h1><span class="h-ico" data-icon="user" data-icon-size="22"></span>我的</h1>
         <p class="muted" id="acc-sub">账号、偏好与数据。点开一行就能改。</p>
       </div>
-      <!-- 这里此前写死了一个 href="index.html" 的「返回主页」：
-           全站由 common.js 的 injectBackHome 注入同一个按钮（管理员指向 admin.html），
-           两个并排出现，管理员点上面那个就回到了用户主页。删掉，只留注入的那一个。
+      <!-- 「返回主页」不写死在本页：全站由 common.js 的 injectBackHome 注入同一个
+           按钮（管理员指向 admin-data.html）。本页再写一个会出现两个并排，
+           管理员点上面那个就回到了用户主页。
 -->
     </div>
 
     <!-- 身份卡：头像 + 昵称 + 用户名。
-         改版：此前「基本信息 / 修改密码」各占一张卡、三排输入框常驻
-           平时没人改密码，它们却一直挡在页面上（手机要滚两屏才看到「注销」）。
-           现在页面只留**一行一件事**，输入框都在点开的小窗里。
+         页面只留**一行一件事**，输入框都在点开的小窗里：
+         三排输入框常驻时，平时没人改密码，它们却一直挡在页面上
+         （手机要滚两屏才看到「注销」）。
 -->
     <section class="card acc-hero" aria-labelledby="acc-name">
       <span class="acc-avatar" aria-hidden="true" id="acc-avatar">?</span>
@@ -154,7 +154,7 @@
         <!-- 视角跟着当前所在的一侧反过来：在管理视角 -> 进用户视图；反之亦然。
              这只是显示开关，权限仍在后端 /api/admin/* 的 get_admin_user。
 -->
-        <a class="acc-row" id="card-view" href="admin.html" hidden>
+        <a class="acc-row" id="card-view" href="admin-data.html" hidden>
           <span class="acc-row-label" id="card-view-title">管理员视图</span>
           <span class="acc-row-value" id="card-view-label">进入管理员视图</span>
           <span class="acc-chev" aria-hidden="true"></span>
@@ -182,7 +182,7 @@
         注销会<b>永久删除</b>账号和全部数据，无法恢复；只想换账号请用顶栏「退出」。
       </p>
       <p class="acc-foot-note" id="danger-admin-note" hidden>
-        管理员账号<b>不能注销</b>：它是数据大屏与反馈处理的唯一入口，删掉就没人能管后台
+        管理员账号<b>不能注销</b>：它是数据看板与反馈处理的唯一入口，删掉就没人能管后台
         （而且启动时会按配置重新建出来，等于没删）。要退出请用上面的「退出登录」；
         确需更换管理员，请改 <code>.env</code> 里的 <code>ADMIN_USERNAME</code> 并用新账号重启。
       </p>
@@ -206,11 +206,11 @@
     </div>
   </div>
 
-  <script src="js/config.js?v=20261126a"></script>
-  <script src="js/icons.js?v=20261126a"></script>
-  <script src="js/common.js?v=20261126a"></script>
+  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/icons.js?v=20261129b"></script>
+  <script src="js/common.js?v=20261129b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261126a"></script>
-  <script src="js/account.js?v=20261126a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
+  <script src="js/account.js?v=20261129b"></script>
 </body>
 </html>

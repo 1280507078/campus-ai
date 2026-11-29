@@ -16,8 +16,8 @@
 5. **记忆只取他自己说过的话**：AI 的回话不是关于他的证据。
 6. **前端契约**：textarea、输入法选词不误发、求助卡号码可点、只追加不重绘。
 
-⚠️ 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
-⚠️ 向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
+全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db。
+向量库必须断掉：`.env` 里的 QDRANT_URL 指向真实云实例。
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def main() -> int:
           guard.detect("累死我了，真的不想活了"))
 
     # 否定式：说的是「我没有」，不是「我想」。
-    #     验证原先这四句全被判成危机 —— 一个人刚说完「我不想死」
+    #     这四句若被判成危机 —— 一个人刚说完「我不想死」
     #     收到的却是「你现在可能处在危险里」加三个热线号，比不回答更伤人。
     NOT_CRISIS = [
         "我没有想死，我只是太累了",
@@ -191,7 +191,7 @@ def main() -> int:
     check("high 提到 120 与 110",
           "120" in guard.reply_for("high") and "110" in guard.reply_for("high"))
     # 同一个人连着说三次：文案不能一模一样。
-    #     验证原为逐字重复 117 字，用户刚说完「我还在」，收到的却是上一屏的原话。
+    #     验证原为逐字重复 117 字，用户刚说完「我还在」，收到的却是上一屏的原文。
     for tier in ("high", "ideation", "third_party"):
         a = guard.reply_for(tier)
         b = guard.reply_for(tier, again=1)
@@ -253,9 +253,9 @@ def main() -> int:
     check("★ 提示词里不再出现「听起来」（写出来就会被当成起手式）",
           p0.count("听起来") == 0, str(p0.count("听起来")))
 
-    # 「用户短你也短」这条被真实输出否掉了：加了它之后，
-    #     「我觉得我抑郁了」只收到 17 个字——「像是被抽干了。这段时间确实挺难的。」
-    #     九个字的重话被一个短句打发，比说错更冷。现在改成「短不等于轻」。
+    # 「用户短你也短」这条不成立：「我觉得我抑郁了」只收到 17 个字 ——
+    #     「像是被抽干了。这段时间确实挺难的。」九个字的重话被一个短句打发，
+    #     比说错更冷。口径是「短不等于轻」。
     check("不再按字数硬性压缩回复", "他一条不超过 15 字" not in p0)
     check("短消息也要接住（不许一句话打发）", "再短也要接住他那件事" in p0)
     check("短 ≠ 轻", "他写得短，不代表他说得轻" in p0)
@@ -317,7 +317,7 @@ def main() -> int:
     print("\n③.8 危机之后：短回应不能装作没事")
     # ------------------------------------------------------------
     # 说完「我不想活了」、收到求助卡，过一会儿用户回一个「嗯」——
-    # 原先这里回的是「嗯，我在。不用急着往下说」，像刚才那一幕没发生过。
+    # 这里若回「嗯，我在。不用急着往下说」，像刚才那一幕没发生过。
     check("空历史没有「上一次危机」", emotion_router._prev_crisis([]) == "")
     check("从 AI 的 crisis 字段能认出来",
           emotion_router._prev_crisis(
@@ -608,7 +608,7 @@ def main() -> int:
                   str(body.get("resources")))
 
             # 「嗯」：一个词不值得一次模型调用，也不该被当成告别。
-            #   验证模型原先回「好的，那就先这样」，把人送走了。
+            #   模型回「好的，那就先这样」会把人送走。
             n_ack = len(calls)
             r_ack = c.post("/api/emotion/chat", json={"message": "嗯"}, headers=A)
             ack = r_ack.json().get("reply", "")
@@ -619,7 +619,7 @@ def main() -> int:
             check("「嗯」也不带 crisis", not r_ack.json().get("crisis"))
 
             # 连着说三次「不想活了」：文案要递进，不能逐字重复。
-            #   验证原为三段一模一样的 117 字，用户刚说完「我还在」就收到上一屏的原话。
+            #   验证原为三段一模一样的 117 字，用户刚说完「我还在」就收到上一屏的原文。
             hist_c = [
                 {"role": "user", "content": "我真的不想活了"},
                 {"role": "assistant", "content": body.get("reply", "")},
@@ -647,6 +647,39 @@ def main() -> int:
             empty = c.post("/api/emotion/chat", json={"message": "   "}, headers=A)
             check("空消息 422（不白跑一次模型）", empty.status_code == 422, str(empty.status_code))
 
+            # 事务型问题：固定转介，不调模型；带情绪的同一件事不转介。
+            unit = [
+                ("食堂几点开门", "nav.html"),
+                ("图书馆在哪", "nav.html"),
+                ("我手机丢了", "lostfound.html"),
+                ("失物招领在哪", "lostfound.html"),
+                ("帮我排一下期末复习计划", "planner.html"),
+                ("课表在哪看", "planner.html"),
+            ]
+            for text, href in unit:
+                got = emotion_router._offtopic(text)
+                check(f"★「{text}」转介到 {href}",
+                      bool(got) and got[1].get("href") == href, str(got))
+            for text in ("一想到期末复习就焦虑", "食堂人太多，我不想吃了",
+                         "我手机丢了，难受死了", "今天有点累"):
+                check(f"「{text}」不转介（先接情绪）",
+                      emotion_router._offtopic(text) is None,
+                      str(emotion_router._offtopic(text)))
+
+            n_refer = len(calls)
+            rr = c.post("/api/emotion/chat", json={"message": "食堂几点开门"}, headers=A)
+            rb = rr.json()
+            check("事务问题 200", rr.status_code == 200, rr.text[:80])
+            check("★ 事务问题不走模型", len(calls) == n_refer, str(len(calls)))
+            check("转介入口指向地图导航",
+                  (rb.get("suggest") or {}).get("href") == "nav.html",
+                  str(rb.get("suggest")))
+            check("正文里写清去哪儿查", "地图导航" in rb.get("reply", ""),
+                  rb.get("reply", ""))
+            check("正文不编营业时间",
+                  not re.search(r"\d{1,2}[:：]\d{2}", rb.get("reply", "")),
+                  rb.get("reply", ""))
+
             import database as db_mod
             with db_mod.get_session_factory()() as db:
                 rows = db.query(ChatSession).all()
@@ -656,6 +689,46 @@ def main() -> int:
                 check("危机那一轮也记了（后台 KPI 不缺）", len(rows) >= 3, str(len(rows)))
     finally:
         emotion_router.glm_chat = real_chat
+
+    # ------------------------------------------------------------
+    print("\n⑤.4 「一句」：生成一次，30 分钟内所有人共用")
+    # ------------------------------------------------------------
+    # 实测一次 /emotion/quote 要 3.2 秒、420 tokens，而首页**每次加载**都会
+    #   悄悄补一批。句子是通用的（不含个人信息），缓存一批给所有人用，
+    #   既省 3 秒也省额度；用户点「换一句」仍然从这 6 条里换。
+    quote_calls: list[int] = []
+
+    async def fake_quote(messages, **kw):
+        quote_calls.append(1)
+        return "\n".join(f"第{i}句：今天也可以慢慢来呀" for i in range(6))
+
+    emotion_router.glm_chat = fake_quote
+    emotion_router._QUOTE_CACHE.update(at=0.0, quotes=[])
+    try:
+        with TestClient(app) as c:
+            c.post("/api/auth/register",
+                   json={"username": "emochat_q", "password": "pw-emochat"})
+            tok = c.post("/api/auth/login",
+                         json={"username": "emochat_q", "password": "pw-emochat"}
+                         ).json()["access_token"]
+            Q = {"X-Campus-Token": tok}
+
+            r1 = c.get("/api/emotion/quote?n=6", headers=Q)
+            first_calls = len(quote_calls)
+            check("第一次真的生成了 6 句",
+                  r1.status_code == 200 and len(r1.json()["quotes"]) == 6,
+                  str(r1.json())[:80])
+            r2 = c.get("/api/emotion/quote?n=3", headers=Q)
+            check("★ 第二次命中缓存，没有再打模型（省 3 秒 + 一份 token）",
+                  first_calls == 1 and len(quote_calls) == 1,
+                  f"{first_calls} -> {len(quote_calls)}")
+            check("★ 缓存也按 n 截断（不是把 6 条全塞回去）",
+                  len(r2.json()["quotes"]) == 3, str(r2.json()["quotes"]))
+            check("缓存里存的是模型写的句子（source=ai）",
+                  r2.json().get("source") == "ai", str(r2.json().get("source")))
+    finally:
+        emotion_router.glm_chat = real_chat
+        emotion_router._QUOTE_CACHE.update(at=0.0, quotes=[])
 
     # ------------------------------------------------------------
     print("\n⑤.5 流式：先出字，再定稿")
@@ -742,6 +815,17 @@ def main() -> int:
 
             empty_s = c.post("/api/emotion/chat/stream", json={"message": "  "}, headers=B)
             check("流式也要挡空消息（422）", empty_s.status_code == 422, str(empty_s.status_code))
+
+            n_refer2 = len(cases)
+            with c.stream("POST", "/api/emotion/chat/stream",
+                          json={"message": "我手机丢了"}, headers=B) as r4:
+                ev4 = read_sse(r4)
+            done4 = next((e for e in ev4 if e.get("done")), None)
+            check("★ 流式里的事务问题也不调模型", len(cases) == n_refer2,
+                  str(len(cases)))
+            check("流式 done 带转介入口",
+                  (done4 or {}).get("suggest", {}).get("href") == "lostfound.html",
+                  str((done4 or {}).get("suggest")))
     finally:
         emotion_router.glm_chat_stream = real_stream
 
@@ -757,7 +841,7 @@ def main() -> int:
     check("AI 的回话不再写进向量库",
           "memory.add_memory(user.id, reply" not in emo)
 
-    # 写记忆要一次向量化 + 一次 upsert（100~400ms）。原先 `await` 在返回路径上：
+    # 写记忆要一次向量化 + 一次 upsert（100~400ms）。`await` 在返回路径上时：
     #      普通接口让用户白等；流式更糟 —— done 排在它后面，正文早出完了，
     #      求助卡和「发送」按钮还在等向量库。
     check("★ 写记忆不在回复路径上（不 await）",
@@ -781,6 +865,12 @@ def main() -> int:
 
     check("输入框是 textarea（倾诉不止一句）",
           re.search(r"<textarea[^>]*id=\"msg\"", html) is not None)
+    check("★ 转介入口渲染成站内链接", "function suggestRow" in js and "suggest-row" in js)
+    check("转介行独占一整行", "#chat .suggest-row" in css)
+    check("转介回复不挂「换一句」（别让模型重答事务问题）",
+          "!(suggest && suggest.href)" in js)
+    check("转介链接只认站内页面（不把服务端值当任意跳转）",
+          "a-z0-9_-" in js and ".html$" in js)
     check("textarea 有 maxlength，与后端同量级", 'maxlength="800"' in html)
     check("对话区是 aria-live 的 log（新回复能被读屏念到）",
           'role="log"' in html and 'aria-live="polite"' in html)
@@ -891,7 +981,8 @@ def main() -> int:
     check("★ 最后一条回复下面有「换一句」",
           "function redoRow" in js and '"换一句"' in js)
     check("★ 危机回复不挂这个按钮（求助卡不是「没接住」）",
-          "if (!crisis) redoRow(node)" in js)
+          js.count("!crisis && !(suggest && suggest.href)") == 2,
+          str(js.count("!crisis && !(suggest && suggest.href)")))
     check("★ 换的时候带旧回复原文（后台据此换角度）", "avoid: last.content" in js)
     check("★ 带完整历史：后台要验明 avoid 真的在历史里", "history: chatHistory," in js)
     check("换一句不重复用户气泡（不调 send）", "async function retryLast" in js

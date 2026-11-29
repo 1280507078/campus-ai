@@ -18,7 +18,7 @@
 所以这里不测"文案好不好看"（那没法测），只测**结构性的事实**：
 有没有结论、有没有出路、有没有把三种"没有"分开、有没有偷偷编。
 
-⚠️ 文案集中在 `backend/services/refusals.py`；这里同时钉住"别处不许另写一套"——
+文案集中在 `backend/services/refusals.py`；这里同时钉住"别处不许另写一套"——
    改了那里的字，这里的断言会提醒你哪条口径也跟着变了。
 """
 from __future__ import annotations
@@ -72,10 +72,11 @@ TEXTS = {
     "canteen_missing": R.canteen_missing(["营业时间", "价位"]),
     "HEALTH": R.HEALTH,
     "UNRECOGNIZED": R.UNRECOGNIZED,
+    "NOT_COVERED": R.NOT_COVERED,
 }
 
-print("\n--- ① 十五条都在，且互不重复 ---")
-check("拒答文案共 15 条（少一条就有一段路径在裸奔）", len(TEXTS) == 15, str(len(TEXTS)))
+print("\n--- ① 十六条都在，且互不重复 ---")
+check("拒答文案共 16 条（少一条就有一段路径在裸奔）", len(TEXTS) == 16, str(len(TEXTS)))
 for k, v in TEXTS.items():
     check(f"{k} 非空", bool((v or "").strip()))
 check("没有两条完全相同（复制粘贴会让两种场景说同一句话）",
@@ -103,7 +104,7 @@ for k, v in TEXTS.items():
     check(f"{k} 有下一步", any(w in v for w in _NEXT))
 
 print("\n--- ⑤ 口径四：三种「没有」必须分开说 ---")
-# 学生分不清"手册没写""服务没连上""你没说清楚"，但这三件事的下一步完全不同：
+# 学生分不清"手册没写""服务没连上""用户没说清楚"，但这三件事的下一步完全不同：
 # 前者找人问、中者重试、后者补一句话。混成一句就是把人往错的方向推。
 check("检索失败 ≠ 手册没写（第一句就否掉）",
       "不是「手册里没写」" in R.DOCS_UNREACHABLE)
@@ -112,7 +113,7 @@ check("AI 超时说明的是服务，不是学校规定",
 check("手册没写 → 指去教务处", "教务处" in R.docs_no_write())
 
 print("\n--- ⑤b 部门指对门（不是一律教务处） ---")
-# 电话逐条对过官网「联系我们」；原先后勤那条写的是教务处号码。
+# 电话逐条对过官网「联系我们」；后勤那条若写教务处号码，对方只能再转一次。
 for q, want, phone in (
         ("宿舍空调坏了", "后勤", "0591-83969174"),
         ("怎么换宿舍", "后勤", "0591-83969174"),

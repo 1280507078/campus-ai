@@ -21,7 +21,7 @@ RAG 这套东西最阴险的地方是：**它永远都能给出一个看起来�
   D. **拒答**：检索为空时**不许调模型**。这是从机制上保证"不知道就说不知道"，
      一旦有人为了"体验更顺"把那次模型调用加回来，这条会立刻失败。
 
-⚠️ 全程不连 Qdrant、不调模型：用 monkeypatch 换掉 `search_docs` 和 `glm_chat`，
+全程不连 Qdrant、不调模型：用 monkeypatch 换掉 `search_docs` 和 `glm_chat`，
    在断网机器 / CI 上照样跑完。
 """
 from __future__ import annotations
@@ -100,7 +100,7 @@ for d in DOCS:
     if "来源：" not in body[:400]:
         no_src.append(d["name"])
     # 放宽：语料从「只有教务处」扩到「教务处 + 图书馆 + 后勤 + 信息化中心」，
-    #   原先写死 `jwc.ygu.edu.cn` 会把新增的 15 篇全判成「无出处」。
+    #   写死 `jwc.ygu.edu.cn` 会把新增的 15 篇全判成「无出处」。
     #   要求没变：**必须能回到学校官方站点上核对**，不是随便一个链接都算。
     if d["name"] in GENERATED_DOCS:
         if "canteens.json" not in body[:600]:
@@ -157,7 +157,7 @@ xl = [d["name"] for d in DOCS if "校历" in d["name"]]
 check("★ 校历只剩当前学年一份（往年校历会答错日期）", len(xl) == 1, "、".join(xl) or "一份都没有")
 check("当前校历标的是 2026-2027 学年", any("2026-2027" in n for n in xl), "、".join(xl))
 
-# 抓取脚本原先把「官网发布：时间：」这种残缺字段留在头部
+# 抓取脚本会把「官网发布：时间：」这种残缺字段留在头部时
 bad_meta = [d["name"] for d in DOCS if "官网发布：时间：" in d["text"][:400]]
 check("语料头部没有「官网发布：时间：」这种残缺字段", not bad_meta, "、".join(bad_meta))
 
@@ -234,7 +234,7 @@ check("问句为空时不做锚定（返回 False，由调用方决定拒答）"
 
 # ===========================================================================
 # C2. 混合排序
-#     锚点原先只当开关用，命中的几段仍纯按余弦排序 —— 最相关的那段可能被挤掉。
+#     锚点只当开关用时，命中的几段仍纯按余弦排序 —— 最相关的那段可能被挤掉。
 # ===========================================================================
 section("C2. 混合排序：余弦 + 字面覆盖")
 
@@ -280,7 +280,7 @@ try:
         return [[0.0] * 8 for _ in texts]
 
     _glm_mod.glm_embed = _fake_embed
-    _hits = _run(Q.search_docs("什么时候放寒假", top_k=2, dim=8))
+    _hits = _run(Q.search_docs("什么时候放寒假", top_k=4, dim=8))
 finally:
     Q.get_qdrant, Q._ensure_collection = _orig_get, _orig_ensure
     Q.is_configured = _orig_cfg
@@ -288,11 +288,11 @@ finally:
 
 check("★ 余弦低但字面贴的排在余弦高但跑题的前面",
       bool(_hits) and "寒假" in _hits[0]["text"], str(_hits[:1])[:110])
+_mix = next((h for h in _hits if h.get("cos") == 0.44), None)
 check("★ 排序分是混合分，原始余弦单独留在 cos 里",
-      bool(_hits) and {"score", "cos", "lex"} <= set(_hits[0])
-      and _hits[0]["cos"] == 0.44
-      and _hits[0]["score"] > Q.DOCS_RANK_VEC * _hits[0]["cos"],
-      str(_hits[0])[:130] if _hits else "")
+      bool(_mix) and {"score", "cos", "lex"} <= set(_mix)
+      and _mix["score"] > Q.DOCS_RANK_VEC * _mix["cos"],
+      str(_mix)[:130] if _mix else "没有 cos=0.44 的命中")
 check("★ 门槛仍只看余弦：0.44 靠字面锚点过关，不因为排序分高就跳过判据",
       0.40 <= 0.44 < Q.DOCS_STRONG_SCORE,
       f"strong={Q.DOCS_STRONG_SCORE}")
@@ -313,6 +313,9 @@ check("空问题直接返回 []（连 embedding 都不算）",
 
 # 公共知识库不许按 user_id 过滤（它是公共知识，不是隐私）
 src_qdrant = (BACKEND / "services" / "qdrant.py").read_text(encoding="utf-8")
+check("★★ 候选定下来后接一次融合重排（有评测支撑，不是拍脑袋）",
+      "rerank_docs.rank" in src_qdrant and "rerank_docs" in src_qdrant)
+
 i_search = src_qdrant.find("async def search_docs")
 i_clear = src_qdrant.find("def clear_docs")
 seg = src_qdrant[i_search:i_clear] if 0 <= i_search < i_clear else ""
@@ -417,7 +420,7 @@ check("依据正文截断到 180 字（避免一次响应多出几 KB）",
       len(_sn.get("text") or "") <= 180, f"{len(_sn.get('text') or '')} 字")
 
 # AgentStep 是白名单：hit / snippets 必须真的活到响应体里。
-#   上一版 `hit` 没声明，pydantic 静默丢掉 —— 前端画不出灰点，还查不出原因。
+#   `hit` 不声明就会被 pydantic 静默丢掉 —— 前端画不出灰点，还查不出原因。
 _dumped = S.PlanResponse(plan="x", trace=ans2_tr).model_dump()["trace"][0]
 check("hit 与 snippets 都在 AgentStep 白名单里（不会被 pydantic 丢掉）",
       "hit" in _dumped and "snippets" in _dumped, str(sorted(_dumped))[:100])

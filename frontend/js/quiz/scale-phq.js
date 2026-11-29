@@ -6,11 +6,10 @@
  分开做两次体验很差。这里按量表原顺序排：前 9 题抑郁、后 7 题焦虑，
  计分时各算各的（不合并成一个总分 —— 合并会丢掉「偏焦虑」和「偏抑郁」的区别）。
 
- ## 两个版本
-   phq-lite：抑郁、焦虑各取前 4 题（共 8 题，满分各 12）
-   phq-full：全部 16 题（抑郁满分 27、焦虑满分 21）
- 精简版**沿用原先的三等分**（0-33%-66%-100%），因为老数据是这么分的；
- 完整版用**量表原切点**（PHQ-9：5/10/15/20；GAD-7：5/10/15），见 gradePhq。
+ ## 版本
+   只有 16 题一版（抑郁满分 27、焦虑满分 21）。
+   早期的 8 题版已整体下线：题库、入口、看板分桶一起删掉，旧链接会落到
+   「没有这个测评」的兜底页，不会再按三等分算出一个和题库对不上的分。
 
  ## PHQ-9 第 9 题
  涉及自伤念头。**不能当普通分数处理**：只要不是「完全没有」，结果页必须
@@ -51,34 +50,22 @@ const PHQ_ITEMS = [
   { q: "总觉得会有可怕的事情发生，因而感到害怕", d: "anxiety", n: 7 },
 ];
 
-/** 精简版取前 4 题（两个维度各 4 题） */
-const PHQ_LITE_ITEMS = PHQ_ITEMS.filter((it) => it.n <= 4);
-
-/** 取某个量表的题目列表 */
+/** 取本量表的题目列表（保留参数：引擎仍按 id 调用，方便以后再加版本） */
 function phqItems(scaleId) {
-  return scaleId === "phq-full" ? PHQ_ITEMS : PHQ_LITE_ITEMS;
+  return PHQ_ITEMS;
 }
 
 /** 维度满分：题数 × 3 */
-function phqDimMax(scaleId) {
-  const items = phqItems(scaleId);
-  const dep = items.filter((i) => i.d === "depression").length;
-  return { depression: dep * 3, anxiety: (items.length - dep) * 3 };
+function phqDimMax() {
+  const dep = PHQ_ITEMS.filter((i) => i.d === "depression").length;
+  return { depression: dep * 3, anxiety: (PHQ_ITEMS.length - dep) * 3 };
 }
 
 /**
- * 完整版按**量表原切点**分级（不是三等分）。
+ * 按**量表原切点**分级（不是三等分）。
  * PHQ-9 的常用切点：5 / 10 / 15 / 20；GAD-7：5 / 10 / 15。
- * 精简版没有官方切点（只有 4 题），仍按三等分，保持与旧数据同一口径。
  */
-function gradePhq(score, dim, scaleId) {
-  if (scaleId !== "phq-full") {
-    const max = dim === "depression" ? 12 : 12;
-    const r = max > 0 ? score / max : 0;
-    if (r >= 0.66) return { level: "偏高", tone: "high" };
-    if (r >= 0.33) return { level: "中等", tone: "mid" };
-    return { level: "较低", tone: "low" };
-  }
+function gradePhq(score, dim) {
   const cut = dim === "depression" ? [5, 10, 15, 20] : [5, 10, 15];
   const names = dim === "depression"
     ? ["无明显", "轻度", "中度", "中重度", "重度"]
@@ -96,10 +83,10 @@ function gradePhq(score, dim, scaleId) {
  * @param {(number|null)[]} answers
  */
 function scorePhq(scaleId, answers) {
-  const items = phqItems(scaleId);
-  const maxes = phqDimMax(scaleId);
+  const items = PHQ_ITEMS;
+  const maxes = phqDimMax();
   let depression = 0, anxiety = 0;
-  let selfHarm = 0;                                  // 第 9 题得分（只有完整版有）
+  let selfHarm = 0;                                  // 第 9 题得分
   const perDim = { depression: [], anxiety: [] };
 
   items.forEach((it, i) => {
@@ -114,8 +101,8 @@ function scorePhq(scaleId, answers) {
     }
   });
 
-  const depGrade = gradePhq(depression, "depression", scaleId);
-  const anxGrade = gradePhq(anxiety, "anxiety", scaleId);
+  const depGrade = gradePhq(depression, "depression");
+  const anxGrade = gradePhq(anxiety, "anxiety");
   const worst = depression / maxes.depression >= anxiety / maxes.anxiety ? depGrade : anxGrade;
 
   return {
@@ -139,7 +126,7 @@ function scorePhq(scaleId, answers) {
 }
 
 /* ===========================================================================
-  结果解释（原先在 js/quiz-data.js，随题库一起搬进来）
+  结果解释
  ---------------------------------------------------------------------------
   这几段文案只服务 PHQ / GAD 这一套：分数越高负担越重，所以要给安慰与求助路径。
   趣味测评（MBTI / DISC / 大五）**不能复用这些句子** —— 那些分数没有高低好坏。

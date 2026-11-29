@@ -14,7 +14,7 @@
   ① 地点写在课名同一个格子里（没有单独的「教室」行）；
   ② 教务导出那种「课名行 / 空行 / 教室行」两行一组的模板。
 
-⚠️ 只依赖 openpyxl（requirements 里已有）。没装时**跳过**而不是失败。
+只依赖 openpyxl（requirements 里已有）。没装时**跳过**而不是失败。
 """
 from __future__ import annotations
 

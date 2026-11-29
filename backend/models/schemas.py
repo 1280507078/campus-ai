@@ -68,10 +68,9 @@ class EmailIn(BaseModel):
 class EmailBindIn(EmailIn):
     """绑定 / 修改找回密码的邮箱：**要当前密码**。
 
-    ★ 2026-11-20 审计：这条原来是只给邮箱就改，于是「改密码要旧密码」这道门
-      可以绕过去 —— 拿到一枚 token 的人先绑自己的邮箱，再走「忘记密码」收码
-      重设，全程不需要旧密码。邮箱是**账号的找回凭据**，改它必须和改密码同级：
-      都要求证明「你是本人」。
+    只凭邮箱即可修改会绕过「改密码要旧密码」这道门：拿到一枚 token 的人
+      先绑自己的邮箱，再走「忘记密码」收码重设，全程不需要旧密码。
+      邮箱是**账号的找回凭据**，改它必须与改密码同级：都要求证明是本人。
     """
     password: str = Field("", max_length=64)
 
@@ -132,7 +131,7 @@ class CourseIn(BaseModel):
     slot_order: Optional[int] = 0     # 对应 time_slots.order_no；活动可为 0
     start: str = Field("", max_length=8)        # "08:10"
     end: str = Field("", max_length=8)          # "08:55"
-    # 这些 max_length 必须与 `models/orm.py::Course` 的列宽一致。
+    # 这些 max_length 必须与 `models/orm.py:Course` 的列宽一致。
     #   SQLite 不校验 VARCHAR 长度，写 300 字的课名也能成功；换到 MySQL 就是
     #   `1406 Data too long for column 'name'` → 500，而且整批课表都存不进去。
     #   在入口挡住，两种库的行为才一致。
@@ -151,11 +150,10 @@ class CourseIn(BaseModel):
     def _valid_date(cls, v):
         """上课日期必须是 YYYY-MM-DD。
 
-        ★ 原来这一格完全不校验：`{"date": "2026-13-40"}` 也能存进库。
-          后果是**静默**的 —— 前端 `weekdayOf()` 算出 NaN，那一条在页面上
-          永远不出现（等于课丢了），而「沿用上周」读它时会
-          `date.fromisoformat` 抛 ValueError，整个接口 500。
-          在入口挡住，错误才落在提交那一刻、还能指名是哪一条。
+        这一格必须校验：不校验时 `{"date": ""}` 也能存进库，前端
+          `weekdayOf()` 会算出 NaN，那一条在页面上永不出现（等于课丢了）；
+          「沿用上周」读它时 `date.fromisoformat` 抛 ValueError，整个接口 500。
+          在入口挡住，错误才落在提交那一刻，并能指名是哪一条。
         """
         s = norm_date(v)
         if not s:
@@ -204,7 +202,7 @@ class CourseIn(BaseModel):
 class TimetableUpdate(BaseModel):
     """整表保存：`start`/`end` 是这次提交**覆盖**的日期区间。
 
-    ★ 为什么不能只靠 courses 推区间：用户把某天最后一门课
+    为什么不能只靠 courses 推区间：用户把某天最后一门课
       删掉之后，提交里就没有那天的日期了 —— 推出来的区间不含它，服务端不会删，
       刷新后那门课又回来了；把**整段都删空**时更直接：courses=[] → 一天都推不出来
       → 一个字节都不会删。前端本来就知道自己在看哪一段（整个学期），由它说清楚。
@@ -259,6 +257,9 @@ class ImportedCourse(BaseModel):
     #   解析器（services/timetable_excel.py）已经判好并透传到这里。
     slot_span: int = 1
     uncertain: List[str] = []
+    # 这一条的识别置信度（0.1~1.0）。由「存疑字段个数 + 两类严重项」算出，
+    # 只用于前端排序/提示，不参与保存判断 —— 存不存仍由用户确认。
+    confidence: float = 1.0
 
 
 class ImportImageOut(BaseModel):
@@ -311,11 +312,11 @@ class TimeSlotOut(BaseModel):
 class PlanCourse(BaseModel):
     """前端传来的单条课表记录（只带生成计划需要的字段）。
 
-    ★★★ **planner.py 里读到的每个字段都必须在这里声明**。
+    **planner.py 里读到的每个字段都必须在这里声明**。
       这条规则已经出现过两次，每次都是同一个形状：
-        · 2026-10-20 漏了 `weeks` → `_course_on_date` 读不到周次，
+        · 漏了 `weeks` → `_course_on_date` 读不到周次，
           「下周六有没有钢琴课」答错；
-        · 2026-10-23 漏了 `teacher` → `_quick_reply` 读 `c.teacher` 直接
+        · 漏了 `teacher` → `_quick_reply` 读 `c.teacher` 直接
           AttributeError → **500**（只要前端带上课程列表就必现）。
       根因是「Pydantic 模型不会因为多了个属性就报错，只会因为**少了**属性
       在你读它的时候炸」。所以加字段的标准只有一个：
@@ -345,17 +346,15 @@ class PlanRequest(BaseModel):
     # 学生画像：让计划贴合「大学生」而不是泛泛而谈
     major: str = ""          # 专业
     grade: str = ""          # 年级（大一/大二…）
-    # 关键字段：前端**主动把课表传上来**。
-    #    早期这里是空的，后端只能去数据库读 Course 表 —— 结果是
-    #    「用户刚导入/刚编辑、还没点保存」或「只想临时生成一次」时，
-    #    数据库里没数据，AI 看到的是空课表，于是回答「你还没有添加任何课程」。
-    #    现在改为「前端传什么就用什么」，数据库只作为兜底（前端没传时才读）。
+    # 关键字段：前端**主动把课表传上来**，后端「传什么就用什么」，数据库只作兜底。
+    #    只读 Course 表不够：「刚导入/刚编辑、还没点保存」或「只想临时生成一次」时，
+    #    数据库里没有数据，AI 看到的是空课表，会回答「你还没有添加任何课程」。
     courses: List[PlanCourse] = []
-    # 学业规划页改成**对话式**，于是有了"原先说了什么"。
+    # 学业规划页是对话式，请求里要带历史对话。
     #   形如 `[{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]`，
     #   由前端把**当前这条之前**的消息发上来（当前这条在 goal 里，别重复发）。
-    #   后端只用其中的 **user 原话**（见 routers/planner.py 的说明）：
-    #      计划正文动辄两三千字，把原先的 assistant 全文回灌既贵又没用。
+    #   后端只用其中的 **user 原文**（见 routers/planner.py 的说明）：
+    #      计划正文动辄两三千字，把历史 assistant 全文回灌既贵又没用。
     history: List[dict] = []
 
 
@@ -376,7 +375,7 @@ class AgentStep(BaseModel):
     # 让学生能核对答案出自哪一段，而不是只看一句「命中 2 篇」。
     #
     # 这里是白名单：往 trace 里塞的键必须在这声明，pydantic 会静默丢掉其余字段
-    #    （`hit` 原先就是这样丢的 —— 前端画不出灰点，拒答和查到长得一样）。
+    #    （`hit` 被静默丢掉时，前端画不出灰点，拒答和查到看起来一样）。
     snippets: List[dict] = []
 
 
@@ -399,18 +398,22 @@ class ChatOut(BaseModel):
     reply: str
     # 危机档位（"" / high / ideation / third_party）。前端据此渲染求助卡，
     #   把热线做成可点的 tel: 按钮 —— 这类信息必须能被一眼看到，不能埋在正文里。
-    #   这两个字段是白名单：不在这里声明，pydantic 会静默丢掉。
+    #   这三个字段是白名单：不在这里声明，pydantic 会静默丢掉。
     crisis: str = ""
     resources: List[dict] = []
+    # 事务型问题的转介入口，形如 {"label": "去地图导航", "href": "nav.html"}。
+    #   情绪页不接工具，食堂/失物/课表/排计划答不准，固定回复里指到对应页面；
+    #   前端把它渲染成气泡下方的一个站内链接。空 dict = 不转介。
+    suggest: dict = {}
 
 
 class AssessIn(BaseModel):
     """提交一次测评的答卷。
 
-    ⚠️ 只收 `scale` + `answers`，**不收前端算好的分数**：
+    只收 `scale` + `answers`，**不收前端算好的分数**：
        分数由后端按量表重新算，否则改一下请求体就能伪造「我很健康」。
     """
-    scale: str = "phq-lite"
+    scale: str = "phq-full"
     answers: List[int] = []          # 各题分值（DISC 的答案是"选哪两个词"，不入库）
 
 
@@ -499,7 +502,7 @@ class MoodNoteListOut(BaseModel):
     count: int
     items: List[MoodNoteOut]
     # 有记录的**所有日期**（升序，只有日期不带正文）。
-    # 列表本身只给最近 N 条；但心情日历能翻到很久原先，点那一天时要能知道
+    # 列表本身只给最近 N 条；但心情日历能翻到很久以前，点那一天时要能知道
     # 「这天写过没有」—— 否则旧记录一律显示成空白，用户会以为丢了。
     days: List[str] = []
 
@@ -531,7 +534,7 @@ class CanteenBrief(BaseModel):
     stallCount: int = 0
     # 列表页要「一眼看出这个食堂有什么」，两样都从档口表里取，不做新采集：
     #   covers = 前三个档口照片（卡片版式拼一张封面；没有照片时是空列表）
-    #   top    = 前三个档口名（列表版式下面那行「馋小玥 · 水果超人 · …」）
+    #   top = 前三个档口名（列表版式下面那行「馋小玥 · 水果超人 · …」）
     covers: List[str] = []
     top: List[str] = []
 
@@ -607,7 +610,7 @@ class QuoteOut(BaseModel):
 class TodoIn(BaseModel):
     """新建待办。
 
-    ⚠️ **没有 source 字段**：这个接口只服务前端，写进去的一律是 `source="user"`。
+    **没有 source 字段**：这个接口只服务前端，写进去的一律是 `source="user"`。
     `source="agent"` 由 学业规划的工具直接落库（见 services/study_agent.py）——
     让客户端自己声称「这条是 AI 建的」是在往数据里写谎话。
     """
@@ -626,14 +629,31 @@ class TodoIn(BaseModel):
     @field_validator("due_date")
     @classmethod
     def _due(cls, v: str) -> str:
-        return norm_date(v)
+        return _due_or_raise(v)
+
+
+def _due_or_raise(v: str) -> str:
+    """截止日期：空 = 没有截止；**填了但不真实** → 422，不再默默清空。
+
+    `norm_date()` 对坏日期返回空串（那是对 Agent 的宽容：模型编日期不该让
+    整轮对话失败）。但用户在页面上填了一个日期、后端却把它悄悄丢掉，
+    表现就是「保存成功，截止日期没了」—— 这比报错更难理解。
+    所以**接口层**把这条收紧：非空就必须是真实日期。
+    """
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    d = norm_date(s)
+    if not d:
+        raise ValueError("截止日期不存在，要 2026-05-20 这样的真实日期")
+    return d
 
 
 class TodoPatchIn(BaseModel):
     """局部更新：**只改传上来的字段**（None = 不动）。
 
-    ⚠️ 长度上限必须和 `TodoIn` 一致：原来只写了
-       `Optional[str]`，POST 会被 422 挡住、PATCH 却能把 10 万字写进库；
+    长度上限必须和 `TodoIn` 一致：只写 `Optional[str]` 时，
+      POST 会被 422 挡住、PATCH 却能把 10 万字写进库；
        换成 MySQL 就是 `1406 Data too long` → 500。
     """
     title: Optional[str] = Field(None, max_length=128)
@@ -654,7 +674,26 @@ class TodoPatchIn(BaseModel):
     @field_validator("due_date")
     @classmethod
     def _due(cls, v):
-        return v if v is None else norm_date(v)
+        return v if v is None else _due_or_raise(v)
+
+
+class TodoBatchIn(BaseModel):
+    """批量操作：勾一批一起「标记完成 / 取消完成 / 删除」。
+
+    为什么不在前端循环发 N 次 PATCH：那是 N 个事务、N 次失败可能，
+    中途失败会留下「一半完成一半没完成」的状态，用户看不出到底改到哪一条。
+    这里一次事务、一次回执，前端只要刷新一次列表。
+    """
+    ids: List[int] = Field(default_factory=list, max_length=100)
+    action: str = ""                # done / open / delete
+
+    @field_validator("action")
+    @classmethod
+    def _act(cls, v: str) -> str:
+        s = (v or "").strip()
+        if s not in ("done", "open", "delete"):
+            raise ValueError("action 只能是 done / open / delete")
+        return s
 
 
 class TodoPlaceIn(BaseModel):
@@ -706,7 +745,7 @@ class PlanChatIn(BaseModel):
     只收一屏对话的完整快照，不做逐条增删 —— 对话是有序的，
     逐条同步要处理乱序到达、重复写入、中间删除，成本远大于收益。
 
-    ⚠️ 元素类型写成 `Any` 而不是 `dict`：这份数据来自 localStorage，
+    元素类型写成 `Any` 而不是 `dict`：这份数据来自 localStorage，
        是可以被 F12 改坏的。写成 `dict` 的话，混进一个字符串就整单 422，
        而 `_clean_plan_messages()` 本来就会把不像样的条目逐条丢掉。
        与 `norm_date()` 同一个取舍：**脏条目丢掉，比整个请求失败友好**。
@@ -830,7 +869,7 @@ class LostItemOut(BaseModel):
 class LostClaimIn(BaseModel):
     """提交认领申请：一句线索 + 自己的联系方式。
 
-    ★ 联系方式是**必填**的：这套机制的全部意义就是让发布者能找到申请人，
+    联系方式是**必填**的：这套机制的全部意义就是让发布者能找到申请人，
       不填等于发了一条「我想认领」却让人无法回复。
     """
     message: str = ""

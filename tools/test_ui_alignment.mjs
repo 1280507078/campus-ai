@@ -32,7 +32,7 @@ const check = (cond, msg, extra = "") => {
 };
 
 /* 断言前先剥注释：本项目会**故意在注释里写反例**
-   （比如上面那段「原来有一份 .btn.ghost { margin-top: 9px }」的说明），
+   （比如上面那段「不要再补 .btn.ghost { margin-top: 9px }」的说明），
    不剥就会把说明文字当成真规则，判出一条永远修不掉的假红。 */
 const css = read("css/style.css")
   .replace(/\r\n/g, "\n")
@@ -76,9 +76,9 @@ const emptyH = (css.match(/\.deck-empty\s*\{[^}]*min-height:\s*(\d+)px/) || [])[
 const quoteH = (css.match(/\.deck-quote-pane\s*\{[^}]*min-height:\s*(\d+)px/) || [])[1];
 check(!!paneH && paneH === emptyH && emptyH === quoteH,
   "三面 min-height 取同一个值", `${paneH} / ${emptyH} / ${quoteH}`);
-/* ：168 → 132。用户拿线上版（首页没有这张卡）对比，说「太长」；
+/* 168 → 132。用户拿线上版（首页没有这张卡）对比，说「太长」；
    132 是「一句」面装得下引语两行 + 换一句按钮的最小值（内容更多时 min-height
-   只是下限，卡会自己长高），所以这里改成守 132 而不是原先的 168。
+   只是下限，卡会自己长高），所以这里守 132。
 */
 check(paneH === "132", "高度是 132px（放得下一句 + 换一句，又不至于空一大块）", String(paneH));
 

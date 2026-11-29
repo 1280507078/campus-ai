@@ -35,8 +35,8 @@ function icon(name, size = 24) {
               <path d="M9.5 20.5l-.8 1.5M14 20.5l-.8 1.5M18.5 20.5l-.8 1.5"/>`,
 
     /* ---------- 按天气切换的一组图标 ----------
-       原先标题旁边永远挂着一个「云+雨点」，晴天看着很别扭。
-       现在按实况的 weather 文案选图标，晴/阴/雨/雪/雾各不相同。
+       标题旁边永远挂着一个「云+雨点」时，晴天看着很别扭。
+       所以按实况的 weather 文案选图标，晴/阴/雨/雪/雾各不相同。
        几何统一在 24×24 视窗里，互相切换时视觉重量接近。
 */
     // 晴：太阳（光芒八向）
@@ -119,8 +119,8 @@ function icon(name, size = 24) {
                <path d="M12 12v6.4a2.2 2.2 0 0 0 4.4 0"/>`,
     // 导入（导入课表：截图 / 文件）
     // 箭头朝**下**（落进托盘），不是朝上。
-    // 问题：「导入图标箭头反一下」—— 原先画的是朝上，读起来像"上传/导出"
-    // 而这里的动作是把课表**导进来**，箭头应该往下扎进托盘才符合直觉。
+    // 箭头朝上会读成"上传/导出"，而这里的动作是把课表**导进来**，
+    // 箭头应该往下扎进托盘才符合直觉。
     upload: `<path d="M12 4.4v11.2"/><path d="m7.8 11.4 4.2 4.2 4.2-4.2"/>
              <path d="M4.4 15.2v3a2 2 0 0 0 2 2h11.2a2 2 0 0 0 2-2v-3"/>`,
     // 魔法棒（AI 识别）
@@ -168,7 +168,7 @@ function hydrateIcons() {
 
  @param {string} weather 高德给的天气文案（如「多云」「雷阵雨」）
  @returns {{name: string, color: string, label: string}}
-          name  —— 图标名（给 icon() 用）
+          name —— 图标名（给 icon() 用）
           color —— 图标主题色（晴天暖橙、雨天蓝、雪天青…）
           label —— 人话描述，给 title 提示用
 */
@@ -197,12 +197,12 @@ function weatherVisual(weather) {
   // ⑧ 阴天（纯云）
   if (w.includes("阴")) return { name: "overcast", color: "var(--wx-overcast)", label: "阴" };
 
-  // 认不出来：退回原先的「云+雨点」，保持中性灰
+  // 认不出来：退回「云+雨点」，保持中性灰
   return { name: "rain", color: "var(--wx-fog)", label: w || "天气" };
 }
 
 /**
- * 品牌 Logo：紫色渐变方块 + 「Y」艺术字。
+ * 品牌 Logo：青→靛渐变方块 + 「Y」艺术字。
  *
  * 与 stroke 图标的写法不同 —— 这里是实心图形，靠 <linearGradient> 上色，
  * 所以单独一个函数，不走 icon() 的 stroke 通道。
@@ -218,9 +218,9 @@ function logoMark(size = 28) {
     <defs>
       <linearGradient id="${gid}" x1="4" y1="2" x2="36" y2="38"
         gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#6366f1"/>
-        <stop offset=".55" stop-color="#8b5cf6"/>
-        <stop offset="1" stop-color="#ec4899"/>
+        <stop offset="0" stop-color="#0891b2"/>
+        <stop offset=".55" stop-color="#2563eb"/>
+        <stop offset="1" stop-color="#4f46e5"/>
       </linearGradient>
     </defs>
     <!-- 圆角方块底 -->
@@ -257,5 +257,5 @@ function brandName() {
   const gid = "ybrand-" + Math.random().toString(36).slice(2, 8);
   // 三段之间**不能有换行**：inline 元素之间的换行符会渲染成一个空格，
   //    品牌字样里就会变成「小 Y 同学」—— 这是要修的毛病，不是排版留白。
-  return `<span class="brand-name" role="img" aria-label="小Y同学"><span aria-hidden="true">小</span><svg class="brand-y" viewBox="0 0 32 42" fill="none" aria-hidden="true" focusable="false"><defs><linearGradient id="${gid}" x1="4" y1="3" x2="28" y2="39" gradientUnits="userSpaceOnUse"><stop class="y-stop1" offset="0" stop-color="#4f46e5"/><stop class="y-stop2" offset=".52" stop-color="#7c3aed"/><stop class="y-stop3" offset="1" stop-color="#0d9488"/></linearGradient></defs><path d="M4.6 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M27.4 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M16 22.4c0 5.2-.5 9.4-.5 13.2.1 2.6 3.3 3 4.2.5" stroke="url(#${gid})" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span aria-hidden="true">同学</span></span>`;
+  return `<span class="brand-name" role="img" aria-label="小Y同学"><span aria-hidden="true">小</span><svg class="brand-y" viewBox="0 0 32 42" fill="none" aria-hidden="true" focusable="false"><defs><linearGradient id="${gid}" x1="4" y1="3" x2="28" y2="39" gradientUnits="userSpaceOnUse"><stop class="y-stop1" offset="0" stop-color="#0891b2"/><stop class="y-stop2" offset=".52" stop-color="#2563eb"/><stop class="y-stop3" offset="1" stop-color="#4f46e5"/></linearGradient></defs><path d="M4.6 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M27.4 6.2 16 22.4" stroke="url(#${gid})" stroke-width="7.2" stroke-linecap="round"/><path d="M16 22.4c0 5.2-.5 9.4-.5 13.2.1 2.6 3.3 3 4.2.5" stroke="url(#${gid})" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span aria-hidden="true">同学</span></span>`;
 }

@@ -21,27 +21,10 @@
  仅供自系统了解、不用于诊断或招聘」。
 */
 
-/** @typedef {{id:string,group:"regular"|"fun",name:string,sub:string,count:number,minutes:number,desc:string,kind:string,note?:string,retired?:boolean}} ScaleMeta */
+/** @typedef {{id:string,group:"regular"|"fun",name:string,sub:string,count:number,minutes:number,desc:string,kind:string,note?:string}} ScaleMeta */
 
 /** @type {ScaleMeta[]} */
 const QUIZ_SCALES = [
-  /* `phq-lite` 是 之前的 8 题版（两个量表各取前 4 题），
-      现在**不再出现在测评中心**（retired），但必须留着：
-      本机 localStorage 与数据库里还有这个 id 的历史结果，删掉的话
-      「上次结果」「其他结果」会读到一个不认识的量表，页面直接掉进兜底分支。
-      `quiz-center.js` 会过滤掉 retired 的那些。
-*/
-  {
-    id: "phq-lite",
-    group: "regular",
-    name: "情绪状态 · 精简（旧）",
-    sub: "PHQ-9 / GAD-7 各取前 4 题",
-    count: 8,
-    minutes: 1,
-    desc: "早期版本：抑郁、焦虑两个维度各 4 题。入口已下线，历史结果仍可查看。",
-    kind: "scale4",
-    retired: true,
-  },
   {
     /* 名字还叫 phq-full，但对外已经改称「精简」：16 题相对 90 题的 SCL-90
      * 就是短的那一份。**id 不能跟着改** —— id 是数据库里 result.scale 的值，
@@ -121,7 +104,7 @@ const QUIZ_GROUPS = [
   },
 ];
 
-/** 测评中心能看到的量表（retired 的只在历史结果里出现） */
+/** 测评中心能看到的量表 */
 function quizVisibleScales() {
-  return QUIZ_SCALES.filter((s) => !s.retired);
+  return QUIZ_SCALES;
 }

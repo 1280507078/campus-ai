@@ -57,7 +57,7 @@ const W = sandbox;   // walk-nav 的函数全集
 /* ==================================================================
    0. 校园外的定位点：网络定位飘出去时，要能"吸"回校园
    ==================================================================
-   ★ 2026-10-20 实测：用户坐在**学生宿舍**里、连着个人热点，页面报"校外"。
+   实测：用户坐在**学生宿舍**里、连着个人热点，页面报"校外"。
      宿舍坐标本身在校园框内，飘的是**定位点**（网络定位，没有 WiFi/基站指纹）。
 */
 console.log("\n== 0. 框外吸附（walkSnapToCampus）==");
@@ -352,7 +352,7 @@ console.log("\n== 7. 单调、精度、文案 ==");
 }
 
 /* ==================================================================
-   8. 箭头方向（2026-10-19 由圆点改成箭头）
+   8. 箭头方向（箭头而非圆点）
    ------------------------------------------------------------------
    方向算错**不会报错、也不会让进度偏**，只是箭头指得不对劲 ——
    这类问题最容易被人放过。所以方位角按真值钉住：正北 0、正东 90、
@@ -506,7 +506,7 @@ console.log("\n== 9. 静态守卫 ==");
 /* ==================================================================
    7. 定位质量：采样收敛 / 跳变剔除 / 定位源分级 / 无路线裁决 / 地址佐证
    ==================================================================
-   ★ 2026-10-21：用户连个人热点时定位飘，光靠"吸附"救不回来 ——
+   用户连个人热点时定位飘，光靠"吸附"救不回来 ——
      因为**单帧本身就可能落在最差的那一帧上**。这一节钉的是吸附**之前**
      的几道工序（而且全是纯函数，不吃网络、不吃浏览器）。
 */
@@ -617,7 +617,7 @@ console.log("\n== 7. 定位质量 ==");
 /* ==================================================================
    10. 定位置信：**这栋楼到底能不能报**
    ==================================================================
-   ★★★ 2026-10-21（原句：「定位到商德楼了，我在学生宿舍」）。
+   （原句：「定位到商德楼了，我在学生宿舍」）。
 
    事实链：站在学生公寓，定位只有 ±87 米（混合），原始点落在校园外 319 米，
    最近的点位是「会计系」（离商德楼 6 米，同一栋楼）。旧代码把箭头贴到那儿
@@ -635,8 +635,8 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
 {
   /* campus.js 里的**真实坐标**（不是随手编的）：
        学生公寓 119.445657, 26.004298
-       商德楼   119.446323, 26.002632
-       会计系   119.446216, 26.002577   ← 离商德楼 6 米，同一栋楼 */
+       商德楼 119.446323, 26.002632
+       会计系 119.446216, 26.002577 ← 离商德楼 6 米，同一栋楼 */
   const PLACES = [
     { name: "学生公寓", type: "dorm", lng: 119.445657, lat: 26.004298 },
     { name: "商德楼", type: "teaching", lng: 119.446323, lat: 26.002632 },
@@ -692,7 +692,7 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
     cands.map((c) => c.name).join("/"));
   check("★ 备选数量受 max 限制", cands.length <= 8, String(cands.length));
 
-  // ★ 院系点位要滤掉：它和教学楼是同一栋楼（会计系离商德楼 6 米），
+  // 院系点位要滤掉：它和教学楼是同一栋楼（会计系离商德楼 6 米），
   //   摆出来只会让人更懵「我该点商德楼还是会计系」
   const allowed = ["teaching", "dorm", "food", "other"];
   const cands2 = W.walkWhereCandidates(BAD, PLACES, { max: 8, types: allowed });
@@ -716,14 +716,25 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
     /function\s+pickCoordNoRoute\s*\(/.test(NAVJS) && /adjPos/.test(NAVJS));
   check("★ meDisplayFix 用误差圈判据（walkFixPlace），不再自己算 max(50, min(400…))",
     /walkFixPlace\s*\(/.test(NAVJS) && !/Math\.max\(50,\s*Math\.min\(400/.test(NAVJS));
-  check("★★ 记住位置：localStorage 的读写函数都在",
-    /MY_SPOT_KEY/.test(NAVJS) && /function\s+loadMySpot\s*\(/.test(NAVJS)
-    && /function\s+saveMySpot\s*\(/.test(NAVJS));
-  check("★★ 手动校正后**记住**（下次定位不准直接沿用）",
-    /saveMySpot\s*\(/.test(NAVJS) && /saveMySpot\(pos,\s*nm\)/.test(NAVJS));
-  check("★★ 「你在哪」那排在页面里（where-pick + 芯片容器）",
+  check("★★ 不再保存「上次标的位置」（localStorage 读写函数都已移除）",
+    !/MY_SPOT_KEY/.test(NAVJS) && !/function\s+loadMySpot\s*\(/.test(NAVJS)
+    && !/function\s+saveMySpot\s*\(/.test(NAVJS));
+  check("★★ 手动校正只对当次生效（applyManualFix 不落盘）",
+    /function\s+applyManualFix\s*\(/.test(NAVJS)
+    && !/saveMySpot\s*\(/.test(NAVJS) && !/下次定位不准就用它/.test(NAVJS));
+  check("★★ 手动点选的位置是本页共用的（manualFix + 过期口径）",
+    /function\s+manualFixUsable\s*\(/.test(NAVJS)
+    && /let\s+manualFix\s*=\s*null/.test(NAVJS)
+    && /MANUAL_FIX_TTL/.test(NAVJS));
+  check("★★ 起点留空时先用手动点选，不再干等定位（GPS 失败也能出发）",
+    /const mf = manualFixUsable\(\);/.test(NAVJS)
+    && /originLabel = mf/.test(NAVJS) && /起点按你在图上点的位置算/.test(NAVJS));
+  check("★ 点「定位到我」会把手动点选作废（明确要实测位置）",
+    /if \(!auto\) manualFix = null;/.test(NAVJS));
+  check("★★ 「你在哪」那排在页面里，且只给一颗「自己点位置」（不列楼名）",
     /id="where-pick"/.test(NAVHTML) && /id="where-pick-list"/.test(NAVHTML)
-    && /function\s+syncWherePick\s*\(/.test(NAVJS) && /function\s+pickWhere\s*\(/.test(NAVJS));
+    && /function\s+syncWherePick\s*\(/.test(NAVJS) && !/function\s+pickWhere\s*\(/.test(NAVJS)
+    && /自己点位置/.test(NAVJS));
   check("★ 不可信时不报楼名：setWalkSrc 有 sure===false 这一支",
     /m\.sure\s*===\s*false/.test(NAVJS) && /定位不准/.test(NAVJS));
   check("★ 芯片样式在（只用令牌，没写死颜色）",
@@ -741,9 +752,9 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
   check("★★★ 路线起点也走 resolveFix（不再直接拿 pickCoordNoRoute 当起点）",
     /function\s+resolveFix\s*\(/.test(NAVJS)
     && /const\s+r\s*=\s*resolveFix\(adj\.pos,\s*got\.acc/.test(NAVJS));
-  check("★★ 起点来源三档文案都在（place / spot / guess）",
-    /source\s*===\s*"spot"/.test(NAVJS) && /source\s*===\s*"guess"/.test(NAVJS)
-    && /按你上次标的/.test(NAVJS) && /没敢替你选楼/.test(NAVJS));
+  check("★★ 起点来源两档文案都在（place / guess，不再有 spot）",
+    /source\s*===\s*"guess"/.test(NAVJS) && !/source\s*===\s*"spot"/.test(NAVJS)
+    && !/按你上次标的/.test(NAVJS) && /没敢替你选楼/.test(NAVJS));
   check("★★ 行走中烂帧不算进度（三样一起判，操场不误伤）",
     /!_fix\.sure\s*&&\s*Number\(acc\)\s*>=\s*60\s*&&\s*pr\.offM\s*>\s*150/.test(NAVJS));
 }
@@ -840,7 +851,7 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
 }
 
 /* ================================================================
-   12. 歧义检测 + 记住位置优先（build l：人在宿舍被贴到西区餐厅）
+   12. 歧义检测（误差圈里有几栋楼）
    ================================================================ */
 {
   console.log("\n== 12. 歧义检测（inCircle） ==");
@@ -869,27 +880,20 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
     rGood.inCircle.map((x) => x.name).join("/"));
 
   // ---- 接线检查（nav.js 是带 DOM 的，只能文本断言）----
-  check("★★★ 人标过的位置优先于算法吸附（spot 检查在 place/raw 返回之前）",
-    /const trustM = Math\.min\(250/.test(NAVJS2)
-      && (() => {
-        // resolveFix 函数体里：spot 的 return 必须排在 place/raw 的 return 之前
-        const body = NAVJS2.slice(NAVJS2.indexOf("function resolveFix"));
-        return body.indexOf('source: "spot"') >= 0
-          && body.indexOf('source: "spot"') < body.indexOf('source: fx0.sure ? "place"');
-      })());
-  check("★★ 信任半径跟误差圈走（×1.5，150 起 250 封顶）",
-    /Math\.max\(\(fx0\.radius \|\| 0\) \* 1\.5, 150\)/.test(NAVJS2));
+  check("★★★ 不沿用上次标的位置（无 localStorage 记忆，箭头只按实时定位）",
+    !/MY_SPOT_KEY/.test(NAVJS2) && !/function\s+loadMySpot\s*\(/.test(NAVJS2)
+      && !/source:\s*"spot"/.test(NAVJS2));
   check("★★ guessy 判据 = 精度差（>=60 米）或圈里不止一栋",
     /Number\(acc\) >= 60\)\s*\|\|\s*\(\(r\.inCircle \|\| \[\]\)\.length >= 2/.test(NAVJS2));
   check("★★ 猜的要说猜的话：「大概在…附近」+ 第二候选",
     /大概在「/.test(NAVJS2) && /也可能是「/.test(NAVJS2));
   check("★★ 「你在哪」两种情形都摆出来（weak 或 guessy）",
     /o\.weak \|\| o\.guessy/.test(NAVJS2)
-      && /贴错了？点你在哪：/.test(NAVJS2));
+      && /点一下你在哪/.test(NAVJS2));
   check("★ 浮层标题有 id（JS 要换文案）",
     /id="where-pick-t"/.test(read("frontend/nav.html")));
-  check("★★ 用人标的位置时不算猜（guessy 要先排除 usedSpot）",
-    /!usedSpot && !!fx0\.snap && !!fx0\.guessy/.test(NAVJS2));
+  check("★ guessy 只由算法吸附的歧义决定（不再沿用点选位置）",
+    /const guessy = !!fx0\.snap && !!fx0\.guessy;/.test(NAVJS2));
 
   // ---- 移动端版式 ----
   const CSS = read("frontend/css/style.css");
@@ -908,7 +912,7 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
 
   /* 行走面板也曾被顶出卡片：状态字 + 精度 + 「离最近点位多远」三格挤在一行，
      每行只剩两三个字；三颗按钮 nowrap 又把「停止跟踪」推到底框外。
-     两处都靠换行解决，别再把 flex-wrap 删掉。 */
+     两处都靠换行解决，不要再把 flex-wrap 删掉。 */
   check("★★ 行走面板的状态行允许换行（不换行就压成一竖条）",
     /\.walk-head \{[\s\S]*?flex-wrap: wrap/.test(CSS));
   check("★★ 「没贴到某栋楼」那句独占一行（挤在旁边会把状态字压成竖列）",
