@@ -39,6 +39,10 @@ const lfEl = (id) => document.getElementById(id);
 /** 当前筛选：""=全部 / lost / found；是否含已解决 */
 let lfKind = "";
 let lfShowClosed = false;
+/** 搜索词：交给后端过滤（列表只取最近 50 条，前端过滤会漏掉更早的） */
+let lfQ = "";
+/** 列表请求序号：连打时丢掉迟到的旧响应 */
+let lfSeq = 0;
 /** 当前板块：board（公告板）/ post（发布）。地址栏用 #post 记住 */
 let lfTab = "board";
 /** 公告板缓存 */
@@ -190,6 +194,21 @@ function lfContactLineHtml(x, cls = "lf-contact-line") {
   return `<p class="${cls} muted">想认领？点开这条发起申请</p>`;
 }
 
+/**
+ * 把命中的搜索词标出来。
+ * 先转义、再包 <mark>：顺序反了等于把用户输入当 HTML 执行。
+ * @param {string} text 原文
+ * @returns {string} 可直接插进 innerHTML 的 HTML
+ */
+function lfMark(text) {
+  const safe = escapeHtml(String(text || ""));
+  const terms = lfQ.split(" ").filter(Boolean).slice(0, 3);
+  if (!terms.length) return safe;
+  const rx = new RegExp("(" + terms.map((w) =>
+    w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  return safe.replace(rx, "<mark>$1</mark>");
+}
+
 function lfItemHtml(x) {
   const kind = x.kind === "found" ? "found" : "lost";
   const closed = x.status === "closed";
@@ -202,17 +221,17 @@ function lfItemHtml(x) {
              data-id="${x.id}" tabindex="0" aria-haspopup="dialog">
       <div class="lf-head">
         <span class="lf-badge lf-badge-${kind}">${escapeHtml(x.kindLabel || (kind === "found" ? "拾获" : "寻物"))}</span>
-        <h3 class="lf-title">${escapeHtml(x.title || "")}</h3>
+        <h3 class="lf-title">${lfMark(x.title)}</h3>
         <!-- 本人发布的标记：一眼能从一屏里认出「哪条是我发的」 -->
         ${x.mine ? `<span class="lf-badge lf-badge-mine">我发布的</span>` : ""}
         ${x.mine && Number(x.claimCount) > 0
           ? `<span class="lf-badge lf-badge-claim">${Number(x.claimCount)} 人申请</span>` : ""}
         ${closed ? `<span class="lf-state">已解决</span>` : ""}
       </div>
-      ${x.detail ? `<p class="lf-detail">${escapeHtml(x.detail)}</p>` : ""}
+      ${x.detail ? `<p class="lf-detail">${lfMark(x.detail)}</p>` : ""}
       ${lfPhotosHtml(x)}
       <div class="lf-foot">
-        ${x.place ? `<span class="lf-place"><span class="h-ico" data-icon="pin" data-icon-size="14"></span>${escapeHtml(x.place)}</span>` : ""}
+        ${x.place ? `<span class="lf-place"><span class="h-ico" data-icon="pin" data-icon-size="14"></span>${lfMark(x.place)}</span>` : ""}
         <span class="lf-meta muted">${who ? escapeHtml(who) + " · " : ""}${escapeHtml(lfTime(x.createdAt))}</span>
       </div>
       ${lfContactLineHtml(x)}
@@ -233,6 +252,15 @@ function renderList() {
   const box = lfEl("lf-list");
   if (!box) return;
 
+  /* 「找到 N 条」只在搜索时出现：不搜索时列表本身就是全部，
+     多一行计数只是噪音。aria-live 让读屏也知道结果变了。 */
+  const countEl = lfEl("lf-count");
+  if (countEl) {
+    const show = !!lfQ && !!getToken();
+    countEl.hidden = !show;
+    countEl.textContent = show ? `找到 ${lfRows.length} 条` : "";
+  }
+
   if (!getToken()) {
     box.innerHTML = `
       <div class="empty">
@@ -245,12 +273,18 @@ function renderList() {
   }
 
   if (!lfRows.length) {
+    const searching = !!lfQ;
     box.innerHTML = `
       <div class="empty">
         <div class="e-ico" data-icon="inbox" data-icon-size="32"></div>
-        <p>${lfKind || lfShowClosed ? "这个筛选下还没有启事。" : "公告板还是空的。"}</p>
-        <p class="muted">公告板只显示管理员已审核的启事。丢了东西、捡到东西，都可以点「发布」发一条。</p>
-        ${getToken() ? `<button class="btn ghost sm" type="button" data-act="go-post">去发布</button>` : ""}
+        <p>${searching ? `没有匹配「${escapeHtml(lfQ)}」的启事。`
+          : (lfKind || lfShowClosed ? "这个筛选下还没有启事。" : "公告板还是空的。")}</p>
+        <p class="muted">${searching
+          ? "换个词试试，或者清空搜索看全部。"
+          : "公告板只显示管理员已审核的启事。丢了东西、捡到东西，都可以点「发布」发一条。"}</p>
+        ${searching
+          ? `<button class="btn ghost sm" type="button" data-act="clear-q">清空搜索</button>`
+          : (getToken() ? `<button class="btn ghost sm" type="button" data-act="go-post">去发布</button>` : "")}
       </div>`;
     hydrateIcons();
     return;
@@ -263,14 +297,22 @@ function renderList() {
 async function loadList() {
   const box = lfEl("lf-list");
   if (!getToken()) { renderList(); return; }
+  /* 每次请求领一个号：连打时先发的可能后回来，只认最后一次，
+     否则输入框显示「伞」、列表却是上一个词的结果。 */
+  const seq = ++lfSeq;
   const qs = new URLSearchParams();
   if (lfKind) qs.set("kind", lfKind);
   qs.set("status", lfShowClosed ? "all" : "open");
+  if (lfQ) qs.set("q", lfQ);
   try {
     const rows = await api("/lostfound?" + qs.toString());
+    if (seq !== lfSeq) return;
     lfRows = Array.isArray(rows) ? rows : [];
     renderList();
   } catch (e) {
+    if (seq !== lfSeq) return;
+    const countEl = lfEl("lf-count");
+    if (countEl) { countEl.hidden = true; countEl.textContent = ""; }
     box.innerHTML = `<p class="muted">公告板取不到：${
       escapeHtml(/** @type {Error} */ (e).message || "请稍后重试")}</p>`;
   }
@@ -839,6 +881,10 @@ lfEl("lf-list").addEventListener("click", async (ev) => {
     setTab("post", { focus: true });
     return;
   }
+  if (act === "clear-q") {
+    clearSearch();
+    return;
+  }
   const card = btn.closest(".lf-item");
   if (!card) return;
   const id = Number(card.getAttribute("data-id"));
@@ -907,6 +953,50 @@ document.querySelectorAll("[data-kind]").forEach((b) => {
     loadList();
   });
 });
+
+/* 搜索：停 250ms 再发请求，逐字发等于把公告板刷成压力测试 */
+const lfQInput = /** @type {HTMLInputElement|null} */ (lfEl("lf-q"));
+const lfQX = /** @type {HTMLButtonElement|null} */ (lfEl("lf-q-clear"));
+let lfQTimer = 0;
+
+/** 有字才露出 ✕：空框挂一颗清空按钮只会让人以为点得动 */
+function syncSearchX() {
+  if (lfQX) lfQX.hidden = !(lfQInput && lfQInput.value);
+}
+
+/** 清空搜索：输入框、状态、列表一起回到不筛选的形态 */
+function clearSearch() {
+  lfQ = "";
+  if (lfQTimer) clearTimeout(lfQTimer);
+  if (lfQInput) {
+    lfQInput.value = "";
+    lfQInput.focus();
+  }
+  syncSearchX();
+  loadList();
+}
+
+function applyQ(raw) {
+  const next = String(raw || "").replace(/\s+/g, " ").trim().slice(0, 32);
+  if (next === lfQ) return;
+  lfQ = next;
+  loadList();
+}
+
+if (lfQInput) {
+  lfQInput.addEventListener("input", () => {
+    syncSearchX();
+    if (lfQTimer) clearTimeout(lfQTimer);
+    lfQTimer = setTimeout(() => applyQ(lfQInput.value), 250);
+  });
+  lfQInput.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !lfQInput.value) return;
+    ev.preventDefault();
+    clearSearch();
+  });
+  if (lfQX) lfQX.addEventListener("click", clearSearch);
+  syncSearchX();
+}
 
 /* ---------- 图片：选择 / 上传 / 预览 ---------- */
 

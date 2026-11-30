@@ -63,9 +63,15 @@ def main() -> int:
     # ---------- 1. 只操作地图 ----------
     # 只看**字符串字面量**：文件头注释里就写着「不调 /planner/chat」，
     # 直接搜 /planner 会把那句说明也算成调用（该问题出现过一次）。
-    chk("不调模型：没有 '/planner' 字面量、没有 fetch(、没有 api( 调用",
+    # 取朗读音频是唯一允许的外部请求：它返回 wav，不调模型、不产生对话内容。
+    #   除此之外（问路、清单、报位置）全部在本地算完，一次请求都不发。
+    _tts_fetch = js.count('fetch(base + "/tts/speak"')
+    # 按词边界数：函数名叫 prefetch 时，字面上的 "fetch(" 也会命中，
+    # 数出来是 2 —— 那是名字，不是请求。
+    _fetch_calls = len(__import__("re").findall(r"(?<![\w.])fetch\(", js))
+    chk("不调模型：没有 '/planner' 字面量，唯一的 fetch 是取朗读音频",
         not __import__("re").search(r"""["'`]/planner""", js)
-        and "fetch(" not in js
+        and _fetch_calls == _tts_fetch == 1
         and not __import__("re").search(r"(?<![\w.])api\(", js))
     for fn in ("startNav(", "clearRoute(", "locateMe(", "toggleType(", "setZoomAndCenter("):
         chk(f"白名单操作存在：{fn}", fn in js)
@@ -199,7 +205,22 @@ def main() -> int:
     chk("识别允许停顿后接着说（continuous=true）", "rec.continuous = true" in js)
     chk("静两秒自己收尾（continuous 下引擎不会自己停）",
         "armSettle" in js and "}, 2000);" in js)
-    chk("已经听到内容就不报「没听到声音」", "if (String(finalText).trim()) { stopListen(); return; }" in js)
+    chk("已经听到内容就不报「没听到声音」", "if (heard()) { stopListen(); return; }" in js)
+    chk("★ 只有临时结果也算听到（引擎不一定给 final）",
+        "let interimText" in js and "const heard = function" in js
+        and "const q = heard();" in js)
+    chk("定稿与临时结果重叠时不重复（同一句的两种状态）",
+        "a.indexOf(b) === 0" in js and "b.indexOf(a) === 0" in js)
+    chk("★ 关面板等于这句不要了（中止而不是收尾发送）",
+        "function abortListen" in js and "abortListen();" in js
+        and "rec.abort()" in js)
+    chk("话筒按下态告诉读屏（aria-pressed）",
+        'aria-pressed="false"' in nav and 'setAttribute("aria-pressed"' in js)
+    chk("没有语音识别时不教人点话筒（开场白改说「打字问」）",
+        'let how = "打字问"' in js and "explainNoVoice()" in js)
+    chk("提示类状态条不跳波形（只有在听 / 在说才跳）",
+        ".y-panel.is-listening .y-wave i" in css
+        and ".y-panel.is-speaking .y-wave i" in css)
     chk("打字即停朗读（想插话不用先找按钮）",
         'input.addEventListener("input"' in js and "is-speaking" in js)
     chk("startNav 抛错有自己的话术，不落成「刚才没处理过来」",
@@ -330,8 +351,23 @@ def main() -> int:
         "念给我听" in js and "voiceOn = true" in js)
     chk("「没听清」时顺手打开朗读（重念得让人听见）",
         "if (lastReply) voiceOn = true" in js)
-    chk("「说慢点 / 说快点」改的是朗读语速，且下一句生效",
-        "let voiceRate = 1" in js and "u.rate = voiceRate" in js)
+    chk("「说慢点 / 说快点」改的是朗读语速，且写进本机（刷新不丢）",
+        "function setRate(r)" in js and "setRate(0.86)" in js
+        and "localStorage.setItem(RATE_KEY" in js)
+    chk("音高与语速按音色分档：拼接音不抬音高、默认降一档",
+        "u.pitch = isNaturalVoice(v) ? 1.04 : 1" in js
+        and "function speechRate(v)" in js
+        and "return isNaturalVoice(v) ? 1 : 0.95" in js)
+    chk("朗读先要后端 wav，拿不到才回落浏览器语音",
+        "/tts/speak" in js and "serverVoice = false" in js
+        and "function speakLocal(" in js and "function speakServer(" in js)
+    chk("后端一次只收 300 字：超长句按逗号再切一刀",
+        "function splitLong(" in js and 'rest.length > 280' in js)
+    chk("播完/停止要释放 blob，否则长会话一直涨内存",
+        "URL.revokeObjectURL" in js and "function releaseAudio(" in js
+        and "releaseAudio();" in js)
+    chk("变速不变调（快进磁带那种人声比听不清更难受）",
+        "preservesPitch" in js)
     chk("「等等 / 等一下」不追一句「要去哪儿」",
         "好，不急，我在这儿" in js)
 
@@ -497,6 +533,26 @@ def main() -> int:
     # ---------- 9. 校外 / 校内 ----------
     chk("校外词表认火车站、机场", "火车站" in js and "机场" in js)
     chk("「菜鸟驿站」不被 /站$/ 误判成校外", "驿站$" in js)
+
+    # ---------- 10. 连续对话（答完自己接着听） ----------
+    chk("开关键和「我的」页是同一个（yAutoListen）",
+        'AUTO_KEY = "yAutoListen"' in js and 'AUTO_LISTEN_KEY = "yAutoListen"' in acc_js
+        and 'id="toggle-auto-listen-acc"' in acc_html)
+    chk("★ 只有用嘴问的那一轮才续（打字/点胶囊不亮麦克风）",
+        "pendingVoiceAsk = true" in js
+        and "const byVoice = pendingVoiceAsk;" in js
+        and "speak(reply, { chain: byVoice })" in js)
+    chk("★ 续听前四个前提：开关、面板没收起、页面在前台、识别可用",
+        "!chain || !autoListen || panel.hidden" in js
+        and 'classList.contains("is-min")' in js
+        and 'document.visibilityState !== "visible"' in js
+        and 'mic.dataset.off === "1"' in js)
+    chk("★ 改用手打字/点胶囊时先把还开着的麦克风收掉",
+        "if (listening) abortListen();" in js)
+    chk("能口头开关续听（关掉后点话筒照样能用）",
+        "setAuto(false)" in js and "setAuto(true)" in js
+        and "好，我答完就停" in js)
+    chk("续听提示只在第一轮教一次", "chainTipShown" in js and "不用点话筒" in js)
 
     print()
     print(f"{passed} 通过，{failed} 失败")

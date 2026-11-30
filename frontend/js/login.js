@@ -48,15 +48,58 @@ function afterLoginTarget() {
   return u && u.is_admin ? "admin-home.html" : "index.html";
 }
 
+/* ---- 冷启动提示 ----
+
+ 云端服务闲置一段时间会被回收，下一次访问要把容器拉起来，这半分钟到一分钟里
+ 接口一个都不回。界面上如果只是按钮停在「登录中…」，看起来就是卡死；
+ 用户接着会做的动作是刷新 —— 而刷新等于把这一分钟的等待从头开始，
+ 还会让人以为「这站坏了」。
+
+ 所以到点就把原因写出来，并明确「不用刷新」。两句分开：2.5 秒说正在唤醒，
+ 20 秒说明比平时慢、可以继续等 —— 一直不吭声地等一分钟是最难熬的。
+*/
+const WAKE_STEPS = [
+  { after: 2500, cls: "", title: "正在唤醒服务…",
+    text: "服务闲置后会休眠，重新启动通常要半分钟到一分钟，请不要刷新页面。" },
+  { after: 20000, cls: " is-slow", title: "还在启动，比平时慢一些",
+    text: "已填的内容不会丢。可以继续等，也可以稍后重试。" },
+];
+/** @type {number[]} */
+let wakeTimers = [];
+
+function watchWake() {
+  stopWake();
+  const box = document.getElementById("auth-wake");
+  if (!box) return;
+  for (const s of WAKE_STEPS) {
+    wakeTimers.push(window.setTimeout(() => {
+      box.className = "auth-wake" + s.cls;
+      box.innerHTML = `<b>${escapeHtml(s.title)}</b><span>${escapeHtml(s.text)}</span>`;
+      box.hidden = false;
+    }, s.after));
+  }
+}
+
+function stopWake() {
+  wakeTimers.forEach((t) => clearTimeout(t));
+  wakeTimers = [];
+  const box = document.getElementById("auth-wake");
+  if (box) { box.hidden = true; box.textContent = ""; box.className = "auth-wake"; }
+}
+
 /* 已经登录就直接进主页。
 
  不能只看「有没有 token」：token 存在 ≠ token 还有效。
  换了新压缩包 / 新数据库之后，旧 token 指向的账号在库里已经不存在了，
  只看 token 会让用户卡在「进登录页就被弹回主页，可主页又用不了」的死循环。
  所以这里拿 token 去问一次 /auth/me，后端说「账号不存在」就清掉当未登录处理。
+
+ 这一句也挂唤醒提示：带着旧 token 打开、正好撞上冷启动时，页面会停在登录框上，
+ 看起来像「被登出了」，而实际上它只是还在等 /auth/me 回来。
 */
 (async function autoEnter() {
   if (!getToken()) return;
+  watchWake();
   try {
     const me = await api("/auth/me");
     setUser(me);
@@ -66,6 +109,8 @@ function afterLoginTarget() {
   } catch {
     clearToken();                       // 顺带清掉上一个账号残留的对话/课表
     toast("之前的登录已失效，请重新登录或注册", "info");
+  } finally {
+    stopWake();
   }
 })();
 
@@ -279,6 +324,7 @@ async function doLogin(e) {
   const btn = document.querySelector("#form-login button[type='submit']");
   if (btn && btn.disabled) return false;   // 已在提交中，别连点
   if (btn) { btn.disabled = true; btn.textContent = "登录中…"; }
+  watchWake();
   try {
     const data = await api("/auth/login", { method: "POST", body: { username, password } });
     setToken(data.access_token);
@@ -291,7 +337,9 @@ async function doLogin(e) {
     setTimeout(() => (location.href = afterLoginTarget()), 600);
   } catch (err) {
     toast(/** @type {Error} */ (err).message || "登录失败，请稍后重试", "error");
-    if (btn) { btn.disabled = false; btn.textContent = "登录"; }
+    if (btn) { btn.disabled = false; btn.textContent = "密码登录"; }
+  } finally {
+    stopWake();
   }
   return false;
 }
@@ -310,6 +358,7 @@ async function doRegister(e) {
   const btn = document.querySelector("#form-register button[type='submit']");
   if (btn && btn.disabled) return false;   // 已在提交中，别连点
   if (btn) { btn.disabled = true; btn.textContent = "注册中…"; }
+  watchWake();
   try {
     const data = await api("/auth/register", { method: "POST", body: { username, password: pwd } });
     setToken(data.access_token);
@@ -325,6 +374,8 @@ async function doRegister(e) {
   } catch (err) {
     toast(/** @type {Error} */ (err).message || "注册失败，请稍后重试", "error");
     if (btn) { btn.disabled = false; btn.textContent = "注册并登录"; }
+  } finally {
+    stopWake();
   }
   return false;
 }

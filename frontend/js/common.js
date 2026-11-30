@@ -896,19 +896,18 @@ function guideSteps(page) {
   return [
     { key: "planner", sel: ".feature.planner", alt: 'nav a[href="planner.html"]',
       title: "学业规划",
-      text: "时间表、待办、日程提醒、AI 学业规划都在这一栏；时间表导入一次，其余三个就能用上。" },
+      text: "先把时间表导入一次 —— 今天的课、日程提醒和 AI 复习计划就都有依据了。其他三个子页都在这一栏。" },
     { key: "emotion", sel: ".feature.emotion", alt: 'nav a[href="emotion-trend.html"]',
       title: "情绪陪伴",
-      text: "先给自己记一个今天的心情，想说话时再打开 AI 陪伴；情绪测评也在这一栏。" },
+      text: "今天心情怎么样？记一笔只要几秒。想说话时，这儿还有个会听你说话的 AI。" },
     { key: "map", sel: ".feature.map", alt: 'nav a[href="nav.html"]',
       title: "天气与地图",
-      text: "走的是校园自己的步道网，不用绕出校门；食堂档口、失物招领也在这一栏。" },
-    { key: "theme", sel: "#theme-switch .theme-btn",
-      title: "主题",
-      text: "白天 / 护眼 / 黑夜三套配色，随手可换，选择会一直记住。" },
+      text: "食堂几点开门、这栋楼到那栋楼怎么走，问它就行。地图页右下角的小Y还能语音带路。" },
+    /* 主题和账号合成一步：两件都是「设置」，各占一屏会把 5 步的导览拖成 7 步，
+       而它们恰恰是用户最不需要被教的（找不到会去「我的」翻）。 */
     { key: "account", sel: "nav a.user",
-      title: "账号",
-      text: "改昵称、改密码、提交反馈、重看这份引导，或者退出登录 —— 都在这里。" },
+      title: "主题与账号",
+      text: "白天 / 护眼 / 黑夜随时换；改昵称密码、重看这份引导，也都在「我的」里。" },
   ];
 }
 /**
@@ -1055,7 +1054,9 @@ function showGuide(active) {
   pop.className = "guide-pop";
   pop.setAttribute("role", "dialog");
   pop.setAttribute("aria-modal", "true");
-  pop.setAttribute("aria-label", "首次使用引导");
+  pop.setAttribute("aria-label", "新手引导");
+  /* tabindex=-1：每一步把焦点收到气泡上，读屏才会念出新的标题与正文（见 render） */
+  pop.tabIndex = -1;
   document.body.append(mask, spot, pop);
 
   /* 遮罩后面的内容设为 inert：键盘 Tab 不会跳到"看不见的"按钮上。
@@ -1076,10 +1077,22 @@ function showGuide(active) {
     // 先量气泡尺寸（此时不可见），再决定放上方还是下方
     pop.style.visibility = "hidden";
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
-    let top = r.bottom + PAD + GAP;
-    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - PAD - GAP - ph);
+    const M = 8;
+    const vh = window.innerHeight;
+    let top;
+    if (r.bottom + PAD + GAP + ph <= vh - M) {
+      top = r.bottom + PAD + GAP;                    // 下方放得下：优先下方
+    } else if (r.top - PAD - GAP - ph >= M) {
+      top = r.top - PAD - GAP - ph;                  // 下方不够、上方够
+    } else {
+      /* 上下都放不下（小屏 + 高卡片，320×568 上就是这种）：
+         贴到空间更大的那一侧，宁可压住卡片下半截 —— 标题和图标必须留出来，
+         否则聚光灯里的东西等于没看见。 */
+      top = (vh - r.bottom) >= r.top ? vh - ph - M : M;
+    }
+    top = Math.min(Math.max(M, top), Math.max(M, vh - ph - M));
     let left = r.left + r.width / 2 - pw / 2;
-    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - pw - 8));
+    left = Math.min(Math.max(M, left), Math.max(M, window.innerWidth - pw - M));
     pop.style.left = left + "px";
     pop.style.top = top + "px";
     pop.style.visibility = "";
@@ -1162,13 +1175,18 @@ function showGuide(active) {
     spot.dataset.step = s.key;
     pop.dataset.step = s.key;
     if (ro) { try { ro.disconnect(); ro.observe(s.node); } catch { /* 忽略 */ } }
+    /* 读屏：每换一步，标题和正文都是新的。焦点留在「下一步」上的话，
+       读屏只会念一句「下一步」，新内容得自己往回翻才听得到 ——
+       所以每一步把焦点放到气泡本身（tabindex=-1），并把标题/正文挂成
+       它的可访问名与描述。Enter / ← → 仍由 document 上的键盘处理接管。 */
+    pop.setAttribute("aria-label", "新手引导 · " + s.title);
     pop.innerHTML =
       `<div class="guide-head">
-         <span class="guide-count" aria-live="polite">${idx + 1} / ${steps.length}</span>
+         <span class="guide-count">${idx + 1} / ${steps.length}</span>
          <strong>${escapeHtml(s.title)}</strong>
          <button type="button" class="guide-x" aria-label="关闭引导">✕</button>
        </div>
-       <p class="guide-text">${escapeHtml(s.text)}</p>
+       <p class="guide-text" id="guide-text">${escapeHtml(s.text)}</p>
        <div class="guide-foot">
          <button type="button" class="guide-skip">跳过</button>
          <span class="guide-dots" aria-hidden="true">${steps.map((_, i) =>
@@ -1176,6 +1194,7 @@ function showGuide(active) {
          <button type="button" class="guide-prev"${idx === 0 ? " disabled" : ""}>上一步</button>
          <button type="button" class="guide-next">${idx === steps.length - 1 ? "完成" : "下一步"}</button>
        </div>`;
+    pop.setAttribute("aria-describedby", "guide-text");
     pop.querySelector(".guide-x").addEventListener("click", finish);
     pop.querySelector(".guide-skip").addEventListener("click", finish);
     pop.querySelector(".guide-prev").addEventListener("click", prev);
@@ -1184,9 +1203,9 @@ function showGuide(active) {
     pop.style.setProperty("--p", Math.round(((idx + 1) / steps.length) * 100) + "%");
     reveal();
     placeAndFollow();
-    // 焦点落在主按钮上：键盘用户一进来就能回车往下走
-    const nextBtn = /** @type {HTMLElement|null} */ (pop.querySelector(".guide-next"));
-    if (nextBtn) nextBtn.focus();
+    /* 焦点落在气泡上（不是「下一步」）：读屏会把这一屏的标题和正文念出来，
+       键盘用户按 Enter 仍能往下走（见 onKey）。 */
+    try { pop.focus({ preventScroll: true }); } catch { /* 老浏览器 */ }
   }
 
   window.addEventListener("resize", measure);

@@ -6,7 +6,7 @@
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
   <img alt="tests" src="https://img.shields.io/badge/tests-74%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--11--29--b-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--11--30--c-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -47,11 +47,11 @@
 | 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、按教学楼切换南北区作息、AI 生成计划（流式进度）、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
 | 学校事务问答 | 47 篇语料的双通道检索（向量 + BM25）、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | 心情日历（12 种心情）、情绪对话（流式、长期记忆、危机识别与求助卡）、五种测评（精简 16 题 / 完整 SCL-90 90 题 / MBTI / DISC / 大五）、结果分级与建议、趋势曲线 | `emotion-chat.html` `emotion-quiz.html` `emotion-quiz-run.html` `emotion-result.html` `emotion-trend.html` |
-| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示、页内语音助手 | `nav.html` |
+| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示、页内语音助手（语音问路 / 报位置，本地神经语音朗读，答完自动续听） | `nav.html` |
 | 食堂档口 | 5 个食堂 / 73 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
-| 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、管理员审核、认领申请单 | `lostfound.html` |
+| 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、关键词搜索与命中高亮、管理员审核、认领申请单 | `lostfound.html` |
 | 账号 | 注册 / 登录 / 扫码登录、找回密码、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `forgot.html` `scan-confirm.html` |
-| 首次引导 | 新用户登录后 5 步聚光灯导览：指向页面真实控件、可跳过、看过时间记在服务端；管理员使用管理端步骤 | 全局（`js/common.js`） |
+| 首次引导 | 新用户登录后 4 步聚光灯导览：指向页面真实控件、首步给动作（先导入时间表）、可跳过、看过时间记在服务端；管理员使用管理端步骤 | 全局（`js/common.js`） |
 | 反馈 | 学生提交反馈、查看历史与回复 | `feedback.html` |
 | 管理端 | 管理首页（六项运行指标 + 三入口 + 近 24 小时走势）、数据看板、反馈处理、失物审核 | `admin-home.html` `admin-data.html` `admin-feedback.html` `admin-lostfound.html` |
 
@@ -247,10 +247,13 @@ httpx
 xlrd
 openpyxl
 qdrant-client        # 可选，缺失只降级检索与记忆
+piper-tts            # 小Y 的本地神经语音（模型随包，backend/tts_voice）
 # pandas             # 可选，缺失时解析器走 xlrd/openpyxl 直读
 ```
 
 前端零依赖：无 `package.json`、无构建步骤。
+
+语音模型（`backend/tts_voice/`，63MB ONNX）随包分发，装了 `piper-tts` 就能用；换机器或误删后可用 `python tools/get_tts_model.py` 重新下载。
 
 ### 5.3 Key 申请入口
 

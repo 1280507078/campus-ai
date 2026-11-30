@@ -903,3 +903,11 @@ class LostClaimOut(BaseModel):
     ownerContact: str = ""        # 发布者的联系方式：accepted 后才下发
     createdAt: str = ""
     handledAt: str = ""
+
+
+# ---- 小Y 朗读 ----
+
+class SpeakIn(BaseModel):
+    """一次朗读请求：一句（前端按句切好），不是整条回答。"""
+    text: str = Field(min_length=1, max_length=300)
+    slow: bool = False

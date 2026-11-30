@@ -696,6 +696,29 @@ function bindFabSwitch() {
   });
 }
 
+/* 连续对话：答完自动开麦。
+   键 yAutoListen 和地图页（js/y-chat.js）是同一个；那边读的是初次加载时的值，
+     所以这里改完要说清「下次进地图页生效」，免得人以为没写进去。 */
+const AUTO_LISTEN_KEY = "yAutoListen";
+
+function bindAutoListenSwitch() {
+  const box = /** @type {HTMLInputElement|null} */ (el("toggle-auto-listen-acc"));
+  if (!box) return;
+
+  try { box.checked = localStorage.getItem(AUTO_LISTEN_KEY) !== "0"; } catch { box.checked = true; }
+
+  const hint = el("auto-listen-hint");
+  if (hint) hint.hidden = box.checked;
+
+  box.addEventListener("change", () => {
+    const v = box.checked;
+    try { localStorage.setItem(AUTO_LISTEN_KEY, v ? "1" : "0"); } catch { /* 隐私模式：这次生效 */ }
+    if (hint) hint.hidden = v;
+    announce(v ? "连续对话已打开，答完小Y会接着听"
+      : "连续对话已关闭，每句都要点一下话筒");
+  });
+}
+
 /* ============================================================
    首页「今天」卡片开关
    ------------------------------------------------------------
@@ -846,6 +869,7 @@ async function init() {
   paintTodaySwitch();
   paintVoiceRow();
   bindFabSwitch();
+  bindAutoListenSwitch();
   bindTodaySwitch();
   try {
     const fresh = await api("/auth/me");

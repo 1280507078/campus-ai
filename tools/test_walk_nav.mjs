@@ -887,8 +887,9 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
     /Number\(acc\) >= 60\)\s*\|\|\s*\(\(r\.inCircle \|\| \[\]\)\.length >= 2/.test(NAVJS2));
   check("★★ 猜的要说猜的话：「大概在…附近」+ 第二候选",
     /大概在「/.test(NAVJS2) && /也可能是「/.test(NAVJS2));
-  check("★★ 「你在哪」两种情形都摆出来（weak 或 guessy）",
-    /o\.weak \|\| o\.guessy/.test(NAVJS2)
+  check("★★ 「你在哪」只在校园外摆（校内已指到楼，别压住地图）",
+    /!inCampus\(fx\.pos\[0\], fx\.pos\[1\]\)/.test(NAVJS2)
+      && /o\.weak \|\| o\.guessy/.test(NAVJS2)
       && /点一下你在哪/.test(NAVJS2));
   check("★ 浮层标题有 id（JS 要换文案）",
     /id="where-pick-t"/.test(read("frontend/nav.html")));

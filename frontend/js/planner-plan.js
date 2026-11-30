@@ -901,6 +901,9 @@ function greetChipsHtml() {
      用 `let` 却写在后面就是教科书式的 TDZ（Cannot access before initialization）。
 */
 let inkedUpTo = 0;
+/* 只有**这一轮刚拿到的回答**才晕开一次。翻页、重开、拉云端历史都不重播：
+   一份四十行的计划重新晕一遍要一两秒，那段时间气泡里是空的，像没加载出来。 */
+let inkNext = false;
 
 /** 整屏重绘。开场白**永远在最上面**，清空对话也留着 —— 它是这页的说明书。 */
 function renderPlanChat() {
@@ -927,14 +930,15 @@ function renderPlanChat() {
   if (greetChips) hydrateIcons();
   box.scrollTop = box.scrollHeight;
 
-  // 逐字晕开只给**这一轮新出现**的那条回答。
-  //   每次重绘都重播的话，翻个页、发条追问，上面几条也会跟着抖一遍。
-  //   用「记住已经晕过几条」来判断，比给每条消息打标记简单，也不会漏。
-  if (planMessages.length > inkedUpTo) {
+  // 逐字晕开只给**这一轮新拿到**的那条回答（sendPlan 里置的标记）。
+  //   按「条数变多」判断会把历史也一起算进去：重开页面时最后一条计划
+  //   会在已经排满的气泡里重新晕一遍，一两秒内看着像空的。
+  if (inkNext && planMessages.length > inkedUpTo) {
     const ai = [...box.querySelectorAll(".msg.ai .bubble.plan-text")].pop();
     inkIn(ai, { per: 13 });
-    inkedUpTo = planMessages.length;
   }
+  inkNext = false;
+  inkedUpTo = planMessages.length;
 }
 
 /* ===========================================================================
@@ -1201,7 +1205,7 @@ function rememberMs(ms, kind) {
    `stage()` 喂**真实**进度（后端 SSE 推过来的「算出 7 天共 31.5 小时空档」），
    一有它就不再显示轮播文案 —— 真话永远比安抚语好。
 */
-function showPlanWaiting(estMs, kind) {
+function showPlanWaiting(estMs, kind, onCancel) {
   const box = onEl("plan-chat");
   if (!box) return { stop() {}, stage() {} };
 
@@ -1211,6 +1215,25 @@ function showPlanWaiting(estMs, kind) {
   stack.className = "stack";
   const bubble = document.createElement("div");
   bubble.className = "bubble wait-bubble";
+  /* 正文单独一层：下面那颗「不等了」不能跟着每秒的 paint() 一起被 innerHTML 冲掉 */
+  const body = document.createElement("div");
+  body.className = "wait-body";
+  bubble.appendChild(body);
+  let cancelBtn = null;
+  if (typeof onCancel === "function") {
+    cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "wait-cancel";
+    cancelBtn.textContent = "不等了";
+    cancelBtn.setAttribute("aria-label", "取消这一轮，问题放回输入框");
+    cancelBtn.addEventListener("click", function () {
+      if (cancelBtn.disabled) return;
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "正在取消…";
+      onCancel();
+    });
+    bubble.appendChild(cancelBtn);
+  }
   stack.appendChild(bubble);
   wrap.appendChild(stack);
   box.appendChild(wrap);
@@ -1230,10 +1253,10 @@ function showPlanWaiting(estMs, kind) {
     // 还有 1 秒以上就报数；否则换成安抚语 —— 报「还要 -3 秒」比不报更伤信任
     const tail = left > 1 ? `大概还要 ${left} 秒。` : pickOne(overrun);
     // 有真实进度就只显示最近 5 条，并去掉轮播的那句（两套话叠在一起很吵）
-    const body = stages.length
+    const html = stages.length
       ? stages.slice(-5).map(s => `<span class="wait-step">✓ ${escapeHtml(s)}</span>`).join("")
       : `${escapeHtml(head)}<span class="wait-eta">${escapeHtml(tail)}</span>`;
-    bubble.innerHTML = body + (skelHtml ? `<div class="wait-skel">${skelHtml}</div>` : "");
+    body.innerHTML = html + (skelHtml ? `<div class="wait-skel">${skelHtml}</div>` : "");
     box.scrollTop = box.scrollHeight;
   };
   paint();
@@ -1253,12 +1276,14 @@ function showPlanWaiting(estMs, kind) {
       const days = Array.isArray(data && data.days) ? data.days : [];
       if (!days.length) return;
       const total = days.reduce((n, d) => n + ((d.slots || []).length), 0);
-      stages.push(`空档已算出：${days.length} 天、${total} 段`);
-      skelHtml = days.map((d) => {
+      /* 不塞进 stages：骨架是先算好的事实，比 Agent 的第一句进度更早到 ——
+         塞进去会排成「空档已算出 → 收到，正在读…」，读起来是倒的。 */
+      skelHtml = `<b class="wait-skel-head">${days.length} 天共 ${total} 段空档</b>`
+        + days.map((d) => {
         const md = String(d.date || "").slice(5).replace("-", "/");
         const n = (d.slots || []).length;
-        return `<span>${escapeHtml(md)} 周${escapeHtml(d.weekday || "")} · ${n} 段</span>`;
-      }).join("");
+          return `<span>${escapeHtml(md)} 周${escapeHtml(d.weekday || "")} · ${n} 段</span>`;
+        }).join("");
       paint();
     },
   };
@@ -1424,7 +1449,14 @@ async function sendPlan() {
   btn.textContent = askKind === "plan" ? "正在排" : "正在查";   // 不带省略号
   setChipsBusy(true);                      // 胶囊跟着按钮一起置灰（同一个理由）
 
-  const wait = showPlanWaiting(estimatedMs(askKind), askKind);
+  /* 「不等了」：模型卡住时能自己收手。取消 = 这句当没发过 ——
+     提问撤掉、文字放回输入框，屏幕上不留一条没人回的消息。 */
+  const ac = new AbortController();
+  let cancelled = false;
+  const wait = showPlanWaiting(estimatedMs(askKind), askKind, function () {
+    cancelled = true;
+    try { ac.abort(); } catch (e) { /* 已经结束 */ }
+  });
   // 等待气泡每秒刷新倒计时，读屏念不了它 —— 开头播报一次"已经在办了"
   try { announce(askKind === "plan" ? "正在排计划，稍等。" : "正在查学校手册，稍等。"); }
   catch (e) { /* 无 announce 时静默 */ }
@@ -1451,6 +1483,7 @@ async function sendPlan() {
         // 多轮上下文：后端只取其中的 user 原文，用来读懂「改成两周」这类短追问
         history,
       },
+      signal: ac.signal,
       // 阶段进度：真话（「算出 7 天共 31.5 小时空档」），不是轮播文案
       onEvent: (ev) => {
         if (!ev || !ev.data) return;
@@ -1467,21 +1500,41 @@ async function sendPlan() {
       plan = "这次没拿到内容：模型返回了空回答。\n点下面的「重试这一句」，通常再试一次就好。";
     }
   } catch (e) {
-    failed = true;
-    // 给人话，不给状态码：`api()` 抛出来的已经是中文原因（网关 504 / 限流 429
-    //   都翻译过了）。再补一句「可以重试」——失败气泡下面就有那颗按钮。
-    plan = "这次没生成出来：" + (e && e.message ? e.message : "后端没有响应")
-      + "\n点下面的「重试这一句」，通常再试一次就好。";
+    if (cancelled || (e && e.name === "AbortError")) {
+      cancelled = true;                     // 用户自己收的手，不是失败
+    } else {
+      failed = true;
+      // 给人话，不给状态码：`api()` 抛出来的已经是中文原因（网关 504 / 限流 429
+      //   都翻译过了）。再补一句「可以重试」——失败气泡下面就有那颗按钮。
+      plan = "这次没生成出来：" + (e && e.message ? e.message : "后端没有响应")
+        + "\n点下面的「重试这一句」，通常再试一次就好。";
+    }
   } finally {
-    rememberMs(Date.now() - t0, askKind);
     wait.stop();
+    /* 取消的那一轮耗时没有参考价值：记进去会把下一轮的预估秒数拉成 1 秒 */
+    if (!cancelled) rememberMs(Date.now() - t0, askKind);
     btn.disabled = false;
     btn.innerHTML = originalHtml;
     setChipsBusy(false);                   // 无论成功失败都要放开，否则整页像卡住
   }
 
+  /* 取消：把提问一起撤掉，文字放回输入框让人改。
+     留一条「已取消」的回复没有意义 —— 用户要的是换句话再问一次。 */
+  if (cancelled) {
+    planMessages.pop();
+    renderPlanChat();
+    savePlanChat();
+    input.value = text;
+    autoGrowPlanInput(input);
+    // 手机不抢焦点：文字已经放回去了，再弹一次软键盘只会盖住对话
+    if (!window.matchMedia("(pointer: coarse)").matches) input.focus({ preventScroll: true });
+    toast("已取消，这句话放回输入框了", "info");
+    return;
+  }
+
   // 失败也照样入列，但打上标记：气泡变红、下面挂「重试这一句」，
   //   并且不再给追问胶囊（推荐用户接着问一个已经坏掉的东西是误导）。
+  inkNext = true;                       // 只给这一条做晕开
   const msg = { role: "assistant", content: plan, trace };
   if (failed) { msg.failed = true; msg.retry = text; }
   pushPlanMsg(msg);

@@ -165,6 +165,62 @@ def main() -> int:
         check("★ 天气接口拒绝非 6 位 adcode（400）",
               r.status_code == 400, str(r.status_code))
 
+        # 朗读：三条路都要能走通。这条最容易退化 —— 换台机器没装语音模型时，
+        # 接口必须明确返回 503 让前端回落，而不是 500 或者干等。
+        from services import tts as _tts
+
+        r = c.post("/api/tts/speak", json={"text": "你好"})
+        check("★ 朗读要登录（没 token 401，不然谁都能白嫖后端 CPU）",
+              r.status_code == 401, str(r.status_code))
+
+        r = c.post("/api/tts/speak", json={"text": "长" * 600}, headers=h)
+        check("★ 一次只念一句：超 300 字 422（长回答由前端切开）",
+              r.status_code == 422, str(r.status_code))
+
+        class _FakeVoice:
+            """写 0.1 秒静音，形状与 PiperVoice.synthesize_wav 一致。"""
+
+            def synthesize_wav(self, text, wav_file, syn_config=None):
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(22050)
+                wav_file.writeframes(b"\x00\x00" * 2205)
+
+        _keep = (_tts._voice, _tts._load_failed)
+        try:
+            _tts.clear_cache()
+            _tts._voice = None
+            _tts._load_failed = True
+            r = c.post("/api/tts/speak", json={"text": "你好"}, headers=h)
+            check("★ 没有语音模型时 503（前端据此回落浏览器语音）",
+                  r.status_code == 503, str(r.status_code))
+
+            _tts._load_failed = False
+            _tts._voice = _FakeVoice()
+            r = c.post("/api/tts/speak", json={"text": "你好"}, headers=h)
+            check("★ 合成成功返回 wav 二进制（不是 JSON 包 base64）",
+                  r.status_code == 200
+                  and r.headers.get("content-type", "").startswith("audio/wav")
+                  and r.content[:4] == b"RIFF"
+                  and len(r.content) > 44,
+                  "%s %s" % (r.status_code, r.headers.get("content-type")))
+
+            calls = []
+            _orig = _tts._voice.synthesize_wav
+
+            def _count(text, wav_file, syn_config=None):
+                calls.append(text)
+                return _orig(text, wav_file, syn_config)
+
+            _tts._voice.synthesize_wav = _count
+            for _ in range(2):
+                c.post("/api/tts/speak", json={"text": "同一句话"}, headers=h)
+            check("★ 同一句话第二次走缓存，不重复过模型",
+                  len(calls) == 1, str(calls))
+        finally:
+            _tts.clear_cache()
+            _tts._voice, _tts._load_failed = _keep
+
         # 课表截图：限次数之外还要限大小。不限的话 40MB 的 base64 会先占满内存，
         # 再被原样塞进模型请求（必然失败），而额度已经扣了。
         from routers.planner import VISION_MAX_B64 as _vmax

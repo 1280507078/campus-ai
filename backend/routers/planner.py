@@ -4258,7 +4258,12 @@ def _plan_days_of(goal: str, days: int, today: "ddate | None" = None,
     """
     today = today or ddate.today()
     rng = parse_date_range(goal or "", today)
-    n = rng[1] if rng else (parse_duration_days(goal) or days)
+    # 「下周要考数据结构，帮我排三天」：下周说的是**什么时候**，三天才是**排多久**。
+    #   只说了「下周 / 这周」这种整周时，范围也正好是 7 天，看不出用户想要几天；
+    #   两样都写了就以天数为准 —— 那是用户亲口报的量。
+    #   范围里写了明确终点（「下周一到周三」）时本来就带不出天数，仍按范围走。
+    dur = parse_duration_days(goal or "")
+    n = dur if dur else (rng[1] if rng else days)
     _start = _plan_start_of(goal, today, now_min)
     # 「某天有一件事」：事件日不是范围终点，天数 = 起点 → 事件日。
     #   按 rng[1]（=1 天）算会让「这周五考试，帮我复习」只排 1 天，
@@ -4269,11 +4274,11 @@ def _plan_days_of(goal: str, days: int, today: "ddate | None" = None,
     #     · 交报告/截止/「X 号之前」这类：**截止当天也要排**
     #       （「明天要交作业」= 今天 + 明天上午交；「下周一交实验报告」= 今天～周一）。
     #     混成一锅时，截止型的最后一天被剪掉，用户最需要交的那天没有安排。
-    if (rng and rng[1] == 1 and rng[0] > _start
+    if (not dur and rng and rng[1] == 1 and rng[0] > _start
             and (_EVENT_HINT.search(goal or "") or _DEADLINE_HINT.search(goal or ""))):
         _span = (rng[0] - _start).days
         n = _span if _EXAM_EVENT.search(goal or "") else _span + 1
-    if (rng and _WEEK_ONLY.search(goal or "")
+    if (not dur and rng and _WEEK_ONLY.search(goal or "")
             and _start > rng[0]):
         n = max(int(n or 0), 7)
     return max(1, min(int(limit or MAX_PLAN_DAYS), int(n or 1)))

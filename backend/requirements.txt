@@ -64,6 +64,15 @@ openpyxl
 # optional: qdrant-client
 qdrant-client
 
+# ---- Voice (optional feature, shipped dep) ----
+# Local neural voice for the assistant's read-aloud
+# (backend/services/tts.py, endpoint /api/tts/speak).
+# The 63MB voice model ships in backend/tts_voice/, so this one package is
+# all that is missing to make the read-aloud sound like a person instead of
+# a 2010-era SAPI voice. If it cannot be installed, nothing breaks: the
+# frontend falls back to the browser's speechSynthesis.
+piper-tts
+
 # ---- NOT listed on purpose ----
 # passlib[bcrypt] : the demo hashes passwords with a plain placeholder
 #                   (see routers/auth.py hash_pwd), so bcrypt is unused.

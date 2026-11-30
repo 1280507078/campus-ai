@@ -45,6 +45,7 @@
 
   const HELLO_KEY = "yFabHelloSeen";
   const VOICE_KEY = "yVoiceOn";
+  const RATE_KEY = "yVoiceRate";
   /* 说话方式由「我的 → 语音对话方式」决定，存本机（键名和 account.js 共用）。
      默认「点一下」：多轮追问时不用一直按着手指。 */
   const MODE = (function () {
@@ -68,8 +69,14 @@
      否则会变成：人嫌吵让它闭嘴，它先念一句「好，不念了」。
 */
   let muteNext = false;
-  /* 朗读语速。默认 1；「说慢点 / 说快点」直接改这个数，下一句就生效。 */
-  let voiceRate = 1;
+  /* 朗读语速。0 = 还没定，跟着音色走（见 speechRate）；「说慢点 / 说快点」
+     写进 localStorage —— 说慢点多半正是因为听不清，刷新一次就回原速等于白说。 */
+  let voiceRate = 0;
+  try { voiceRate = parseFloat(localStorage.getItem(RATE_KEY)) || 0; } catch (e) { voiceRate = 0; }
+  function setRate(r) {
+    voiceRate = r;
+    try { localStorage.setItem(RATE_KEY, String(r)); } catch (e) { /* 隐私模式写不进，本次仍生效 */ }
+  }
 
   /* ======================= 一、渲染 ======================= */
 
@@ -152,6 +159,17 @@
     /Tingting|婷婷/i, /Huihui|慧慧/i, /Yaoyao|瑶瑶/i
   ];
 
+  /* 两类中文音色的底子完全不同：Edge 的「晓晓 / 云希」是神经网络音，说话有起伏；
+     Windows 自带的「慧慧 / 康康 / 瑶瑶」是拼接音，快且平。同一套音高语速参数
+     套在拼接音上会发飘、齿音更尖 —— 所以出口按音色分开设，而不是一个 1.04 走天下。 */
+  function isNaturalVoice(v) {
+    return !!v && /Natural|Online|Xiaoxiao|Xiaoyi|Yunxi|Yunyang|晓晓|晓伊|云希|云扬/i.test(v.name || "");
+  }
+  function speechRate(v) {
+    if (voiceRate) return voiceRate;         // 用户自己说过「慢点 / 快点」，最优先
+    return isNaturalVoice(v) ? 1 : 0.95;     // 拼接音偏快，降一档才听得清字
+  }
+
   let zhVoice = null;
   let voiceLoaded = false;
   function pickZhVoice() {
@@ -182,10 +200,25 @@
     }
   }
 
+  /* iOS 只允许在用户手势里开口：第一次从异步回调里 speak 会被静默丢掉，
+     之后才放行。第一次碰面板时先丢一条音量 0 的空句做「解锁」——
+     空句什么也不念，安卓与桌面浏览器没有副作用。 */
+  let ttsUnlocked = false;
+  function unlockTTS() {
+    if (!canTTS || ttsUnlocked) return;
+    ttsUnlocked = true;
+    try {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      speechSynthesis.speak(u);
+    } catch (e) { /* 不支持就只剩文字，不影响对话 */ }
+  }
+
   function showTip(text) {
     if (!tip) return;
     tip.hidden = false;
     tipText.textContent = text;
+    keepBottom();       // 状态条占掉一行，最后一条别被挤到折线以下
   }
   function hideTip() {
     if (!tip) return;
@@ -200,7 +233,10 @@
   /* 话筒按钮的按下态跟识别状态走：识别可能被浏览器自己结束（静音超时），
      这时按钮必须跟着弹回来，否则界面会一直显示「正在听」。 */
   function setMicOn(on) {
-    if (mic) mic.classList.toggle("is-on", !!on);
+    if (!mic) return;
+    mic.classList.toggle("is-on", !!on);
+    /* 高亮是给眼睛的；读屏用户靠这个属性知道「这会儿正在听」 */
+    mic.setAttribute("aria-pressed", on ? "true" : "false");
   }
 
   /* 缩写 / 号码 / 英文名的口语读法 —— 「写一套、念一套」：
@@ -296,53 +332,223 @@
   }
 
   let speakToken = 0;
-  let speakQueue = [];
+  /* 语音对话本该是来回：这句是用嘴问的，答完就接着听，不用每句都点话筒。
+     只有「上一轮是识别收尾发起的」才续 —— 打字、点胶囊、点「再念一遍」都不续，
+     那些场景麦克风自己亮起来是打扰。
+     状态记本机（键 yAutoListen），和「我的 → 连续对话」是同一个键。 */
+  const AUTO_KEY = "yAutoListen";
+  let autoListen = (function () {
+    try { return localStorage.getItem(AUTO_KEY) !== "0"; } catch (e) { return true; }
+  })();
+  function setAuto(v) {
+    autoListen = !!v;
+    try { localStorage.setItem(AUTO_KEY, autoListen ? "1" : "0"); } catch (e) { /* 隐私模式：本次仍生效 */ }
+  }
+  /* 这一轮是识别收尾发起的（见 rec.onend）；ask 一开始就取走，别让它漏到下一轮 */
+  let pendingVoiceAsk = false;
 
-  function speak(raw) {
-    if (!canTTS || !voiceOn) return;
+  /* 朗读走两条路：先问后端要 wav（音色固定，不受用户机器装没装语音包影响），
+     拿不到就回落 speechSynthesis。
+     一次拿不到就整页不再试 —— 否则每条回答都要先白等一个来回。 */
+  let serverVoice = true;
+  let audioEl = null;
+  let audioCtl = null;          // 正在取音频的 AbortController
+
+  function releaseAudio() {
+    if (audioCtl) {
+      try { audioCtl.abort(); } catch (e) { /* 已经结束了 */ }
+      audioCtl = null;
+    }
+    if (audioEl) {
+      const a = audioEl;
+      audioEl = null;
+      try { a.pause(); } catch (e) { /* 还没开始播 */ }
+      if (a.src) URL.revokeObjectURL(a.src);
+    }
+  }
+
+  function ttsHeaders() {
+    const h = { "Content-Type": "application/json" };
+    const t = (typeof getToken === "function") ? getToken() : "";
+    if (t) { h["X-Campus-Token"] = t; h["Authorization"] = "Bearer " + t; }
+    return h;
+  }
+
+  /* 一句话一个请求：长回答按句切开，前端边播边取下一句，不用等整段合成完。 */
+  async function fetchSpeak(piece) {
+    const base = await resolveApiBase();
+    const ctl = new AbortController();
+    audioCtl = ctl;
+    // 后端就在本机/内网，正常 0.2 秒；4 秒还没回来说明这台机器没有语音能力，
+    //   再等下去只会让人对着空气站着。
+    const timer = setTimeout(function () { try { ctl.abort(); } catch (e) { /* 已结束 */ } }, 4000);
+    try {
+      const res = await fetch(base + "/tts/speak", {
+        method: "POST",
+        headers: ttsHeaders(),
+        body: JSON.stringify({
+          text: piece,
+          slow: voiceRate > 0 && voiceRate < 1,
+        }),
+        signal: ctl.signal,
+      });
+      if (!res.ok) throw new Error("tts " + res.status);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("tts empty");
+      return URL.createObjectURL(blob);
+    } finally {
+      clearTimeout(timer);
+      if (audioCtl === ctl) audioCtl = null;
+    }
+  }
+
+  function finishSpeak(token, chain) {
+    if (token !== speakToken) return;
+    setState("is-speaking", false);
+    if (tip) tip.classList.remove("is-stop");
+    hideTip();
+    /* 等 350ms 再开麦：朗读尾巴还没落干净就开，会把自己的最后半句
+       当成用户说的话收进去。中途被打断（stopSpeak）不会走到这里，
+       所以「点一下停」不会又把麦克风打开。
+       四个前提缺一不可：人还开着面板（没收起、没最小化）、页面在前台、
+       这台浏览器识别本身可用 —— 否则就是对着一个看不见的麦克风录环境音。 */
+    if (!chain || !autoListen || panel.hidden) return;
+    if (panel.classList.contains("is-min")) return;
+    if (document.visibilityState !== "visible") return;
+    if (!canSTT || (mic && mic.dataset.off === "1")) return;
+    setTimeout(function () {
+      if (listening || busy) return;
+      if (panel.hidden || document.visibilityState !== "visible") return;
+      if (panel.classList.contains("is-speaking")) return;
+      startListen({ chained: true });
+    }, 350);
+  }
+
+  /* 后端一次只收 300 字，而 chunkText 不切句子内部 ——
+     一句就写超长的（模型偶尔一条四十多字不带句号），这里再按逗号收一刀。 */
+  function splitLong(piece) {
+    const out = [];
+    let rest = piece;
+    while (rest.length > 280) {
+      let cut = -1;
+      for (let k = 279; k > 60; k--) {
+        if ("，、,；;：: ".indexOf(rest.charAt(k)) >= 0) { cut = k + 1; break; }
+      }
+      if (cut < 0) cut = 280;
+      out.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    if (rest) out.push(rest);
+    return out;
+  }
+
+  function speakServer(text, token, chain) {
+    const pieces = [];
+    chunkText(text, 200).forEach(function (p) {
+      splitLong(p).forEach(function (x) { pieces.push(x); });
+    });
+    let i = 0;
+    /* 预取的那一句随时可能被作废（换一条朗读、点停止、关面板都会 abort）。
+       拒绝要就地吃掉：否则浏览器把它记成「未处理的 Promise 拒绝」，
+       控制台上看着像页面崩了一次，而这其实是正常打断。 */
+    function prefetch(piece) {
+      const pr = fetchSpeak(piece);
+      pr.catch(function () {});
+      return pr;
+    }
+    /* 先取第一句，之后每播一句就把下一句取回来 —— 句间那次往返
+       （本机 0.2 秒、线上近 1 秒）变成一个几乎听不出来的停顿。 */
+    let pending = pieces.length ? prefetch(pieces[0]) : null;
+
+    function drop(url) {
+      if (url) URL.revokeObjectURL(url);
+    }
+
+    function fallback() {
+      if (token !== speakToken) return;
+      serverVoice = false;          // 本页不再试后端，直接用人声
+      releaseAudio();
+      speakLocal(text, token, chain);
+    }
+
+    function next() {
+      if (token !== speakToken) {
+        // 已经换了新的朗读：把预取到一半的那句作废，别占着 blob
+        if (pending) pending.then(drop).catch(function () {});
+        return;
+      }
+      if (!pending) { finishSpeak(token, chain); return; }
+      const cur = pending;
+      i++;
+      pending = (i < pieces.length) ? prefetch(pieces[i]) : null;
+      cur.then(function (url) {
+        if (token !== speakToken) { drop(url); return; }
+        const a = new Audio(url);
+        audioEl = a;
+        // 变速不变调：语速只影响节奏，别把人声变成快进磁带
+        if ("preservesPitch" in a) a.preservesPitch = true;
+        a.playbackRate = voiceRate > 1 ? voiceRate : 1;   // 「慢」由服务端做
+        a.onended = function () {
+          drop(url);
+          if (audioEl === a) audioEl = null;
+          next();
+        };
+        a.onerror = function () {
+          drop(url);
+          if (audioEl === a) audioEl = null;
+          fallback();
+        };
+        a.play().catch(fallback);
+      }).catch(fallback);
+    }
+    next();
+  }
+
+  function speakLocal(text, token, chain) {
+    const queue = chunkText(text, 72);
+    function next() {
+      if (token !== speakToken) return;      // 被新的朗读或「停止」顶掉了
+      const piece = queue.shift();
+      if (!piece) { finishSpeak(token, chain); return; }
+      if (!canTTS) { finishSpeak(token, chain); return; }
+
+      const u = new SpeechSynthesisUtterance(piece);
+      const v = pickZhVoice();
+      /* 音高只给自然音抬一点：拼接音做音高位移会有金属感，清晰度反而下降 */
+      u.pitch = isNaturalVoice(v) ? 1.04 : 1;
+      u.rate = speechRate(v);
+      u.lang = v ? (v.lang || "zh-CN") : "zh-CN";
+      if (v) u.voice = v;
+      u.onend = next;
+      u.onerror = function () { finishSpeak(token, chain); };
+      try { speechSynthesis.speak(u); } catch (e) { finishSpeak(token, chain); }
+    }
+    next();
+  }
+
+  function speak(raw, opt) {
+    if (!voiceOn) return;
+    if (!serverVoice && !canTTS) return;       // 两条路都不通，只剩文字
     const text = speakable(raw);
     if (!text) return;
 
     stopSpeak();
     const token = ++speakToken;
-    speakQueue = chunkText(text, 72);
-    if (!speakQueue.length) return;
 
     setState("is-speaking", true);
     showTip("在说…（点一下停）");
     keepBottom();          // 状态条占掉一行，最后的候选别被挤出去
     if (tip) tip.classList.add("is-stop");
 
-    function finish() {
-      if (token !== speakToken) return;
-      setState("is-speaking", false);
-      if (tip) tip.classList.remove("is-stop");
-      hideTip();
-    }
-
-    function next() {
-      if (token !== speakToken) return;      // 被新的朗读或「停止」顶掉了
-      const piece = speakQueue.shift();
-      if (!piece) { finish(); return; }
-
-      const u = new SpeechSynthesisUtterance(piece);
-      u.lang = "zh-CN";
-      u.rate = voiceRate;  // 默认 1；「说慢点 / 说快点」改的是这个
-      u.pitch = 1.04;
-      const v = pickZhVoice();
-      if (v) { u.voice = v; u.lang = v.lang || "zh-CN"; }
-      u.onend = next;
-      u.onerror = finish;
-      try { speechSynthesis.speak(u); } catch (e) { finish(); }
-    }
-    next();
+    const chain = !!(opt && opt.chain);
+    if (serverVoice) speakServer(text, token, chain);
+    else speakLocal(text, token, chain);
   }
 
   function stopSpeak() {
     speakToken++;            // 让还在排队的句子一起作废
-    speakQueue = [];
-    if (!canTTS) return;
-    try { speechSynthesis.cancel(); } catch (e) { /* 没在说就什么都不做 */ }
+    releaseAudio();
+    if (canTTS) { try { speechSynthesis.cancel(); } catch (e) { /* 没在说就什么都不做 */ } }
     setState("is-speaking", false);
     if (tip) tip.classList.remove("is-stop");
   }
@@ -357,7 +563,8 @@
   }
 
   function addReplay(msg, text) {
-    if (!canTTS || !voiceOn || !text) return;
+    if (!voiceOn || !text) return;
+    if (!serverVoice && !canTTS) return;      // 念不出来就别挂按钮
     clearReplay();
     const b = document.createElement("button");
     b.type = "button";
@@ -377,7 +584,11 @@
     replayBtn = b;
   }
 
-  function startListen() {
+  /* 连着听的时候只提示第一次：同一句「直接说」每轮都弹，等于每轮都在教同一件事。
+     后面只留「在听…」，让人知道话筒还开着就够了。 */
+  let chainTipShown = false;
+
+  function startListen(opt) {
     if (!canSTT || listening) return;
     /* 正在答上一条时按话筒：不能静默吞掉 —— 人以为自己按成功了，对着话筒
        说完一句，界面一点反应都没有，会以为是麦克风坏了。 */
@@ -398,13 +609,28 @@
     rec.maxAlternatives = 1;
 
     let finalText = "";
+    /* 引擎有时只把最后一截留在「临时结果」里就不再定稿：说得短、说完立刻点停、
+       或者环境吵它判不准。临时结果同样是用户说过的话 —— 只让它在状态条上
+       晃一下就丢掉，人对着话筒说完，界面会回一句「没听清」。
+    */
+    let interimText = "";
+    /* 定稿与临时结果可能是同一句的两种状态：拼接前先去掉重叠，
+       否则「从图书馆」+「从图书馆到东区餐厅」会把前半句念两遍。 */
+    const heard = function () {
+      const a = finalText, b = interimText;
+      if (!a) return b.trim();
+      if (!b) return a.trim();
+      if (a.indexOf(b) === 0 || a.endsWith(b)) return a.trim();
+      if (b.indexOf(a) === 0) return b.trim();
+      return (a + b).trim();
+    };
 
     /* 有识别结果、且静了 2 秒 → 主动收尾，让 onend 把这句话发出去。 */
     function armSettle() {
       clearTimeout(settleTimer);
       settleTimer = setTimeout(function () {
         if (!listening) return;
-        if (String(finalText).trim()) stopListen();
+        if (heard()) stopListen();
       }, 2000);
     }
 
@@ -415,7 +641,8 @@
         const t = r[0] && r[0].transcript ? r[0].transcript : "";
         if (r.isFinal) finalText += t; else interim += t;
       }
-      showTip("在听… " + (finalText || interim));
+      interimText = interim;
+      showTip("在听… " + heard());
       armSettle();
     };
 
@@ -448,9 +675,11 @@
       listening = false;
       setState("is-listening", false);
       setMicOn(false);
-      const q = finalText.trim();
-      if (q) {
+      const q = heard();
+      /* wasListening 同时管两件事：正常收尾要发出去，用户关面板中止的不能发 */
+      if (q && wasListening) {
         hideTip();
+        pendingVoiceAsk = true;      // 这句是用嘴问的 —— 答完接着听（见 finishSpeak）
         ask(q);
       } else if (wasListening && !timedOut) {
         /* 说完了但一个字都没识别出来（声音太小 / 环境太吵）。
@@ -472,7 +701,12 @@
     listening = true;
     setState("is-listening", true);
     setMicOn(true);
-    showTip("在听…");
+    if (opt && opt.chained && !chainTipShown) {
+      chainTipShown = true;
+      showTip("在听…直接说，不用点话筒");
+    } else {
+      showTip("在听…");
+    }
 
     /* 兜底：一直没声音（麦克风没插、系统静音、或者识别服务连不上又不报错）
        就自己收，不要让界面永远停在「在听」。12 秒够说完一句话了。
@@ -483,8 +717,8 @@
     listenTimer = setTimeout(function () {
       if (!listening) return;
       /* 已经听到内容了（continuous 下可能说了很久）：直接收尾去回答，
-         不能报「没听到声音」—— 那是在否认用户刚说的话。 */
-      if (String(finalText).trim()) { stopListen(); return; }
+         不能报「没听到声音」—— 那是在否认用户刚说的话。临时结果也算听到。 */
+      if (heard()) { stopListen(); return; }
       timedOut = true;
       showTip("没听到声音，这次就不答了。再" + (MODE === "hold" ? "按住" : "点一下")
         + "话筒，或者直接把问题打出来。");
@@ -498,6 +732,20 @@
     clearTimeout(listenTimer);
     clearTimeout(settleTimer);
     try { rec.stop(); } catch (e) { /* 已经停了 */ }
+  }
+
+  /* 关掉面板 = 这句不要了。中止前先把 listening 落成 false：
+     onend 靠它判断「用户还在不在听」，否则半句识别结果会在面板关掉之后
+     照样被发出去，答案还会出声念一遍。
+*/
+  function abortListen() {
+    clearTimeout(listenTimer);
+    clearTimeout(settleTimer);
+    listening = false;
+    setState("is-listening", false);
+    setMicOn(false);
+    if (!rec) return;
+    try { rec.abort(); } catch (e) { /* 已经停了 */ }
   }
 
   /* 识别不可用：收起话筒并说明一次，不再反复打扰 */
@@ -2660,11 +2908,20 @@
       r: () => { voiceOn = false; muteNext = true; return "好，不念了。想听就说「念给我听」。"; } },
     { re: /^(?:你)?(?:念给我听|读一下|读给我听|打开朗读|开始念|你念吧)[。！!~～\s]*$/,
       r: () => { voiceOn = true; return "好，我接着念。"; } },
+    /* 连着听：答完自动开麦。嫌它一直亮着（在图书馆、旁边有人说话）就关掉，
+       关掉之后每句仍要点一次话筒 —— 不是把语音功能一起关了。 */
+    { re: /^(?:关(?:掉)?|别|不用|不要|不需要)(?:连着)?(?:听|接听|连续对话)(?:了|啦)?[。！!~～\s]*$/,
+      r: () => { setAuto(false); return "好，我答完就停。要接着听就说「继续听」。"; } },
+    { re: /^(?:(?:继续|接着)(?:听|连着听)|(?:打开|开启|恢复)连续(?:对话|收听))[。！!~～\s]*$/,
+      r: () => { setAuto(true); return "好，答完我接着听。"; } },
     /* 语速：老人、风大的路上都嫌快。改的是下一句的 rate，不是这一句。 */
     { re: /^(?:(?:你)?说慢(?:一)?(?:点|点儿|些)|慢(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
-      r: () => { voiceRate = 0.82; return "好，我说慢点。"; } },
+      r: () => { setRate(0.86); return "好，我说慢点。"; } },
     { re: /^(?:(?:你)?说快(?:一)?(?:点|点儿|些)|快(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
-      r: () => { voiceRate = 1.15; return "好，我快一点。"; } },
+      r: () => { setRate(1.12); return "好，我快一点。"; } },
+    /* 恢复到跟音色走的那档：有人试过慢速之后想回原来的，不能只能靠刷新 */
+    { re: /^(?:恢复|回到)?(?:原来|默认)(?:的)?(?:语速|速度)[。！!~～\s]*$/,
+      r: () => { setRate(0); return "好，用原来的速度。"; } },
     { re: /晚安|睡了|先这样|再见|拜拜|bye/i,
       r: () => pick(["晚安，早点休息。", "好，先这样。要带路随时叫我。", "拜拜，路上注意安全。"]) },
     { re: /你最近|最近怎么样|最近好吗|过得怎么样|在忙什么/,
@@ -2829,7 +3086,16 @@
 
   async function ask(rawText) {
     const q = String(rawText || "").trim();
+    /* 这一轮是不是「用嘴问的」在这里取走：读晚了会被下一轮的问法串味，
+       读早了（识别还没收尾）又拿不到。 */
+    const byVoice = pendingVoiceAsk;
+    pendingVoiceAsk = false;
     if (!q || busy) return;
+    /* 改用手打字 / 点胶囊 / 点常用入口 = 不用嘴了：正在开着的麦克风（连着听
+       的那一轮）先收掉，否则答完它会把环境里的半句话当成下一问发上来。
+       状态条上的「在听…」也要一起撤 —— 麦克风都关了还挂着，看起来像还在录。 */
+    if (listening) abortListen();
+    hideTip();
 
     busy = true;
     turn += 1;
@@ -2872,7 +3138,9 @@
     if (muteNext) {
       muteNext = false;       // 只静这一条，下一句照常念
     } else {
-      try { speak(reply); } catch (e) { /* 静默降级成只看文字 */ }
+      /* 用嘴问的接回听：麦克风自己亮起来是有代价的（会录到环境音），
+         所以只有这一种问法续，打字问完就停在那儿。 */
+      try { speak(reply, { chain: byVoice }); } catch (e) { /* 静默降级成只看文字 */ }
     }
 
     if (body) body.removeAttribute("aria-busy");
@@ -2892,7 +3160,10 @@
 
   function welcomeText() {
     const g = GREET[dayPart()];
-    const how = MODE === "hold" ? "按住话筒说一句" : "点一下话筒说一句";
+    /* 没有语音识别的浏览器（Safari / Firefox）连话筒都不出现，
+       开场白再教人「点一下话筒」，就是在指一个不存在的东西。 */
+    let how = "打字问";
+    if (canSTT) how = MODE === "hold" ? "按住话筒说一句" : "点一下话筒说一句";
     return g + "，我是小Y，管导航页这点事。"
       + how + "「从图书馆到东区餐厅」，我直接把路线画在图上；"
       + "食堂有几处、今天什么天气，也能问。课表和心情那些，得去对应页面问。";
@@ -2952,11 +3223,26 @@
     if (!window.matchMedia("(pointer: coarse)").matches) {
       setTimeout(function () { input.focus({ preventScroll: true }); }, 140);
     }
+    explainNoVoice();
+  }
+
+  /* 没有话筒时说明一句为什么，否则人只会以为功能坏了。
+     每个标签页只说一次（sessionStorage），别每次开面板都念一遍。 */
+  function explainNoVoice() {
+    if (canSTT) return;
+    let seen = "";
+    try { seen = sessionStorage.getItem("yNoVoiceNote") || ""; } catch (e) { seen = ""; }
+    if (seen) return;
+    try { sessionStorage.setItem("yNoVoiceNote", "1"); } catch (e) { /* 隐私模式：下次再说一遍 */ }
+    showTip(SR
+      ? "语音识别只在 https 或 localhost 下能用，打字问一样准。"
+      : "这个浏览器没有语音识别（Chrome / Edge 有），打字问一样准。");
+    setTimeout(hideTip, 6000);
   }
 
   function closePanel() {
     if (panel.hidden) return;
-    stopListen();
+    abortListen();
     stopSpeak();
     hideTip();
     setMin(false);           // 下次打开是完整面板，不是上次收起的样子
@@ -3091,6 +3377,10 @@
 */
   panel.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
   panel.addEventListener("click", function (e) { e.stopPropagation(); });
+
+  /* 第一次碰面板就解锁语音合成；键盘用户第一次按键同理 */
+  panel.addEventListener("pointerdown", unlockTTS, { once: true });
+  panel.addEventListener("keydown", unlockTTS, { once: true });
 
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || panel.hidden) return;

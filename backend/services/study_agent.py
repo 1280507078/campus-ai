@@ -1342,7 +1342,10 @@ SYSTEM_PROMPT = (
     "而且从输出上完全看不出来错在哪。）\n"
     "⑧b **星期一概照抄用户消息里那条「要覆盖的日期」**，一个字都不要自己推算。"
     "（同一类错误的小号版本：锚点给了「2026-10-15（周四）」，模型仍把 10-15 写成「周六」，"
-    "后面整串星期跟着错 —— 计划每天都顶着星期，错一天就是全篇错。）\n"
+    "后面整串星期跟着错 —— 计划每天都顶着星期，错一天就是全篇错。）"
+    "开头那句概述也一样：只照着清单说「12-07（周一）到 12-09（周三）」，"
+    "不要写「下周三到周五」这种自己推算的星期区间 —— 正文日期是对的、开头一句说错，"
+    "用户会以为整份表排错了日子。\n"
     "⑨ 页面上这是**连续对话**：用户消息里若出现「在此之前用户还说过…」，那是**上文**，"
     "用来读懂「改成两周」「再细一点」这类简短追问；但**以【我的目标是】那一句为准**，"
     "每次都要输出一份**完整**的计划，不要只说「同上」或只写改动部分。\n"
@@ -7882,16 +7885,19 @@ async def run_study_agent(db, user, courses: list, goal: str, days: int,
     if focus and not focus.get("expired"):
         start = _safe_date(focus.get("date")) or today
         days = 1
+    # 「下周要考数据结构，帮我排三天」：下周说的是**什么时候**，三天才是**排多久**。
+    #   只说了「下周 / 这周」这种整周时，范围也正好是 7 天，看不出用户想要几天；
+    #   两样都写了就以天数为准 —— 与 `_plan_days_of` 同一口径，
+    #   否则这里会把 3 天改回 7 天，工具和正文跟着排满一周。
+    _dur = parse_duration_days(goal)
     if rng:
-        days = rng[1]
+        days = _dur or rng[1]
         # 「这周」解析出来是整周（周一~周日）。排计划时不能把任务排到已经过去的日子上，
         # 起点夹到今天、天数相应缩短；只是问空档则保留整周，用户才能看到全周。
         start, days = _clamp_window(start, days, today, want_plan)
-    else:
+    elif _dur:
         # 只说时长、没说日期：「坚持两周」→ 14 天
-        _dur = parse_duration_days(goal)
-        if _dur:
-            days = _dur
+        days = _dur
     # 计划窗口（含首尾）。工具层用它做防幻觉兜底：模型自己编日期时把请求夹回这段区间。
     window = (start.isoformat(), (start + timedelta(days=days - 1)).isoformat())
     ctx = {"db": db, "user": user, "courses": courses or [], "window": window,

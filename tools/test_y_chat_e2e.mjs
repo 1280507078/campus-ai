@@ -395,6 +395,11 @@ console.log('\n=== ③ 语音桩 ===');
     geolocation: HERE, permissions: ['geolocation'],
   });
   await voiceCtx.addInitScript(() => {
+    /* 这一段验的是识别/朗读本身，把「答完自动续听」关掉：
+       否则每答完一句麦克风都会自己亮起来，后面那些「点话筒」的用例
+       会点在一个已经开着的麦克风上（变成关掉它），结论就不确定了。
+       续听单独在最后一段验。 */
+    try { localStorage.setItem('yAutoListen', '0'); } catch (e) { /* 无痕模式 */ }
     window.__sr = { last: null };
     class FakeSR {
       constructor() {
@@ -430,6 +435,10 @@ console.log('\n=== ③ 语音桩 ===');
     Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
     window.SpeechSynthesisUtterance = function (t) { this.text = t; };
   });
+  /* 后端合成这条路在这里**故意掐断**：本文件验的是 speechSynthesis 那套桩，
+     而且它同时就是「后端没有语音模型时」现场 —— 掐断后仍要能出声，
+     等于把回落路径一起测了。真实的后端合成在 test_hardening 里验。 */
+  await voiceCtx.route("**/api/tts/**", (r) => r.abort());
   const p = await voiceCtx.newPage();
   await p.goto(BASE + '/app/login.html', { waitUntil: 'domcontentloaded' });
   await p.fill('#login-username', USER);
@@ -465,6 +474,27 @@ console.log('\n=== ③ 语音桩 ===');
   chk('超时后停听且不编答案',
     (await p.locator('#y-fab.is-listening').count()) === 0 && (await msgs()) === n1);
 
+  /* 引擎只给临时结果、不给 final（说得短 / 说完立刻点停）：照样算听到 */
+  const n2 = await msgs();
+  await p.click('#y-mic');
+  await p.waitForTimeout(200);
+  await p.evaluate(() => window.__sr.last.emit('食堂在哪', false));
+  await p.waitForTimeout(2500);
+  chk('只有临时结果也发出去（整句不丢）', (await msgs()) === n2 + 2, '消息 ' + (await msgs()));
+
+  /* 念到一半关面板 = 这句不要了：不许补发，也不许在面板关掉后出声 */
+  const n3 = await msgs();
+  await p.click('#y-mic');
+  await p.waitForTimeout(200);
+  await p.evaluate(() => window.__sr.last.emit('把起点改成图书馆', true));
+  await p.waitForTimeout(200);
+  await p.click('#y-close');
+  await p.waitForTimeout(1600);
+  chk('关面板后不再补发这句', (await msgs()) === n3, '消息 ' + (await msgs()));
+  chk('关面板后话筒状态也收回来',
+    (await p.locator('#y-fab.is-listening').count()) === 0);
+  await openPanel(p);
+
   await p.fill('#y-input', '你会什么');
   await p.press('#y-input', 'Enter');
   await p.waitForTimeout(700);
@@ -473,6 +503,29 @@ console.log('\n=== ③ 语音桩 ===');
   await p.keyboard.type('图');
   await p.waitForTimeout(250);
   chk('打字即打断朗读', (await p.locator('#y-fab.is-speaking').count()) === 0);
+
+  /* ---- 连续对话：用嘴问的，答完自己接着听 ----
+     这条路径默认是开的，本文件前面为了不互相干扰把它关了，
+     这里用指令打开 —— 一条用例同时验了「开」和「说完自动续听」。 */
+  const n4 = await msgs();
+  await p.click('#y-mic');
+  await p.waitForTimeout(200);
+  await p.evaluate(() => window.__sr.last.emit('继续听', true));
+  /* 静两秒收尾 → 320ms 起答 → 朗读桩 2.5 秒 → 350ms 后开麦 */
+  await p.waitForTimeout(5600);
+  chk('「继续听」有回应', (await msgs()) === n4 + 2, '消息 ' + (await msgs()));
+  chk('答完自己开麦（不用再点话筒）',
+    (await p.locator('#y-fab.is-listening').count()) === 1);
+  chk('续听时说明了不用点', /不用点话筒/.test(await tip()), await tip());
+
+  /* 已经在听的时候说「不用听了」：这一条答完就该停，不许再自己开麦 */
+  const n5 = await msgs();
+  await p.evaluate(() => window.__sr.last.emit('不用听了', true));
+  await p.waitForTimeout(2700);
+  chk('「不用听了」有回应', (await msgs()) === n5 + 2, '消息 ' + (await msgs()));
+  await p.waitForTimeout(3200);
+  chk('关掉后不再续听',
+    (await p.locator('#y-fab.is-listening').count()) === 0);
 
   await p.click('#y-mic');
   await p.waitForTimeout(150);

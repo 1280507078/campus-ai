@@ -218,6 +218,10 @@ check(
     and "下次定位不准就用它" not in nav_js,
 )
 check(
+    "★★ 「你在哪」只在校园范围外才弹（校内箭头已指到楼，不压地图）",
+    "!inCampus(fx.pos[0], fx.pos[1]) && !manualFixUsable()" in nav_js,
+)
+check(
     "★★ 「你在哪」只给一颗「自己点位置」，点地图即定（不列楼名）",
     'id="where-pick"' in nav_html
     and "function syncWherePick(" in nav_js and "function pickWhere(" not in nav_js

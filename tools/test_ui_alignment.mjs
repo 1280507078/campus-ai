@@ -196,5 +196,40 @@ check(!/id="msg"[^>]*style="[^"]*padding:/.test(chatHtml),
 check(/#msg\s*\{[^}]*font-size:\s*16px/.test(css),
   "窄屏下 #msg 用 16px（iOS 聚焦小字号输入框会整页放大）");
 
+/* ------------------------------------------------------------------ */
+console.log("\n--- ⑫ 浏览器图标必须是当前品牌色 ---");
+/* ------------------------------------------------------------------ */
+/* favicon / PWA 图标是二进制产物，颜色抄在像素里：改品牌色时页面本身一切正常，
+   只有标签页上那个小方块还是上一版的紫 —— 页面上完全看不出来。
+   三份图标都由 `node tools/make_icons.mjs` 从 icons.js 的 logoMark() 重画，
+   这里就读它们的调色板（索引色 PNG，PLTE 是明文的三元组）。 */
+function pngPalette(file) {
+  const d = fs.readFileSync(path.join(FE, file));
+  let i = 8;
+  while (i + 8 <= d.length) {
+    const len = d.readUInt32BE(i), typ = d.toString("ascii", i + 4, i + 8);
+    if (typ === "PLTE") return d.subarray(i + 8, i + 8 + len);
+    if (typ === "IEND") break;
+    i += 12 + len;
+  }
+  return null;
+}
+function nearestColor(pal, [r, g, b]) {
+  let best = 1e9;
+  for (let i = 0; i < pal.length; i += 3) {
+    const d = Math.hypot(pal[i] - r, pal[i + 1] - g, pal[i + 2] - b);
+    if (d < best) best = d;
+  }
+  return best;
+}
+const BRAND_INDIGO = [0x4f, 0x46, 0xe5];   // logoMark 渐变的终点色
+for (const f of ["favicon.png", "img/icon-192.png", "img/icon-512.png"]) {
+  const pal = pngPalette(f);
+  const d = pal ? nearestColor(pal, BRAND_INDIGO) : -1;
+  check(pal && d <= 12,
+    `${f} 的调色板里有品牌靛 #4f46e5（最近距离 ${pal ? d.toFixed(1) : "无调色板"}）`,
+    pal ? "" : "→ 图标不是 tools/make_icons.mjs 生成的，改色后请重跑一次");
+}
+
 console.log(`\n结论: ${pass} 通过 / ${fail} 失败\n`);
 process.exit(fail ? 1 : 0);

@@ -302,6 +302,32 @@ check("★ 管理员主页的引导三步落在主页元素上（数字 / 入口
   ["admin-overview", "admin-entries", "admin-trend", "#ah-stats", "#ah-trend"]
     .every((k) => guideText.includes(k)) && /page === "admin"/.test(guideText));
 
+/* 普通用户这套：4 步、讲"先做什么"而不是复述卡片文案。
+   主题和账号合成一步 —— 两件都是设置项，各占一屏会把导览拖成 7 步。 */
+check("★ 普通用户 4 步：学业规划 / 情绪陪伴 / 天气与地图 / 主题与账号",
+  ["title: \"学业规划\"", "title: \"情绪陪伴\"", "title: \"天气与地图\"", "title: \"主题与账号\""]
+    .every((t) => guideText.includes(t)));
+check("★ 第一步给的是动作（先导入时间表），不是功能清单",
+  /先把时间表导入一次/.test(guideText));
+check("★ 主题与账号合在一步里（不再各占一屏）",
+  guideText.includes("title: \"主题与账号\"") &&
+  guideText.includes("重看这份引导"));
+
+/* 气泡位置：上下都放不下时（320×568 + 高卡片）贴空间大的一侧，
+   不能盖住卡片标题 —— 盖住了聚光灯里的东西等于没看见。 */
+check("★ 气泡上下都放不下时贴视口边缘（不盖卡片标题）",
+  /\(vh - r\.bottom\) >= r\.top \? vh - ph - M : M/.test(common));
+check("★ 气泡位置兜底夹在视口内",
+  /Math\.max\(M, vh - ph - M\)/.test(common));
+/* 读屏：每换一步焦点收到气泡上，标题/正文挂成可访问名与描述 */
+check("★ 每步把焦点给气泡本身（否则读屏只念「下一步」）",
+  common.includes("pop.tabIndex = -1") && common.includes("pop.focus({ preventScroll: true })"));
+check("★ 气泡有动态可访问名与正文描述",
+  /setAttribute\("aria-label", "新手引导 · " \+ s\.title\)/.test(common) &&
+  common.includes('setAttribute("aria-describedby", "guide-text")'));
+check("★ 气泡有高度上限（小屏长文案不把「下一步」顶出屏幕）",
+  /\.guide-pop \{[^}]*max-height: calc\(100vh - 16px\)/.test(css));
+
 const acctHtml = stripHtmlComments(read(ACCOUNT_HTML));
 check("账号页有「重新观看引导」按钮", acctHtml.includes('id="btn-replay-guide"'));
 // 只框住**新增的那张卡片**（标题 + 说明都在按钮之前）。

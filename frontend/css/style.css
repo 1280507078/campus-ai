@@ -663,7 +663,12 @@ h3 { font-size: 17px; }
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-lg);
+  /* 小屏 + 长文案时气泡不能超过视口，否则「下一步」被推到屏幕外 */
+  max-height: calc(100vh - 16px); overflow: auto;
 }
+/* 焦点落在气泡本身是为了让读屏念出当前这一步（见 common.js render），
+   它不是一个可操作控件，不需要焦点框 */
+.guide-pop:focus { outline: none; }
 
 .guide-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .guide-count {
@@ -681,7 +686,7 @@ h3 { font-size: 17px; }
 
 .guide-text { margin: 0 0 12px; font-size: 13.5px; line-height: 1.7; color: var(--ink-soft); }
 
-.guide-foot { display: flex; align-items: center; gap: 8px; }
+.guide-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .guide-skip {
   border: none; background: transparent; cursor: pointer;
   font: inherit; font-size: 13px; color: var(--ink-faint); padding: 4px 2px;
@@ -2446,12 +2451,20 @@ html.img-ready .hero-slide--library {
   border: 1px solid var(--line); border-radius: var(--r-md);
   padding: 16px; font-size: 14px; min-height: 80px;
 }
-/* 高度跟着内容走，封顶 420。
-   原固定 min-height 320：空对话时底下空着 170px，像「还没加载完」
-   手机上还把输入框顶到首屏之外。开场白 + 四句话只有 ~150px，
-   所以从 180 起长；聊起来以后到 420 再在框内滚动。
+/* 高度跟着内容走：空对话只要开场白那点地方，聊起来再长。
+   上限跟着视口走（桌面 56vh、最多 620），长对话不会挤在 420 的小窗口里；
+   手机另有更矮的上限，见下面的媒体查询。
+   内容少时用 flex 贴底：消息挨着输入框，不会孤零零挂在框顶。
 */
-.chat-box { min-height: 180px; max-height: 420px; overflow: auto; }
+.chat-box {
+  min-height: 180px; max-height: min(56vh, 620px); overflow: auto;
+  display: flex; flex-direction: column;
+}
+.chat-box > * { flex: none; }
+/* 有对话历史时才贴底：开场白那一屏仍从顶部开始，像一段欢迎语 */
+.chat-box.is-chat::before { content: ""; margin-top: auto; }
+/* 空对话时「清空对话」没有可清的东西，藏起来 */
+.btn[hidden] { display: none; }
 /* 手机上限再压一截：页面顶部（顶栏 + 页头 + 页签）已经占掉 ~350px，
    420 的对话区会把输入框顶出 844 的首屏。40vh/40dvh 之后发送按钮回到首屏内；
    老内核吃 vh 那条，新内核 dvh 覆盖（同课表 sticky 的写法）。 */
@@ -2898,6 +2911,20 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
    而不是一个静止的占位块。
 */
 .wait-bubble { display: flex; flex-direction: column; gap: 4px; }
+/* 「不等了」：贴在等待气泡底部的一颗文字按钮。模型偶尔会卡到一分钟，
+   没有出口的话，用户只能刷新整页 —— 连刚打的那句话一起丢掉。 */
+.wait-cancel {
+  align-self: flex-start; margin: 0 0 -2px -4px;
+  min-height: 24px; padding: 2px 4px; border: 0; background: none;
+  color: var(--ink-soft); font: inherit; font-size: 12px;
+  text-decoration: underline; text-underline-offset: 2px;
+  cursor: pointer;
+}
+.wait-cancel:hover { color: var(--brand-text); }
+.wait-cancel:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px;
+}
+.wait-cancel[disabled] { opacity: .55; cursor: default; text-decoration: none; }
 
 /* 流式输出时句尾那颗竖线：表示「还在说」，不是句号。
    只加在 `.streaming` 上，定稿时这个类会被摘掉 —— 否则每条历史消息
@@ -2950,6 +2977,10 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
   display: flex; flex-wrap: wrap; gap: 6px;
   margin-top: 9px; padding-top: 8px;
   border-top: 0.5px solid var(--line);
+}
+.wait-skel-head {
+  flex: 1 1 100%; margin-bottom: 1px;
+  font-size: 11.5px; font-weight: 600; color: var(--ink-soft);
 }
 .wait-skel span {
   font-size: 11.5px; line-height: 1.5;
@@ -5877,6 +5908,9 @@ html[data-theme="dark"] .guide-spot {
 
 /* ---------- 按钮：和主按钮同一套双色渐变 ---------- */
 .guide-next {
+  /* 窄屏不显示进度点（见下方 ≤480px），那之后「下一步」得自己顶到右边 ——
+     否则三个按钮挤在左边，右边空出一大块，主操作看起来像次要的。 */
+  margin-left: auto;
   background-image: linear-gradient(115deg,
     var(--brand-deep) 0%, #0891b2 34%, #2563eb 62%, #4f46e5 100%);
   background-size: 165% 100%;
@@ -6453,6 +6487,19 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 .auth-notice.is-deleted .an-ico { background: var(--danger-ink); }
 .auth-notice.is-expired { background: var(--warn-bg); border-color: var(--warn-line); }
 .auth-notice.is-expired .an-ico { background: var(--warn-ink); }
+
+/* 冷启动提示：服务在唤醒时按钮会一直停在「登录中…」，
+   这里补一句为什么慢、以及不用刷新。20 秒后换成更重的提醒色。 */
+.auth-wake {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 12px 0 0; padding: 9px 11px;
+  border: 1px solid var(--warn-line); border-radius: var(--r-md);
+  background: var(--warn-bg); color: var(--ink-soft);
+  font-size: 12.5px; line-height: 1.6;
+}
+.auth-wake[hidden] { display: none; }
+.auth-wake b { font-size: 13px; color: var(--ink); }
+.auth-wake.is-slow { border-color: var(--danger-line); background: var(--danger-bg); }
 
 /* ---------- 数据大屏的「会话失效」横幅 ----------
    账号被注销后，这一页的轮询会一直 401。原仅写一句「取数失败，一会儿自动重试」
@@ -7076,10 +7123,15 @@ html[data-theme="eye"] {
 /* 朗读时可以点一下掐掉：给个手型，否则那句「点一下停」没人会去试 */
 .y-voice-tip.is-stop { cursor: pointer; }
 .y-voice-tip.is-stop:hover { background: var(--brand-soft-2, var(--brand-soft)); }
+/* 波形只在真的在听 / 在说时才跳：提示类文案（「麦克风被拒绝了」
+   「这个浏览器没有语音识别」）跟着跳，看起来会像还在录音。 */
 .y-wave { display: inline-flex; align-items: center; gap: 3px; height: 14px; flex: 0 0 auto; }
 .y-wave i {
   width: 3px; height: 14px; border-radius: 2px; background: currentColor;
-  transform: scaleY(.35); transform-origin: center;
+  transform: scaleY(.35); transform-origin: center; opacity: .45;
+}
+.y-panel.is-listening .y-wave i,
+.y-panel.is-speaking .y-wave i {
   animation: yWave 1s ease-in-out infinite;
 }
 .y-wave i:nth-child(2) { animation-delay: .12s; }
@@ -7261,6 +7313,48 @@ html[data-theme="eye"] {
 }
 .lf-list-title { margin: 0; font-size: 16px; letter-spacing: .2px; }
 .lf-filter-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 搜索独占一行，下面是类型筛选：挤在同一行时 4 个控件抢不出宽度，
+   手机上会被压成几个小方块。底色与边框跟表单输入框同一套令牌。 */
+.lf-search { flex: 1 1 100%; position: relative; }
+/* 放大镜只是提示「这里能搜」，不该抢点击 —— 点图标要能把光标送进输入框 */
+.lf-search-ico {
+  position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
+  color: var(--ink-soft); line-height: 0; pointer-events: none;
+}
+.lf-search input[type="search"] {
+  width: 100%; height: 38px; padding: 0 34px 0 38px;
+  border: 1px solid var(--input-line); border-radius: var(--r-sm);
+  background: var(--input-bg); color: var(--ink); font: inherit; font-size: 14px;
+}
+.lf-search input[type="search"]:focus {
+  outline: none; border-color: var(--brand); background: var(--card); box-shadow: var(--ring);
+}
+.lf-search input[type="search"]::placeholder { color: var(--ink-faint); }
+/* 自带的 ✕ 只在 WebKit 里有、样子还跟主题不搭；统一换成下面那颗按钮 */
+.lf-search input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none;
+}
+.lf-search-x {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  background: transparent; color: var(--ink-soft);
+  font-size: 16px; line-height: 1; cursor: pointer;
+}
+.lf-search-x:hover { background: var(--card-2); color: var(--ink); }
+.lf-search-x:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.lf-search-x[hidden] { display: none; }
+
+/* 搜索时的条数；`<mark>` 标出命中的词（颜色只做底纹，文字仍用 --ink） */
+.lf-count { margin: -2px 0 10px; font-size: 12.5px; color: var(--ink-soft); }
+.lf-count[hidden] { display: none; }
+/* 命中词：用品牌色的淡洗色，比固定的 chip 底色更能跟着三套主题走。
+   底纹只做提示，字号与字重都不动，扫读时不会一跳一跳。 */
+.lf-item mark {
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
+  color: var(--ink);
+  padding: 0 2px; border-radius: 3px;
+}
 .lf-closed {
   display: inline-flex; align-items: center; gap: 6px;
   margin-left: auto; font-size: 12.5px; color: var(--ink-soft); cursor: pointer;

@@ -17,7 +17,8 @@
 
 交付包**不带** `campus_ai.db`（`pack_zip` 会清掉库文件），部署到新沙箱就是空库。
 这不是 bug，是「包里不能夹带用户数据」。代价是：**每次上线后测试账号会被清空**，
-要演示就再跑一次这个脚本。脚本是幂等的：账号已存在就登录，不重复建。
+要演示就再跑一次这个脚本。脚本可以随便重跑：账号已存在就先注销再重建
+（注销会连带删掉这个人的全部数据），跑第二次仍是每人一份，不会翻倍。
 
 ## 数据量
 
@@ -92,17 +93,31 @@ def api(session, base, method, path, token=None, **kw):
 
 
 def ensure_account(s, base, idx, password):
-    """注册或登录。返回 (token, user_id)。"""
+    """确保这个账号是**空的**，返回 (token, 用户名)。
+
+    先注册；已存在就先注销再重建 —— 注销会把这个人所有数据一起删掉
+    （`services/user_purge` 自动发现表），于是重复跑出来的数据是「一份」，
+    不是「两份」。只登录不注销的话，课表会被整段替换（还是不重复的），
+    但待办、心情、反馈、失物都是追加，跑第二次就变成双份 ——
+    演示时十个账号各有 4 条待办、看板「待办 40」全是这么来的。
+    """
     name = "测试账号%02d" % idx
     payload = {"username": name, "password": password, "nickname": name}
     r = api(s, base, "POST", "/api/auth/register", json=payload)
     if r.status_code == 200:
         return r.json()["access_token"], name
-    # 已存在（重复跑）→ 登录
+    # 已存在 → 登录，再注销，最后重新注册
     r = api(s, base, "POST", "/api/auth/login",
             json={"username": name, "password": password})
     if r.status_code != 200:
         raise SystemExit("账号 %s 建档失败：%s %s" % (name, r.status_code, r.text[:200]))
+    old = r.json()["access_token"]
+    d = api(s, base, "DELETE", "/api/auth/account", old, json={"password": password})
+    if d.status_code not in (200, 204):
+        raise SystemExit("账号 %s 清理失败：%s %s" % (name, d.status_code, d.text[:200]))
+    r = api(s, base, "POST", "/api/auth/register", json=payload)
+    if r.status_code != 200:
+        raise SystemExit("账号 %s 重建失败：%s %s" % (name, r.status_code, r.text[:200]))
     return r.json()["access_token"], name
 
 

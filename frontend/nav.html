@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>天气地图导航 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
+  <link rel="icon" href="favicon.ico?v=20261130c" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261130c" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261130c" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
   <script>
     (function () {
@@ -20,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261129b" />
+  <link rel="stylesheet" href="css/style.css?v=20261130c" />
 </head>
 <body>
   <main id="main" class="container">
@@ -269,7 +269,8 @@
 
     <form class="y-form" id="y-form">
       <!-- 按住说话：松开结束并自动发送。浏览器不支持语音识别时整颗按钮不出现 -->
-      <button class="y-mic" id="y-mic" type="button" aria-label="点一下说话（再点一下结束）" hidden>
+      <button class="y-mic" id="y-mic" type="button" aria-pressed="false"
+              aria-label="点一下说话（再点一下结束）" hidden>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
           <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor"
@@ -282,21 +283,21 @@
     </form>
   </section>
 
-  <script src="js/config.js?v=20261129b"></script>
-  <script src="js/campus.js?v=20261129b"></script>
-  <script src="js/campus-graph.js?v=20261129b"></script>
-  <script src="js/icons.js?v=20261129b"></script>
-  <script src="js/common.js?v=20261129b"></script>
+  <script src="js/config.js?v=20261130c"></script>
+  <script src="js/campus.js?v=20261130c"></script>
+  <script src="js/campus-graph.js?v=20261130c"></script>
+  <script src="js/icons.js?v=20261130c"></script>
+  <script src="js/common.js?v=20261130c"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261130c"></script>
   <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
-  <script src="js/weather.js?v=20261129b"></script>
+  <script src="js/weather.js?v=20261130c"></script>
   <!-- 行走几何（纯函数）必须在 nav.js 之前：nav.js 直接调 walkSplit/walkProgress 等
 -->
-  <script src="js/walk-nav.js?v=20261129b"></script>
-  <script src="js/walk-filter.js?v=20261129b"></script>
-  <script src="js/nav.js?v=20261129b"></script>
+  <script src="js/walk-nav.js?v=20261130c"></script>
+  <script src="js/walk-filter.js?v=20261130c"></script>
+  <script src="js/nav.js?v=20261130c"></script>
   <!-- 小Y 悬浮对话：只依赖 common.js 的 api() / escapeHtml()，放最后不抢地图初始化 -->
-  <script src="js/y-chat.js?v=20261129b"></script>
+  <script src="js/y-chat.js?v=20261130c"></script>
 </body>
 </html>

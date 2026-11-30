@@ -3,14 +3,13 @@
  跑法：node tools/test_plan_chat.mjs
 
  为什么要有这个文件：
-   需求：「这里使用 AI agent，对话框方式，其他样式去掉」。
-   这条改动最容易被**顺便改回去**：只要有人觉得"表单更好用"
-   把 plan.html 里的输入框加回来、或者把天数做成下拉框，页面照样能跑、
-   也不会报任何错 —— 但那就不是用户要的那个东西了。
+   这页是「对话框」形态：整页只有一个对话，不是表单 + 生成按钮 + 结果框。
+   它最容易被**顺手改回去** —— 把输入框加回来、把天数做成下拉框，页面照样
+   能跑、也不报错，但那已经不是这一页的设计。
 
    所以这里把三件事钉死：
-     ① **旧样式必须真的没了**（生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块）；
-     ② **天数只能从话里认**（下拉框撤掉之后，这是天数的唯一来源）；
+     ① 生成设置表单 / 生成按钮 / 结果框 / 独立调用记录块都**不出现**；
+     ② **天数只能从话里认**（页面上没有天数输入框，这是天数的唯一来源）；
      ③ 发送时**必须带上课表** —— 漏了它，AI 会答「你还没有添加任何课程」。
 
    本文件不需要浏览器，秒级完成，适合放进每次改动的自检链。
@@ -356,9 +355,8 @@ console.log("\n--- ② b plan.html：快捷命令胶囊 ---");
 const CHIP_ROW = /class="chip-row" id="plan-chips"/.test(HTML);
 check("有快捷命令行 #plan-chips", CHIP_ROW);
 
-// 用户截图：「这些像竞赛包一样放在这个（开场白）下面」。
-// 于是它住进 <template>，由 renderPlanChat() 搬进开场白；**不能**再留成输入框
-// 上方那条独立行 —— 那种排法看着像"发送设置"的一部分，而不是开场白的例子。
+// 胶囊住进 <template>，由 renderPlanChat() 搬到开场白下面；**不能**留成
+// 输入框上方那条独立行 —— 那种排法看着像"发送设置"的一部分，而不是开场白的例子。
 check("★ 胶囊有模板 #plan-chips-tpl（加载时不渲染）",
   /<template id="plan-chips-tpl">/.test(HTML));
 {
@@ -454,7 +452,7 @@ for (const fn of ["sendPlan", "clearPlanChat", "renderPlanChat", "pushPlanMsg",
   check(`定义了 ${fn}()`, new RegExp(`function ${fn}\\s*\\(`).test(JS));
 }
 
-// ---- 这一轮「优化学业规划」的三条契约 ----
+// ---- 页面的三条结构契约 ----
 // ① 单步调用记录不再摆「标题 + N 步」那套盒子：手机上它占掉近三分之一屏，
 //    而里面只有「读了一次课表」。压成一行，答案就能在首屏里看见。
 check("★ 单步调用记录压成一行（.at-one，不摆标题+计数）",
@@ -485,6 +483,20 @@ check("清空对话前有确认",
   check("★ finally 里放开胶囊（否则一次失败就永久点不动）",
     /finally\s*\{[\s\S]*?setChipsBusy\(false\)/.test(SEND));
 
+  // 模型卡住时要有出口：卡到一分钟只能刷新页，连刚打的字一起丢
+  check("★ 等待时能取消（abort 真的传到 fetch）",
+    /showPlanWaiting\(estimatedMs\(askKind\), askKind, function/.test(SEND)
+    && /signal: ac\.signal/.test(SEND)
+    && /\.wait-cancel/.test(CSS));
+  check("★ 取消 = 这句当没发过（撤提问、字放回输入框）",
+    /if \(cancelled\) \{[\s\S]{0,220}?planMessages\.pop\(\)/.test(SEND)
+    && /input\.value = text;/.test(SEND)
+    && /已取消，这句话放回输入框了/.test(SEND));
+  check("★ 取消的那轮不记耗时（否则下一轮预估只剩 1 秒）",
+    /if \(!cancelled\) rememberMs\(/.test(SEND));
+  check("★ 骨架总览是标题行，不混进进度列表（否则顺序读起来是倒的）",
+    /wait-skel-head/.test(JS) && /\.wait-skel-head \{/.test(CSS));
+
   const ASK = JS.slice(JS.indexOf("function askQuick"), JS.indexOf("async function sendPlan"));
   check("★ 输入框已有内容时不顶掉用户的话（只追加、不代发）",
     /const typed = input\.value\.trim\(\);/.test(ASK)
@@ -513,6 +525,12 @@ check("清空对话前有确认",
 
 // 调用记录要挂在 **AI 自己那条消息**里。单独一块 div 飘在表单下面，
 //   正是"看起来不像 Agent"的根源，所以这条要钉住。
+// 重开页面时最后一条计划不该重新晕一遍：四十行的气泡空一两秒，看着像没加载出来
+check("★ 只有这一轮新拿到的回答才晕开（历史不重播）",
+  /let inkNext = false/.test(JS)
+  && /if \(inkNext && planMessages\.length > inkedUpTo\)/.test(JS)
+  && /inkNext = false;\s*\n\s*inkedUpTo = planMessages\.length;/.test(JS));
+
 check("★ 工具调用记录由 traceHtml() 渲染，且挂在 AI 消息内部（不是独立区块）",
   /function planMsgHtml/.test(JS)
   && /traceHtml\(m\.trace\)/.test(JS)

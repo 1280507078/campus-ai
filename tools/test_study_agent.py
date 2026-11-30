@@ -440,7 +440,8 @@ check("★ 括号内的逗号在没超预算时照旧保留",
 # 14) 兜底计划的天数也要跟 AI 版一致（否则「坚持两周」一超时就只剩 7 天）
 _router_src = (BACKEND / "routers" / "planner.py").read_text(encoding="utf-8")
 check("★★ 兜底计划的天数用了 parse_duration_days（AI 超时也照排两周）",
-      "parse_duration_days(goal) or days" in _router_src)
+      "dur = parse_duration_days(goal" in _router_src
+      and "dur if dur else" in _router_src)
 
 # 15) 天数多的时候每天只写一段：14 天 × 2~3 段会被预算截断，
 #     最后只剩一行「学习第X章内容」，甚至只排了 1 天。

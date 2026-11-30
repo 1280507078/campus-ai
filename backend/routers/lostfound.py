@@ -48,7 +48,7 @@ from datetime import datetime
 
 from fastapi import (APIRouter, Depends, File, HTTPException, Query,
                      UploadFile)
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -334,6 +334,7 @@ def my_items(limit: int = Query(30, ge=1, le=LIST_MAX),
 @router.get("", response_model=list[LostItemOut])
 def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
                status: str = Query("open", pattern="^(open|closed|all)$"),
+               q: str = Query("", max_length=32),
                limit: int = Query(50, ge=1, le=LIST_MAX),
                user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
@@ -341,13 +342,31 @@ def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
 
     `status=open` 是默认：公告板最有用的形态是「还在找的」。
     已解决的仍能翻（`status=all` / `closed`），但不再占首屏。
+
+    搜索（`q`）在**服务端**做：列表只取最近 50 条，前端过滤会让 50 条以前的
+    启事永远搜不到。标题、描述、地点三列都参与，都是「包含即命中」——
+    同学记不住启事原文，能想起的多半是「雨伞」「图书馆」这种词。
+
+    空格分隔的多个词是**都要满足**（最多取 3 个）：搜「图书馆 伞」时，地点与
+    物品同时对上才算命中。只按一个整串匹配的话，「图书馆 伞」会把两条分开的
+    启事判成不匹配 —— 而人正是这么回忆的。
     """
-    q = db.query(LostItem).filter(LostItem.review_status == "approved")
+    query = db.query(LostItem).filter(LostItem.review_status == "approved")
     if kind:
-        q = q.filter(LostItem.kind == kind)
+        query = query.filter(LostItem.kind == kind)
     if status != "all":
-        q = q.filter(LostItem.status == status)
-    rows = q.order_by(LostItem.created_at.desc(), LostItem.id.desc()).limit(limit).all()
+        query = query.filter(LostItem.status == status)
+    terms = [t for t in q.split() if t][:3]
+    for term in terms:
+        # % 与 _ 按字面匹配：否则「100%」会被当成通配符，搜出全表
+        esc = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{esc}%"
+        query = query.filter(or_(
+            LostItem.title.like(like, escape="\\"),
+            LostItem.detail.like(like, escape="\\"),
+            LostItem.place.like(like, escape="\\"),
+        ))
+    rows = query.order_by(LostItem.created_at.desc(), LostItem.id.desc()).limit(limit).all()
 
     # 发布人名字：只有管理员列表要显示。用户侧不显示「谁丢的」——
     # 公告板只需要内容与地点，挂上用户名等于把「谁在哪丢了什么」串成一个档案。

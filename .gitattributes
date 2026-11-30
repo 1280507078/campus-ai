@@ -20,3 +20,7 @@
 #     python3 tools/check_encoding.py
 #     它会检查上述两类文件是否用了正确的编码，
 #     并能识别「其实是 UTF-8 却被按 GBK 读」的乱码。
+
+# 【4】语音模型（63MB ONNX）：二进制，别让 git 做换行转换，也别在 diff 里展开
+*.onnx       binary
+*.onnx.json  text

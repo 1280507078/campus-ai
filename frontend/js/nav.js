@@ -1985,10 +1985,17 @@ function settleFix(lng, lat, acc, kind) {
   try { map.setZoomAndCenter(Math.max(map.getZoom() || 16, 17), fx.pos); }
   catch (_) { map.setCenter(fx.pos); }
 
-  // ④ 两种情形都把「你在哪」摆出来：
-  //    weak 连楼名都不敢报 → 必须让人点
-  //    guessy 猜了一栋楼但可能是错的（精度差/圈里好几栋）→ 给一键纠正的入口
-  syncWherePick({ weak: !fx0.sure, guessy, at: adj.pos });
+  /* ④ 「点一下你在哪」只在**定位落到校园范围之外**时才摆出来：
+     校内箭头已经指到楼、误差圈也画在图上，再压一条横在图上，
+     等于把下半张图盖住 —— 而人这会儿最想看的正是地图。
+     校外（校门口、周边街区，或定位飘出去）才需要人点一下校正。
+     人自己点过位置就尊重人的选择：manualFix 有效期内不再弹。
+*/
+  if (!inCampus(fx.pos[0], fx.pos[1]) && !manualFixUsable()) {
+    syncWherePick({ weak: !fx0.sure, guessy, at: adj.pos });
+  } else {
+    hideWherePick();
+  }
 
   return { fx, fx0, adj, weak: !fx0.sure, guessy };
 }

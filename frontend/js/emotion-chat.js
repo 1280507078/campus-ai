@@ -206,6 +206,12 @@ function nearBottom(box) {
   return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
 }
 
+/** 「清空对话」只在真有对话时出现：空页面挂一颗按钮，点下去只会弹「还没有对话」。 */
+function syncClearBtn() {
+  const btn = document.getElementById("btn-clear");
+  if (btn) btn.hidden = !chatHistory.length;
+}
+
 /** 只记进 history 并落盘，不碰 DOM —— 流式定稿那一侧也要用。 */
 function recordMsg(role, content, opts = {}) {
   const entry = { role, content, t: Date.now() };
@@ -217,6 +223,7 @@ function recordMsg(role, content, opts = {}) {
   chatHistory.push(entry);
   if (chatHistory.length > HISTORY_MAX) chatHistory = chatHistory.slice(-HISTORY_MAX);
   saveHistory();
+  syncClearBtn();
 }
 
 /** 追加一条并落盘（用户/AI 的正式消息都走这里）。 */
@@ -286,6 +293,8 @@ function greetWord() {
 function renderChat() {
   const box = document.getElementById("chat");
   box.innerHTML = "";
+  box.classList.toggle("is-chat", chatHistory.length > 0);
+  syncClearBtn();
   if (!chatHistory.length) {
     const hi = appendMsg("assistant",
       greetWord() + "我是小Y。这儿不用组织语言，想到哪儿说到哪儿。\n"
@@ -753,17 +762,14 @@ function redoRow(node) {
   const row = document.createElement("div");
   row.className = "retry-row redo-row";
 
-  const hint = document.createElement("span");
-  hint.className = "retry-hint";
-  hint.textContent = "没接住？";
-
+  /* 只留一颗低调的胶囊：每句回复后面都跟一句「没接住？」，
+     等于替用户先怀疑一次刚才那句话，读起来像在道歉。 */
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "btn ghost chip-sm";
   btn.textContent = "换一句";
   btn.addEventListener("click", () => retryLast(btn));
 
-  row.appendChild(hint);
   row.appendChild(btn);
   node.wrap.appendChild(row);
 }

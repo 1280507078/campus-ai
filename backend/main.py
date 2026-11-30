@@ -29,7 +29,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from routers import (auth, planner, emotion, map_weather, canteen, todo,
-                     feedback, admin, lostfound)
+                     feedback, admin, lostfound, speech)
 
 # ---- 日志配置 ----
 # 各模块用 logger.info / logger.warning 记录问题，必须在这里配一次 basicConfig；
@@ -265,6 +265,8 @@ app.include_router(map_weather.router, prefix="/api/map", tags=["map"])
 # 食堂档口是公开参考数据，与 /api/map 一样不要求登录（见 routers/canteen.py 顶部说明）
 app.include_router(canteen.router, prefix="/api/canteen", tags=["canteen"])
 app.include_router(todo.router, prefix="/api/todo", tags=["todo"])
+# 小Y 的朗读：本地合成 wav。没装模型时返回 503，前端回落浏览器语音。
+app.include_router(speech.router, prefix="/api/tts", tags=["tts"])
 # 意见反馈：登录用户提交 / 查看自己的记录；管理员的回复接口在 /api/admin 下
 app.include_router(feedback.router, prefix="/api/feedback", tags=["feedback"])
 # 失物招领：登录用户看公告板 / 发一条 / 关自己的；
@@ -344,8 +346,35 @@ def ping():
         # 后端具备的关键能力，前端据此判断后端是否缺少这些接口
         "features": ["tolerant-period", "tolerant-weekday", "no-period-fallback", "weeks",
                      # 反馈通道 + 管理后台（统计/回复）
-                     "feedback", "admin-stats"],
+                     "feedback", "admin-stats"] + _tts_features(),
     }
+
+
+def _tts_features() -> list:
+    """朗读能力自报：模型文件在不在、piper 包装没装。
+
+    这两样是部署时最容易漏的 —— 漏了只表现为「点了不念」，从外部看不出原因
+    （接口统一回 503，前端悄悄回落浏览器语音）。报到 features 里，
+    请求一次 /api/ping 就知道该补模型还是补依赖。
+
+    用 `find_spec` 而不是 `import piper`：后者会连带把 onnxruntime 拉起来
+    （半秒级），而 /api/ping 是存活探测，不能因为查个体检项把自己拖慢。
+    """
+    import importlib.util
+
+    out = []
+    try:
+        from services import tts
+        if tts.is_ready():
+            out.append("tts-model")
+    except Exception:                    # noqa: BLE001 探测不能影响存活
+        pass
+    try:
+        if importlib.util.find_spec("piper") is not None:
+            out.append("tts-py")
+    except Exception:                    # noqa: BLE001
+        pass
+    return out
 
 
 # 虚拟网卡（VMware / VirtualBox / WSL / Hyper-V）默认占用的网段。

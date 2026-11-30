@@ -3,7 +3,7 @@
 
 /**
  * 生成一个 SVG 图标。
- * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"snowflake"|"fog"|"wind"|"cap"|"user"|"check"|"alert"|"chat"|"plus"|"compass"|"sparkle"|"arrow"|"copy"|"logout"|"umbrella"|"moon"|"leaf"|"contrast"|"food"} name
+ * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"snowflake"|"fog"|"wind"|"cap"|"user"|"check"|"alert"|"chat"|"plus"|"compass"|"sparkle"|"arrow"|"copy"|"logout"|"umbrella"|"moon"|"leaf"|"contrast"|"food"|"search"} name
  * @param {number} [size] 像素尺寸，默认 24
  * @returns {string} SVG 字符串
  */
@@ -138,6 +138,8 @@ function icon(name, size = 24) {
     contrast: `<circle cx="12" cy="12" r="8.8"/><path d="M12 4.35a7.65 7.65 0 0 1 0 15.3z" fill="currentColor"/>`,
     // 食堂档口：一只碗 + 一双筷子（比「刀叉」更贴中餐场景，也更省笔画）
     food: `<path d="M3.6 12.3h16.8c0 4.7-3.8 8.2-8.4 8.2s-8.4-3.5-8.4-8.2z"/><path d="M6.4 20.5h11.2"/><path d="M15.15 3.2 10.5 11.9M18.2 3.8 12.9 12.05"/>`,
+    // 搜索：镜片略偏左上，给右下的手柄留出长度，小尺寸下才认得出
+    search: `<circle cx="10.6" cy="10.6" r="6.4"/><path d="m15.4 15.4 4.6 4.6"/>`,
   };
   return `<svg ${S} aria-hidden="true">${PATHS[name] || ""}</svg>`;
 }
@@ -213,6 +215,7 @@ function weatherVisual(weather) {
 function logoMark(size = 28) {
   // 每个实例用独立 gradient id，避免同页多个 logo 互相覆盖
   const gid = "ygrad-" + Math.random().toString(36).slice(2, 8);
+  const hid = "yhi-" + Math.random().toString(36).slice(2, 8);
   return `<svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none"
       aria-hidden="true" class="logo-svg">
     <defs>
@@ -222,11 +225,19 @@ function logoMark(size = 28) {
         <stop offset=".55" stop-color="#2563eb"/>
         <stop offset="1" stop-color="#4f46e5"/>
       </linearGradient>
+      <!-- 顶部高光：必须淡出。
+           原先是一条 0~20 的半透明白色方块，放大到应用图标尺寸时
+           会在方块下沿留下一条硬边，看着像两层拼错了。 -->
+      <linearGradient id="${hid}" x1="0" y1="0" x2="0" y2="26"
+        gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#fff" stop-opacity=".16"/>
+        <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
     </defs>
     <!-- 圆角方块底 -->
     <rect x="0" y="0" width="40" height="40" rx="11" fill="url(#${gid})"/>
     <!-- 顶部高光，让方块有立体感 -->
-    <rect x="0" y="0" width="40" height="20" rx="11" fill="#fff" opacity=".13"/>
+    <rect x="0" y="0" width="40" height="40" rx="11" fill="url(#${hid})"/>
     <!-- 「Y」艺术字：两笔斜向汇合 + 一笔下伸，圆头收笔 -->
     <path d="M11.4 10.6 20 21.4l8.6-10.8" stroke="#fff" stroke-width="4.6"
       stroke-linecap="round" stroke-linejoin="round"/>

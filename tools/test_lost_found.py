@@ -99,6 +99,18 @@ def main() -> int:
           'class="subnav-pill active" href="lostfound.html"' in lf_html)
     check("页面有发布表单与地点字段",
           'id="lf-form"' in lf_html and 'id="lf-place"' in lf_html)
+    check("公告板有搜索框（搜标题 / 描述 / 地点）",
+          'id="lf-q"' in lf_html and 'type="search"' in lf_html)
+    check("搜索框带放大镜图标（图标表里有 search）",
+          'data-icon="search"' in lf_html
+          and "search: `<circle" in read(FRONTEND / "js" / "icons.js"))
+    check("搜索词发给后端，不在前端过滤（列表只取最近 50 条，前端过滤会漏）",
+          'qs.set("q", lfQ)' in lf_js)
+    check("搜索有结果条数、清空按钮与命中高亮",
+          'id="lf-count"' in lf_html and 'id="lf-q-clear"' in lf_html
+          and "function lfMark" in lf_js and "<mark>" in lf_js)
+    check("连打时只认最后一次请求（迟到的旧响应丢掉）",
+          "const seq = ++lfSeq" in lf_js and "if (seq !== lfSeq) return;" in lf_js)
     # 需求原文：「我是想要只能打字」。所以这里是**自由文本**：
     #   没有下拉、也没有 datalist —— 写「图书馆三楼」「博文楼 201」都行。
 
@@ -278,6 +290,10 @@ def main() -> int:
     check("★ 联系方式只在本人 / 管理员 / 认领通过后下发",
           "visible = bool(admin_view or mine or released)" in lf_src)
     check("★ 公告板只查已审核", 'LostItem.review_status == "approved"' in lf_src)
+    check("搜索在服务端做，标题 / 描述 / 地点三列都参与",
+          "LostItem.title.like(like" in lf_src
+          and "LostItem.detail.like(like" in lf_src
+          and "LostItem.place.like(like" in lf_src)
     check("★ 用户发布的默认未审核", 'review_status="pending"' in lf_src)
     check("★ 图片只认上传接口生成的 UUID URL",
           "_URL_RE" in img_src and "MAX_PER_ITEM = 3" in img_src)
@@ -464,6 +480,30 @@ def main() -> int:
                       for x in c.get("/api/lostfound?status=closed", headers=bob).json())
               and any(x["id"] == cup_pending and x["reviewStatus"] == "pending"
                       for x in c.get("/api/lostfound/mine", headers=alice).json()))
+
+        # ---- 搜索：三列都参与，且不越过「只含已审核」「status」这两道 ----
+        def board(**qs) -> list:
+            r = c.get("/api/lostfound", params=qs, headers=bob)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        def ids(rows: list) -> set:
+            return {x["id"] for x in rows}
+
+        check("搜索命中标题（伞）", umb_open in ids(board(q="伞")))
+        check("搜索命中地点（图书馆）", umb_open in ids(board(q="图书馆")))
+        check("搜索命中描述（自习）", umb_open in ids(board(q="自习")))
+        check("搜索不越过审核：未审核的保温杯搜不到",
+              not any(x["title"] == "白色保温杯" for x in board(q="保温杯")))
+        check("搜索受状态约束：已解决那条默认搜不到，含已解决才出",
+              umb_closed not in ids(board(q="蓝格"))
+              and umb_closed in ids(board(q="蓝格", status="all")))
+        check("搜索与类型筛选叠加（同样搜伞，寻物里没有）",
+              board(q="伞", kind="lost") == [])
+        check("多词是「都要满足」（地点 + 物品同时中才算）",
+              umb_open in ids(board(q="图书馆 伞"))
+              and board(q="图书馆 杯") == [])
+        check("★ 通配符按字面处理：搜 % 不会把全表倒出来", board(q="%") == [])
 
         # 抽取本身也钉一下：词表外的东西要能退到中心词（不影响上面的接口）。
         from services import lostfound_search as LS

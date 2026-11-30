@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学业规划 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
+  <link rel="icon" href="favicon.ico?v=20261130c" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261130c" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261130c" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261129b" />
+  <link rel="stylesheet" href="css/style.css?v=20261130c" />
 </head>
 <body>
   <main id="main" class="container">
@@ -41,18 +41,11 @@
     </div>
 
     <!-- ============================================================
-         整页只有**一个对话框**。
-         ------------------------------------------------------------
-         需求：「这里使用 AI agent，对话框方式，其他样式去掉」。
-         所以下面这些东西**全部撤掉了**（不再加回来）：
-           · 「生成设置」标题与那张表单卡（学习目标输入框 / 计划天数下拉框 /
-             年级 / 专业 / 「生成计划」按钮）
-           · 单独的结果框 `.plan-box#plan`
-           · 单独挂在表单下面的 `.agent-trace#agent-trace`
-         它们要表达的东西现在都由"说话"来交代：
-           学习目标 -> 直接说；计划天数 -> 说「排 3 天」「排 5 天」（一次最多 7 天），
-           由 planner-plan.js 的 detectDays() 从话里认；Agent 的调用记录 -> 挂在
-           它自己那条回答里面（谁答的就贴在谁下面，而不是飘在别处）。
+         整页只有**一个对话框**：没有「生成设置」表单、没有单独的结果框，
+         也没有飘在页面别处的调用记录。
+         学习目标直接说；天数从话里认（「排 3 天」，一次最多 7 天，见
+         planner-plan.js 的 detectDays）；Agent 的调用记录挂在它自己那条
+         回答里面 —— 谁答的就贴在谁下面。
          ============================================================
 -->
     <div class="card">
@@ -66,44 +59,29 @@
       <div class="chat-box plan-chat-box" id="plan-chat" style="margin-top:14px;"></div>
 
       <!-- ============================================================
-           常用问法（快捷命令，需求；移到开场白下面）
+           常用问法（首屏固定这 5 句）
            ------------------------------------------------------------
-           这**不是**「生成设置」表单回来了。那张卡（学习目标 / 计划天数 /
-              年级 / 专业 + 「生成计划」按钮）已按需求整张删掉，
-              见本文件上面的注释。这里每个胶囊里**没有任何参数控件**，
-              只是一句完整的话 —— 点一下等于自己打完再发出去。
-           每个胶囊都必须对得上后端**真有的**工具/短路，否则点了就答不出来，
-              等于当着评委的面自曝短板。**首屏固定这 5 条**，对应关系逐条核过：
-                用户有什么功能 -> small_talk() 固定能力清单（不调模型、不查数据）
+           每一句都对得上后端**真有的**工具或短路，点了必须答得出来：
+                你有什么功能 -> small_talk() 固定能力清单（不调模型、不查数据）
                 系统记了哪些事 -> list_todos（读待办）
                 随机推荐一家档口 -> _canteen_reply（抽一家；按钟点排掉早餐档/超市）
                 明天天气怎么样 -> get_weather（高德天气，有 forecast 就答预报）
                 什么时候放寒假 -> search_campus_docs（校历，文件名兜底）
            其余气泡**不是写死的**：每条回答下面那排追问由 planner-plan.js 的
-             `traceChips()` 按**这一轮调了哪些工具**生成（docs / 天气 / 空档 / 课表 /
-             待办各给一组），渲染前再剔掉刚问过的那句、只留两条。想加新的气泡，
-             加在 `traceChips` 的分支里，别往这个固定行里塞 —— 首屏只放"任何账号
-             都用得上"的 5 句。
-           第 6 个胶囊是「放寒假」而不是「平远楼在哪」：
-             问楼的位置在「校园地图」页有专门的入口（还能直接给步行路线），
-             放在对话页等于让用户用问句去换一个更好用的页面；而「放寒假」这类
-             *学期时间**只能靠文档检索答，是对话页独有的价值。
-             它能答出来靠两层：向量检索 + 文件名兜底（`docs_fallback.py` 的
-             别名表把「寒假/开学/放假」映到《…学年校历》）。改这条胶囊前先跑
-             `tools/test_docs_fallback.py`，不要只看向量检索。
+             traceChips() 按这一轮调了哪些工具生成，渲染前剔掉刚问过的那句、
+             只留两条。想加新的气泡就改 traceChips，别往这一行里塞 ——
+             首屏只放任何账号都用得上的 5 句。
            显示文案短、data-ask 是**发出去的完整句子**：胶囊要能一眼扫完，
-              但发给模型的句子得有主语有宾语，不然它要反问一句，白等一分钟。
-           能力那颗要写成「你有什么功能」：`small_talk()` 的判据是**整句**匹配
-              （^…$），多一个字或少一个字都会落到 plan 路，被模型当成"要排计划"
-              ——问功能却收到一张作息表。
+             发给模型的句子得有主语有宾语，不然它要反问一句，白等一分钟。
+           能力那颗要写成「你有什么功能」：small_talk() 的判据是**整句**匹配
+             （^…$），多一个字或少一个字都会落到 plan 路，被当成"要排计划"。
            ============================================================
 -->
-      <!-- 用户截图：「这些像竞赛包一样放在这个（开场白）下面」。
-           所以改成 <template>：加载时不渲染，由 planner-plan.js 的 renderPlanChat()
-           在**对话为空**时克隆进开场白气泡下面；一旦开始对话就让位给按 trace
-           生成的追问气泡（同一位置，不两排叠着）。
+      <!-- 用 <template>：加载时不渲染，由 planner-plan.js 的 renderPlanChat()
+           在对话为空时克隆到开场白气泡下面；开始对话后让位给按 trace 生成的
+           追问气泡（同一位置，不两排叠着）。
            template 里的元素不在 document 里，icons.js 的批量注入扫不到 ——
-              克隆完必须再调一次 hydrateIcons()，否则胶囊前面是一排空 span。
+           克隆完必须再调一次 hydrateIcons()，否则胶囊前面是一排空 span。
 -->
       <template id="plan-chips-tpl">
       <div class="chip-row" id="plan-chips" aria-label="常用问法">
@@ -142,21 +120,21 @@
       </div>
 
       <!-- 这一行由 planner-plan.js 的 updatePlanTip() 填，会说清「AI 这次能看到几门课」，
-           以及「想改天数直接说」—— 因为天数输入框已经被撤掉了，得让用户知道还能怎么改。 -->
+           以及「想改天数直接说」—— 页面上没有天数输入框，得让用户知道还能怎么改。 -->
       <p class="muted" id="plan-tip" style="margin-top:8px;"></p>
     </div>
   </main>
 
-  <script src="js/config.js?v=20261129b"></script>
-  <script src="js/campus.js?v=20261129b"></script>
-  <script src="js/icons.js?v=20261129b"></script>
-  <script src="js/common.js?v=20261129b"></script>
+  <script src="js/config.js?v=20261130c"></script>
+  <script src="js/campus.js?v=20261130c"></script>
+  <script src="js/icons.js?v=20261130c"></script>
+  <script src="js/common.js?v=20261130c"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
-  <script src="js/planner-core.js?v=20261129b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261130c"></script>
+  <script src="js/planner-core.js?v=20261130c"></script>
   <!-- 开场简报要用天气：引 weather.js 是为了共用那份 5 分钟缓存，不要在页内再写一套取数
 -->
-  <script src="js/weather.js?v=20261129b"></script>
-  <script src="js/planner-plan.js?v=20261129b"></script>
+  <script src="js/weather.js?v=20261130c"></script>
+  <script src="js/planner-plan.js?v=20261130c"></script>
 </body>
 </html>

@@ -974,6 +974,16 @@ def main() -> int:
     check("换的期间发送按钮也锁上（免得两条回复抢位）",
           "sendBtn.disabled = true" in js)
 
+    # 高度与空状态：对话区跟着视口长，空对话不摆一颗点不动的「清空对话」
+    check("★ 对话区上限跟视口走（长对话不挤在 420 的小窗口里）",
+          "max-height: min(56vh, 620px)" in css)
+    check("有对话历史时内容贴底（新消息挨着输入框）",
+          ".chat-box.is-chat::before" in css and 'classList.toggle("is-chat"' in js)
+    check("★ 空对话时「清空对话」不出现",
+          'id="btn-clear"' in html and "function syncClearBtn" in js
+          and "btn.hidden = !chatHistory.length" in js
+          and ".btn[hidden]" in css)
+
     check("失败时能重发，不用重打一遍",
           "再发一次" in js and "retry: true" in js)
 

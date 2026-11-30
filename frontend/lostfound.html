@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>失物招领 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、失物招领、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261129b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261129b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261129b" />
+  <link rel="icon" href="favicon.ico?v=20261130c" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261130c" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261130c" />
   <script>
     (function () {
       try {
@@ -19,7 +19,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261129b" />
+  <link rel="stylesheet" href="css/style.css?v=20261130c" />
 </head>
 <body>
   <!--    失物招领挂在「地图导航」这一组下，作为第三个页签：
@@ -78,6 +78,14 @@
     <!-- 板块一：公告板 -->
     <section id="lf-panel-board" role="tabpanel" aria-labelledby="lf-tab-board" tabindex="0">
       <div class="lf-filters">
+        <div class="lf-search">
+          <span class="lf-search-ico" data-icon="search" data-icon-size="18"
+                aria-hidden="true"></span>
+          <label class="sr-only" for="lf-q">搜索启事</label>
+          <input id="lf-q" type="search" maxlength="32" placeholder="搜标题、描述或地点" autocomplete="off" />
+          <button class="lf-search-x" type="button" id="lf-q-clear"
+                  aria-label="清空搜索" hidden>×</button>
+        </div>
         <div class="lf-filter-btns" role="group" aria-label="按类型筛选">
           <button class="btn ghost sm btn-on" data-kind="" type="button">全部</button>
           <button class="btn ghost sm" data-kind="lost" type="button">寻物</button>
@@ -88,6 +96,10 @@
           <span>含已解决</span>
         </label>
       </div>
+
+      <!-- 搜索时的结果条数：写在列表上方，读屏也播报（搜完不知道有没有结果
+           是最常见的困惑） -->
+      <p class="lf-count" id="lf-count" aria-live="polite" hidden></p>
 
       <!-- tabindex="-1"：详情小窗关闭时如果原卡片已被重渲染掉，
            焦点落到这里（脚本可聚焦，不占 Tab 顺序） -->
@@ -227,13 +239,13 @@
       </div>
     </div>
 
-  <script src="js/config.js?v=20261129b"></script>
+  <script src="js/config.js?v=20261130c"></script>
   <!-- 点位候选与地图页共用同一份数据，不要在这里再抄一遍地名
 -->
-  <script src="js/campus.js?v=20261129b"></script>
-  <script src="js/icons.js?v=20261129b"></script>
-  <script src="js/common.js?v=20261129b"></script>
-  <script type="module" src="js/theme-morph.js?v=20261129b"></script>
-  <script src="js/lostfound.js?v=20261129b"></script>
+  <script src="js/campus.js?v=20261130c"></script>
+  <script src="js/icons.js?v=20261130c"></script>
+  <script src="js/common.js?v=20261130c"></script>
+  <script type="module" src="js/theme-morph.js?v=20261130c"></script>
+  <script src="js/lostfound.js?v=20261130c"></script>
 </body>
 </html>
