@@ -620,8 +620,9 @@ def main() -> int:
 
     _emo_body = _func_body("routers/emotion.py", "async def chat(")
     _close_at = _emo_body.find("db.close()")
-    # 用**实际调用**作锚点：注释里也会出现 search_memory 这个词
-    _model_at = _emo_body.find("await memory.search_memory")
+    # 用**实际调用**作锚点：注释里也会出现 search_memory 这个词。
+    #   外面套了一层 asyncio.wait_for（检索带超时），所以别锁 "await memory." 前缀。
+    _model_at = _emo_body.find("memory.search_memory(")
     check("★ 情绪对话：检索与生成前已归还连接",
           _close_at >= 0 and 0 <= _close_at < _model_at,
           f"close@{_close_at} / search@{_model_at}")
@@ -651,6 +652,12 @@ def main() -> int:
     check("★ 熔断与探路判断都在发请求之前",
           0 <= _down < _http and 0 <= _probe < _http,
           f"down@{_down} probe@{_probe} http@{_http}")
+    # 探路窗口只能管**熔断恢复期**。健康时也拦的话，并发的第二个调用会静默拿到
+    #   空向量 —— 情绪陪伴每轮有检索 + 写记忆两次调用，后一次常落在前一次的
+    #   时间窗里，表现成「记忆一会儿有一会儿没有」。
+    check("★ 探路窗口只在熔断恢复期生效（健康时不拦并发）",
+          "_embed_down_until and now < _embed_probe_until" in _emb,
+          _emb[_emb.find("if now < _embed_down_until"):][:220].replace("\n", " "))
     check("★ 成功一次就清零（不等冷却结束）", "_embed_down_until = 0.0" in _emb)
     check("★ 失败后进入冷却", "time.monotonic() + _EMBED_BACKOFF" in _emb)
     _main = _fn("services/glm.py", "async def glm_embed")

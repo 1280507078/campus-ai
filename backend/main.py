@@ -135,6 +135,45 @@ async def _warm_docs() -> None:
         print(f"[文档问答] 预热失败，其他功能不受影响：{type(e).__name__}: {e}")
 
 
+async def _warm_tts() -> None:
+    """启动自检：把 63MB 的语音模型提前读进内存。
+
+    不预热会怎样：第一个点话筒的人要多等整整 1 秒（实测模型加载 1027ms，
+    之后同一句话 23ms）。这一秒正好落在「刚说完话、等它开口」的位置，
+    听着就是卡住了。
+
+    为什么走后台、不用 await：加载是纯 CPU 的同步操作，await 它等于把启动
+    推迟 1 秒，健康检查会先撞上超时。放后台先能服务，模型读完自然就好了。
+    """
+    try:
+        from services import tts
+        msg = await asyncio.to_thread(tts.warmup)
+        print("[语音朗读] " + msg)
+    except Exception as e:                      # noqa: BLE001 —— 可选功能不能拖垮启动
+        print(f"[语音朗读] 预热失败，其他功能不受影响：{type(e).__name__}: {e}")
+
+
+async def _warm_memory() -> None:
+    """启动自检：把情绪记忆的集合先准备好。
+
+    为什么要有这一步：`_ensure_collection` 首次要 4~5 秒（查集合、缺索引还得
+    补建），而情绪页只给检索 1.5 秒（`MEMORY_TIMEOUT`，见 routers/emotion.py）。
+    冷启动的头几轮因此每轮都超时 —— 用户看到的是「它完全不记得我上一句说过
+    什么」，日志里只有一句「检索超过 1.5s」，看起来像网络问题。
+
+    放到启动阶段跑掉，用户开口时集合已经就绪（之后这一步是内存判断，0 秒）。
+    """
+    try:
+        from config import settings
+        from services import qdrant as Q
+        if not Q.is_configured():
+            return
+        ok = await Q._ensure_collection_async(settings.EMBED_DIM)
+        print("[情绪记忆] " + ("记忆集合就绪" if ok else "记忆集合不可用（对话不受影响）"))
+    except Exception as e:                      # noqa: BLE001 —— 可选功能不能拖垮启动
+        print(f"[情绪记忆] 预热失败，其他功能不受影响：{type(e).__name__}: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """启动时建表并写入 6:00-23:00 时间槽，避免首次请求报 no such table。"""
@@ -181,6 +220,14 @@ async def lifespan(app: FastAPI):
     # 「Task exception was never retrieved」刷满日志。
     _BG_TASKS.add(_docs_task)
     _docs_task.add_done_callback(_BG_TASKS.discard)
+
+    _tts_task = asyncio.create_task(_warm_tts())
+    _BG_TASKS.add(_tts_task)
+    _tts_task.add_done_callback(_BG_TASKS.discard)
+
+    _mem_task = asyncio.create_task(_warm_memory())
+    _BG_TASKS.add(_mem_task)
+    _mem_task.add_done_callback(_BG_TASKS.discard)
     yield
 
 
@@ -333,8 +380,8 @@ def ping():
     静态文件服务器没有 /api/ping，仍能区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
-    新旧代码从外部**看不出区别**：用户反馈「表格还是不能识别」时，
-    仅凭界面无法判断后端是否支持「宽容节次」「周次」这些特性。
+    新旧代码从外部**看不出区别**：仅凭界面无法判断后端是否支持
+    「宽容节次」「周次」这些特性。
     请求一次 /api/ping 即可看到后端实际支持的能力，不需要靠猜。
     """
     return {

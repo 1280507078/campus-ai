@@ -195,7 +195,7 @@ def _ensure_secret_key() -> None:
                           f"SECRET_KEY={new_key}", text, count=1, flags=re.M)
         else:
             tail = "" if text.endswith("\n") or not text else "\n"
-            text = text + tail + "\n# 自动生成（2026-11-20）：默认值等于公开密钥，必须换掉\n" \
+            text = text + tail + "\n# 自动生成的密钥：默认值等于仓库里的公开值，必须换掉\n" \
                                 f"SECRET_KEY={new_key}\n"
         env_path.write_text(text, encoding="utf-8")
         # 多进程同时首启时，后写的那把才是文件里的最终值 —— 读回来用它，

@@ -56,6 +56,9 @@
 
   let busy = false;
   let started = false;
+  /* 这一轮用户问的原话。没有地图的页面上要把它原样带去 nav.html?q=…，
+     所以不能只在 ask 的局部变量里待着。 */
+  let curQ = "";
   /* 轮次只用来判断「第二个」指的是不是刚才那张清单：隔了两三轮还来接，
      接到的就不是用户心里的那个了。 */
   let turn = 0;
@@ -214,9 +217,13 @@
     } catch (e) { /* 不支持就只剩文字，不影响对话 */ }
   }
 
-  function showTip(text) {
+  function showTip(text, quiet) {
     if (!tip) return;
     tip.hidden = false;
+    /* 识别中的文字每几十毫秒刷一次。这条带了 aria-live，读屏会把每一版都念 ——
+       那几秒里用户听到的是一串不断被打断的半句话，比不播报还乱。
+       中间态（quiet）临时关掉播报，只留「在听 / 在说 / 没听清」这类真正的状态变化。 */
+    tip.setAttribute("aria-live", quiet ? "off" : "polite");
     tipText.textContent = text;
     keepBottom();       // 状态条占掉一行，最后一条别被挤到折线以下
   }
@@ -349,10 +356,32 @@
 
   /* 朗读走两条路：先问后端要 wav（音色固定，不受用户机器装没装语音包影响），
      拿不到就回落 speechSynthesis。
-     一次拿不到就整页不再试 —— 否则每条回答都要先白等一个来回。 */
+     降级不是一次性的：沙箱刚唤醒时第一个请求常常要等模型加载，超时一次
+     就整页改用拼接音，等于让用户整个会话都在听「慧慧」。连错两次才认输，
+     一分钟后再放一次试探。 */
   let serverVoice = true;
+  let serverVoiceFails = 0;
+  let serverVoiceRetryAt = 0;
+  const SERVER_VOICE_COOL = 60000;
   let audioEl = null;
   let audioCtl = null;          // 正在取音频的 AbortController
+
+  /* 回到「试后端」状态。冷却期内不动，避免每条回答都先白等一次超时。 */
+  function maybeRetryServerVoice() {
+    if (serverVoice || !serverVoiceRetryAt) return;
+    if (Date.now() < serverVoiceRetryAt) return;
+    serverVoice = true;
+    serverVoiceFails = 0;
+    serverVoiceRetryAt = 0;
+  }
+
+  function noteServerVoiceFail() {
+    serverVoiceFails += 1;
+    if (serverVoiceFails >= 2) {
+      serverVoice = false;
+      serverVoiceRetryAt = Date.now() + SERVER_VOICE_COOL;
+    }
+  }
 
   function releaseAudio() {
     if (audioCtl) {
@@ -379,9 +408,10 @@
     const base = await resolveApiBase();
     const ctl = new AbortController();
     audioCtl = ctl;
-    // 后端就在本机/内网，正常 0.2 秒；4 秒还没回来说明这台机器没有语音能力，
-    //   再等下去只会让人对着空气站着。
-    const timer = setTimeout(function () { try { ctl.abort(); } catch (e) { /* 已结束 */ } }, 4000);
+    /* 合成本身 0.05 秒，等的是「后端在不在」：沙箱被回收后叫醒要几秒，
+       这段时间里模型也正在加载。给 5 秒，比 4 秒多留一次冷启动的余地 ——
+       但再久就没意义了，人站在路上不会对着手机等六秒。 */
+    const timer = setTimeout(function () { try { ctl.abort(); } catch (e) { /* 已结束 */ } }, 5000);
     try {
       const res = await fetch(base + "/tts/speak", {
         method: "POST",
@@ -442,11 +472,25 @@
     return out;
   }
 
+  /* 第一片只放一句话，剩下的再按 200 字合并。
+     合成时间跟字数走：200 字要 0.6 秒，第一句 20 字只要 50 毫秒。
+     人最没耐心的位置是「刚说完、等它开口」那段，所以宁可多切一刀，
+     让第一个字尽早出来 —— 后面的句子在第一句播放的空档里慢慢合成。 */
+  function planPieces(text) {
+    const m = text.match(/^[\s\S]*?[。！？；]/);
+    if (!m) return splitLong(text);
+    const out = splitLong(m[0]);
+    const rest = text.slice(m[0].length);
+    if (rest) {
+      chunkText(rest, 200).forEach(function (p) {
+        splitLong(p).forEach(function (x) { out.push(x); });
+      });
+    }
+    return out;
+  }
+
   function speakServer(text, token, chain) {
-    const pieces = [];
-    chunkText(text, 200).forEach(function (p) {
-      splitLong(p).forEach(function (x) { pieces.push(x); });
-    });
+    const pieces = planPieces(text);
     let i = 0;
     /* 预取的那一句随时可能被作废（换一条朗读、点停止、关面板都会 abort）。
        拒绝要就地吃掉：否则浏览器把它记成「未处理的 Promise 拒绝」，
@@ -466,7 +510,8 @@
 
     function fallback() {
       if (token !== speakToken) return;
-      serverVoice = false;          // 本页不再试后端，直接用人声
+      /* 这一句先用本机音色念出来，别让人干等；后端还试不试由失败次数决定 */
+      noteServerVoiceFail();
       releaseAudio();
       speakLocal(text, token, chain);
     }
@@ -527,20 +572,28 @@
   }
 
   function speak(raw, opt) {
-    if (!voiceOn) return;
-    if (!serverVoice && !canTTS) return;       // 两条路都不通，只剩文字
+    const chain = !!(opt && opt.chain);
+    /* 「接着听」和「出不出声」是两件事。用户说过「别念了」之后 voiceOn 是关的，
+       但对话还得能一句接一句地问下去 —— 在这里直接 return 的话，麦克风就再也
+       不自己亮了，人对着屏幕等半天，以为语音坏了。所以先给这一轮收尾，
+       静音只影响有没有声音。 */
     const text = speakable(raw);
-    if (!text) return;
-
+    let silent = !voiceOn;
+    if (muteNext) silent = true;    // 「别念了」那条命令的回复，只上屏
+    muteNext = false;               // 只静这一条，下一句照常念
+    maybeRetryServerVoice();        // 冷却期过了就再试一次后端音色
     stopSpeak();
     const token = ++speakToken;
+    if (silent || (!serverVoice && !canTTS) || !text) {
+      finishSpeak(token, chain);
+      return;
+    }
 
     setState("is-speaking", true);
     showTip("在说…（点一下停）");
     keepBottom();          // 状态条占掉一行，最后的候选别被挤出去
     if (tip) tip.classList.add("is-stop");
 
-    const chain = !!(opt && opt.chain);
     if (serverVoice) speakServer(text, token, chain);
     else speakLocal(text, token, chain);
   }
@@ -625,13 +678,17 @@
       return (a + b).trim();
     };
 
-    /* 有识别结果、且静了 2 秒 → 主动收尾，让 onend 把这句话发出去。 */
+    /* 有识别结果、且静下来 → 主动收尾，让 onend 把这句话发出去。
+       停多久分两档：已经拿到定稿说明这一句说完了，1.2 秒就够；
+       只有临时结果时引擎还没拿准，多给一点，别把人换气的停顿当成句号 ——
+       「从图书馆……到东区餐厅」被切成两半，前半句会当成一个问题发出去。 */
     function armSettle() {
       clearTimeout(settleTimer);
+      const wait = finalText ? 1200 : 2000;
       settleTimer = setTimeout(function () {
         if (!listening) return;
         if (heard()) stopListen();
-      }, 2000);
+      }, wait);
     }
 
     rec.onresult = function (ev) {
@@ -642,7 +699,7 @@
         if (r.isFinal) finalText += t; else interim += t;
       }
       interimText = interim;
-      showTip("在听… " + heard());
+      showTip("在听… " + heard(), true);   // 中间态不播报，见 showTip
       armSettle();
     };
 
@@ -873,14 +930,21 @@
     const box = document.createElement("div");
     box.className = "y-quick";
     opts.slice(0, 6).forEach(function (o) {
-      const btn = document.createElement("button");
-      btn.type = "button";
+      /* 带 href 的那颗是「换个页面继续」而不是「接着问」：
+         非地图页上它把人送到地图页，并把原话一起带过去。 */
+      const btn = document.createElement(o.href ? "a" : "button");
       btn.className = "y-q";
       btn.textContent = o.label;
-      btn.addEventListener("click", function () {
-        clearOptions();
-        ask(o.say);
-      });
+      if (o.href) {
+        btn.href = o.href;
+        btn.addEventListener("click", clearOptions);
+      } else {
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          clearOptions();
+          ask(o.say);
+        });
+      }
       box.appendChild(btn);
     });
     body.appendChild(box);
@@ -1211,7 +1275,8 @@
     const dEl = document.getElementById("dest");
     const stepsEl = document.getElementById("route-steps");
     if (!oEl || !dEl || !stepsEl || typeof startNav !== "function") {
-      return "地图页还没加载完，等我一下再说一次。";
+      /* 不在地图页：压根没有起点/终点输入框，也不该让人等一个不会加载的地图 */
+      return hasMap() ? "地图页还没加载完，等我一下再说一次。" : mapElsewhere();
     }
 
     /* 起点：显式给了就用；没给就沿用输入框里上一次的**具体点位**。
@@ -2505,8 +2570,8 @@
   function offTopicAnswer(q) {
     for (let i = 0; i < OFF_TOPIC.length; i++) {
       if (OFF_TOPIC[i].re.test(q)) {
-        return "这个我答不了 —— 我在导航页只认路、食堂和天气。"
-          + OFF_TOPIC[i].topic + "这类，去「" + OFF_TOPIC[i].page + "」问更准。";
+        return "这个我在这儿答不了 —— " + OFF_TOPIC[i].topic
+          + "这类，去「" + OFF_TOPIC[i].page + "」看更准。";
       }
     }
     return null;
@@ -2848,21 +2913,30 @@
       { label: "最近的食堂", say: "最近的食堂" },
       { label: "今天天气", say: "今天天气怎么样" }
     ]);
-    /* 用户：「如果问能干什么要你详细的说呢」。
-       原为「我会四件事」一句话带过 —— 听完还是不知道能怎么问。
-       现在按**用户想干的事**分类，每类给一句真能照着说的例子；
-       想再细一点，下一句说「详细点」还有一份更全的（见 SMALL_TALK 里那条）。
-       只列**真做得到**的：课表、成绩、心情这些在别的页面，这里得说清。
+    /* 能干什么按**用户想干的事**分类，每类给一句能照着说的例子：
+       只念一句「我会四件事」，听完还是不知道开口该说什么。
+       想更细的，下一句说「详细点」还有一份更全的（见 SMALL_TALK）。
+       只列**真做得到**的：课表、成绩、心情在别的页面，这里得说清。
 */
-    return "我在导航页能帮你这些："
-      + "① 带路 —— 「从图书馆到东区餐厅」「带我去吃早饭」，路线直接画在图上，还报多少米、几分钟；"
+    /* 没有地图的页面上不能说「路线直接画在图上」—— 图上什么也不会出现，
+       人会觉得点了没反应。这一页能给的是「带你去地图页，路线那边画好」。 */
+    const routeLine = hasMap()
+      ? "① 带路 —— 「从图书馆到东区餐厅」「带我去吃早饭」，路线直接画在图上，还报多少米、几分钟；"
+      : "① 带路 —— 说「从图书馆到东区餐厅」，我把你送去地图页，路线、多少米、几分钟都在那边给；";
+    return (hasMap()
+      ? "我在导航页能帮你这些："
+      : "我在这一页能帮你这些 —— 画路线得回地图页，我会把你带过去：")
+      + routeLine
       + "② 找地方 —— 「游泳馆在哪」「最近的操场」「图书馆和游泳馆哪个近」；"
       + "③ 路上 —— 「还有多久到」「走反了」「现在往哪走」；"
       + "④ 吃 —— 「食堂随便推荐一家」「食堂有什么好吃的」；"
       + "⑤ 天气和位置 —— 「今天天气怎么样」「我在哪」；"
-      + "⑥ 手指一下也行 —— 在地图上点个位置，我就从那儿帮你算路"
-      + "（不用站在那儿，也不用先定位）。"
-      + "想听更细的就说「详细点」；下面也可以直接点一个试试。";
+      + (hasMap() ? "⑥ 手指一下也行 —— 在地图上点个位置，我就从那儿帮你算路"
+        + "（不用站在那儿，也不用先定位）。" : "")
+      + "想听更细的就说「详细点」；下面也可以直接点一个试试。"
+      /* 没有地图的页面上，①②③ 要先回地图页才能办 —— 提前说一句，
+         不然人点完发现被带走，会觉得是答错了。 */
+      + (hasMap() ? "" : "（路线、找地方这些要点开地图页，说「去地图」我就带你过去。）");
   }
 
   const SMALL_TALK = [
@@ -2919,7 +2993,7 @@
       r: () => { setRate(0.86); return "好，我说慢点。"; } },
     { re: /^(?:(?:你)?说快(?:一)?(?:点|点儿|些)|快(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
       r: () => { setRate(1.12); return "好，我快一点。"; } },
-    /* 恢复到跟音色走的那档：有人试过慢速之后想回原来的，不能只能靠刷新 */
+    /* 恢复到跟音色走的那档：试过慢速之后想回去，不能只能靠刷新 */
     { re: /^(?:恢复|回到)?(?:原来|默认)(?:的)?(?:语速|速度)[。！!~～\s]*$/,
       r: () => { setRate(0); return "好，用原来的速度。"; } },
     { re: /晚安|睡了|先这样|再见|拜拜|bye/i,
@@ -2930,11 +3004,11 @@
     /* 「你会什么」：比自系统介绍有用 —— 顺便把四个入口做成胶囊
        人不用想「能问什么」。
 */
-    /* 这条正则原为一串**整句枚举**，于是最常说的「你能干什么」「你能帮我做什么」
-       一条都不认（枚举里只有「能干什么」「你会什么」），直接掉兜底：
-       「这个我接不住 —— 我在导航页只认路、食堂和今天的天气」。
-       问能力却收到"接不住"，比答得简略难看得多。现在按**结构**匹配：
-       [用户] + 能/会/可以 + [帮系统] + 做/干 + 什么/什么，以及「有什么功能 / 能力 / 用处」。
+    /* 问能力按**结构**匹配，不按整句枚举：枚举只认「能干什么」「你会什么」，
+       最常说的「你能干什么」「你能帮我做什么」一条都不中，直接掉兜底 ——
+       问能力却收到「这句我没听明白」，比答得简略难看得多。
+       认的是：[用户] + 能/会/可以 + [帮系统] + 做/干 + 什么/什么，
+       以及「有什么功能 / 能力 / 用处」。
 */
     { re: /^(?:请问)?(?:你|您)?(?:都|到底|究竟)?(?:能|会|可以)(?:帮我|给我|为我)?(?:做|干|做点|干点|做些|干些)?(?:什么|啥|哪些事|些什么|点啥|点儿啥)?(?:呢|呀|啊|吗)?[？?！!。~～\s]*$/i,
       r: () => capabilityAnswer() },
@@ -2962,7 +3036,7 @@
           + "课表、成绩、心情这些不归我管 —— 在对应的页面里，别在这儿问，我怕答错。";
       } },
     { re: /你是谁|你叫什么|你是什么|介绍一下你自己|你是干什么的/,
-      r: () => "我是小Y，住在导航页里。只认得校内的路、几处食堂和今天的天气，别的不敢乱说。" },
+      r: () => "我是小Y，跟着你走 —— 地图页画路线，别的页面能帮你看这一页的事、替你按几下。" },
     { re: /你真(厉害|棒|聪明)|不错啊|厉害了/,
       r: () => "过奖了。认路这活儿，我尽量不含糊。" },
     { re: /(我)?迷路|找不到(路|地方)|不知道在哪/,
@@ -3013,11 +3087,17 @@
 
   /* 兜底 = 「没听明白」这一种。口径要和学业规划一致（refusals.UNRECOGNIZED）：
      先说没听懂、不猜，再说清认什么，最后给一句能照着说的例子。
-     原为「这个我接不住」—— 那是在说自己不行，不是在帮用户想下一句。
+     「这个我接不住」那种说法是在承认自己不行，不是帮用户想下一句。
 */
-  const FALLBACK = "这句我没听明白，就不猜了 —— 在导航页我只认路、食堂和今天的天气。"
-    + "要说去哪儿，说一句「从图书馆到东区餐厅」这样的，我直接把路线画在图上；"
-    + "问「食堂随便推荐一家」「今天天气怎么样」也行。";
+  /* 兜底要按「你正站在哪一页」说话：在待办页说「我只认路」，
+     人只会觉得它不知道自己在哪。 */
+  function fallbackText() {
+    const pg = pageOf();
+    return "这句我没听明白，就不猜了 —— 在" + (PAGE_NAME[pg] || "这一页")
+      + "我能帮的是" + (PAGE_CAN[pg] || "换到别的页、看天气")
+      + "。要问路就说一句「从图书馆到东区餐厅」这样的；"
+      + "问「今天天气怎么样」也行。";
+  }
 
   /* 兜底也得给下一步。它是一堵墙时：答不上来，屏幕上什么都没有，只能自己想。
      有路线时给这条路的三个追问，没路线时给三个最常用的入口。
@@ -3036,7 +3116,7 @@
         { label: "今天天气", say: "今天天气怎么样" }
       ]);
     }
-    return FALLBACK;
+    return fallbackText();
   }
 
   /* 顺序有讲究：
@@ -3051,6 +3131,284 @@
        ⑦ 才轮到拒答
        ⑧ 都不沾边 → 兜底，也是拒答，不送模型。
 */
+  /* 这一页有没有能用的地图实例。
+     小Y 现在挂在每一页上，但只有地图页有 map —— 其余页面答路线会答成
+     「地图页还没加载完」，听起来像在等一个永远不会来的东西。 */
+  function hasMap() {
+    return typeof map !== "undefined" && !!map
+      && typeof map.setZoomAndCenter === "function";
+  }
+
+  /* 需要地图才答得准的问法。没地图时一律带去地图页，不硬猜、不装作查过。 */
+  const MAP_ASK = /怎么走|怎么去|怎么到|咋走|咋去|带我去|带我过去|导航|路线|线路|多远|走多久|几分钟能到|我在哪|这是哪|定位|在哪|哪里有|哪儿有|哪有|位置|地图|缩放|放大|缩小/;
+
+  function mapElsewhere() {
+    const q = curQ || "";
+    pendingOptions = [{
+      label: "去地图上问这句",
+      href: "nav.html?q=" + encodeURIComponent(q),
+    }];
+    return "这句得对着地图说 —— 这一页没有地图，我画不出路线。"
+      + "点下面那颗按钮，我把你这句话原样带过去。";
+  }
+
+  /* ============ 页面技能：知道自己在哪一页，能替用户办这一页的事 ============
+     小Y 现在挂在每一页上。地图页那套是画路线；别的页面没有地图，但每个页面
+     都有自己的按钮和函数 —— 这一层把它们接进来，让「加一条待办」
+     「我要发布寻物」当场办掉，而不是回一句「我只认路」。
+
+     只调页面**自己的**入口：页面怎么校验、怎么提示，就还怎么来。
+     这里不自己拼请求，也不替页面改状态 —— 出了错还是页面自己那套说法。
+  */
+  const PAGE_NAME = {
+    home: "主页", plan: "学业规划", timetable: "时间表", reminder: "日程提醒",
+    todo: "待办", mood: "心情日历", emotion: "情绪陪伴", quiz: "情绪测评",
+    lostfound: "失物招领", canteen: "食堂", account: "我的",
+    feedback: "反馈", map: "地图",
+  };
+
+  /* 每页「小Y 真的能做到」的那几件事。兜底句直接读这张表 ——
+     原来所有页面都念同一句「指路、看天气、换页面」，在待办页问一句
+     得到的是地图页的能力清单，等于答另一页的问题。 */
+  const PAGE_CAN = {
+    home: "看今天有几节课、有哪些待办，换到别的页",
+    plan: "把目标说清楚让我排计划、清空对话重来",
+    timetable: "看整周课表、点格子改课、复制到下一周",
+    reminder: "看哪天有什么要做、把做完的勾掉",
+    todo: "加一条待办、数还有几条没做完",
+    mood: "看某一天的记录、补两句当天的事",
+    emotion: "陪你聊，或者带你去测评",
+    quiz: "带你去情绪测评、说说结果怎么看",
+    lostfound: "发布寻物 / 拾物、切到公告板",
+    canteen: "按窗口看今天有什么、看营业时间",
+    account: "改昵称、密码、邮箱、换主题",
+    feedback: "把光标放进反馈框",
+    map: "画路线、找地方、看天气",
+  };
+
+  const PAGE_HELP = {
+    home: "这一页是主页：上面是今天还剩哪些课，下面是四个入口。想去别的页，说一句「去待办」就行。",
+    plan: "这一页是学业规划：把目标说清楚（比如「期末数据结构冲 90 分」），我查完课表和空档就给你排。上面三个页签是时间表、待办、日程提醒。",
+    timetable: "这一页是时间表：点格子改课，整周的课可以一次复制到下一周。",
+    reminder: "这一页是日程提醒：按天列着要做的事，做完勾掉。",
+    todo: "这一页是待办：上面一行加一条，下面按「今天 / 本周 / 以后」分组。说「加一条待办 明天交实验报告」，我直接替你加。",
+    mood: "这一页是心情日历：点某一天看当天的记录，下面能再补两句。",
+    emotion: "这一页是情绪陪伴：想说什么直接说，我不打分，也不劝你「想开点」。",
+    quiz: "这一页是情绪测评：按最近两周的真实感受选，没有标准答案。",
+    lostfound: "这一页是失物招领：公告板上是别人发的，切到「发布」能发自己的。说「我要发布寻物」我把表单打开。",
+    canteen: "这一页是食堂：按窗口看今天有什么，点开能看窗口和营业时间。",
+    account: "这一页是我的：昵称、密码、邮箱、语音方式、主题都在这儿。说「改昵称」「换夜间模式」，我直接替你打开。",
+    feedback: "这一页是反馈：写清楚遇到什么，管理员会看到。",
+    map: "这一页是地图：说「从图书馆到东区餐厅」，我把路线画在图上，还报多少米、几分钟。",
+  };
+
+  function pageOf() {
+    const m = /([a-z0-9-]+)\.html$/.exec(location.pathname);
+    const f = m ? m[1] : "index";
+    const map = {
+      index: "home", plan: "plan", planner: "timetable", reminder: "reminder",
+      todo: "todo", "emotion-trend": "mood", "emotion-chat": "emotion",
+      "emotion-quiz": "quiz", "emotion-result": "quiz", lostfound: "lostfound",
+      canteen: "canteen", account: "account", feedback: "feedback", nav: "map",
+    };
+    return map[f] || "home";
+  }
+
+  /* 调页面自己的顶层函数。这些脚本都是普通 script，顶层 function 就挂在 window 上；
+     找不到（页面改过名、脚本没加载）就返回 false，让上层回一句实话。 */
+  function pageCall(name) {
+    const fn = window[name];
+    if (typeof fn !== "function") return false;
+    try {
+      fn.apply(null, Array.prototype.slice.call(arguments, 1));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 「加一条待办 明天交实验报告」→ 标题 + 日期。
+     日期只认「今天/明天/后天/大后天」：绝对日期（12 月 3 日）交给待办页
+     自己的日期框，在这儿猜错一天比不猜更麻烦。 */
+  function parseTodoText(q) {
+    const s0 = String(q || "").trim();
+    if (!/^(帮我|请|麻烦你?|我想|我要)?\s*(加|添加|添|记|新增)(一?条|一个)?\s*待办/.test(s0)
+      && !/^提醒我/.test(s0)) return null;
+    let s = s0.replace(/^(帮我|请|麻烦你?|我想|我要)?\s*(加|添加|添|记|新增)(一?条|一个)?\s*待办[：:，,\s]*/, "");
+    s = s.replace(/^提醒我[：:，,\s]*/, "");
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    const pad = (n) => (n < 10 ? "0" + n : String(n));
+    const iso = (x) => x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate());
+    const shift = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); return iso(x); };
+    let due = "";
+    if (/大后天/.test(s)) { due = shift(3); s = s.replace("大后天", ""); }
+    else if (/后天/.test(s)) { due = shift(2); s = s.replace("后天", ""); }
+    else if (/明天|明日/.test(s)) { due = shift(1); s = s.replace(/明天|明日/, ""); }
+    else if (/今天|今日/.test(s)) { due = shift(0); s = s.replace(/今天|今日/, ""); }
+    s = s.replace(/^[\s，,。.、:：]+/, "").trim();
+    if (s.length < 2) return null;
+    return { title: s.slice(0, 60), due: due };
+  }
+
+  const PAGE_ACTS = {
+    account: [
+      /* 「我换过密码吗」是在问，不是在改 —— 落到下面的 /密码/ 规则会直接
+         弹出改密码窗口，像被按了什么键。 */
+      { re: /换过?密码|密码.{0,4}(改|换)过|密码是什么/, run: () => {
+        return "密码只存加密后的，我读不出来，也不知道你上次什么时候改的 —— 想换就说「改密码」。";
+      } },
+      { re: /昵称|改个?名字/, run: () => pageCall("openNick") ? "昵称的窗口打开了，改完点保存。" : null },
+      { re: /改密码|换密码|修改密码|重设密码|忘记密码|密码忘了/, run: () => pageCall("openPassword") ? "改密码的窗口打开了，按提示填两次。" : null },
+      { re: /邮箱/, run: () => pageCall("openEmail") ? "邮箱设置打开了。" : null },
+      { re: /夜间|深色|黑暗模式/, run: () => pageCall("setTheme", "dark") ? "换成夜间模式了。" : null },
+      { re: /护眼/, run: () => pageCall("setTheme", "eye") ? "换成护眼配色了。" : null },
+      { re: /浅色|白天模式|亮色/, run: () => pageCall("setTheme", "light") ? "换回浅色了。" : null },
+      { re: /跟随系统/, run: () => pageCall("setTheme", "auto") ? "改成跟随系统了。" : null },
+    ],
+    lostfound: [
+      /* 先分清「问」还是「发」：「有没有人捡到伞」是在打听。以前「捡到」
+         直接命中发布规则，把用户推进表单、类型还选成拾获 ——
+         他手上的东西没丢，倒是替别人发了一条启事。 */
+      { re: /有没有|有人.{0,3}(捡|拾)|谁(捡|拾)|找到没/, run: () => {
+        const q = document.getElementById("lf-q");
+        if (q) q.focus();
+        return "在上面的搜索框里查最快 —— 打「伞」「耳机」这样的词，公告板里审核过的都会列出来。";
+      } },
+      { re: /(发布|发一条|发个|我要发|帮我发).{0,8}(寻物|丢)|我.{0,4}丢了|我东西(丢|没)/, run: () => {
+        if (!pageCall("setTab", "post")) return null;
+        const r = document.getElementById("lf-kind-lost");
+        if (r) r.checked = true;
+        return "发布寻物的表单开了：写清丢的是什么、在哪儿丢的，提交后我等管理员审。";
+      } },
+      { re: /(发布|发一条|发个|我要发|帮我发).{0,8}(拾物|捡)|我捡到/, run: () => {
+        if (!pageCall("setTab", "post")) return null;
+        const r = document.getElementById("lf-kind-found");
+        if (r) r.checked = true;
+        return "发布拾物的表单开了：写清捡到什么、在哪儿捡的，失主看到会来认领。";
+      } },
+      { re: /公告板|别人.{0,3}发|有哪些/, run: () => pageCall("setTab", "board") ? "切到公告板了。" : null },
+    ],
+    todo: [
+      { re: /几条|多少条/, run: () => {
+        const box = document.getElementById("todo-list");
+        if (!box) return null;
+        const all = box.querySelectorAll(".todo-item");
+        if (!all.length) {
+          return "这一列表现在是空的 —— 说「加一条待办 明天交实验报告」，我替你加。";
+        }
+        const done = box.querySelectorAll(".todo-item.is-done").length;
+        return "现在列表里 " + all.length + " 条，其中 " + done + " 条已经勾掉了。";
+      } },
+      { re: /^(帮我|请|麻烦)?\s*(加|添加|添|记|新增)|^提醒我|待办.{0,4}(加|添加|记)/, run: async (q) => {
+        const t = parseTodoText(q);
+        if (!t) {
+          return /^(加|添加|添|记|新增)/.test(q)
+            ? "想加什么？说「加一条待办 明天交实验报告」这样的。" : null;
+        }
+        if (typeof window.addTodo !== "function") return null;
+        await window.addTodo(t.title, t.due, "");
+        return "加好了：「" + t.title + "」" + (t.due ? "，截止 " + t.due : "，没定日期") + "。";
+      } },
+    ],
+    emotion: [
+      /* 「我最近很累」在这一页不是问路、也不是考它认不认识这个词 ——
+         人是站在情绪陪伴页上，犹豫要不要开口。以前这句会落到兜底
+         （「这句我没听明白」），等于把刚鼓起的一点劲推回去。 */
+      { re: /累|难受|焦虑|难过|想哭|压力|失眠|委屈|崩溃|烦躁/, run: () => {
+        const el = document.getElementById("msg");
+        if (el) el.focus();
+        return "这一页就是聊这个的 —— 直接说就行，不用先想好怎么讲。";
+      } },
+      { re: /清空(对话|聊天|记录)|从头开始(聊|说)/, run: () => pageCall("clearChat") ? "对话清空了。想说什么，重新开始就行。" : null },
+      { re: /测评/, run: () => {
+        setTimeout(function () { location.href = "emotion-quiz.html"; }, 420);
+        return "好，去情绪测评 —— 按最近两周的真实感受选就行。";
+      } },
+    ],
+    canteen: [
+      /* 这一页本身就是食堂，「食堂有什么好吃的」是关于当前页的问题。
+         以前会落到 notMappedAnswer，答「「食堂」这类点图上没有」——
+         人站在食堂页，被告知食堂不在图上。 */
+      { re: /食堂|窗口|营业|好吃|吃啥|吃什么|推荐|几点(关|开)/, run: () => {
+        return "这页按窗口列着今天有什么 —— 点一个能看窗口位置和营业时间。"
+          + "想知道怎么走，说「食堂怎么走」，我带你去地图上画。";
+      } },
+    ],
+    plan: [
+      { re: /清空(对话|聊天|记录)|重新开始(聊|说)/, run: () => pageCall("clearPlanChat") ? "计划对话清空了，重新说一遍目标就行。" : null },
+    ],
+    feedback: [
+      { re: /反馈|意见|建议|说说|吐槽/, run: () => {
+        const el = document.getElementById("fb-content");
+        if (!el) return null;
+        el.focus();
+        return "光标放进反馈框了，写完点提交就发出去。";
+      } },
+    ],
+  };
+
+  /* 跨页跳转。只认「去 / 打开 / 回」开头的话 —— 「食堂有什么」不是要走，
+     是要问，别把人从这一页拽走。 */
+  const GO_PAGES = [
+    { re: /待办/, href: "todo.html", name: "待办" },
+    { re: /学业规划|规划页/, href: "plan.html", name: "学业规划" },
+    { re: /时间表|课表页/, href: "planner.html", name: "时间表" },
+    { re: /日程提醒|提醒页/, href: "reminder.html", name: "日程提醒" },
+    { re: /心情日历|心情记录/, href: "emotion-trend.html", name: "心情日历" },
+    { re: /情绪陪伴|情绪页/, href: "emotion-chat.html", name: "情绪陪伴" },
+    { re: /情绪测评|测评/, href: "emotion-quiz.html", name: "情绪测评" },
+    { re: /失物招领|失物/, href: "lostfound.html", name: "失物招领" },
+    { re: /食堂/, href: "canteen.html", name: "食堂" },
+    { re: /我的|账号|账户/, href: "account.html", name: "我的" },
+    { re: /反馈|意见|建议/, href: "feedback.html", name: "反馈" },
+    { re: /地图|导航页/, href: "nav.html", name: "地图" },
+    { re: /主页|首页/, href: "index.html", name: "主页" },
+  ];
+
+  function goPageAnswer(q) {
+    if (!/^(去|到|打开|回到|返回|我要去|我想去|带我去|看看|看下|进)/.test(q)) return null;
+    for (let i = 0; i < GO_PAGES.length; i++) {
+      const g = GO_PAGES[i];
+      if (!g.re.test(q)) continue;
+      const here = (location.pathname.split("/").pop() || "").toLowerCase();
+      if (here === g.href) return "你就在" + g.name + "这一页。";
+      setTimeout(function () { location.href = g.href; }, 420);
+      return "好，去" + g.name + "。";
+    }
+    return null;
+  }
+
+  /* 返回 null = 这一页接不住，交回下面那几支常规问答 */
+  async function pageSkill(q) {
+    const pg = pageOf();
+
+    /* ① 「这一页能干什么」：先说清这页是干什么的 */
+    if (/(这|本)(一)?页|这个页面|当前页/.test(q)
+      && /(能|可以|怎么|干什么|做什么|干嘛|用|玩)/.test(q)) {
+      return PAGE_HELP[pg] || PAGE_HELP.home;
+    }
+
+    /* ② 这一页自己的操作 */
+    const acts = PAGE_ACTS[pg] || [];
+    for (let i = 0; i < acts.length; i++) {
+      if (!acts[i].re.test(q)) continue;
+      try {
+        const msg = await acts[i].run(q);
+        if (msg) return msg;
+      } catch (e) {
+        return "这一步没办成 —— 你手动点一下试试，我这边看不到它为什么失败。";
+      }
+    }
+
+    /* ③ 换一页继续。地图页有自己的「去某处」技能（画路线），不跟它抢。 */
+    if (!hasMap()) {
+      const go = goPageAnswer(q);
+      if (go) return go;
+    }
+    return null;
+  }
+
   async function answerLocally(rawQ) {
     /* 「第二个 / 最后一家」在解析前展开成上一轮那句 say。
        气泡里显示的仍是需求原文，只有判断用展开后的句子 —— 和纠错同一个思路。 */
@@ -3059,10 +3417,21 @@
     /* 图上没收录的设施（厕所 / 快递 / 医务室）先接住：
        往后走就会被「附近」那套抢走 —— 「食堂附近有厕所吗」会答成
        「最近的食堂是…」，等于答了另一个问题。 */
+    /* 先看是不是在说「这一页」的事：『去待办』『我要发布寻物』都会被
+       下面那支当成图上没收录的地名，那句话本身没错，但答的不是一件事。 */
+    const here0 = await pageSkill(q);
+    if (here0) return here0;
     const nm = notMappedAnswer(q);
     if (nm) return nm;
+    /* 没有地图的页面上，路线/位置类问题在往下走之前先接住。
+       排在 notMappedAnswer 之后：「厕所在哪」那种「图上根本没有」的回答
+       比「去地图问」更有用，得让它先说完。 */
+    if (!hasMap() && MAP_ASK.test(q)) return mapElsewhere();
     const nav = await runMapSkill(q);
     if (nav) return nav;
+    /* 没有地图的页面上，「去东区餐厅」这种没点名的地点问题，
+       与其猜一个不认识的地名，不如带到地图页去说。 */
+    if (!hasMap() && /^(去|到|带我)/.test(q)) return mapElsewhere();
     const talk = smallTalk(q);
     if (talk) return talk;
     const food = await foodAnswer(q);
@@ -3086,6 +3455,7 @@
 
   async function ask(rawText) {
     const q = String(rawText || "").trim();
+    curQ = q;
     /* 这一轮是不是「用嘴问的」在这里取走：读晚了会被下一轮的问法串味，
        读早了（识别还没收尾）又拿不到。 */
     const byVoice = pendingVoiceAsk;
@@ -3116,8 +3486,11 @@
     try {
       reply = await answerLocally(q);
     } catch (e) {
-      reply = "刚才那句话没处理过来（不是你没说清）。"
-        + "再说一次，或者点下面的常用入口。";
+      /* 没有地图的页面上，抛错的多半是「要地图才答得了」的那几支
+         （读点位、算距离）。与其说「没处理过来」，不如直接把人送去地图页。 */
+      reply = hasMap()
+        ? "刚才那句话没处理过来（不是你没说清）。再说一次，或者点下面的常用入口。"
+        : mapElsewhere();
     }
 
     /* 本地回答是毫秒级的。直接替换会让「正在想」三点一闪而过，
@@ -3135,13 +3508,11 @@
     /* 没听清想再听一遍：按钮挂在刚这条回答上，不用把问题重问一遍 */
     lastReply = reply;
     addReplay(wait, reply);
-    if (muteNext) {
-      muteNext = false;       // 只静这一条，下一句照常念
-    } else {
-      /* 用嘴问的接回听：麦克风自己亮起来是有代价的（会录到环境音），
-         所以只有这一种问法续，打字问完就停在那儿。 */
-      try { speak(reply, { chain: byVoice }); } catch (e) { /* 静默降级成只看文字 */ }
-    }
+    /* 用嘴问的接回听：麦克风自己亮起来是有代价的（会录到环境音），
+       所以只有这一种问法续，打字问完就停在那儿。
+       声音和收尾是两件事：哑着的回答也要走这里，否则「别念了」之后
+       连续对话就断了。 */
+    try { speak(reply, { chain: byVoice }); } catch (e) { /* 静默降级成只看文字 */ }
 
     if (body) body.removeAttribute("aria-busy");
     busy = false;
@@ -3164,7 +3535,12 @@
        开场白再教人「点一下话筒」，就是在指一个不存在的东西。 */
     let how = "打字问";
     if (canSTT) how = MODE === "hold" ? "按住话筒说一句" : "点一下话筒说一句";
-    return g + "，我是小Y，管导航页这点事。"
+    if (!hasMap()) {
+      return g + "，我是小Y。你现在在「" + (PAGE_NAME[pageOf()] || "这一页") + "」，"
+        + how + "「这页能干什么」，我把这一页的事说给你听；"
+        + "想换地方就说「去待办」「去地图」；要问怎么走也行，我把你带到地图页去画。";
+    }
+    return g + "，我是小Y。"
       + how + "「从图书馆到东区餐厅」，我直接把路线画在图上；"
       + "食堂有几处、今天什么天气，也能问。课表和心情那些，得去对应页面问。";
   }
@@ -3181,7 +3557,8 @@
     panel.classList.toggle("is-min", !!on);
     if (minBtn) {
       minBtn.setAttribute("aria-expanded", on ? "false" : "true");
-      minBtn.setAttribute("aria-label", on ? "展开对话" : "收起面板看地图");
+      minBtn.setAttribute("aria-label", on ? "展开对话"
+        : (hasMap() ? "收起面板看地图" : "收起面板"));
     }
     if (!on && !window.matchMedia("(pointer: coarse)").matches) {
       setTimeout(function () { input.focus({ preventScroll: true }); }, 140);
@@ -3212,11 +3589,17 @@
     if (!started) {
       started = true;
       push("ai", mdLite(welcomeText()));
-      /* 第一屏给三个例子：人第一次用不知道能问什么，打字和说话都有门槛 */
-      pushOptions([
+      /* 第一屏给三个例子：人第一次用不知道能问什么，打字和说话都有门槛。
+         没有地图的页面上，「去东区餐厅」点下去只会被送到地图页，
+         不如直接给这三颗 —— 它们在这一页当场就有结果。 */
+      pushOptions(hasMap() ? [
         { label: "去东区餐厅", say: "去东区餐厅" },
         { label: "食堂在哪", say: "食堂在哪" },
         { label: "今天天气", say: "今天天气怎么样" }
+      ] : [
+        { label: "这页能干什么", say: "这页能干什么" },
+        { label: "今天天气", say: "今天天气怎么样" },
+        { label: "去地图", say: "去地图" }
       ]);
     }
     /* 手机上不自动聚焦：软键盘一弹，面板上半截会被顶出视口 */
@@ -3341,6 +3724,16 @@
     });
   }
 
+  /* 正在念的时候点这段回答 = 别念了。听到一半想让它停，人的第一反应是
+     点那段文字，不是回上面找那行状态条。只认气泡本身：点候选胶囊、点输入框
+     都不该停 —— 那些是「我要问下一句」，不是「别说了」。 */
+  body.addEventListener("click", function (e) {
+    if (!panel.classList.contains("is-speaking")) return;
+    if (!e.target.closest || !e.target.closest(".y-bubble")) return;
+    stopSpeak();
+    hideTip();
+  });
+
   /* 两种说话方式，由「我的 → 语音对话方式」切换：
        tap —— 点一下开始，再点一下结束（默认，适合连着问几句）
        hold —— 按住说、松开结束（适合一口气说长句）
@@ -3392,6 +3785,16 @@
   /* 离开页面时把还在念的语音掐掉，否则后台会一直读 */
   window.addEventListener("pagehide", function () { stopSpeak(); });
 
+  /* 切到别的标签页、手机按 home：念的停掉，听的收掉。
+     后台念是对着空气说话；后台开着麦克风会一直录环境音，还费电。
+     回前台不自动恢复 —— 人已经不知道刚才念到哪了，重新问一句更清楚。 */
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "hidden") return;
+    stopSpeak();
+    hideTip();
+    abortListen();
+  });
+
   /* 首次进站的一次性招呼：2.4 秒后冒出来，9 秒后自己收。
      不做成必读引导 —— 地图页的主任务是把人送到目的地，这个只是捎带。 */
   (function firstVisit() {
@@ -3400,5 +3803,25 @@
     if (seen) return;
     setTimeout(function () { if (panel.hidden) hello.hidden = false; }, 2400);
     setTimeout(hideHello, 9000);
+  })();
+
+  /* 从别的页面带着问题过来：`nav.html?q=…` 打开面板并直接问。
+     `?y=1` 只是把小Y叫出来，不带问题。
+     等地图就绪再问 —— 地图是异步初始化的，抢在前面问会答成「还没加载完」。 */
+  (function openByUrl() {
+    let params = null;
+    try { params = new URLSearchParams(location.search); } catch (e) { params = null; }
+    if (!params) return;
+    const q = String(params.get("q") || "").trim();
+    const wantY = params.get("y") || "";
+    if (!q && wantY !== "1" && wantY !== "chat") return;
+    if (!fabWrap || fabWrap.hidden) return;      // 用户关过小Y，别硬掀开
+    openPanel();
+    if (!q) return;
+    let tries = 0;
+    (function waitMap() {
+      if (hasMap() || tries++ > 40) { ask(q); return; }
+      setTimeout(waitMap, 100);
+    })();
   })();
 })();

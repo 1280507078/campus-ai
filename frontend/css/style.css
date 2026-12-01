@@ -6912,6 +6912,11 @@ html[data-theme="eye"] {
    开关关了悬浮球还在（而且看不出是哪里没生效）。
 */
 .y-fab-wrap[hidden] { display: none; }
+/* 右下角正好是「发送」时往上抬一档（学业规划 / 情绪对话两页，见 common.js）。
+   只在手机上抬：桌面那个位置是卡片外的留白，抬起来反而飘在半空。 */
+@media (max-width: 620px) {
+  .y-fab-wrap.is-lifted { bottom: 96px; }
+}
 .y-fab {
   position: relative; width: 64px; height: 64px; padding: 0; border: 0; background: none;
   border-radius: 50%; cursor: pointer; display: grid; place-items: center;
@@ -7042,8 +7047,7 @@ html[data-theme="eye"] {
 .y-body {
   flex: 1 1 auto; min-height: 132px; padding: 14px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 10px;
-  overscroll-behavior: contain;   /* 滚到底不要把整页带着滚
-*/
+  overscroll-behavior: contain;   /* 滚到底不要把整页带着滚 */
 }
 .y-msg { display: flex; }
 .y-msg.me { justify-content: flex-end; }
@@ -7196,6 +7200,8 @@ html[data-theme="eye"] {
 .y-q:hover { border-color: var(--brand); transform: translateY(-1px); }
 .y-q:active { transform: scale(.97); }
 .y-q:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* 「去地图上问这句」是链接不是按钮：去掉下划线，其余沿用胶囊 */
+a.y-q { display: inline-block; text-decoration: none; }
 
 /* ---------- 手机：变成底部抽屉，别贴着屏幕边 ---------- */
 @media (max-width: 620px) {
@@ -7467,6 +7473,19 @@ html[data-theme="eye"] {
 .lf-photos.is-small .lf-photo { width: 64px; height: 64px; }
 .lf-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
+/* 添加照片：一颗按钮 + 一句「还能放几张」。原生 file 控件说英文、
+   和页面配色也不搭，真控件藏起来（sr-only），点这里去调起它 */
+.lf-pick-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 6px; }
+.lf-pick-hint { font-size: 12px; line-height: 1.5; }
+/* sr-only 在这里不够：`.field input` 是 0,1,1，比 `.sr-only` 的 0,1,0 更具体，
+   width:100% 会把藏起来的控件重新撑回一行宽（实测 382px）。补一条更具体的。 */
+.field .lf-file-input {
+  position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+
 .lf-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .lf-thumb {
   position: relative; width: 84px; height: 84px;
@@ -7530,12 +7549,104 @@ html[data-theme="eye"] {
 .lf-mine-meta { margin: 6px 0 0; font-size: 12px; }
 .lf-mine-empty { margin: 0; font-size: 13px; }
 
+/* 翻页：上一页 / 3 / 45 / 下一页。
+   中间那块是可点的 —— 点一下原地换成输入框，40 多页时不用一页页按。 */
+.lf-pager {
+  display: flex; align-items: center; justify-content: center;
+  /* 底部多留一截：滚到最下面时，「下一页」和右下角的小Y 悬浮球会挤在一起 */
+  gap: 10px; margin: 18px 0 30px;
+}
+.lf-pg-btn, .lf-pg-jump {
+  appearance: none; cursor: pointer; font-family: inherit; font-size: 13px;
+  padding: 8px 14px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  transition: border-color .18s var(--ease), color .18s var(--ease), background .18s var(--ease);
+}
+.lf-pg-btn:hover:not(:disabled), .lf-pg-jump:hover {
+  border-color: var(--brand); color: var(--brand-text);
+}
+/* 到头了就是到头了：灰掉而不是消失 —— 按钮消失会让整行左右跳 */
+.lf-pg-btn:disabled { opacity: .45; cursor: default; }
+.lf-pg-jump {
+  display: inline-flex; align-items: baseline; justify-content: center; gap: 2px;
+  min-width: 92px; color: var(--brand-text);
+  font-variant-numeric: tabular-nums;
+}
+.lf-pg-split, .lf-pg-total-static { color: var(--ink-faint); }
+.lf-pg-input-wrap { display: inline-flex; align-items: baseline; gap: 2px; }
+.lf-pg-input {
+  width: 54px; padding: 7px 6px; text-align: center;
+  border: 1px solid var(--brand); border-radius: 8px;
+  background: var(--input-bg); color: var(--ink);
+  font-family: inherit; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.lf-pg-input:focus { outline: none; box-shadow: var(--ring); }
+/* 数字输入框的上下小箭头：手机上没有，桌面上和这颗胶囊也不搭 */
+.lf-pg-input::-webkit-outer-spin-button,
+.lf-pg-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
 /* ---- 失物招领：认领申请----
    用户问「丢失的人怎么联系捡到的人」，这一块就是那个联系通道。
    放在 .lf-badge-mine 之后：同权重（0,1,0）靠顺序生效，别挪到前面去。
 */
 .lf-badge-claim {
   background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line);
+}
+
+/* 「可能匹配 N」：和「N 人申请」是两件事 —— 那个是有人来找你，
+   这个是系统帮你找到了别人的启事。所以不用 warn 色，用品牌色区分。
+   放在 .lf-badge-claim 之后：同权重（0,1,0）靠顺序生效。 */
+.lf-badge-match {
+  background: var(--brand-soft); color: var(--brand-text); border-color: var(--brand-line);
+}
+
+/* 发布之后那一段「可能相关的启事」。
+   刻意做得比公告板轻：它是一次性的反馈，不是第二个列表。 */
+.lf-match {
+  margin-top: 18px; padding: 14px 16px;
+  border: 1px solid var(--brand-line); border-radius: 14px;
+  background: var(--brand-soft);
+}
+.lf-match-head {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.lf-match-head h2 { margin: 0; font-size: 15px; }
+.lf-match-head .muted { font-size: 12px; }
+.lf-match-empty { margin: 0; font-size: 13px; }
+
+/* 匹配理由的小标签。要能被扫读，所以不做成正文。 */
+.lf-why {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin: 8px 0 0;
+}
+.lf-why-tag {
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; line-height: 1.7;
+  background: var(--brand-chip-bg); color: var(--brand-chip-ink);
+  border: 1px solid var(--brand-line);
+}
+
+/* 匹配卡片：公告板卡片的简化版，只留「是不是我要找的那件」 */
+.lf-item-match { background: var(--card); }
+.lf-item-match .lf-detail {
+  /* 匹配卡片一行就够：完整描述在详情里 */
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 详情小窗里的「可能相关」 */
+.lf-dlg-match { margin-top: 18px; }
+.lf-dlg-match-title { margin: 0 0 2px; font-size: 14px; }
+.lf-dlg-match-hint { margin: 0 0 10px; font-size: 12px; }
+.lf-dlg-match .lf-item + .lf-item { margin-top: 10px; }
+
+/* 发布者在自己那条的详情底部能做的事。
+   和上面的内容画一条线分开，否则两颗按钮看起来像在说那条启事的内容 */
+.lf-dlg-owner {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin-top: 16px; padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 /* 详情小窗里的认领区块。is-ok = 已经提交 / 已通过，用成功的底色，
@@ -7903,6 +8014,36 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
 /* 首句压深一档：扫一眼就知道这条在说什么，不必整段读完 */
 .lf-safety b { font-weight: 700; color: var(--ink); }
 .lf-safety-ico { flex: 0 0 auto; margin-top: 2px; color: var(--ink-faint); }
+
+/* 公告板顶上的「拍一张」：一行说明 + 一颗按钮，结果卡接在下面。
+   不和搜索框挤在一排 —— 搜索是「我已经知道要搜什么」，拍照是「我还不知道」。 */
+.lf-scan {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 11px 14px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card);
+}
+.lf-scan-copy { flex: 1 1 200px; min-width: 0; }
+.lf-scan-copy h2 { margin: 0; font-size: 14px; line-height: 1.5; }
+.lf-scan-copy p { margin: 2px 0 0; font-size: 12px; color: var(--ink-faint); }
+.lf-scan-head { display: flex; gap: 10px; align-items: flex-start; }
+.lf-scan-thumb {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 8px;
+  object-fit: cover; background: var(--card);
+}
+.lf-scan-hits { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.lf-scan-hits button {
+  width: 100%; display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: inherit; font: inherit; text-align: left;
+  cursor: pointer;
+}
+.lf-scan-hits button:hover { border-color: var(--brand-line, var(--line)); }
+.lf-scan-hits .lf-badge { flex: 0 0 auto; }
+.lf-hit-body { display: grid; gap: 2px; min-width: 0; }
+.lf-hit-title { font-size: 13px; font-weight: 600; line-height: 1.45; }
+.lf-hit-meta { font-size: 11.5px; color: var(--ink-faint); line-height: 1.5; }
+.lf-hit-why { font-size: 11.5px; color: var(--ink-soft); line-height: 1.5; }
 
 /* ---------- 时间表 · 「有改动才问」的离开确认 ----------
    替代浏览器那句「更改的内容可能不会保存」：它不告诉用户改了什么

@@ -47,6 +47,16 @@ CHAT_MAX_CHARS = 1000
 # 送给模型的历史条数（一问一答算两条）。
 CHAT_HISTORY_MAX = 10
 
+# 记忆检索最多等多久。检索要算一次 embedding 再查向量库（库在境外），
+# 实测正常 0.7~1.1 秒、毛刺时两三秒 —— 而它整个卡在「用户说完话到看见
+# 第一个字」这段路上。
+#
+# 取值是「正常情况早就返回了」这一侧：`wait_for` 是**完成即走**，不按上限等，
+# 所以放宽只会在真的慢的时候付出代价。定在 1.5 秒时实测每轮都卡在边缘、
+# 全部超时（冷启动还要多 4 秒做集合自检，见 main._warm_memory），
+# 结果是长期记忆一次都没生效过，人会觉得「它不记得我」。
+MEMORY_TIMEOUT = 2.5
+
 _WEEKDAYS = "一二三四五六日"
 
 # ------------------------------------------------------------
@@ -303,6 +313,27 @@ def _opener_note(history) -> str:
             "直接从他那件事里最具体的一处说起。")
 
 
+_STREAM_HOLD = 60          # 一整段不打句号时，攒到这个长度就必须吐出去
+_STREAM_KEEP = 24          # 这种情况下留在手里的字数
+
+
+def _split_tail(s: str) -> tuple:
+    """切出眼下就可以发的部分，把**最后一个完整句**留在手里。
+
+    为什么留：`_trim_filler_questions` 会把结尾那个凑数的问句整句删掉。
+    先发出去再删，用户就是看着一句话写完、然后自己消失 —— 比慢一百毫秒糟得多。
+    留一句正好盖住这个删除。
+    """
+    idx = [i for i, ch in enumerate(s) if ch in "。！？!?"]
+    if len(idx) >= 2:
+        cut = idx[-2]
+        return s[:cut + 1], s[cut + 1:]
+    # 一整段都不打句号（模型偶尔这样）：不能无限憋着，否则一个字都不出来
+    if len(s) >= _STREAM_HOLD:
+        return s[:-_STREAM_KEEP], s[-_STREAM_KEEP:]
+    return "", s
+
+
 def _length_hint(message: str) -> tuple:
     """这一轮该回多长。返回 `(下限, 上限, 给模型看的说明)`。
 
@@ -400,6 +431,44 @@ def _clean_history(raw, current: str = "", drop_assistant: str = "") -> list:
     return out[-CHAT_HISTORY_MAX:]
 
 
+def _asked_recently(history, n: int = 2) -> bool:
+    """最近 n 条 AI 回复里有没有问过问题。
+
+    提示词里写了「不是每轮都要提问」「一半以上可以只回应」，但实测五轮连着
+    五个问号，而且全是「是不是」「对吧」「你觉得…吗」这类把判断推回去的句式。
+    这件事不交给模型自觉：最近两轮问过，这一轮就从规则上禁掉，
+    让节奏落在「问一句、停两轮」—— 比每轮都问更像个在听人说话的人。
+
+    看两条而不是一条：只看上一条时，只要模型某一轮自己没问，
+    下一轮就又能问，实际比例还是一比一。
+    """
+    seen = 0
+    for m in reversed(history or []):
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") != "assistant":
+            continue
+        c = str(m.get("content") or "")
+        if "？" in c or "?" in c:
+            return True
+        seen += 1
+        if seen >= n:
+            break
+    return False
+
+
+def _no_question_round(history, avoid: str = "") -> bool:
+    """这一轮是不是不许提问。
+
+    两种情形：最近两轮已经问过（别连着审问）；或者「换一句」而上一句本身
+    就是问句 —— 模型最容易犯的就是换个说法再问一遍，那等于没换。
+    后处理按这个值决定要不要削掉结尾的问句，和提示词里写的那条保持一致。
+    """
+    if avoid and ("？" in avoid or "?" in avoid):
+        return True
+    return _asked_recently(history)
+
+
 def _system_prompt(past: list, message: str = "", history=None,
                    avoid: str = "") -> str:
     """陪伴者的口径。每一条都对应一种「听着不像人」的写法。
@@ -446,7 +515,10 @@ def _system_prompt(past: list, message: str = "", history=None,
         "【写完自查】发出去之前过一遍，不合格就改：\n"
         "① 他刚说的几件事，我是不是提了两件以上？是 → 删到只剩一件。\n"
         "② 字数超上限了吗？超了 → 先删最后一句（多出来的通常是总结或套话）。\n"
-        "③ 结尾是不是把两个选项摆给他选？是 → 换成陈述句，或者只问一件具体的事。\n\n"
+        "③ 结尾是不是把两个选项摆给他选？是 → 换成陈述句，或者只问一件具体的事。\n"
+        "④ 我有没有打比方？有 → 删掉，直接说他这件事。\n"
+        "⑤ 开头是不是在转述他刚说的话？是 → 从他这件事最具体的一处说起，"
+        "别把他的话换个词再说一遍。\n\n"
         "【不做】\n"
         "- 不诊断、不下结论：不给任何病名，也不判断他到了哪一步；"
         "只描述你听到的状态，不贴标签。\n"
@@ -495,6 +567,15 @@ def _system_prompt(past: list, message: str = "", history=None,
     opener = _opener_note(history)
     if opener:
         system += "\n\n" + opener
+    # 上一轮问过 → 这一轮禁问。avoid 分支自己已经规定了「只写陈述句」，
+    #   两条叠在一起是同一件事说两遍，所以互斥。
+    if not avoid and _asked_recently(history):
+        system += (
+            "\n\n【这一轮不要提问】\n"
+            "上一轮你已经问过他了。连着每轮都抛一个问题，像在审讯，也像在按流程走。\n"
+            "这一轮只回应：把他的事接住，最多给一个很小的动作，然后停在一个陈述句上。\n"
+            "★ 整条回复里**一个问号都不要出现** —— 想确认什么，就把它说成陈述句。"
+        )
     if avoid:
         # 用户觉得上一句没接住 —— 这时候最忌讳的是换个词说同一句话。
         #   把原文递过去，是为了让它明确躲开这一个；不是让它评价自己。
@@ -551,12 +632,12 @@ _FILLER_Q = re.compile(
 #   而且都是逼用户点头的附加问，比直接问更累。整段删掉会丢内容，
 #   所以只把尾巴那个问句收成句号。
 _TAG_Q = re.compile(
-    r"[，,、]?\s*(?:对吧|是吧|对吗|对不对|好不好|行吗|好吗|可以吗|"
-    r"懂了吗|明白吗|你说呢)[？?]\s*$"
+    r"[，,、]?\s*(?:对吧|是吧|是吗|是不是|对吗|对不对|好不好|行吗|行不行|"
+    r"好吗|可以吗|懂了吗|明白吗|你说呢)[？?]\s*$"
 )
 
 
-def _trim_filler_questions(text: str) -> str:
+def _trim_filler_questions(text: str, no_question: bool = False) -> str:
     """把「…你觉得呢？」这类凑数的反问删掉，保证整条只有一个问号。
 
     实测：提示词里写了「最多一个问号」，模型仍然会写
@@ -565,8 +646,13 @@ def _trim_filler_questions(text: str) -> str:
       留着却会让人觉得你在按流程走。
     只删**白名单里的凑数句式**，不碰任何有内容的问句：
       删错一句（比如把「你现在安全吗」删了）比多一个问号严重得多。
+
+    `no_question` 是「这一轮本来就不许提问」：这时候连**唯一**那个附加问
+      也要收掉。实测禁问轮里模型会写「…让人摸不着头脑，对吧？」——
+      整条就一个问号，正好从上面「≤1 就返回」的缝里漏过去，
+      读起来还是逼人点头。
     """
-    if text.count("？") + text.count("?") <= 1:
+    if not no_question and text.count("？") + text.count("?") <= 1:
         return text
     parts = re.split(r"(?<=[。！？!?])", text)
     kept, dropped = [], 0
@@ -580,7 +666,8 @@ def _trim_filler_questions(text: str) -> str:
     # 第二遍：还有多个问号时，把附加问**全部**收成句号。
     #   只动「，对吧？」这种尾巴，不碰真正在问的那句（比如「你现在安全吗？」）。
     #   两条附加问连着出现时也不留一条 —— 它本来就不是真问题，留着反而像在逼用户点头。
-    if total_q - dropped > 1:
+    #   no_question 时不看剩余个数：本轮本来就不该有问号，那一个也得收。
+    if no_question or total_q - dropped > 1:
         for i in range(len(kept) - 1, -1, -1):
             seg = kept[i]
             new = _TAG_Q.sub("。", seg)
@@ -589,7 +676,86 @@ def _trim_filler_questions(text: str) -> str:
                 dropped += 1
 
     out = "".join(kept).strip()
+
+    # 第三遍（只在本轮禁问时）：附加问都收完了还以问号结尾，那是个真问句，
+    #   说明模型没听规则。再削就是削掉整句 —— 禁问轮里那句话本来就不该存在。
+    #   一次删一句，删到不以问号结尾为止；整条只剩这一句时不删
+    #   （把回复删空比多一个问号糟得多）。
+    while no_question and out and out[-1] in "？?":
+        i = max(out.rfind("。", 0, len(out) - 1),
+                out.rfind("！", 0, len(out) - 1),
+                out.rfind("!", 0, len(out) - 1),
+                out.rfind("？", 0, len(out) - 1),
+                out.rfind("?", 0, len(out) - 1))
+        if i < 0:
+            break
+        out = out[:i + 1].strip()
+
     return out or text
+
+
+_ECHO_OPENER = re.compile(
+    r"^(?:"
+    # 「听到你这么说，」「看到你这样，」
+    r"(?:听到|听你|看到|看你)(?:你|您)?(?:这么|这样|那么)?说[，,、]?\s*"
+    # 「能感受到你的难受，」「我能感受到你现在的压力和不安。」
+    # 「我能感受到作业的压力让你很焦虑。」—— 感受的对象不一定带「你」。
+    # 结尾可能是逗号也可能是句号：整句都是套话，删到句末一起带走。
+    r"|(?:我)?能?感受到(?:你)?(?:现在|此刻)?的?[^。！？，,]{1,10}[，,、。]\s*"
+    r"|(?:听起来|听着)[，,、]?\s*"
+    r")+")
+# 「你提到室友都很厉害，」「你说的“说了好几次也没用”，」：模型把用户的话
+# 换个说法再念一遍。只认「提到 / 讲到 / 说到 / 说的 / 讲的」这几种显式转述，
+# 不认光杆「你说」——「你说得对，」是正常接话，删了会变生硬。
+# 转述的内容到**第一个逗号**为止：贪婪吃到句号会把后面真正接话的那句一起删掉
+#   （「你提到室友很厉害，这让你觉得自己什么都不会，这种感受挺难受的。」整句没了，
+#   只剩一句提问）。
+_ECHO_RETELL = re.compile(
+    r"^[^。！？]{0,6}(?:你|您)(?:刚才|刚刚)?(?:提到|讲到|说到|说的|讲的)"
+    r"[^。！？，,]{0,30}[，,、。]\s*")
+
+
+def _bigrams_of(s: str) -> set:
+    t = re.sub(r"\s+", "", s or "")
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _trim_echo_opener(text: str, said: str = "") -> str:
+    """删掉回复开头「把用户的话转述一遍」的部分。
+
+    模型最顺手的三种起手式，实测三条回复里三条都有：
+      ① 「听起来…」「听到你这么说，」
+      ② 「能感受到你的难受，」「我能感受到你现在的压力和不安，」
+      ③ 「你提到室友都很厉害，这让你觉得自己好像什么都不会，」
+    前两种是套话，什么也没说；第三种直接把用户刚讲的事念回来，用户看到
+    "我刚刚不是已经说过了吗"。删完「被老师当众指出问题确实让人很难受」
+    才是接住他的话往下走。
+
+    `said` 是用户这句话：开头整句若有一半以上的二字组出自它，也按转述删掉
+    （②③ 之外的变体靠这一条兜）。只动开头两句，删完不足 12 字就退回原文 ——
+    光删不补，删多了比复述更难看。
+    """
+    s = (text or "").lstrip()
+    out = _ECHO_OPENER.sub("", s)
+    out = _ECHO_RETELL.sub("", out).lstrip("，,、 ")
+
+    said_g = _bigrams_of(said)
+    if said_g:
+        parts = re.split(r"(?<=[。！？!?])", out)
+        changed = False
+        for i in range(min(2, len(parts))):
+            sent = parts[i].strip()
+            if len(sent) < 10:
+                continue
+            g = _bigrams_of(sent)
+            if g and len(g & said_g) / len(g) >= 0.35:
+                parts[i] = ""
+                changed = True
+        if changed:
+            alt = "".join(parts).lstrip("，,、 ")
+            if len(alt) >= 12:
+                out = alt
+    return out or s
 
 
 def _save_session(db: Session, user_id: int, message: str, reply: str,
@@ -636,13 +802,15 @@ def _fixed_reply(data: ChatIn, message: str) -> tuple:
     抽出来是因为现在有两条入口（普通 / 流式），两条必须**同一套判断** ——
       否则会出现「流式里不认危机」这种最不该有的分叉。
     """
-    tier = guard.detect(message)
+    hist = _clean_history(data.history, message)
+    said = [str(m["content"]) for m in hist if m["role"] == "user"]
+    # 把自己说过的原话一起交进去：单看「我在天台上，风很大」看不出危机，
+    #   只有在他说过不想活之后才成立（见 guard._PLACE）。
+    tier = guard.detect(message, past=said)
     if tier:
         # 这一轮之前已经出现过几次危机表达 —— 那几句号码用户已经看过了，
         # 再逐字重复一遍等于没听见用户刚才说的话（见 guard.reply_for 的 again）。
-        hist = _clean_history(data.history, message)
-        prior = sum(1 for m in hist
-                    if m["role"] == "user" and guard.detect(m["content"]))
+        prior = sum(1 for t in said if guard.detect(t))
         return guard.reply_for(tier, again=prior), tier, list(guard.RESOURCES)
 
     # 固定短句：一个词的回应、道别/去忙。
@@ -789,8 +957,15 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
     #   后 500。上面该 commit 的都已 commit（`_save_session` 内部 commit），
     #   close 不会丢数据；后面 `_save_session` 仍可用（Session 会重取连接）。
     db.close()
-    past = await memory.search_memory(user.id, message, dim=EMBED_DIM,
-                                      scope=user.memory_scope, role="user")
+    try:
+        past = await asyncio.wait_for(
+            memory.search_memory(user.id, message, dim=EMBED_DIM,
+                                 scope=user.memory_scope, role="user"),
+            timeout=MEMORY_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        past = []
+        logger.info("记忆检索超过 %.1fs，本轮按无记忆继续", MEMORY_TIMEOUT)
 
     # 「换一句」带上来的那条回复：先验明它真的在历史里，再交给提示词与清洗。
     avoid = _safe_avoid(data.avoid, data.history)
@@ -800,10 +975,13 @@ async def chat(data: ChatIn, user: User = Depends(get_current_user),
         *_clean_history(data.history, message, drop_assistant=avoid),
         {"role": "user", "content": message},
     ]
-    # 「换一句」时压低一点温度：这一轮的首要任务是**别重复上一句**，
-    # 不是发挥。验证 0.75 下「不许再提问」只有一半会遵守。
-    reply = await glm_chat(messages, temperature=0.6 if avoid else 0.75, max_tokens=420)
-    reply = _trim_filler_questions((reply or "").strip()) or "我在。慢慢说，不着急。"
+    # 「换一句」时再压低一点：这一轮的首要任务是**别重复上一句**，不是发挥。
+    # 正常轮次也从 0.75 降到 0.65 —— 实测 0.75 会套现成比喻（「像在一条未知的
+    # 小路上行走」）和「我们」式说教，那些正是提示词明令禁止的写法。
+    reply = await glm_chat(messages, temperature=0.62 if avoid else 0.65, max_tokens=420)
+    reply = _trim_echo_opener(_trim_filler_questions(
+        (reply or "").strip(),
+        no_question=_no_question_round(data.history, avoid)), message) or "我在。慢慢说，不着急。"
     # 出口：整句复述系统提示就换掉（判据是逐字命中，不是关键词）
     if guard.leaks(reply, messages[0]["content"]):
         logger.warning("情绪回答疑似复述系统提示，已替换为固定文案")
@@ -910,8 +1088,15 @@ async def chat_stream(data: ChatIn, user: User = Depends(get_current_user),
         return StreamingResponse(refer(), media_type="text/event-stream",
                                  headers=_SSE_HEADERS)
 
-    past = await memory.search_memory(uid, message, dim=EMBED_DIM,
-                                      scope=scope, role="user")
+    try:
+        past = await asyncio.wait_for(
+            memory.search_memory(uid, message, dim=EMBED_DIM,
+                                 scope=scope, role="user"),
+            timeout=MEMORY_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        past = []
+        logger.info("记忆检索超过 %.1fs，本轮按无记忆继续", MEMORY_TIMEOUT)
     # 「换一句」带上来的那条回复：先验明它真的在历史里，再交给提示词与清洗。
     avoid = _safe_avoid(data.avoid, data.history)
     messages = [
@@ -923,22 +1108,50 @@ async def chat_stream(data: ChatIn, user: User = Depends(get_current_user),
 
     async def gen():
         parts: list = []
+        # 分两段攒着发，都是为了「发出去的字不会再变」：
+        #   · 句首：句首清理是删前缀，边生成边发的话，用户会看着开头几个字
+        #     自己消失（写着「听起来今天…」，说完变成「今天…」）。攒到第一句结束
+        #     （或攒够 30 字，防模型整段不打句号）再一次性发。
+        #   · 结尾：留最后一个完整句不发，见 _split_tail。
+        sent = ""          # 已经发出去的字
+        held = ""          # 攒在手里还没发的字
+        head_done = False
         try:
             async for piece in glm_chat_stream(
-                    messages, temperature=0.6 if avoid else 0.75, max_tokens=420):
+                    messages, temperature=0.62 if avoid else 0.65, max_tokens=420):
                 parts.append(piece)
-                yield _sse({"t": piece})
+                held += piece
+                if not head_done:
+                    if not (re.search(r"[。！？!?]", held) or len(held) >= 30):
+                        continue
+                    held = _trim_echo_opener(held, message)
+                    head_done = True
+                out, held = _split_tail(held)
+                if out:
+                    sent += out
+                    yield _sse({"t": out})
         except Exception as e:                      # noqa: BLE001
             # 流中途炸了：已吐出的字留着（前端会显示到最后一个完整句），
             # 但**不再补一次模型调用** —— 那会让用户看到话被说两遍。
             logger.warning("情绪流式中断：%s: %s", type(e).__name__, e)
 
-        full = _trim_filler_questions("".join(parts).strip()) or "我在。慢慢说，不着急。"
+        full = _trim_echo_opener(_trim_filler_questions(
+            "".join(parts).strip(),
+            no_question=_no_question_round(data.history, avoid),
+        ), message) or "我在。慢慢说，不着急。"
         # 出口：逐字复述系统提示就换成固定文案。`done` 里带的是定稿文本，
         #   前端以它为准，所以即使上面已经吐过字，最终显示的仍是替换后的这句。
         if guard.leaks(full, messages[0]["content"]):
             logger.warning("情绪流式回答疑似复述系统提示，已替换为固定文案")
             full = R.INJECTION_EMOTION
+        # 把手里留的最后一句发出去。按**已发长度对齐**，不重新拼一遍 ——
+        #   否则被尾部清理改过的字会以旧形式再出现一次。
+        #   定稿比已发的短，说明清理删进了已发的那部分（很少见）：不再补发，
+        #   由 done 里的定稿收口。
+        if not sent:
+            yield _sse({"t": full})
+        elif len(full) > len(sent):
+            yield _sse({"t": full[len(sent):]})
         # 落库与写记忆放在**文字都出完之后**：边写边存会存下半句。
         #   用独立的 session：请求作用域的那一个到这时候可能已经关了。
         try:

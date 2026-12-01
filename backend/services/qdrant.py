@@ -89,6 +89,9 @@ def _ensure_collection(dim: int, collection: str = COLLECTION) -> bool:
 
     `collection` 默认是情绪记忆，**老调用点一律不用改**；
     校园文档走 `DOCS_COLLECTION`，它不需要 user_id 过滤，所以不建那个索引。
+
+    **这是同步网络调用**（查集合 + 补建索引，实测首次 4~5 秒）。
+    在 async 函数里要用 `_ensure_collection_async`，不要直接调。
     """
     client = get_qdrant()
     if client is None:
@@ -139,6 +142,19 @@ def _ensure_collection(dim: int, collection: str = COLLECTION) -> bool:
     except Exception as e:
         logger.warning("Qdrant 建集合失败（%s）：%s: %s", collection, type(e).__name__, e)
         return False
+
+
+async def _ensure_collection_async(dim: int, collection: str = COLLECTION) -> bool:
+    """在线程里做集合自检。
+
+    首次要 4~5 秒（查集合、缺索引还得补建）。直接写在 async 函数里会把
+    **整个事件循环**按住：同一时间别人的对话、地图、课表全部排队。
+    与 upsert / query_points 是同一个道理。
+
+    它同时被 `MEMORY_TIMEOUT` 那一层 `wait_for` 包着 —— 放到线程里才真的可取消；
+    同步调用卡在协程里时，超时只能等它自己跑完才生效。
+    """
+    return await asyncio.to_thread(_ensure_collection, dim, collection)
 
 
 def clear_all_memory() -> dict:
@@ -225,7 +241,7 @@ async def add_memory(user_id: int, text: str, role: str = "user", dim: int = set
     if not text or not scope or not is_configured():
         return False
     client = get_qdrant()
-    if client is None or not _ensure_collection(dim):
+    if client is None or not await _ensure_collection_async(dim):
         return False
 
     from services.glm import glm_embed
@@ -297,7 +313,7 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
     if not query or not scope or not is_configured():
         return []
     client = get_qdrant()
-    if client is None or not _ensure_collection(dim):
+    if client is None or not await _ensure_collection_async(dim):
         return []
 
     from services.glm import glm_embed
@@ -589,7 +605,7 @@ async def add_docs(chunks: list, dim: int = settings.EMBED_DIM, batch: int = 12)
     if not chunks or not is_configured():
         return 0
     client = get_qdrant()
-    if client is None or not _ensure_collection(dim, DOCS_COLLECTION):
+    if client is None or not await _ensure_collection_async(dim, DOCS_COLLECTION):
         return 0
 
     from services.glm import glm_embed
@@ -813,7 +829,7 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
     if _cached is not None:
         return _cached
     client = get_qdrant()
-    if client is None or not _ensure_collection(dim, DOCS_COLLECTION):
+    if client is None or not await _ensure_collection_async(dim, DOCS_COLLECTION):
         return []
 
     from services.glm import glm_embed

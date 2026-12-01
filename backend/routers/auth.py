@@ -464,7 +464,7 @@ def forgot_send(data: EmailIn, request: Request, db: Session = Depends(get_db)):
     if not user:
         # 这里**明说**查不到，而不是笼统回「已发送」：
         # 这个系统的账号是同学自己注册的，邮箱本来就不可枚举；含糊其辞只会让人
-        # 反复点「发送」等一封永远不会来的邮件（用户反馈过这种「发了没收到」）。
+        # 反复点「发送」，等一封永远不会来的邮件。
         raise HTTPException(
             status_code=404,
             detail="这个邮箱还没有绑定账号。先在「我的」里填上邮箱，之后才能用验证码找回。",
@@ -591,7 +591,10 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         vec_points = await memory_svc.count_user_memory(uid, scope=mem_scope)
         data_export.audit_user(uid, username=user.username,
                                vector_user_points=vec_points,
-                               reason="用户主动注销账号")
+                               reason="用户主动注销账号",
+                               # 只留条数：这份 JSON 会在服务器上留到过期，
+                               #   而注销的用户要的是「把我的数据删掉」
+                               with_content=False)
     except Exception as e: # noqa: BLE001
         logger.warning("注销前的数据输出失败（不影响注销）：%s: %s", type(e).__name__, e)
 
@@ -622,6 +625,8 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
         "ok": True,
         "deleted": report["deleted"],
         "vectors": int(vec_points or 0),
+        # 图片文件在 uploads/ 下，不在「表」里，单独报一行：删失败时前端要能说清
+        "images": report.get("images") or {"deleted": 0, "failed": 0},
     }
 
 

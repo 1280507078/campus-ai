@@ -274,6 +274,58 @@ def repair_placeholder_heads(plan: str) -> str:
     return "\n".join(out)
 
 
+# 同一短语紧邻重复：「基础题，做基础题」「基础题 - 只做基础题」。
+# 模型把节奏词既当标题又写回正文，读起来像在凑字数。
+#   允许前面带一段前缀（「数据结构，基础题 - 只做基础题」里的「数据结构，」）；
+#   后半必须与前一个短语**逐字相同** —— 只有真的重复才动，判宽了会削坏好句子。
+_ECHO_PAIR = re.compile(
+    r"^(.*?)([^，,：:]{2,10})\s*(?:[，,]|[-–—])\s*"
+    r"(?:只|继续|接着|再)?\s*(?:只\s*)?"
+    r"(?:做|看|写|过|复习|刷|练)?\s*\2(?=[，,。；;]|$)"
+)
+# 整行只有这一组重复时，留后半截更完整（「基础题，继续做基础题」→「继续做基础题」）
+_ECHO_ONLY = re.compile(
+    r"^([^，,：:]{2,10})[，,]\s*((?:继续|接着|再)\s*"
+    r"(?:做|看|写|过|复习|刷|练)\s*\1)$"
+)
+
+
+def _strip_echo_once(text: str) -> str:
+    m = _ECHO_ONLY.match(text)
+    if m:
+        return m.group(2).strip(" ：:，,。.、-—|")
+    return _ECHO_PAIR.sub(r"\1\2", text, count=1)
+
+
+def strip_echo_phrases(plan: str) -> str:
+    """删掉任务行里「A，做A」这种自我重复。
+
+    实测一份七天计划里有「基础题，做基础题，补上前一天标出来的部分」、
+    「重做错题，只重做错题」—— 节奏词被当成标题，又原样写回正文，
+    读起来像在凑字数。这类句子质检的逐字判重抓不到（前后两截不一样），
+    只能在这一层削掉。
+
+    只动**同一短语紧邻重复**这一种：判宽了会误伤「复盘，合上讲义过一遍」
+    这种完全正常的写法。两条替换都不补内容，只去掉多余的那一截。
+    """
+    out: list[str] = []
+    for line in (plan or "").split("\n"):
+        m = _SLOT_ANY.search(line or "")
+        if not m:
+            out.append(line)
+            continue
+        text = _clean_task(line)
+        if not text:
+            out.append(line)
+            continue
+        fixed = _strip_echo_once(text)
+        if fixed != text and len(fixed) >= 2:
+            out.append(line[:m.end()].rstrip() + "：" + fixed)
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _subject_alias(names: list) -> dict:
     """课名 -> 这份计划里算作它的所有写法（全名 + 两字后缀）。
 
@@ -850,6 +902,96 @@ def _task_subject(text: str) -> str:
     return bare
 
 
+# 任务行的时间前缀：「- 13:40-15:40：」「**13:40–15:40** 」
+_TIME_HEAD = re.compile(
+    r"^[\s>*#·•\-–—]*\**\s*\d{1,2}\s*[:：]\s*\d{2}\s*[-–—~至到]\s*"
+    r"\d{1,2}\s*[:：]\s*\d{2}\s*\**\s*[：:，,、\-–—\s]*")
+# 任务正文里「开场那句」的分界
+_HEAD_SPLIT = re.compile(r"[，,、：:；;]|——")
+# 太短的开头（「复习」「做题」）摘了等于没摘，太长的已经不是"同一句"
+_HEAD_MIN, _HEAD_MAX = 4, 14
+
+
+def _day_head_of(text: str) -> str:
+    """一条任务的开场短语（第一个逗号/冒号之前）。"""
+    head = _HEAD_SPLIT.split((text or "").strip(), maxsplit=1)[0].strip()
+    return head if _HEAD_MIN <= len(head) <= _HEAD_MAX else ""
+
+
+def dedupe_day_heads(plan: str, start: _date | None = None) -> str:
+    """同一天里三段以上都以同一句开场时，第二段起把这个开场摘掉。
+
+    实测一份七天计划：周三到周五每天四段都写「搭建数据结构框架，…」，后半截
+    各不相同。逐字不重复，所以既躲过 `collapse_same_day_dups`，也躲过
+    `diversify_copied_days` 的整条比对 —— 但用户看到的是"一天四段都在做同一件事"。
+    质检不判这个：判宽了会把正常计划打回去重排，白等二十秒还得不到更好的。
+
+    所以这里**只删不加**：留着那一段「做什么」，去掉复读的开场。删完不足两个字
+    （整句本来就是那个开场）就保持原样 —— 宁可留一句重复，也不留一条空行。
+    两段同一句不动，那是正常节奏（早上整理一遍错题、晚上再过一遍）。
+    """
+    if not plan:
+        return plan
+    base = start or _date.today()
+    lines = plan.split("\n")
+    last_hit: dict = {}
+    cur = None
+    per_day: dict = {}
+    order: list = []
+    for i, raw in enumerate(lines):
+        line = _norm_time_punct(raw)
+        d, wd = _day_mark(line, base, last_hit)
+        if d is not None:
+            cur = d.isoformat()
+            if wd is not None:
+                last_hit[wd] = d
+            if cur not in per_day:
+                per_day[cur] = []
+                order.append(cur)
+            continue
+        if cur is None or not _SLOT_ANY.search(line):
+            continue
+        text = _clean_task(line)
+        if not text or _REST_ONLY.match(text) or _PLACEHOLDER.match(text) \
+                or _CLASS_ONLY.search(text):
+            continue
+        head = _day_head_of(text)
+        if head:
+            per_day[cur].append((i, head))
+
+    drop: dict = {}
+    for iso in order:
+        rows = per_day[iso]
+        if len(rows) < 3:
+            continue
+        total: dict = {}
+        for _i, head in rows:
+            total[head] = total.get(head, 0) + 1
+        seen: dict = {}
+        for i, head in rows:
+            seen[head] = seen.get(head, 0) + 1
+            if total[head] >= 3 and seen[head] >= 2:
+                drop[i] = head
+
+    if not drop:
+        return plan
+
+    out = list(lines)
+    for i, head in drop.items():
+        raw = lines[i]
+        m = _TIME_HEAD.match(raw)
+        if not m:
+            continue
+        rest = raw[m.end():]
+        if not rest.startswith(head):
+            continue
+        tail = re.sub(r"^[，,、：:；;\s]+", "", rest[len(head):])
+        if len(tail.strip()) < 2:
+            continue
+        out[i] = raw[:m.end()] + tail
+    return "\n".join(out)
+
+
 def diversify_copied_days(plan: str, start: _date | None = None,
                           fills=None) -> str:
     """同一条任务被搬到别的日子时，换成能往下走的动作（时间与科目不动）。
@@ -942,6 +1084,15 @@ def diversify_copied_days(plan: str, start: _date | None = None,
     cursor = 0
     for iso in order:
         used = {t for _i, t, _s in texts[iso]}
+        # 当天同一门课排了几段。第三段起**不再用它开头**：
+        #   只换"做什么"的话，交出去是「搭建数据结构框架，做题 / 复盘 / 自测」
+        #   四连——后半截不一样，用户看到的仍是"一天四段都在干同一件事"。
+        #   当天只有这一门课时没有别的科目可换，就让动作本身当开头。
+        total_subj: dict = {}
+        for _i, _t, s in texts[iso]:
+            if s:
+                total_subj[s] = total_subj.get(s, 0) + 1
+        seen_subj: dict = {}
         for i, _t, subj in texts[iso]:
             if i not in rewrite:
                 continue
@@ -959,6 +1110,10 @@ def diversify_copied_days(plan: str, start: _date | None = None,
             if not m:
                 continue
             subj = subj or global_subj
+            if subj:
+                seen_subj[subj] = seen_subj.get(subj, 0) + 1
+                if total_subj.get(subj, 0) >= 3 and seen_subj[subj] >= 3:
+                    subj = ""
             lines[i] = lines[i][:m.end()].rstrip() + "：" + (
                 ("%s，%s" % (subj, fill)) if subj else fill)
     return "\n".join(lines)

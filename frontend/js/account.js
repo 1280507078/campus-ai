@@ -774,7 +774,8 @@ function openDelete() {
 
   const d = openDialog({
     title: "注销账号",
-    descHtml: `即将注销 <b>${escapeHtml(name)}</b>，账号下的时间表、情绪记录、测评结果会一并删除，<b>无法恢复</b>。`,
+    descHtml: `即将注销 <b>${escapeHtml(name)}</b>。时间表、待办、情绪记录与测评、`
+      + `规划对话、失物招领、意见反馈会一并删除，<b>无法恢复</b>。`,
     body: pwField("del-pwd", "请输入密码确认", "输入当前密码", "current-password"),
     actions: [
       { label: "取消", kind: "ghost" },
@@ -798,7 +799,8 @@ function confirmFinal(pwd) {
   const name = (me && (me.nickname || me.username)) || "当前账号";
   const d = openDialog({
     title: "确定要注销吗？",
-    descHtml: `账号 <b>${escapeHtml(name)}</b> 将被永久删除，时间表、情绪记录、测评结果全部清空，<b>此操作无法恢复</b>。`,
+    descHtml: `账号 <b>${escapeHtml(name)}</b> 与它的全部数据（课表、待办、情绪、规划、`
+      + `失物、反馈）将被永久删除，<b>此操作无法恢复</b>。`,
     body: '<p class="dlg-lead">真的要注销吗？</p>',
     actions: [
       { label: "再想想", kind: "ghost" },
@@ -814,11 +816,21 @@ function confirmFinal(pwd) {
     closeDialog();
     const job = showAccountPurge();
     try {
-      const report = await api("/auth/account", /** @type {any} */ ({ method: "DELETE", body: { password: pwd } }));
-      // clearToken 会把本机缓存的对话 / 时间表 / 测评结果一并清掉（见 common.js）
+      /* soft401：删成功之后这条 token 就作废了，万一响应在路上丢了、用户又点了
+         一次，第二次会拿到 401。默认的 401 处理会当场跳登录页，把「已注销」
+         的结果页冲掉 —— 而那种情况恰恰是「上一次其实删成功了」。 */
+      const report = await api("/auth/account",
+        /** @type {any} */ ({ method: "DELETE", body: { password: pwd }, soft401: true }));
+      // clearToken 会把本机缓存的对话 / 时间表 / 离线队列一并清掉（见 common.js）
       clearToken();
       job.finish(report);
     } catch (e) {
+      const err = /** @type {any} */ (e);
+      if (err && err.status === 401 && err.reason === "deleted") {
+        clearToken();
+        job.finish({ deleted: {}, vectors: 0, already: true });
+        return;
+      }
       job.fail(/** @type {Error} */ (e).message || "");
     }
   }
@@ -913,7 +925,7 @@ function showAccountPurge() {
         <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">意见反馈与回复</span><span class="acc-done-num">…</span></li>
         <li class="is-pending"><span class="acc-done-mark" aria-hidden="true"></span><span class="acc-done-label">AI 记忆（向量库里的片段）</span><span class="acc-done-num">…</span></li>
       </ul>
-      <p class="acc-done-note">本机缓存的对话与时间表副本也会一并清空 —— 换个人在这台电脑登录不会看到。</p>
+      <p class="acc-done-note">本机缓存的对话、时间表、断网时排的待办改动也会一并清空 —— 换个人在这台电脑登录不会看到。服务端只保留一份不含正文的删除清单，30 天后自动清理。</p>
       <a class="btn block" href="login.html" id="acc-done-back" hidden>返回登录页</a>
       <p class="acc-done-auto" id="acc-done-auto" hidden></p>
     </div>`;
@@ -940,8 +952,10 @@ function showAccountPurge() {
    * 表名来自后端（按 ORM 自动发现），这里只负责翻译成人话；
    * 本树没有的表（比如竞赛包没有 todos / moods / plan_chats）不会出现在报告里，
    * 对应类别自然不显示 —— 不写死一份「应该有」的清单。
+   * 报告里出现、但这里没列到的表统一落到「其他账号数据」——
+   * 以后新增一张带 user_id 的表，用户也不会「什么都没看到就被删了」。
    * @param {any} report
-   * @returns {{label:string,n:number}[]}
+   * @returns {{label:string,n:number,unit?:string,note?:string}[]}
    */
   function rowsOf(report) {
     const d = (report && report.deleted) || {};
@@ -955,9 +969,17 @@ function showAccountPurge() {
       { label: "学业规划对话", tables: ["plan_chats"] },
       { label: "情绪陪伴与情绪测评", tables: ["chat_sessions", "assessments"] },
       { label: "意见反馈与回复", tables: ["feedback"] },
+      // 发过的启事、申请过的认领：正文里有联系方式，是最该让用户看到被删的一类
+      { label: "失物招领与认领", tables: ["lost_items", "lost_claims"] },
+      // 找回密码时留档的邮箱地址也在这张表里，同样是个人信息
+      { label: "邮箱验证码与绑定邮箱", tables: ["email_codes"] },
       { label: "AI 记忆（向量库里的片段）", vectors: true },
     ];
-    return defs
+
+    const known = new Set();
+    defs.forEach((x) => (x.tables || []).forEach((t) => known.add(t)));
+
+    const rows = defs
       .filter((x) => x.vectors || (x.tables || []).some((t) => Object.prototype.hasOwnProperty.call(d, t)))
       .map((x) => ({
         label: x.label,
@@ -965,6 +987,19 @@ function showAccountPurge() {
           ? Number((report && report.vectors) || 0)
           : (x.tables || []).reduce((sum, t) => sum + Number(d[t] || 0), 0),
       }));
+
+    const rest = Object.keys(d).filter((t) => !known.has(t))
+      .reduce((sum, t) => sum + Number(d[t] || 0), 0);
+    if (rest > 0) rows.push({ label: "其他账号数据", n: rest });
+
+    // 图片是文件，不在「表」里，条数也不算行；单独一行，删失败要说出来
+    const img = (report && report.images) || null;
+    if (img && (Number(img.deleted) || Number(img.failed))) {
+      const bad = Number(img.failed) || 0;
+      rows.push({ label: "失物招领照片", n: (Number(img.deleted) || 0) + bad, unit: "张",
+                  note: bad ? `${bad} 张没删掉` : "" });
+    }
+    return rows;
   }
 
   /** 逐条把「…」换成 ✓ + 真实条数（间隔 140ms，让每一条都看得见）。 */
@@ -983,7 +1018,10 @@ function showAccountPurge() {
         const mark = /** @type {HTMLElement|null} */ (li.querySelector(".acc-done-mark"));
         const num = /** @type {HTMLElement|null} */ (li.querySelector(".acc-done-num"));
         if (mark) mark.textContent = "✓";
-        if (num) num.textContent = r.n > 0 ? `${r.n} 条` : "无数据";
+        if (num) {
+          num.textContent = r.n > 0 ? `${r.n} ${r.unit || "条"}` : "无数据";
+          if (r.note && r.n > 0) num.textContent += ` · ${r.note}`;
+        }
       }, 140 * i + 80);
     });
     setTimeout(done, 140 * rows.length + 420);
@@ -1043,14 +1081,24 @@ function showAccountPurge() {
     finish(report) {
       clearInterval(elapsedTimer);
       if (elapsedEl) elapsedEl.hidden = true;
-      reveal(rowsOf(report), () => {
+      /* `already` = 上一次其实已经删成功、这次只是补一个结论（响应丢包后重试）。
+         那一刻没有任何东西可打勾，直接给结果。 */
+      const already = !!(report && report.already);
+      const rows = already ? [] : rowsOf(report);
+      if (!rows.length) listEl.hidden = true;
+
+      const done = () => {
         mask.classList.remove("is-busy");
         mask.setAttribute("aria-busy", "false");
         icoEl.textContent = "✓";
         titleEl.textContent = "账号已注销";
-        subEl.textContent = "服务器上属于这个账号的数据已全部删除，无法恢复。";
+        subEl.textContent = already
+          ? "这个账号此前已注销，服务器上没有残留数据。"
+          : "服务器上属于这个账号的数据已全部删除，无法恢复。";
         startCountdown();
-      });
+      };
+      if (!rows.length) { setTimeout(done, 240); return; }
+      reveal(rows, done);
     },
     /** 没删成（密码错 / 503 清理未完成）：说清楚「账号还在」。 */
     fail(msg) {

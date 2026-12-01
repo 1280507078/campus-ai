@@ -126,7 +126,8 @@ check("趋势表有 caption（读屏进表先念一句「这是什么表」）",
 console.log("\n⑤ 动态回答的播报");
 check("情绪陪伴的对话容器是 role=log + aria-live",
   /role="log"[^>]*aria-live="polite"/.test(read("emotion-chat.html")));
-check("小Y 的回答区有 aria-live", /id="y-body"[^>]*aria-live="polite"/.test(read("nav.html")));
+check("小Y 的回答区有 aria-live", /id="y-body"[^>]*aria-live="polite"/.test(COMMON));
+// 面板结构由 common.js 注入到每一页（小Y 不再只在地图页）
 check("学业规划页**没有**给容器挂 aria-live（整屏重绘会把对话重念一遍）",
   !/id="plan-chat"[^>]*aria-live/.test(read("plan.html")));
 check("学业规划改成单条播报：回答与「正在办」各调一次 announce",
@@ -148,8 +149,11 @@ check("Esc 收起并把焦点还给按钮", COMMON.includes("btn.focus({ prevent
    =========================================================================== */
 console.log("\n⑦ 小Y 面板");
 const NAVHTML = read("nav.html");
-check("面板是 role=dialog 且用标题做名字", /role="dialog"[\s\S]{0,80}aria-labelledby="y-title"/.test(NAVHTML));
-check("面板不是模态（aria-modal=false，不锁死页面其余部分）", /aria-modal="false"/.test(NAVHTML));
+check("面板是 role=dialog 且用标题做名字",
+  COMMON.includes('setAttribute("role", "dialog")')
+  && COMMON.includes('setAttribute("aria-labelledby", "y-title")'));
+check("面板不是模态（aria-modal=false，不锁死页面其余部分）",
+  COMMON.includes('setAttribute("aria-modal", "false")'));
 check("打开面板时把焦点送进去（y-input）", /y-input[\s\S]{0,40}focus|focus\(\)[\s\S]{0,200}y-input/.test(YCHAT)
   || YCHAT.includes("y-input") && YCHAT.includes("focus"));
 check("Esc 收起面板", /e\.key !== "Escape"/.test(YCHAT));

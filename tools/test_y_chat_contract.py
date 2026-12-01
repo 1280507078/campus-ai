@@ -32,6 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 JS = ROOT / "frontend/js/y-chat.js"
 NAV = ROOT / "frontend/nav.html"
+COMMON = ROOT / "frontend/js/common.js"
 ACC_HTML = ROOT / "frontend/account.html"
 ACC_JS = ROOT / "frontend/js/account.js"
 
@@ -50,13 +51,14 @@ def chk(name: str, ok: bool, detail: str = "") -> None:
 
 
 def main() -> int:
-    for p in (JS, NAV, ACC_HTML, ACC_JS):
+    for p in (JS, NAV, COMMON, ACC_HTML, ACC_JS):
         if not p.exists():
             print(f"[FAIL] 缺文件：{p}")
             return 1
 
     js = JS.read_text(encoding="utf-8")
     nav = NAV.read_text(encoding="utf-8")
+    common = COMMON.read_text(encoding="utf-8")
     acc_html = ACC_HTML.read_text(encoding="utf-8")
     acc_js = ACC_JS.read_text(encoding="utf-8")
 
@@ -188,7 +190,8 @@ def main() -> int:
     chk("没画过路线时如实说，不装作有", "还没画过路线" in js)
 
     # ---------- 6.11 收起看地图 ----------
-    chk("面板有收起按钮（nav.html）", 'id="y-min"' in nav and 'id="y-badge"' in nav)
+    chk("面板有收起按钮与距离角标（common.js 注入）",
+        'id="y-min"' in common and 'id="y-badge"' in common)
     chk("收起态只藏正文与输入区，对话不销毁",
         ".y-panel.is-min .y-body" in css and ".y-panel.is-min .y-form" in css)
     chk("收起后箭头翻转（方向别让人猜）",
@@ -203,8 +206,10 @@ def main() -> int:
 
     # ---------- 6.12 语音细节 ----------
     chk("识别允许停顿后接着说（continuous=true）", "rec.continuous = true" in js)
-    chk("静两秒自己收尾（continuous 下引擎不会自己停）",
-        "armSettle" in js and "}, 2000);" in js)
+    chk("静下来自己收尾（continuous 下引擎不会自己停）",
+        "armSettle" in js and "if (heard()) stopListen();" in js)
+    chk("★ 收尾分两档：有定稿 1.2 秒就走，只有临时结果才多等",
+        "const wait = finalText ? 1200 : 2000;" in js)
     chk("已经听到内容就不报「没听到声音」", "if (heard()) { stopListen(); return; }" in js)
     chk("★ 只有临时结果也算听到（引擎不一定给 final）",
         "let interimText" in js and "const heard = function" in js
@@ -215,7 +220,7 @@ def main() -> int:
         "function abortListen" in js and "abortListen();" in js
         and "rec.abort()" in js)
     chk("话筒按下态告诉读屏（aria-pressed）",
-        'aria-pressed="false"' in nav and 'setAttribute("aria-pressed"' in js)
+        'aria-pressed="false"' in common and 'setAttribute("aria-pressed"' in js)
     chk("没有语音识别时不教人点话筒（开场白改说「打字问」）",
         'let how = "打字问"' in js and "explainNoVoice()" in js)
     chk("提示类状态条不跳波形（只有在听 / 在说才跳）",
@@ -240,10 +245,12 @@ def main() -> int:
     chk("「当前路线」以图上的摘要为准，不只看输入框", "!d.trim() || !meta" in js)
 
     # ---------- 6.17 无障碍 ----------
-    chk("面板是 dialog 且带 aria-labelledby", 'role="dialog"' in nav and 'aria-labelledby="y-title"' in nav)
+    chk("面板是 dialog 且带 aria-labelledby",
+        'setAttribute("role", "dialog")' in common
+        and 'setAttribute("aria-labelledby", "y-title")' in common)
     chk("语音状态条是 role=status（读屏能听到「在听」）",
-        'id="y-voice-tip" role="status"' in nav and 'aria-live="polite"' in nav)
-    chk("收起按钮有 aria-expanded", 'id="y-min"' in nav and 'aria-expanded="true"' in nav)
+        'id="y-voice-tip" role="status"' in common and 'aria-live="polite"' in common)
+    chk("收起按钮有 aria-expanded", 'id="y-min"' in common and 'aria-expanded="true"' in common)
 
     # ---------- 6.18 清单与追问 ----------
     chk("「有几个食堂 / 食堂有哪些 / 那食堂呢」有清单口径",
@@ -361,8 +368,24 @@ def main() -> int:
     chk("朗读先要后端 wav，拿不到才回落浏览器语音",
         "/tts/speak" in js and "serverVoice = false" in js
         and "function speakLocal(" in js and "function speakServer(" in js)
+    chk("★ 关掉朗读只影响声音，不掐断「接着说」（否则麦克风再也不亮）",
+        "let silent = !voiceOn;" in js
+        and "if (silent || (!serverVoice && !canTTS) || !text) {\n      finishSpeak(token, chain);" in js)
+    chk("★ 后端语音连错两次才降级，一分钟后允许再试（冷启动超时不该毁掉整场）",
+        "serverVoiceFails >= 2" in js and "SERVER_VOICE_COOL" in js
+        and "function maybeRetryServerVoice(" in js)
+    chk("切到后台停念、收麦（后台念是对空气说话，收麦是录环境音）",
+        'document.addEventListener("visibilitychange"' in js
+        and "abortListen();" in js)
+    chk("★ 念的时候点那段话也能停（人去点文字，不会去找状态条）",
+        'e.target.closest(".y-bubble")' in js)
+    chk("★ 识别中的文字不往读屏里灌（几十毫秒一版，会把半句话念成一串）",
+        'showTip("在听… " + heard(), true)' in js
+        and 'tip.setAttribute("aria-live", quiet ? "off" : "polite")' in js)
     chk("后端一次只收 300 字：超长句按逗号再切一刀",
         "function splitLong(" in js and 'rest.length > 280' in js)
+    chk("★ 第一片只放一句（200 字要合成 0.6 秒，第一句只要 50 毫秒）",
+        "function planPieces(" in js and "text.match(/^[\\s\\S]*?[。！？；]/)" in js)
     chk("播完/停止要释放 blob，否则长会话一直涨内存",
         "URL.revokeObjectURL" in js and "function releaseAudio(" in js
         and "releaseAudio();" in js)
@@ -487,8 +510,16 @@ def main() -> int:
         "小Y语音助手已隐藏" in acc_js and "announce(" in acc_js)
 
     # ---------- 8. 面板结构 ----------
+    # 结构由 common.js 注入（mountYAssistant）：小Y 现在挂在每一页上，
+    # 写在 nav.html 里就只有地图页能用。这里查注入源，不查具体某一页。
     for el in ("y-fab", "y-panel", "y-body", "y-form", "y-mic", "y-input", "y-voice-tip"):
-        chk(f"nav.html 有 #{el}", f'id="{el}"' in nav)
+        chk(f"common.js 注入 #{el}", f'id="{el}"' in common or f'"{el}"' in common)
+    chk("★ 每一页都挂（顶栏渲染时一起插，管理员页除外）",
+        "if (!showAdminNav) mountYAssistant();" in common)
+    chk("★ 重复调用不会插出第二个（幂等）",
+        'if (document.getElementById("y-panel")) { loadYChat(); return; }' in common)
+    chk("y-chat.js 由公共脚本按同一版本号加载（bump_build 只改 HTML 里的标签）",
+        "js/y-chat.js" in common and "COMMON_VER" in common)
 
     # ---------- 8.4 能力说明（问「能干什么」要说得具体） ----------
     chk("★ 能力清单按「想干的事」分类，不是一句「我会四件事」",
@@ -553,6 +584,73 @@ def main() -> int:
         "setAuto(false)" in js and "setAuto(true)" in js
         and "好，我答完就停" in js)
     chk("续听提示只在第一轮教一次", "chainTipShown" in js and "不用点话筒" in js)
+
+    # ---------- 11. 每一页都能用（页面技能） ----------
+    # 小Y 从「地图页的悬浮助手」变成「每一页都能叫」：没有地图的页面，
+    # 路线类问题转成「去地图问」的按钮，页内的事直接替用户按。
+    chk("★ 认得自己在哪一页（路径 → 页面键）",
+        "function pageOf()" in js and 'nav: "map"' in js and 'todo: "todo"' in js)
+    chk("★ 没有地图的页面不假装在等地图加载",
+        "function hasMap()" in js and 'typeof map !== "undefined"' in js
+        and '地图页还没加载完，等我一下再说一次。' in js)
+    chk("★ 路线类问题转成「去地图上问这句」，原话带过去",
+        "function mapElsewhere()" in js and 'href: "nav.html?q=" + encodeURIComponent(q)' in js)
+    chk("地图页带参数可以直接问（nav.html?q=…）",
+        'params.get("q")' in js and "function waitMap()" in js)
+    chk("跳转胶囊是链接（不是再问一遍，会死循环）",
+        'document.createElement(o.href ? "a" : "button")' in js)
+    chk("★ 每一页有自己的说明（问「这页能干什么」答这一页）",
+        "const PAGE_HELP" in js and "这一页是待办" in js and "这一页是失物招领" in js)
+    chk("★ 页内操作只调页面自己的入口，不自己拼请求",
+        "function pageCall(name)" in js
+        and 'pageCall("openNick")' in js and 'pageCall("setTab", "post")' in js
+        and 'window.addTodo(t.title, t.due, "")' in js)
+    chk("★ 只有这一页真有这个函数才动手（找不到就老实说）",
+        'if (typeof fn !== "function") return false;' in js)
+    chk("「加一条待办 明天交实验报告」能拆出标题与日期",
+        "function parseTodoText(q)" in js and "大后天" in js and "due = shift(1)" in js)
+    chk("★ 换页只在没有地图的页面上做（地图页「去食堂」要画路线）",
+        "if (!hasMap()) {\n      const go = goPageAnswer(q);" in js)
+    chk("★ 页面技能排在「图上没这个地方」之前（否则「去待办」被当地名）",
+        js.index("const here0 = await pageSkill(q);") < js.index("const nm = notMappedAnswer(q);"))
+    chk("兜底按当前页说话（不再一律「我只认路」）",
+        "function fallbackText()" in js and 'PAGE_NAME[pageOf()]' in js)
+    chk("★ 右下角压住「发送」的页面把球抬起来（学业规划 / 情绪对话）",
+        ".y-fab-wrap.is-lifted" in css and ".plan-composer, .chat-input-row" in common)
+
+    # ---- 每页的「事实性问题」与兜底口径 ----
+    # 原来所有页面的兜底句都念「指路、看天气、换页面」，在待办页问一句得到的
+    # 是地图页的能力清单 —— 等于答了另一页的问题。
+    _can = js.split("const PAGE_CAN = {", 1)[1].split("};", 1)[0]
+    chk("★ 兜底句改读按页的能力清单（PAGE_CAN 覆盖每一页）",
+        "PAGE_CAN[pg]" in js
+        and all(k in _can for k in ("home:", "plan:", "timetable:", "reminder:",
+                                    "todo:", "mood:", "emotion:", "quiz:",
+                                    "lostfound:", "canteen:", "account:",
+                                    "feedback:", "map:")))
+    chk("兜底句不再写死「指路（会把你带去地图页）」",
+        "指路（会把你带去地图页）" not in js)
+
+    # 情绪陪伴页说「我最近很累」不是问路，是在犹豫要不要开口
+    chk("★ 情绪页接住「累 / 难受」并把光标放进输入框",
+        'document.getElementById("msg")' in js and "这一页就是聊这个的" in js)
+
+    # 食堂页说「食堂有什么好吃的」以前答「「食堂」这类点图上没有」
+    chk("★ 食堂页把「有什么 / 哪个窗口」当页内问题答（不再说食堂不在图上）",
+        "这页按窗口列着今天有什么" in js and "食堂|窗口|营业" in js)
+
+    # 待办页「今天有几条待办」
+    chk("★ 待办页能数当前列表几条、其中几条勾掉了",
+        'querySelectorAll(".todo-item")' in js
+        and 'querySelectorAll(".todo-item.is-done")' in js)
+
+    # 失物页「有没有人捡到伞」是在打听，不是要发布
+    chk("★ 失物页先分清「问」和「发」：「有没有人捡到」不打开发布表单",
+        js.index("有没有|有人") < js.index("发布拾物的表单开了"))
+
+    # 账号页「我换过密码吗」不该直接弹出改密码窗口
+    chk("★ 账号页「换过密码吗」只说明，不弹窗",
+        "密码只存加密后的" in js)
 
     print()
     print(f"{passed} 通过，{failed} 失败")

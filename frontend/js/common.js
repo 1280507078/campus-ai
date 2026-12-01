@@ -1,4 +1,14 @@
 // @ts-check
+/* common.js 自己的 ?v=。动态插进来的 y-chat.js 要跟它同一个版本号，
+   否则 bump_build 只改 HTML 里的标签，这个引用会一直吃旧缓存。 */
+const COMMON_VER = (function () {
+  try {
+    const s = document.currentScript;
+    const m = s && s.src && /[?&]v=([^&]+)/.exec(s.src);
+    return m ? m[1] : "";
+  } catch { return ""; }
+})();
+
 /* 公共工具：登录态、接口封装、Toast、HTML 转义、高德加载。 */
 
 /* ==================================================================
@@ -214,20 +224,41 @@ function setToken(t) { localStorage.setItem("token", t); }
  存在浏览器里、原本用的是全局键名，跟账号没关系，所以必须显式清理。
 */
 function clearToken() {
+  // 先记住是谁：removeItem("user") 之后就查不到 uid 了
+  const uid = currentUid();
   localStorage.removeItem("token");
   localStorage.removeItem("user");
-  clearUserScopedData();
+  clearUserScopedData(uid);
+}
+
+/** 当前账号 id；没登录（或 user 是坏 JSON）返回 0 @returns {number} */
+function currentUid() {
+  try {
+    const u = JSON.parse(localStorage.getItem("user") || "null");
+    return (u && Number(u.id)) || 0;
+  } catch (e) {
+    return 0;
+  }
 }
 
 /**
  * 清除所有「跟随账号」的本地缓存。
  * 退出登录、以及检测到换账号时都会调用。
+ *
+ * 除了 localStorage，还要清 IndexedDB 里的两份：
+ *   · 离线写队列（断网时排的待办增删改）—— 不清的话，换个人登录后
+ *     `oqFlush` 会拿**新账号的 token** 把上一个人的待办重放进他的账号；
+ *   · 读缓存（课表 / 待办 / 情绪的最近一次成功结果）—— 断网时会顶上来，
+ *     新用户就看到了上一个人的课表。
+ * 这两条都不在 localStorage 里，前缀扫描扫不到，必须单独删。
+ * @param {number} [uid] 要清的账号；不传 = 清掉队列里所有账号的行（最安全）
  */
-function clearUserScopedData() {
+function clearUserScopedData(uid) {
   // 已知的、跟随账号的本地数据（键名与各页面保持一致）
   ["emotion_history",          // 情绪陪伴的对话记录
    "timetable_local",          // 课表的本地副本
    "emotion_assess_result",    // 情绪测评结果
+   "todo_del_pending",         // 待办「延迟删除」的补发清单（里面是行 id）
   ].forEach(k => {
     try { localStorage.removeItem(k); } catch { /* 忽略 */ }
   });
@@ -242,6 +273,10 @@ function clearUserScopedData() {
                    k.startsWith("plan_"))
       .forEach(k => localStorage.removeItem(k));
   } catch { /* 忽略 */ }
+
+  // IndexedDB 是异步的，这里不等它：清理失败最多留下几条孤儿行，
+  // 而 oqFlush / orGet 都会按 uid 过滤，不会把上一个人的东西用到这个人身上。
+  try { oqPurgeUser(uid || 0); } catch (e) { /* 隐私模式没有 indexedDB */ }
 }
 
 /** @returns {User|null} 当前登录用户 */
@@ -558,6 +593,10 @@ function fadeTheme(fn) {
   let ran = false;
   try {
     const vt = start.call(document, () => { ran = true; fn(); });
+    /* ready 与 finished 是两条独立的 promise。过渡被浏览器中止时（连点两次主题
+       「invalid state」）reject 的是 ready —— 只接住 finished 的话，这条拒绝
+       没人管，控制台会记一条「页面出错」，看着像崩了一次。 */
+    if (vt.ready && typeof vt.ready.catch === "function") vt.ready.catch(() => {});
     // finished 在动画结束（或被跳过）时结算；下一帧再摘类，避免与最后一帧冲突
     vt.finished.then(
       () => requestAnimationFrame(() => root.classList.remove("theme-vt")),
@@ -1520,6 +1559,10 @@ async function api(path, opts = {}) {
   if (method === "GET" && orCacheable(path) && typeof orPut === "function") {
     try { orPut(path, JSON.stringify(data)); } catch (_) { /* 忽略 */ }
   }
+  /* 需要总数的调用方（公告板分页）自己读响应头。
+     不把 body 改成 `{items,total}`：那会牵动所有调用方，
+     连离线缓存里存过的旧形状也要跟着迁移，为一个页码不值。 */
+  if (opts.meta) return { data, total: Number(res.headers.get("X-Total-Count") || 0) };
   return data;
 }
 
@@ -1764,7 +1807,7 @@ function initialOf(user) {
  * 这里必须是**完整名单**，不能再用正则逐个枚举。
  *    之前的写法是 `admin(?:-home|-feedback|-lostfound)?\.html`，
  *    数据页从 admin.html 改名成 admin-data.html 之后没跟上 —— 于是数据页被
- *    认成**用户页**：顶栏换成用户那四项（主页 / 学业规划 / 情绪陪伴 / 地图导航），
+ *    认成**用户页**：顶栏换成用户那四项（主页 / 学业规划 / 地图导航 / 情绪陪伴），
  *    「← 返回主页」也指向用户欢迎页。线上截图发现（管理员看着自己的后台，
  *    顶栏却是用户的）。
  *    `tools/test_admin_api.py` 会拿磁盘上真实的 admin*.html 和这份名单对账，
@@ -1806,7 +1849,7 @@ function renderTopbar(active) {
    *     · 其它页 -> user（管理员点「进入用户视图」后逛的每一页都落在这里）
    *   同一个管理员在两个视角里看到两套顶栏：
    *     管理视角：主页 / 数据 / 反馈 / 失物招领（主页 -> admin-home.html）
-   *     用户视角：主页 / 学业规划 / 情绪陪伴 / 地图导航（主页 -> index.html?view=user）
+   *     用户视角：主页 / 学业规划 / 地图导航 / 情绪陪伴（主页 -> index.html?view=user）
    *   不能只按 is_admin 判断：那样管理员在用户视图里点「主页」会被送回后台。
    */
   let viewMode = "admin";
@@ -1820,7 +1863,7 @@ function renderTopbar(active) {
   /* 管理员的顶栏只有管理自己的几页，不出现用户的入口。
    *
    *   原文：「管理员顶栏有反馈，数据」「这些管理员不需要，这些是给用户看的」
-   *   ——「主页 / 学业规划 / 情绪陪伴 / 地图导航」是**用户**的四个入口。
+   *   ——「主页 / 学业规划 / 地图导航 / 情绪陪伴」是**用户**的四个入口。
    *   管理员的入口：主页 / 数据 / 反馈 / 失物招领（起）。
    *
    *   用户顶栏仍然是 4 项（红线：不加第 5 个）—— 这里只是按身份**二选一**，
@@ -1835,8 +1878,8 @@ function renderTopbar(active) {
   const NAV_USER = `
       <a href="${homeHref}" class="${active === 'home' ? 'active' : ''}"${at(active === 'home')}>主页</a>
       <a href="planner.html" class="${plannerOn ? 'active' : ''}"${at(plannerOn)}>学业规划</a>
-      <a href="emotion-trend.html" class="${active === 'emotion' ? 'active' : ''}"${at(active === 'emotion')}>情绪陪伴</a>
-      <a href="nav.html" class="${active === 'map' ? 'active' : ''}"${at(active === 'map')}>地图导航</a>`;
+      <a href="nav.html" class="${active === 'map' ? 'active' : ''}"${at(active === 'map')}>地图导航</a>
+      <a href="emotion-trend.html" class="${active === 'emotion' ? 'active' : ''}"${at(active === 'emotion')}>情绪陪伴</a>`;
   // 管理员也有自己的**主页**，第一项就是它 —— 进后台先看一眼全站怎么样，
   //   再从主页进四个具体页面。
   //     主页 -> admin-home.html （概览 + 入口）
@@ -1937,6 +1980,124 @@ function renderTopbar(active) {
   // 每个页面顶部都补一个「← 返回主页」（幂等，重复调用不会叠出两个）
   injectBackHome();
   injectCampusDeco();
+
+  // 小Y 挂在每一页上（管理员页不给：那里是审内容，不指路）
+  if (!showAdminNav) mountYAssistant();
+}
+
+/* ==================================================================
+   小Y 的挂载：每一页都有，但只有地图页能画线
+   ------------------------------------------------------------------
+   原来这段结构写在 nav.html 里，只有地图页能叫出小Y。学生真正会
+   问「现在去食堂来得及吗」的时候，往往人正站在学业规划或情绪页上，
+   所以改成公共脚本注入 —— 一处维护，所有页面同一份。
+
+   没有地图的页面由 y-chat.js 自己判（hasMap）：路线类问题会转成
+   「去地图上问这句」的按钮，带上原话跳过去，不装作查过。
+   ================================================================== */
+
+/* common.js 自己的 ?v= 在文件开头（COMMON_VER）：动态插进来的 y-chat.js
+   要跟它同一个版本号，否则 bump_build 只改 HTML 里的标签，这里会一直吃旧缓存。 */
+function loadYChat() {
+  if (document.querySelector('script[src*="y-chat.js"]')) return;
+  const s = document.createElement("script");
+  s.src = "js/y-chat.js" + (COMMON_VER ? "?v=" + encodeURIComponent(COMMON_VER) : "");
+  document.head.appendChild(s);
+}
+
+/**
+ * 把悬浮球与对话面板插进页面（幂等：已经在就别再插一份）。
+ * @returns {void}
+ */
+function mountYAssistant() {
+  if (document.getElementById("y-panel")) { loadYChat(); return; }
+
+  const wrap = document.createElement("div");
+  wrap.className = "y-fab-wrap";
+  wrap.innerHTML = `
+    <div class="y-fab-hello" id="y-fab-hello" hidden>要去哪儿？我带路</div>
+    <button class="y-fab" id="y-fab" type="button"
+            aria-expanded="false" aria-controls="y-panel" aria-label="打开小Y对话">
+      <span class="y-fab-in">
+        <span class="y-halo" aria-hidden="true"></span>
+        <svg class="y-ring" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="yRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="var(--y-r1)" />
+              <stop offset="52%" stop-color="var(--y-r2)" />
+              <stop offset="100%" stop-color="var(--y-r3)" />
+            </linearGradient>
+          </defs>
+          <circle cx="32" cy="32" r="30" fill="none" stroke="url(#yRing)" stroke-width="4" />
+        </svg>
+        <span class="y-ball" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 100 100">
+            <circle cx="36" cy="46" r="5.4" fill="#fff" />
+            <circle cx="64" cy="46" r="5.4" fill="#fff" />
+            <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
+                  stroke-linecap="round" fill="none" />
+          </svg>
+        </span>
+        <i class="y-dot" aria-hidden="true"></i>
+      </span>
+    </button>`;
+
+  const panel = document.createElement("section");
+  panel.className = "y-panel";
+  panel.id = "y-panel";
+  panel.hidden = true;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "false");
+  panel.setAttribute("aria-labelledby", "y-title");
+  panel.innerHTML = `
+    <header class="y-head">
+      <span class="y-head-ava" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 100 100">
+          <circle cx="36" cy="46" r="5.6" fill="#fff" />
+          <circle cx="64" cy="46" r="5.6" fill="#fff" />
+          <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
+                stroke-linecap="round" fill="none" />
+        </svg>
+      </span>
+      <span class="y-head-txt"><b id="y-title">小Y同学</b><i>只认路，但认得准</i></span>
+      <span class="y-badge" id="y-badge" hidden></span>
+      <button class="y-min" id="y-min" type="button" aria-expanded="true"
+              aria-label="收起面板看地图">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <button class="y-close" id="y-close" type="button" aria-label="收起对话">×</button>
+    </header>
+    <div class="y-body" id="y-body" aria-live="polite"></div>
+    <div class="y-voice-tip" id="y-voice-tip" role="status" aria-live="polite" hidden>
+      <span class="y-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="y-voice-text">在听…</span>
+    </div>
+    <form class="y-form" id="y-form">
+      <button class="y-mic" id="y-mic" type="button" aria-pressed="false"
+              aria-label="点一下说话（再点一下结束）" hidden>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
+          <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+      <input id="y-input" type="text" autocomplete="off"
+             placeholder="说个地方，我带你走…" aria-label="输入问题" />
+      <button class="y-send" id="y-send" type="submit">发送</button>
+    </form>`;
+
+  document.body.append(wrap, panel);
+  loadYChat();
+
+  /* 学业规划与情绪对话这两页底部自带输入框，右下角正好是「发送」——
+     球压在上面时，那一下点的是球不是发送。抬一档（见 .y-fab-wrap.is-lifted），
+     别的页面不抬：多抬一截反而飘在半空。 */
+  if (document.querySelector(".plan-composer, .chat-input-row")) {
+    wrap.classList.add("is-lifted");
+  }
 }
 
 /* 左下角的校园底图：全站共用一层，样式见 `.campus-deco`。
@@ -2425,7 +2586,7 @@ async function orPut(path, text) {
     await new Promise(function (resolve, reject) {
       var tx = db.transaction(OR_STORE, "readwrite");
       var store = tx.objectStore(OR_STORE);
-      store.put({ path: path, text: text, at: now });
+      store.put({ path: path, text: text, at: now, uid: currentUid() });
       /* 顺手清理：过期条目删掉；总量超上限时按时间删最旧的。
          放在同一个事务里，避免并发写时清出个半截。 */
       var all = store.getAll();
@@ -2453,6 +2614,9 @@ async function orGet(path) {
     });
     db.close();
     if (!row || !row.text) return null;
+    /* 只认当前账号写下的那一份。断网顶上来的必须是自己的课表，
+       换了账号还拿上一个人的缓存顶上，比没有缓存更糟。 */
+    if (Number(row.uid || 0) !== currentUid()) return null;
     if (Date.now() - (row.at || 0) > OR_TTL_MS) return null;
     var d = new Date(row.at || Date.now());
     var p2 = function (n) { return String(n).padStart(2, "0"); };
@@ -2478,7 +2642,8 @@ async function oqEnqueue(item) {
           && (r.body || null) === body;
       });
       if (!dup) {
-        store.add({ path: item.path, method: item.method, body: body, at: Date.now() });
+        store.add({ path: item.path, method: item.method, body: body, at: Date.now(),
+                    uid: currentUid() });
       }
     };
     tx.oncomplete = function () { db.close(); resolve(true); };
@@ -2510,15 +2675,44 @@ async function oqCount() {
   try { return (await oqAll()).length; } catch (_) { return 0; }
 }
 
+/* 清掉某个账号在离线库里的两份数据：写队列 + 读缓存。
+   退出登录、注销账号都走这里。`uid` 传 0 表示「不知道是谁」——
+   那就两处全清：多删几条孤儿行无所谓，把别人的待办留在设备上才是问题。 */
+async function oqPurgeUser(uid) {
+  var want = Number(uid) || 0;
+  var db;
+  try { db = await oqOpen(); } catch (_) { return false; }
+  return new Promise(function (resolve) {
+    var tx = db.transaction([OQ_STORE, OR_STORE], "readwrite");
+    [[OQ_STORE, "id"], [OR_STORE, "path"]].forEach(function (pair) {
+      var store = tx.objectStore(pair[0]);
+      var req = store.getAll();
+      req.onsuccess = function () {
+        (req.result || []).forEach(function (row) {
+          if (want && Number(row.uid || 0) !== want) return;
+          store.delete(row[pair[1]]);
+        });
+      };
+    });
+    tx.oncomplete = function () { db.close(); resolve(true); };
+    tx.onerror = function () { db.close(); resolve(false); };
+  });
+}
+
 async function oqFlush() {
   if (!navigator.onLine) return { ok: 0, left: await oqCount() };
   var rows = [];
   try { rows = await oqAll(); } catch (_) { return { ok: 0, left: 0 }; }
   if (!rows.length) return { ok: 0, left: 0 };   // 队列空时不要每次都去解析 API 地址
   var base = await resolveApiBase();
+  var uid = currentUid();
   var ok = 0;
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
+    /* 不是当前账号排的队：直接丢掉，绝不重放。
+       否则上一个人断网时排的待办改动，会拿**这个人的 token** 发出去 ——
+       轻则多出几条别人的待办，重则删掉自己同 id 的那条。 */
+    if (Number(r.uid || 0) !== uid) { await oqDrop(r.id); continue; }
     var headers = { "Content-Type": "application/json" };
     var token = getToken();
     if (token) {
@@ -2580,17 +2774,28 @@ if (typeof document !== "undefined" && document.addEventListener) {
    ============================================================ */
 var TODO_DEL_KEY = "todo_del_pending";
 
-/** @returns {number[]} 还没补发的待删 id（脏数据一律丢掉） */
-function todoDelPending() {
+/* 记下的形状是 `{uid, ids}`：只写一个 id 数组时，分不清是谁的 ——
+   上一个人排在窗口里没发出去的那条删除，会在下一个人登录后被补发，
+   而待办 id 是小整数，很容易正好删掉这个人的某一条。
+   旧版本留下的是纯数组（没有 uid），那时无法归属，一律当作不属于任何人。 */
+function todoDelRead() {
   try {
     var raw = localStorage.getItem(TODO_DEL_KEY);
-    var arr = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(arr)) return [];
-    return arr.map(function (x) { return Number(x); })
-      .filter(function (x) { return x > 0; });
+    var obj = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(obj)) return { uid: 0, ids: obj };
+    if (!obj || typeof obj !== "object") return { uid: 0, ids: [] };
+    return { uid: Number(obj.uid) || 0, ids: Array.isArray(obj.ids) ? obj.ids : [] };
   } catch (e) {
-    return [];                       // 隐私模式 / 坏 JSON：当作没有
+    return { uid: 0, ids: [] };
   }
+}
+
+/** @returns {number[]} 还没补发的待删 id（脏数据、别人的一律丢掉） */
+function todoDelPending() {
+  var rec = todoDelRead();
+  if (rec.uid !== currentUid()) return [];
+  return rec.ids.map(function (x) { return Number(x); })
+    .filter(function (x) { return x > 0; });
 }
 
 /** @param {number[]} ids */
@@ -2600,7 +2805,7 @@ function todoDelMark(ids) {
     for (var i = 0; i < ids.length; i++) {
       if (cur.indexOf(ids[i]) < 0) cur.push(ids[i]);
     }
-    localStorage.setItem(TODO_DEL_KEY, JSON.stringify(cur));
+    localStorage.setItem(TODO_DEL_KEY, JSON.stringify({ uid: currentUid(), ids: cur }));
   } catch (e) { /* 存不下就算了：这一次的撤销窗口仍然有效 */ }
 }
 
@@ -2608,8 +2813,11 @@ function todoDelMark(ids) {
 function todoDelUnmark(ids) {
   try {
     var left = todoDelPending().filter(function (x) { return ids.indexOf(x) < 0; });
-    if (left.length) localStorage.setItem(TODO_DEL_KEY, JSON.stringify(left));
-    else localStorage.removeItem(TODO_DEL_KEY);
+    if (left.length) {
+      localStorage.setItem(TODO_DEL_KEY, JSON.stringify({ uid: currentUid(), ids: left }));
+    } else {
+      localStorage.removeItem(TODO_DEL_KEY);
+    }
   } catch (e) { /* 忽略 */ }
 }
 

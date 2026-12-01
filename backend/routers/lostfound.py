@@ -44,9 +44,10 @@ UUID 文件名），再把返回的相对 URL 放进发布请求。为什么分�
 错误处理；分开之后上传失败只影响那张图，正文不会跟着丢。
 """
 import json
-from datetime import datetime
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
-from fastapi import (APIRouter, Depends, File, HTTPException, Query,
+from fastapi import (APIRouter, Depends, File, HTTPException, Query, Response,
                      UploadFile)
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -55,11 +56,13 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models.orm import LostClaim, LostItem, User
 from models.schemas import (LostClaimIn, LostClaimOut, LostClaimStatusIn,
-                            LostItemIn, LostItemOut, LostRecognizeIn,
+                            LostItemIn, LostItemOut, LostLookIn, LostLookOut,
+                            LostMatchOut, LostRecognizeIn,
                             LostRecognizeOut, LostReviewIn, LostStatusIn)
 from routers.auth import get_admin_user, get_current_user
 from routers.feedback import iso_utc
 from services import lostfound_images as images
+from services import lostfound_match as matcher
 from services import lostfound_vision
 from services.rate_limit import allow as _rate_allow
 
@@ -79,6 +82,13 @@ PLACE_MAX = 32
 CONTACT_MAX = 64
 LIST_MAX = 100
 POST_PER_MIN = 6
+# 匹配时最多比多少条已审核、还在找的启事。
+#   **角标**只比最近 60 条：它是「这里可能有你要找的」的一句提示，
+#     不是权威结果 —— 每次翻公告板都做两两比较，成本是平方级的
+#     （200 条实测 133ms，60 条约 12ms）。
+#   **详情页**（/{id}/matches）用满 200 条：用户点进去了，值得给一次完整结果。
+MATCH_POOL = 200
+BADGE_POOL = 60
 UPLOAD_PER_MIN = 10
 # 认领申请：一句话线索 + 自己的联系方式。
 # 最少 4 个字 —— 「我的」「是的」这种两字申请让发布者没法判断真假，
@@ -116,7 +126,8 @@ def claim_label(status: str) -> str:
 
 def to_out(row: LostItem, viewer: User, username: str = "", admin_view: bool = False,
            released: bool = False, my_claim: str = "", my_claim_id: int = 0,
-           claim_count: int = 0, handled_count: int = 0) -> LostItemOut:
+           claim_count: int = 0, handled_count: int = 0, accepted_count: int = 0,
+           match_count: int = 0, match_score: float = 0.0) -> LostItemOut:
     """ORM -> 出参。所有入口共用，避免「本人看得到、管理员看不到」这种口径漂移。
 
     `released` 是**认领通过**：当前用户对这条启事有一份 accepted 的申请，
@@ -151,6 +162,9 @@ def to_out(row: LostItem, viewer: User, username: str = "", admin_view: bool = F
         myClaimId=int(my_claim_id or 0),
         claimCount=int(claim_count or 0),
         handledCount=int(handled_count or 0),
+        acceptedCount=int(accepted_count or 0),
+        matchCount=int(match_count or 0),
+        matchScore=round(float(match_score or 0.0), 3),
     )
 
 
@@ -206,6 +220,10 @@ def _claims_of(db: Session, item_ids: list[int], for_user: int | None = None) ->
     为什么要把 handled 也带出来：只数 applied 的话，
       发布者把唯一一份申请婉拒之后，角标归零、卡片上写「还没有人申请」——
       可那条记录还在库里，申请人那边显示「被婉拒」，双方对不上账。
+
+    还要单独数 accepted：handled 是「通过 + 婉拒」的和，
+      发布者刚点完通过，卡片上却写「已经处理过 1 份（被婉拒的不能再申请）」——
+      把通过说成了婉拒。两种结局要分开说话。
     """
     ids = [int(i) for i in (item_ids or []) if i]
     if not ids:
@@ -221,11 +239,13 @@ def _claims_of(db: Session, item_ids: list[int], for_user: int | None = None) ->
               .group_by(LostClaim.item_id, LostClaim.status).all())
     out: dict = {}
     for iid, st, n in rows:
-        rec = out.setdefault(int(iid), {"applied": 0, "handled": 0})
+        rec = out.setdefault(int(iid), {"applied": 0, "handled": 0, "accepted": 0})
         if (st or "applied") == "applied":
             rec["applied"] += int(n)
         else:
             rec["handled"] += int(n)
+            if st == "accepted":
+                rec["accepted"] += int(n)
     return out
 
 
@@ -310,6 +330,69 @@ async def recognize_image(data: LostRecognizeIn,
     return LostRecognizeOut(**result)
 
 
+def _probe(kind: str, title: str, detail: str, color: str):
+    """识别结果 -> 匹配用的轻量对象。
+
+    不落库：用户可能只是来看看，没有要发。`find_matches` 只用
+    title / detail / place / cat / tone / created_at / kind 这几个字段，
+    够用就行；真发的时候再按同样口径算一遍。
+    """
+    rgb = matcher.parse_rgb(color)
+    return SimpleNamespace(
+        id=0, kind=kind, title=title, detail=detail, place="",
+        created_at=datetime.now(timezone.utc),
+        cat=matcher.cat_of(title, detail),
+        tone=matcher.tone_of_rgb(*rgb) if rgb else "",
+    )
+
+
+@router.post("/look", response_model=LostLookOut)
+async def look_at_image(data: LostLookIn,
+                        user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    """公告板上「拍一张」：认这是什么，顺带在公告板里找像的。
+
+    识别与匹配一次返回：认完还要再点一下「找一找」，等于把一次等待变成两次。
+
+    两侧都要比 —— 用户还没选「我是丢了还是捡到」，所以不能像
+    `/{id}/matches` 那样只比对侧。评分本身是对称的，分两组各跑一遍即可。
+
+    识别失败照样 200 + `ok=false`：这是省打字的功能，不是必经环节。
+    """
+    if not _rate_allow(f"lostfound-vision:{user.id}", limit=8, window_sec=60):
+        raise HTTPException(status_code=429, detail="识别得太频繁了，歇一分钟再试")
+    # 候选先查完再把连接还回池子：识别要 1~2 秒，这期间不该攥着一条连接。
+    cands = (db.query(LostItem)
+               .filter(LostItem.review_status == "approved",
+                       LostItem.status == "open")
+               .order_by(LostItem.created_at.desc(), LostItem.id.desc())
+               .limit(MATCH_POOL).all())
+    db.close()
+
+    out = LostLookOut(**await lostfound_vision.recognize(data.url))
+    if not out.ok:
+        return out
+
+    hits = (matcher.find_matches([x for x in cands if x.kind == "lost"],
+                                 _probe("found", out.title, out.detail, data.color),
+                                 limit=3)
+            + matcher.find_matches([x for x in cands if x.kind != "lost"],
+                                   _probe("lost", out.title, out.detail, data.color),
+                                   limit=3))
+    hits.sort(key=lambda x: (-x[1], -int(x[0].id)))
+    hits = hits[:3]
+    if not hits:
+        return out
+
+    mine_map = _claims_of(db, [it.id for it, _, _ in hits], for_user=int(user.id))
+    for it, s, why in hits:
+        st, cid = mine_map.get(int(it.id), ("", 0))
+        base = to_out(it, user, my_claim=st, my_claim_id=cid, released=(st == "accepted"))
+        out.matches.append(LostMatchOut(**base.model_dump(), score=round(s, 3),
+                                        reasons=why))
+    return out
+
+
 @router.get("/mine", response_model=list[LostItemOut])
 def my_items(limit: int = Query(30, ge=1, le=LIST_MAX),
              user: User = Depends(get_current_user),
@@ -327,14 +410,17 @@ def my_items(limit: int = Query(30, ge=1, le=LIST_MAX),
     counts = _claims_of(db, [r.id for r in rows])
     return [to_out(r, user,
                    claim_count=counts.get(int(r.id), {}).get("applied", 0),
-                   handled_count=counts.get(int(r.id), {}).get("handled", 0))
+                   handled_count=counts.get(int(r.id), {}).get("handled", 0),
+                   accepted_count=counts.get(int(r.id), {}).get("accepted", 0))
             for r in rows]
 
 
 @router.get("", response_model=list[LostItemOut])
-def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
+def list_items(response: Response,
+               kind: str = Query("", pattern="^(|lost|found)$"),
                status: str = Query("open", pattern="^(open|closed|all)$"),
                q: str = Query("", max_length=32),
+               page: int = Query(1, ge=1),
                limit: int = Query(50, ge=1, le=LIST_MAX),
                user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
@@ -343,13 +429,17 @@ def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
     `status=open` 是默认：公告板最有用的形态是「还在找的」。
     已解决的仍能翻（`status=all` / `closed`），但不再占首屏。
 
-    搜索（`q`）在**服务端**做：列表只取最近 50 条，前端过滤会让 50 条以前的
-    启事永远搜不到。标题、描述、地点三列都参与，都是「包含即命中」——
+    搜索（`q`）在**服务端**做：分页之后前端只拿到当前页，本地过滤等于
+    只在 20 条里找。标题、描述、地点三列都参与，都是「包含即命中」——
     同学记不住启事原文，能想起的多半是「雨伞」「图书馆」这种词。
 
     空格分隔的多个词是**都要满足**（最多取 3 个）：搜「图书馆 伞」时，地点与
     物品同时对上才算命中。只按一个整串匹配的话，「图书馆 伞」会把两条分开的
     启事判成不匹配 —— 而人正是这么回忆的。
+
+    **总数走响应头 `X-Total-Count`**，body 仍是纯数组：为了一个页码把返回
+    改成 `{items,total}` 会牵动所有调用方（含离线缓存里存过的旧形状）。
+    前端靠它画 1 2 3 4。
     """
     query = db.query(LostItem).filter(LostItem.review_status == "approved")
     if kind:
@@ -366,7 +456,10 @@ def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
             LostItem.detail.like(like, escape="\\"),
             LostItem.place.like(like, escape="\\"),
         ))
-    rows = query.order_by(LostItem.created_at.desc(), LostItem.id.desc()).limit(limit).all()
+    # 先数总数再取这一页：count() 不会改动 query 本身，链式取页照旧
+    response.headers["X-Total-Count"] = str(int(query.count()))
+    rows = (query.order_by(LostItem.created_at.desc(), LostItem.id.desc())
+                 .offset((page - 1) * limit).limit(limit).all())
 
     # 发布人名字：只有管理员列表要显示。用户侧不显示「谁丢的」——
     # 公告板只需要内容与地点，挂上用户名等于把「谁在哪丢了什么」串成一个档案。
@@ -378,15 +471,63 @@ def list_items(kind: str = Query("", pattern="^(|lost|found)$"),
     #   只在 /mine 里给 count 的话，发布者从公告板点开自己的启事会看到
     #   「还没有人申请」—— 实际有人申请，用户以为没人理。
     counts = _claims_of(db, [r.id for r in rows])
+    # 「可能匹配 N」：整屏一次算完（见 services/lostfound_match.best_hits）。
+    #   候选池是「已审核 + 还在找」的全部启事，两种 kind 都要 —— 列表本身可能混着。
+    pool = (db.query(LostItem)
+              .filter(LostItem.review_status == "approved", LostItem.status == "open")
+              .order_by(LostItem.created_at.desc(), LostItem.id.desc())
+              .limit(BADGE_POOL).all())
+    hits = matcher.best_hits(pool, limit=3) if len(pool) > 1 else {}
     out: list[LostItemOut] = []
     for r in rows:
         status, claim_id = mine_map.get(int(r.id), ("", 0))
         is_mine = bool(r.user_id) and int(r.user_id) == int(user.id)
         rec = counts.get(int(r.id), {}) if is_mine else {}
+        best, hit_n = hits.get(int(r.id), (0.0, 0))
         out.append(to_out(r, user, my_claim=status, my_claim_id=claim_id,
                           released=(status == "accepted"),
                           claim_count=rec.get("applied", 0),
-                          handled_count=rec.get("handled", 0)))
+                          handled_count=rec.get("handled", 0),
+                          accepted_count=rec.get("accepted", 0),
+                          match_count=hit_n, match_score=best))
+    return out
+
+
+@router.get("/{item_id}/matches", response_model=list[LostMatchOut])
+def item_matches(item_id: int,
+                 limit: int = Query(5, ge=1, le=10),
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """和这条启事可能相关的「对侧」启事（丢了 ↔ 捡到），按像的程度排序。
+
+    匹配只在**已审核 + 还在找**的启事里做：没审核的内容不该被匹配推给别人，
+      已解决的也不必再引一次人来问。
+
+    未审核的启事只有发布者能查自己的 —— 他刚发完就想看有没有人对上，
+      这时候看不见会以为功能没做。
+    """
+    row = _get(db, item_id)
+    approved = (row.review_status or "") == "approved"
+    mine = bool(row.user_id) and int(row.user_id) == int(user.id)
+    if not approved and not mine:
+        raise HTTPException(status_code=404, detail="这条启事不存在，可能已经被删除了")
+
+    cands = (db.query(LostItem)
+               .filter(LostItem.review_status == "approved",
+                       LostItem.status == "open",
+                       LostItem.kind != (row.kind or "lost"),
+                       LostItem.id != int(row.id))
+               .order_by(LostItem.created_at.desc(), LostItem.id.desc())
+               .limit(MATCH_POOL).all())
+    found = matcher.find_matches(cands, row, limit=limit)
+    if not found:
+        return []
+    mine_map = _claims_of(db, [it.id for it, _, _ in found], for_user=int(user.id))
+    out: list[LostMatchOut] = []
+    for it, s, why in found:
+        st, cid = mine_map.get(int(it.id), ("", 0))
+        base = to_out(it, user, my_claim=st, my_claim_id=cid, released=(st == "accepted"))
+        out.append(LostMatchOut(**base.model_dump(), score=round(s, 3), reasons=why))
     return out
 
 
@@ -398,9 +539,16 @@ def create_item(data: LostItemIn,
     if not _rate_allow(f"lostfound:{user.id}", limit=POST_PER_MIN, window_sec=60):
         raise HTTPException(status_code=429, detail="发得太频繁了，歇一分钟再发")
     kind, title, detail, place, contact, imgs = _validate(data)
+    # 类别与主色是**匹配用的派生字段**，发布时算一次存下来：
+    #   类别从文字抽（两个人描述同一把伞不会用同一个词，但「伞」一定会出现）；
+    #   主色优先用前端从缩略图取的那三个数，缺了再退回服务端自己读图。
+    # 读图是同步 IO，但这个端点是 `def`，FastAPI 会丢到线程池里跑。
+    rgb = matcher.parse_rgb(getattr(data, "color", ""))
+    tone = matcher.tone_of_rgb(*rgb) if rgb else matcher.tone_of(imgs)
     row = LostItem(user_id=int(user.id), kind=kind, title=title, detail=detail,
                    place=place, contact=contact, status="open", by_admin=False,
-                   review_status="pending", images=json.dumps(imgs, ensure_ascii=False))
+                   review_status="pending", images=json.dumps(imgs, ensure_ascii=False),
+                   cat=matcher.cat_of(title, detail), tone=tone)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -421,6 +569,60 @@ def set_status(item_id: int, data: LostStatusIn,
     closed = want in ("closed", "close", "solved", "done", "已解决")
     row.status = "closed" if closed else "open"
     row.closed_at = datetime.utcnow() if closed else None
+    db.commit()
+    db.refresh(row)
+    return to_out(row, user)
+
+
+@router.put("/{item_id}", response_model=LostItemOut)
+def edit_item(item_id: int, data: LostItemIn,
+              user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
+    """改自己发的启事内容（整条替换：标题、补充、地点、联系方式、图片）。
+
+    内容改了就退回待审核：不然先发一条正经的过审、再改成广告，审核等于没有。
+    只改联系方式**不**重审 —— 那是给自己看的，公告板上一个字都不变，
+    为它把一条已经公开的启事撤下来，只会让人以为帖子出问题了。
+
+    地点、图片一起去比：图片能绕过审核塞不合适的东西，换了图同样要再看一眼。
+    """
+    row = _get(db, item_id)
+    if not row.user_id or int(row.user_id) != int(user.id):
+        raise HTTPException(status_code=403, detail="只能改自己发的启事")
+    kind, title, detail, place, contact, imgs = _validate(data)
+
+    old_imgs = _row_images(row)
+    content_changed = (kind != (row.kind or "")
+                       or title != (row.title or "")
+                       or detail != (row.detail or "")
+                       or place != (row.place or "")
+                       or imgs != old_imgs)
+
+    row.kind = kind
+    row.title = title
+    row.detail = detail
+    row.place = place
+    row.contact = contact
+    row.images = json.dumps(imgs, ensure_ascii=False)
+    # 派生字段跟着内容重算：类别从文字抽，主色优先用前端新取的那三个数
+    row.cat = matcher.cat_of(title, detail)
+    rgb = matcher.parse_rgb(getattr(data, "color", ""))
+    if rgb:
+        row.tone = matcher.tone_of_rgb(*rgb)
+    elif imgs != old_imgs:
+        row.tone = matcher.tone_of(imgs)
+
+    if content_changed:
+        row.review_status = "pending"
+        row.reviewed_at = None
+        row.reviewed_by = None
+
+    # 改完不再引用的图就地删掉。留着不会显示，但会一直占着磁盘，
+    # 而这个目录没有任何人手工清理。
+    gone = [u for u in old_imgs if u not in imgs]
+    if gone:
+        images.delete_urls(gone)
+
     db.commit()
     db.refresh(row)
     return to_out(row, user)
@@ -672,7 +874,8 @@ def admin_list(status: str = Query("all", pattern="^(open|closed|all)$"),
         rec = counts.get(int(r.id)) or {}
         out.append(to_out(r, admin, uname or "", admin_view=True,
                           claim_count=rec.get("applied", 0),
-                          handled_count=rec.get("handled", 0)))
+                          handled_count=rec.get("handled", 0),
+                          accepted_count=rec.get("accepted", 0)))
     return out
 
 

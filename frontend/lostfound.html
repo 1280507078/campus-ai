@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>失物招领 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、失物招领、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261130c" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261130c" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261130c" />
+  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
   <script>
     (function () {
       try {
@@ -19,7 +19,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261130c" />
+  <link rel="stylesheet" href="css/style.css?v=20261201b" />
 </head>
 <body>
   <!--    失物招领挂在「地图导航」这一组下，作为第三个页签：
@@ -97,6 +97,25 @@
         </label>
       </div>
 
+      <!-- 搜索下面的「拍一张」。
+           知道搜什么的人用上面的搜索框；说不出那件东西叫什么的人（「一个
+           银色的圈」）从这里进来，先让模型看一眼，再决定是去搜还是直接发。
+           图只用来识别，不进公告板；点「按这个发一条」才带进表单当配图。 -->
+      <section class="lf-scan" aria-labelledby="lf-scan-title">
+        <div class="lf-scan-copy">
+          <h2 id="lf-scan-title">不确定是什么，先拍张照</h2>
+          <p>AI 看一眼像什么，顺手在公告板里找一找。</p>
+        </div>
+        <button class="btn ghost sm" type="button" id="lf-scan-pick">
+          <span class="h-ico" data-icon="camera" data-icon-size="16"></span>拍照 / 选图
+        </button>
+        <!-- 真正的选择器：藏起来但仍可被按钮点开。tabindex="-1" 让它不进
+             Tab 序列 —— 键盘用户走那颗看得见的按钮。 -->
+        <input id="lf-scan-input" class="sr-only" type="file" tabindex="-1"
+               accept="image/jpeg,image/png,image/gif,image/webp" aria-hidden="true" />
+      </section>
+      <div class="lf-scan-out" id="lf-scan-out" hidden></div>
+
       <!-- 搜索时的结果条数：写在列表上方，读屏也播报（搜完不知道有没有结果
            是最常见的困惑） -->
       <p class="lf-count" id="lf-count" aria-live="polite" hidden></p>
@@ -107,6 +126,10 @@
         <div class="skel-line w60"></div>
         <div class="skel-line w40"></div>
       </div>
+
+      <!-- 翻页。中间的「3 / 45」本身是一颗按钮：点一下原地变成输入框，
+           几十页的时候一个个点「下一页」太慢。内容全在脚本里生成。 -->
+      <nav class="lf-pager" id="lf-pager" aria-label="公告板翻页" hidden></nav>
     </section>
 
     <!-- 板块二：发布。输入框只在这里，不往公告板中间插 -->
@@ -160,10 +183,23 @@
                感觉不到识别发生过。
 -->
           <div class="field">
-            <label for="lf-image-input">照片（可选，最多 3 张）</label>
-            <input id="lf-image-input" type="file" multiple
-                   accept="image/jpeg,image/png,image/gif,image/webp" />
-            <p class="lf-contact-tip muted">jpg / png / gif / webp，单张不超过 3 MB。</p>
+            <!-- 原生 file 控件在手机上是「选择文件 / 未选择任何文件」两个英文词，
+                 长得也不像这个页面的一部分；换成一颗看得懂的按钮，真控件藏起来。
+                 键盘用户走按钮（它会把焦点交给系统选择器），所以 input 不进 Tab 序列。 -->
+            <span class="lf-group-label">照片（可选，最多 3 张）</span>
+            <div class="lf-pick-row">
+              <button class="btn ghost sm" type="button" id="lf-image-pick">
+                <span class="h-ico" data-icon="camera" data-icon-size="16"></span><span
+                  id="lf-image-pick-text">添加照片</span>
+              </button>
+              <span class="lf-pick-hint muted" id="lf-pick-hint">jpg / png / gif / webp</span>
+            </div>
+            <!-- 手机直拍动辄 4~8 MB，上传前会在浏览器里先压到长边 1600，
+                 所以这里不写「不超过 3 MB」—— 那是压缩后的服务端上限，
+                 摆在这里只会让人以为手机拍的照片传不上去。 -->
+            <input id="lf-image-input" class="sr-only lf-file-input" type="file" multiple tabindex="-1"
+                   aria-hidden="true" accept="image/jpeg,image/png,image/gif,image/webp" />
+            <p class="lf-contact-tip muted">手机直接拍的照片也行，会自动压小再传。</p>
             <div class="lf-thumbs" id="lf-thumbs"><!-- JS 生成 --></div>
             <div class="lf-recog" id="lf-recog" hidden><!-- JS 生成：AI 看图结果卡片 --></div>
             <button class="btn ghost sm" type="button" id="lf-recog-btn" hidden>重新识别</button>
@@ -179,11 +215,26 @@
           <div class="lf-form-actions">
             <!-- 只留一颗：
                  两颗并排时「先去看看公告板」和主按钮一样抢眼，发布反而没重点。
--->
+                 改已有启事时才多出「不改了」——那时主按钮是「保存修改」，
+                 没有退路会让人以为只能硬改下去。 -->
             <button class="btn" type="submit" id="lf-submit">发到公告板</button>
+            <button class="btn ghost" type="button" id="lf-cancel-edit" hidden>不改了</button>
           </div>
           <p class="muted lf-form-tip" id="lf-form-tip">用学校账号登录后才能发布。</p>
         </form>
+
+        <!-- 发布之后立刻给「可能的匹配」。
+             闭环的最后一段就在这里：不提示的话，丢东西的人还得自己去公告板
+             一条条翻，匹配算得再准也没人看见。
+             刚发的启事还是未审核状态，但它能和对侧已审核的启事匹配。
+-->
+        <section class="lf-match" id="lf-match" hidden aria-labelledby="lf-match-title">
+          <div class="lf-match-head">
+            <h2 id="lf-match-title">可能相关的启事</h2>
+            <span class="muted" id="lf-match-hint"></span>
+          </div>
+          <div id="lf-match-list"></div>
+        </section>
 
         <!-- 系统的发布：未审核的启事不会出现在公告板
              没有这一块用户会以为「发丢了」。状态标记「未审核 / 已审核」就在这里。
@@ -239,13 +290,13 @@
       </div>
     </div>
 
-  <script src="js/config.js?v=20261130c"></script>
+  <script src="js/config.js?v=20261201b"></script>
   <!-- 点位候选与地图页共用同一份数据，不要在这里再抄一遍地名
 -->
-  <script src="js/campus.js?v=20261130c"></script>
-  <script src="js/icons.js?v=20261130c"></script>
-  <script src="js/common.js?v=20261130c"></script>
-  <script type="module" src="js/theme-morph.js?v=20261130c"></script>
-  <script src="js/lostfound.js?v=20261130c"></script>
+  <script src="js/campus.js?v=20261201b"></script>
+  <script src="js/icons.js?v=20261201b"></script>
+  <script src="js/common.js?v=20261201b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
+  <script src="js/lostfound.js?v=20261201b"></script>
 </body>
 </html>

@@ -4,12 +4,14 @@
 念长句像在报数字；Edge 的「晓晓」是自然音，但要看用户机器装没装那套语音包
 （本机实测 `getVoices()` 里根本没有）。放在后端合成，音色和机器无关。
 
-模型 63MB，不进仓库与参赛包（`tools/get_tts_model.py` 下载）。缺模型、缺
+模型 63MB 随包分发（`backend/tts_voice/`），开箱即用。缺模型、缺
 piper 包、合成失败，一律抛 `TTSError` —— 接口返回 503，前端回落到
 speechSynthesis，不会变成「按了没反应」。
 
-合成一次 30 字左右的句子约 0.2 秒（实时因子 0.03），所以这里不排队、不流式，
-直接整句出 wav。
+合成一次 30 字左右的句子约 0.05 秒（实时因子 0.03），所以这里不排队、不流式，
+直接整句出 wav。但**首次**要先把 63MB 模型读进内存，实测 1 秒 —— 这一秒
+落在用户的第一次提问上就是「点了没反应」。所以启动后由 `warmup()` 提前加载，
+把这一秒挪到还没人用的时候。
 """
 from __future__ import annotations
 
@@ -159,6 +161,26 @@ def synth_wav(text: str, slow: bool = False) -> bytes:
         raise TTSError("合成结果为空")
     _cache_put(key, data)
     return data
+
+
+def warmup() -> str:
+    """启动时把模型读进内存，返回一句给日志看的结果。
+
+    加载 63MB 要 1 秒，第一次朗读请求会白白多等这一秒。挪到启动后
+    （后台线程，不 await）就没人在等它了。
+
+    失败只记一笔、不抛：没装 piper 或模型缺失时，朗读本来就该回落到浏览器，
+    不能让一个可选功能拖垮启动。
+    """
+    if not is_ready():
+        return "没有语音模型，朗读回落到浏览器"
+    try:
+        _load()
+    except TTSError as e:
+        return "语音合成不可用，朗读回落到浏览器：%s" % e
+    except Exception as e:                        # noqa: BLE001
+        return "语音合成预热失败，朗读回落到浏览器：%s" % e
+    return "语音合成就绪：%s" % MODEL_NAME
 
 
 def clear_cache() -> None:

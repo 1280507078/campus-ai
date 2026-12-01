@@ -38,6 +38,7 @@ from services.rag_docs import DOCS_DIR as DOCS_SRC_DIR
 from services.plan_review import (review_plan, fix_note as plan_fix_note,
                                   collapse_same_day_dups,
                                   repair_placeholder_heads,
+                                  strip_echo_phrases,
                                   drop_placeholder_lines, clamp_daily_window,
                                   # 今天已经整段过去的安排删掉：晚上十点提需求，
                                   #   第一行还是「14:45-16:45」—— 自检会打回去重排，
@@ -47,6 +48,10 @@ from services.plan_review import (review_plan, fix_note as plan_fix_note,
                                   #   本地把这一天换成能往下走的动作 —— 重排一次
                                   #   救不回来（弱模型还是交同一份）。
                                   diversify_copied_days,
+                                  # 同一天多段都以同一句开场（「搭建数据结构框架，…」×4）
+                                  #   时只摘开场、不动内容 —— 质检不判语义重复（判宽了
+                                  #   会误打回重排），但一天四段做同一件事还是照做不了。
+                                  dedupe_day_heads,
                                   # 只剩日期标题、一条任务都没有的那天，标题也删掉
                                   #   （「每天半小时」压完上限后会出现空天）
                                   drop_empty_days,
@@ -2322,9 +2327,8 @@ _SMALL_TALK = [
                 r"|有(?:些|哪些)?(?:什么|啥)(?:功能|用处|用)"
                 r")(?:呢|呀|啊)?"
                 r"[\s!！。.~～?？、啦]*$"),
-     # 用户：「如果要的是学业规划的功能说详细呢」。
-     #   只列八个类名，看完还是不知道该怎么问 —— 每类要配一句示例。
-     #   现在按**用户可能想办的事**分类，每类给两句能照着说的话
+     # 只列八个类名，看完还是不知道该怎么问 —— 每类要配一句示例。
+     # 按**用户可能想办的事**分类，每类给两句能照着说的话。
      #   最后明说**做不到什么**：承诺边界比多列两条能力重要，
      #   否则用户拿"查成绩"来试，两次之后就再也不信这个页面了。
      #
@@ -3210,7 +3214,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
 
     ## 课表为空：先问科目，不补全
 
-    需求：「得是大学生的学习计划」。大学生的时间结构和中学生完全不同
+    大学生的时间结构和中学生完全不同
     （没晚自习、有社团/实习/竞赛、自学占比高、四六级/考研/求职多条线），
     所以**课表为空不是拒绝的理由**。但空课表也意味着「不知道用户在上什么课」，
     直接交给模型，它会自己补出「复习高等数学，完成第 5 章习题」——
@@ -3747,6 +3751,9 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
         #   （弱模型重排还是这副样子，用户白等 40 秒），剪掉占位头就够了。
         #   修剪后往往就过质检，不用再等一轮模型。
         plan = repair_placeholder_heads(plan)
+        # 「基础题，做基础题」这种同一短语紧邻重复：逐字判重抓不到（前后两截不同），
+        #   只能在文本层削掉，不补内容。
+        plan = strip_echo_phrases(plan)
         # 纯占位行（工作日的「自由学习」）直接删：质检会打回，但重排一次
         #   救不回来（弱模型还是这句），删掉比印着更像人排的。
         plan = drop_placeholder_lines(plan, ddate.today())
@@ -3765,8 +3772,23 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
             if _m:
                 _gap = int(_m.group(2)) - int(_m.group(1))
         _only_short = bool(_issues) and all(x.startswith("只排了") for x in _issues)
-        if _hard and not (_only_short and 0 < _gap <= 2):
+        # 重排一次要「再读一遍课表 + 重新写全文」，实测 25~40 秒。剩余时间不够时
+        #   那一轮注定死在读超时上（日志里 11 秒 / 17 秒两次超时都是这样），
+        #   用户白等十几秒，拿到的仍是这一版 —— 那就不排了，直接交。
+        _replan_left = (_agent_t0 + 55) - time.monotonic()
+        if _hard and not (_only_short and 0 < _gap <= 2) and _replan_left < 28:
+            logger.info("剩余 %.1f 秒不够重排一次，按第一版交（本地已修剪）：%s",
+                        _replan_left, " / ".join(_issues)[:120])
+        elif _hard and not (_only_short and 0 < _gap <= 2):
             logger.info("计划自检未通过（重排一次）：%s", " / ".join(_issues)[:160])
+            # 重排会**再走一遍同样的工具**（读课表、算空档），进度条看着像倒回去了。
+            #   必须先说一句为什么 —— 否则用户以为卡住、或者以为前一条进度是假的。
+            #   这一步实测要 40 秒上下，是整个等待里最长的一段。
+            if on_stage:
+                try:
+                    on_stage("这一版有几处不合适，正在重排一次")
+                except Exception:            # noqa: BLE001 进度回调不能拖垮生成
+                    pass
             try:
                 from services import metrics
                 metrics.bump("qc_fail")
@@ -3790,9 +3812,17 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
                 # 同一个 deadline：重排不是"再来 50 秒"，是把首次剩下的时间用掉
                 deadline=_agent_t0 + 55,
                 on_stage=on_stage)
-            # 拿不到就保留第一版 —— 重排失败不该让用户手上的东西变少
+            # 拿不到就保留第一版 —— 重排失败不该让用户手上的东西变少。
+            # 拿到了也要看一眼：重排是为了修硬伤，不是重写一份。实测重排有时会
+            #   **缩水**：「期末数据结构冲 90 分」第一版 19 段，重排后 7 天各 1 段，
+            #   还混进了课表里别的课 —— 那比第一版的重复更不像一份计划。
+            #   段数掉到七成以下就当重排走偏了，留第一版。
             if _plan2:
-                plan, trace = _plan2, _trace2
+                _n1, _n2 = _count_slots(plan), _count_slots(_plan2)
+                if _n2 * 10 >= _n1 * 7:
+                    plan, trace = _plan2, _trace2
+                else:
+                    logger.info("重排版缩水（%d → %d 段），保留第一版", _n1, _n2)
             # 不管重排成没成，都把「同一天里逐字重复三遍以上」的行压成一条。
             #   两种情况都见过：重排没拿到（模型超时，约三分之一），用户手上还是
             #   一次四行「复习数据结构」；重排成功也照样留下「重做错题」×3。
@@ -3800,6 +3830,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
             #   既没有信息量，还让人以为真给用户排了四段。
             #   重排的产出也可能带「自由学习，X」占位头 —— 同样先修剪。
             plan = strip_past_segments(plan, _plan_start_of(goal))
+            plan = strip_echo_phrases(plan)
             plan = drop_empty_days(
                 drop_placeholder_lines(
                     collapse_same_day_dups(repair_placeholder_heads(plan),
@@ -3822,11 +3853,23 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
     #   本地兜底计划（_degraded）不碰：它按七步节奏轮换，本来就是设计好的。
     if plan and not _degraded:
         _fbk = _fallback_kind(goal)
+        # 先摘一遍复读的开场：模型自己写成「搭建数据结构框架，A / …，B / …，C」
+        #   时，摘完各段才真正不一样，跨天比对也才认得出剩下的是复制。
+        _p0 = plan
+        plan = dedupe_day_heads(plan, _plan_start_of(goal))
         _dv_fills = (_FALLBACK_DEADLINE_FILL if _fbk == "deadline" else
                      _FALLBACK_WORDS_FILL if _fbk == "words" else
                      _FALLBACK_SPORT_FILL if _fbk == "sport" else
                      _FALLBACK_FILL)
         plan = diversify_copied_days(plan, _plan_start_of(goal), _dv_fills)
+        # 再摘一遍：diversify 换的是"做什么"，同一门课的段数多时仍会把前缀
+        #   补回每一段（「搭建数据结构框架，…」×3），这一步专门收拾它。
+        _p1 = plan
+        plan = dedupe_day_heads(plan, _plan_start_of(goal))
+        _cut = sum(1 for a, b in zip(_p0.split("\n"), plan.split("\n")) if a != b)
+        if _cut:
+            logger.info("同一天开场复读：摘掉 %d 行的重复开场（中间版 %d 字 → %d 字）",
+                        _cut, len(_p0), len(_p1))
 
     # 输入里说了「每天最多 N 小时」时，**由后端把总时长压回去**。
     #
@@ -4301,6 +4344,19 @@ def _evening_cut(today: "ddate", now_min: int | None = None) -> bool:
         _n = datetime.now()
         now_min = _n.hour * 60 + _n.minute
     return now_min + 10 + 45 > 22 * 60
+
+
+_SLOT_LINE = re.compile(
+    r"^\s*[-·*•]?\s*\d{1,2}[:：]\d{2}\s*[-–—~至]\s*\d{1,2}[:：]\d{2}")
+
+
+def _count_slots(plan: str) -> int:
+    """数一份计划里有多少个带时段的任务行。
+
+    只用来判断重排版是不是**缩水**了：段数是最不容易被文字游戏骗过的指标，
+      一天排一段和一天排四段，用户一眼就能看出差别。
+    """
+    return sum(1 for ln in (plan or "").split("\n") if _SLOT_LINE.match(ln))
 
 
 def _plan_start_of(goal: str, today: "ddate | None" = None,

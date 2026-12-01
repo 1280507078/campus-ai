@@ -808,6 +808,10 @@ class LostItemIn(BaseModel):
     place: str = ""              # 地点（自由文本，「图书馆三楼」也收）
     contact: str = ""            # 可选；只在本人与管理员视角返回
     images: List[str] = []       # 上传接口返回的相对 URL，最多 3 个
+    # 主色：「20,20,22」这样的 RGB 三数，由前端从缩略图画布上取中心平均色。
+    #   为什么在前端取：图片在那里本来就解码好了，而服务端取色要 Pillow（可选依赖）。
+    #   它只用于匹配时的一点加分，取值会被校验，非法值直接忽略。
+    color: str = ""
 
 
 class LostStatusIn(BaseModel):
@@ -864,6 +868,45 @@ class LostItemOut(BaseModel):
     # 已经处理过（通过/婉拒）的份数。角标只数待处理，但处理完的不能就此消失 ——
     # 否则发布者婉拒完会看到「还没有人申请」，申请人却显示「被婉拒」。
     handledCount: int = 0
+    # 其中**通过**了几份。handledCount 是「通过 + 婉拒」的和，
+    # 只说总数的话，刚点完通过的人会看到「已经处理过 1 份（被婉拒的不能再申请）」。
+    acceptedCount: int = 0
+    # 「公告板上还有 N 条可能相关的启事」（见 services/lostfound_match.py）。
+    # 列表一次算完整屏，所以这两个字段是随列表一起给出的：
+    #   卡片上直接挂一句「可能匹配 2」，人就不必一条条点开翻。
+    matchCount: int = 0
+    matchScore: float = 0.0
+
+
+class LostMatchOut(LostItemOut):
+    """一条「可能相关」的启事：内容照常，外加为什么觉得像。
+
+    继承而不是嵌套 item：前端渲染用的是同一个卡片模板，
+    多包一层 item 会让列表和匹配两处各写一份。
+    """
+    score: float = 0.0
+    # 「都是「伞」」「同一地点：图书馆」「同一天」这类人话，直接显示在卡片上。
+    # 只给分数的话，用户没法判断该不该点开。
+    reasons: List[str] = []
+
+
+class LostLookIn(BaseModel):
+    """公告板上的「拍一张，看看是什么、有没有人捡到」。
+
+    和 `/recognize` 同一个上传接口、同一档限流：这是同一种能力，
+    只是入口在公告板，用户还没决定要发寻物还是拾获。
+    """
+    url: str = ""
+    color: str = ""        # 同 LostItemIn.color：前端从缩略图中心取的 RGB
+
+
+class LostLookOut(BaseModel):
+    ok: bool = False
+    title: str = ""
+    detail: str = ""
+    reason: str = ""
+    # 公告板里已有的、两侧都算的启事（识别结果没有 kind，不能只比一侧）
+    matches: List[LostMatchOut] = []
 
 
 class LostClaimIn(BaseModel):

@@ -3,7 +3,7 @@
 
 /**
  * 生成一个 SVG 图标。
- * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"snowflake"|"fog"|"wind"|"cap"|"user"|"check"|"alert"|"chat"|"plus"|"compass"|"sparkle"|"arrow"|"copy"|"logout"|"umbrella"|"moon"|"leaf"|"contrast"|"food"|"search"} name
+ * @param {"planner"|"emotion"|"map"|"calendar"|"building"|"target"|"clock"|"brain"|"weather"|"pin"|"inbox"|"upload"|"wand"|"sun"|"cloudy"|"overcast"|"rain"|"storm"|"snow"|"snowflake"|"fog"|"wind"|"cap"|"user"|"check"|"alert"|"chat"|"plus"|"compass"|"sparkle"|"arrow"|"copy"|"logout"|"umbrella"|"moon"|"leaf"|"contrast"|"food"|"search"|"camera"} name
  * @param {number} [size] 像素尺寸，默认 24
  * @returns {string} SVG 字符串
  */
@@ -140,6 +140,8 @@ function icon(name, size = 24) {
     food: `<path d="M3.6 12.3h16.8c0 4.7-3.8 8.2-8.4 8.2s-8.4-3.5-8.4-8.2z"/><path d="M6.4 20.5h11.2"/><path d="M15.15 3.2 10.5 11.9M18.2 3.8 12.9 12.05"/>`,
     // 搜索：镜片略偏左上，给右下的手柄留出长度，小尺寸下才认得出
     search: `<circle cx="10.6" cy="10.6" r="6.4"/><path d="m15.4 15.4 4.6 4.6"/>`,
+    camera: `<path d="M3.5 9.2A2.2 2.2 0 0 1 5.7 7h1.9l1.2-1.9h6.4L16.4 7h1.9a2.2 2.2 0 0 1 2.2 2.2v7.6A2.2 2.2 0 0 1 18.3 19H5.7a2.2 2.2 0 0 1-2.2-2.2z"/>
+             <circle cx="12" cy="13" r="3.3"/>`,
   };
   return `<svg ${S} aria-hidden="true">${PATHS[name] || ""}</svg>`;
 }

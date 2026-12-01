@@ -115,6 +115,28 @@ check("归零后真的跳登录页", 'location.href = "login.html";' in acc_js)
 check("管理员保留引导卡、只看不到反馈卡", 'const fbCard = el("card-feedback");' in acc_js)
 
 # ---------------------------------------------------------------------------
+print("\n④-b 删除范围要报全：失物招领、照片、以及以后新增的表")
+# ---------------------------------------------------------------------------
+check("★ 结果页列了失物招领（启事 + 认领申请）",
+      '"lost_items", "lost_claims"' in acc_js)
+check("★ 结果页列了邮箱验证码（里面有绑定的邮箱地址）",
+      '"email_codes"' in acc_js)
+check("★ 照片单独一行、单位是「张」", 'label: "失物招领照片"' in acc_js and 'unit: "张"' in acc_js)
+check("★ 照片没删掉时要说明（不能一律显示已删干净）",
+      "没删掉" in acc_js and "report.images" in acc_js)
+check("★ 报告里有未列出的表 → 落到「其他账号数据」（新表不会被悄悄删）",
+      'label: "其他账号数据"' in acc_js and "known.has(t)" in acc_js)
+check("★ 注销前的清单只留条数（with_content=False）",
+      "with_content=False" in auth_py)
+check("★ 导出模块支持去正文（_strip_content）",
+      "_strip_content" in read(BACKEND / "services" / "data_export.py"))
+check("★ 注销接口回传图片清理结果", '"images": report.get("images")' in auth_py)
+check("★ 重复注销（响应丢了再点一次）不显示「未完成」",
+      'err.reason === "deleted"' in acc_js and "already: true" in acc_js)
+check("★ 本机离线队列按账号清（换人登录不重放上一个人的操作）",
+      "oqPurgeUser(" in read(FRONTEND / "js" / "common.js"))
+
+# ---------------------------------------------------------------------------
 print("\n⑤ 数据大屏：账号被删 / 登录失效要给结论")
 # ---------------------------------------------------------------------------
 adm_html = read(FRONTEND / "admin-data.html")

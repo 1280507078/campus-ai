@@ -82,6 +82,25 @@ check("★ /todo 命中", cacheable("/todo"));
 check("★ /auth/login 不命中", !cacheable("/auth/login"));
 check("★ /admin/slow 不命中（慢请求列表不需要离线）", !cacheable("/admin/slow"));
 
+console.log("\n== 按账号隔离（换人登录不能重放上一个人的操作）==");
+/* 队列和读缓存都存过一个 uid：没有它的时候，A 断网时排的待办改动会在
+   B 登录后拿 B 的 token 发出去 —— 轻则多出几条别人的待办，重则删掉 B 的同 id 行。 */
+check("★ 入队时带上 uid", /uid: currentUid\(\)/.test(COMMON) && /function currentUid\(/.test(COMMON));
+check("★ 重放前比对 uid，不一致就丢弃",
+  /Number\(r\.uid \|\| 0\) !== uid/.test(COMMON) && /await oqDrop\(r\.id\); continue;/.test(COMMON));
+check("★ 读缓存只认当前账号写的那份",
+  /Number\(row\.uid \|\| 0\) !== currentUid\(\)/.test(COMMON));
+check("★ 登出 / 注销时清 IndexedDB 里这个账号的两份数据",
+  /oqPurgeUser\(uid \|\| 0\)/.test(COMMON) && /function oqPurgeUser\(/.test(COMMON)
+  && /\[OQ_STORE, "id"\], \[OR_STORE, "path"\]/.test(COMMON));
+check("★ 待办延迟删除也带 uid（否则会删到下一个人的同 id 行）",
+  /JSON\.stringify\(\{ uid: currentUid\(\), ids: cur \}\)/.test(COMMON)
+  && /rec\.uid !== currentUid\(\)/.test(COMMON));
+check("★ 旧格式（纯 id 数组）不再被任何账号认领",
+  /Array\.isArray\(obj\)\) return \{ uid: 0, ids: obj \}/.test(COMMON));
+check("★ 清账号缓存时连待办补发清单一起清",
+  /"todo_del_pending",\s+\/\/ 待办/.test(COMMON));
+
 console.log("\n" + "=".repeat(56));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);
 console.log("=".repeat(56));

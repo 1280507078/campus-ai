@@ -791,28 +791,41 @@ async function retryLast(btn) {
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "正在写"; }
   // 换一句时不要说「我在认真读你的话」—— 已经读过了，是重新说一次
   const wait = showWaiting(estimatedMs(text), "我换个说法，重新说一次。");
+  const wrap = btn.closest(".msg");
+  const bubble = wrap && wrap.querySelector(".bubble");
+  // 流式会就地改写这条气泡。先把旧句子留一份：中途断了要原样放回去，
+  //   留半句比慢更糟 —— 用户会以为那句才是新的。
+  const oldText = bubble ? bubble.textContent : "";
   const t0 = Date.now();
   try {
-    const data = await api("/emotion/chat", {
-      method: "POST",
-      body: {
+    let streaming = false;
+    const got = await streamReply(
+      {
         message: text,
         // 整段历史都带上：后台要用它验明 avoid 真的存在，再把这条回复摘掉。
         //   只发前半段的话，avoid 会被当成"来路不明的文字"直接丢掉。
         history: chatHistory,
         avoid: last.content,
       },
-    });
-    const reply = String((data && data.reply) || "").trim();
+      (partial) => {
+        if (!bubble) return;
+        // 第一个字到了就把「大概还要几秒」撤掉：屏幕上已经有东西在长了
+        if (!streaming) { streaming = true; wait.stop(); bubble.classList.add("streaming"); }
+        bubble.textContent = partial;
+        if (nearBottom(document.getElementById("chat"))) {
+          const box = document.getElementById("chat");
+          box.scrollTop = box.scrollHeight;
+        }
+      });
+    const reply = String((got && got.reply) || "").trim();
     if (!reply) throw new Error("empty");
     // 落盘的那一份也换掉，否则下次刷新又变回旧句子
     last.content = reply;
     last.t = Date.now();
     saveHistory();
 
-    const wrap = btn.closest(".msg");
-    const bubble = wrap && wrap.querySelector(".bubble");
     if (bubble) {
+      bubble.classList.remove("streaming");
       bubble.textContent = tidyReply(reply);
       try { inkIn(bubble, { per: 8 }); } catch (e) { /* 动画失败不影响读 */ }
     }
@@ -820,7 +833,11 @@ async function retryLast(btn) {
     if (wrap && bubble) redoRow({ wrap, bubble });
     try { announce("换了一句"); } catch (e) { /* 播报失败不影响对话 */ }
   } catch (e) {
-    // 旧回复没动过，不用补偿；只告诉用户这次没换成
+    // 把旧句子放回去，只告诉用户这次没换成
+    if (bubble) {
+      bubble.classList.remove("streaming");
+      bubble.textContent = oldText;
+    }
     const why = String((e && e.message) || "");
     toast(/说得有点快|过于频繁/.test(why) ? why : "这次没换成，刚才那句先留着", "ok");
     btn.disabled = false;

@@ -6,8 +6,9 @@
 
 这两条路径正好对应两个**范围**：
 
-    · **换包**（检测到新的压缩包）-> 范围 = **全部**
-    · **用户注销账号** -> 范围 = **个人**（只那一个人）
+    · **换包**（检测到新的压缩包）-> 范围 = **全部**，带明细（那时一行都没删，导出就是备份）
+    · **用户注销账号** -> 范围 = **个人**（只那一个人），**只留条数，不带正文** ——
+      注销是用户要求删除，留一份含聊天原文的副本等于换个文件名继续存着
 
 ## 为什么必须做
 
@@ -78,8 +79,24 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def _strip_content(snap: dict) -> dict:
+    """去掉明细，只留「哪张表、多少条」与账号标识。
+
+    注销路径用它：删除前的清点是为了「不能悄悄删」，而条数足以证明删了什么；
+    正文（对话原文、反馈内容、联系方式）留在服务器上就成了注销没做完。
+    """
+    out = dict(snap)
+    sq = dict(out.get("sqlite") or {})
+    for k in [k for k in sq if k.endswith("_detail")]:
+        sq.pop(k, None)
+    out["sqlite"] = sq
+    out["content_kept"] = False
+    return out
+
+
 def collect(user_id: int | None = None, username: str | None = None,
-            vector_user_points: int | None = None) -> dict:
+            vector_user_points: int | None = None,
+            with_content: bool = True) -> dict:
     """把「要删的东西」清点出来。
 
     Args:
@@ -88,6 +105,10 @@ def collect(user_id: int | None = None, username: str | None = None,
         vector_user_points: **按用户**的向量条数。由调用方先 await
             `qdrant.count_user_memory()` 得到再传进来 —— 本模块不开事件循环，
             原因见文件顶部第 3 条。全量场景不传（那时用 qdrant.stats()）。
+        with_content: 是否带 `*_detail` 明细（课表条目、对话原文、反馈正文…）。
+            **注销传 False**：那份 JSON 会在服务器上留 30 天，而用户要的是
+            「把我删掉」—— 留一份含正文的副本，等于换个文件名继续存着。
+            换包路径保持 True：那时一行数据都没删，导出就是备份。
 
     Returns:
         可直接 `json.dumps` 的字典。**任何异常都不会抛出去**，出错时返回带
@@ -252,6 +273,8 @@ def collect(user_id: int | None = None, username: str | None = None,
         logger.warning("清点向量库数据失败：%s: %s", type(e).__name__, e)
         snap["vector"] = {"error": f"{type(e).__name__}: {e}"}
 
+    if not with_content:
+        snap = _strip_content(snap)
     return snap
 
 
@@ -334,7 +357,9 @@ def emit(snapshot: dict, reason: str) -> dict:
         f = EXPORT_DIR / f"{_stamp()}-{slug}.json"
         f.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
         path = str(f)
-        lines.append(f"  ── 完整清单已落盘 ──")
+        # 注销那份只含条数：标题写「完整清单」会让人以为正文也在里面
+        bare = snapshot.get("content_kept") is False
+        lines.append("  ── 清单已落盘（只含条数，不含正文）──" if bare else "  ── 完整清单已落盘 ──")
         lines.append(f"     {path}")
         lines.append("     【注意】该目录不进交付包（里面是真实用户数据）。")
     except Exception as e:                       # noqa: BLE001
@@ -356,10 +381,16 @@ def audit_all(reason: str) -> dict:
 
 
 def audit_user(snapshot_user_id: int, username: str | None = None,
-               vector_user_points: int | None = None, reason: str = "用户主动注销账号") -> dict:
-    """个人输出（**注销账号**路径用）。"""
+               vector_user_points: int | None = None, reason: str = "用户主动注销账号",
+               with_content: bool = True) -> dict:
+    """个人输出（**注销账号**路径用）。
+
+    `with_content=False` 只留「哪张表、多少条」和账号标识：这份 JSON 会在服务器上
+    留 30 天，而注销的用户要的是「把我删掉」——正文不能跟着留下来。
+    """
     return emit(collect(user_id=snapshot_user_id, username=username,
-                        vector_user_points=vector_user_points), reason)
+                        vector_user_points=vector_user_points,
+                        with_content=with_content), reason)
 
 
 def purge_expired(days: int | None = None) -> int:

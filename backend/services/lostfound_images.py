@@ -97,17 +97,24 @@ def read(url: str) -> bytes:
     return data
 
 
-def delete_urls(urls: list[str]) -> None:
-    """删启事时清掉对应文件。只接受本模块的形状，`..` 之类一律不碰。"""
+def delete_urls(urls: list[str]) -> tuple[int, int]:
+    """删启事时清掉对应文件。只接受本模块的形状，`..` 之类一律不碰。
+
+    返回 (删掉几个, 没删掉几个)。注销要用这两个数给用户一个交代：
+    文件删失败时账号照样能注销，但结果页不该把「3 张图」写成「已全部删除」。
+    """
+    ok = failed = 0
     for u in urls or []:
         if not _URL_RE.match(str(u)):
             continue
         path = UPLOAD_DIR / str(u).rsplit("/", 1)[-1]
         try:
             path.unlink(missing_ok=True)
+            ok += 1
         except OSError:
             # 文件已经不在了 / 被占用：删启事不该因此失败，留一个孤儿文件即可
-            pass
+            failed += 1
+    return ok, failed
 
 
 def cleanup_orphans(db, min_age_hours: int = 24) -> int:

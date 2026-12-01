@@ -604,7 +604,11 @@ def _ensure_columns():
         "lost_items": [("review_status", "VARCHAR(10) DEFAULT 'approved'"),
                        ("reviewed_at", "DATETIME"),
                        ("reviewed_by", "INTEGER"),
-                       ("images", "TEXT DEFAULT '[]'")],
+                       ("images", "TEXT DEFAULT '[]'"),
+                       # 匹配用的派生字段（类别 / 主色），见 services/lostfound_match.py。
+                       # 老启事补列后是空串：匹配时按文字现算类别，只是没有主色。
+                       ("cat", "VARCHAR(12) DEFAULT ''"),
+                       ("tone", "VARCHAR(4) DEFAULT ''")],
         "users": [("is_admin", "BOOLEAN DEFAULT 0"),
                   ("memory_scope", "VARCHAR(64) DEFAULT ''"),
                   ("guide_seen_at", "DATETIME"),

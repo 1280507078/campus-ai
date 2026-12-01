@@ -397,6 +397,15 @@ class LostItem(Base):
     # 这种查询，拆表只会多一次 join。
     images = Column(Text, default="[]")
     by_admin = Column(Boolean, default=False, nullable=False, server_default="0")
+    # 匹配用的两个派生字段（见 services/lostfound_match.py）：
+    #   cat  —— 物品类别（伞 / 杯 / 卡 …），从标题和描述里抽。
+    #           两个人描述同一把伞几乎不会用同一个词，但「伞」一定会出现，
+    #           所以它是三路信号里最稳的一路，值得存下来。
+    #   tone —— 主色（黑 / 灰 / 白 / 蓝 …），发布时从**图片**中心区域算。
+    #           这是匹配里唯一真正来自图片的信号；白平衡会偏，权重给得很小。
+    # 老数据补列后是空串，匹配时现算（不认图片，只认文字）。
+    cat = Column(String(12), default="", server_default="")
+    tone = Column(String(4), default="", server_default="")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     closed_at = Column(DateTime, nullable=True)
 

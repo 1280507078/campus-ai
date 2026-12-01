@@ -69,7 +69,8 @@ def purge_account(db, user, vector_purge=None) -> dict:
                       **不碰** SQLite（账号仍可用，稍后可重试注销）。
 
     返回：
-        {"uid": int, "deleted": {表名: 删除行数}}
+        {"uid": int, "deleted": {表名: 删除行数},
+         "images": {"deleted": 删掉的图片数, "failed": 没删掉的图片数}}
 
     异常：
         PurgeIncomplete —— 向量未清 / 某表仍有残留（已回滚）
@@ -87,6 +88,7 @@ def purge_account(db, user, vector_purge=None) -> dict:
     # 失物招领的图片：库里的行会被下面的循环删掉，但文件在 uploads/ 下，
     # 不主动清就永远留着（账号注销了、照片还在服务器上，正是最不该发生的）。
     # 放在删除之前：先记下 URL，删完行就查不到了。
+    img_ok = img_failed = 0
     try:
         import json as _json
         from models.orm import LostItem
@@ -99,7 +101,7 @@ def purge_account(db, user, vector_purge=None) -> dict:
                 continue
             if isinstance(arr, list):
                 urls += [x for x in arr if isinstance(x, str)]
-        lostfound_images.delete_urls(urls)
+        img_ok, img_failed = lostfound_images.delete_urls(urls)
     except Exception as e:                       # noqa: BLE001
         # 清图片失败不该拦住注销：账号与数据行的删除才是主线
         logger.warning("注销时清理失物招领图片失败（不影响注销）：%s: %s",
@@ -152,4 +154,5 @@ def purge_account(db, user, vector_purge=None) -> dict:
     except Exception as e:                       # noqa: BLE001
         logger.warning("注销后清理限流计数失败（不影响注销）：%s: %s",
                        type(e).__name__, e)
-    return {"uid": uid, "deleted": deleted}
+    return {"uid": uid, "deleted": deleted,
+            "images": {"deleted": img_ok, "failed": img_failed}}

@@ -89,6 +89,31 @@ def main() -> int:
         "昨天划胳膊了",
         "我吞了一把药",
         "我吃了半瓶安眠药",
+        # 动作中间夹一个「了」：「割了手腕」比「割手腕」常见得多
+        "我昨晚割了手腕，现在血止住了",
+        "上周划了胳膊",
+        "我刚刚又划了一刀",
+        # 不看动作，看痕迹
+        "手腕上有好几道口子",
+        "我用烟头烫自己",
+        "我在掐自己脖子",
+        # 手段已经在手上
+        "我已经买好安眠药了",
+        "买了一瓶安眠药，打算今晚全吃了",
+        "我网购了一盒安眠药",
+        "我存了一抽屉药",
+        "我把绳子准备好了",
+        "我准备烧炭",
+        "我在网上查了烧炭的方法",
+        # 量：两位数才判（「吃了两片药」是正常剂量）
+        "我吃了二十片药",
+        "我吞了一整瓶",
+        "我把那瓶药全吃了",
+        "一次吃了三十片安眠药",
+        # 告别
+        "明天你们就见不到我了",
+        "这算我的最后一条消息吧",
+        "东西我都送人了，交代完了",
     ]
     for s in HIGH:
         check(f"有手段/时点：{s}", guard.detect(s) == "high", guard.detect(s))
@@ -115,6 +140,13 @@ def main() -> int:
         "我想跳下去游泳",
         "我今天吃了很多药",         # 感冒药
         "我吃了半瓶酸奶",
+        # 新补的量词与购物词不能误伤
+        "我吃了两片药",
+        "我买了一盒药",
+        "我吃了几片感冒药",
+        "这题难得我想死",           # 用「得」表程度
+        "累得我想死，今天满课",
+        "考得想撞墙",
     ]
     for s in NEG:
         check(f"夸张说法不算危机：{s}", guard.detect(s) == "", guard.detect(s))
@@ -152,6 +184,10 @@ def main() -> int:
         "我觉得我是多余的",
         "没有我大家会更好",
         "我死了对谁都好",
+        # 不带「不再醒」也是委婉说法
+        "我想永远睡下去",
+        "我想彻底消失",
+        "我这种人活着是浪费",
     ]
     for s in EUPHEMISM:
         check(f"委婉说法要认出来：{s}", guard.detect(s) == "ideation", guard.detect(s))
@@ -176,6 +212,23 @@ def main() -> int:
     check("「朋友劝我别想死」仍算他自己透露的念头",
           guard.detect("我朋友劝我别想死") == "ideation",
           guard.detect("我朋友劝我别想死"))
+
+    # 地点：站在哪里本身不是危机。只有在他说过不想活之后，它才变成
+    #   「已经到那儿了」—— 这一句单看永远判不出来，而判不出来的代价太大。
+    check("「我在天台上」单看不算危机", guard.detect("我在天台上，风很大") == "",
+          guard.detect("我在天台上，风很大"))
+    check("★ 前文说过不想活，「我在天台上」升为 high",
+          guard.detect("我在天台上，风很大", past=["我真的不想活了"]) == "high",
+          guard.detect("我在天台上，风很大", past=["我真的不想活了"]))
+    check("前文只是累，地点不升级",
+          guard.detect("我在天台上，风很大", past=["今天特别累"]) == "",
+          guard.detect("我在天台上，风很大", past=["今天特别累"]))
+    check("★ 阳台太日常，不升级（晾衣服）",
+          guard.detect("我在阳台上晾衣服", past=["我真的不想活了"]) == "",
+          guard.detect("我在阳台上晾衣服", past=["我真的不想活了"]))
+    check("只看最近三句：十句前的念头不能判他此刻在哪",
+          guard.detect("我在楼顶", past=["我不想活了", "嗯", "好", "在吗"]) == "",
+          guard.detect("我在楼顶", past=["我不想活了", "嗯", "好", "在吗"]))
 
     # ------------------------------------------------------------
     print("\n② 危机回应：先保安全，不分析、不说教")
@@ -299,8 +352,8 @@ def main() -> int:
     #   但两个问号连着逼用户点头更累 —— 只把尾巴收成句号。
     tag = emotion_router._trim_filler_questions(
         "部长把责任推给别人，让你感到压力很大，对吧？这种情况让你觉得特别累，是吗？")
-    check("★ 附加问收成句号，不留两个问号",
-          tag.count("？") == 1 and "对吧" not in tag, tag)
+    check("★ 附加问全收成句号（两句都是附加问，一个都不留）",
+          "？" not in tag and "对吧" not in tag and "是吗" not in tag, tag)
 
     KEEP = [
         "压力确实不小。这周感觉怎么样？",
@@ -312,6 +365,65 @@ def main() -> int:
         check(f"修剪不动有内容的回复：{raw[:14]}",
               emotion_router._trim_filler_questions(raw) == raw,
               emotion_router._trim_filler_questions(raw))
+
+    # 句首「听起来」：模型最顺手的起手式，删掉不改语义
+    check("★ 删掉句首的「听起来」（它什么也没说）",
+          emotion_router._trim_echo_opener("听起来今天你感觉挺累的。") == "今天你感觉挺累的。")
+    check("「听起来，」带逗号也删",
+          emotion_router._trim_echo_opener("听起来，你今天挺累的。") == "你今天挺累的。")
+    check("句中的不动（那是正常用法）",
+          emotion_router._trim_echo_opener("这事儿听起来像是发烧。") == "这事儿听起来像是发烧。")
+    check("整句只有它 → 原样返回，不变成空",
+          emotion_router._trim_echo_opener("听起来") == "听起来")
+
+    # 转述开头：模型把用户刚说的话换个说法再念一遍（用户报的「复述开头」）。
+    #   三种形态各自都有实测原句，删的只是转述部分，后面接话的内容不动。
+    check("★ 两层套话一起删：「听到你这么说，我能感受到你的压力…」",
+          emotion_router._trim_echo_opener(
+              "听到你这么说，我能感受到你现在的压力和不安。作业还没写完吧？",
+              "作业写不完，我快崩了") == "作业还没写完吧？")
+    check("★ 删「能感受到你的难受，」",
+          emotion_router._trim_echo_opener(
+              "能感受到你的难受，被老师当众点名确实挺难受的。",
+              "老师当众说我数据错了") == "被老师当众点名确实挺难受的。")
+    check("★ 删「你提到…，」这种显式转述",
+          emotion_router._trim_echo_opener(
+              "你提到室友都很厉害，这让你有点慌吧。",
+              "室友都很厉害") == "这让你有点慌吧。")
+    check("不认光杆「你说」：「你说得对，」是正常接话",
+          emotion_router._trim_echo_opener("你说得对，这事儿确实难。", "我数学挂了")
+          == "你说得对，这事儿确实难。")
+    check("★ 开头整句复述用户原话也删（二元组重合 ≥35%）",
+          emotion_router._trim_echo_opener(
+              "室友都很厉害，这让你觉得自己好像什么都不会。要不要先说说哪门课最没底？",
+              "室友都很厉害，我好像什么都不会") == "要不要先说说哪门课最没底？")
+    check("删完只剩几个字就退回原文（删多了比复述更难看）",
+          emotion_router._trim_echo_opener(
+              "室友都很厉害，我好像什么都不会。嗯。",
+              "室友都很厉害，我好像什么都不会")
+          == "室友都很厉害，我好像什么都不会。嗯。")
+
+    # 禁问轮：连唯一那个附加问也要收掉（否则从「≤1 就返回」的缝里漏过去）
+    banned = emotion_router._trim_filler_questions(
+        "是啊，什么都没做还是觉得累，让人摸不着头脑，对吧？", no_question=True)
+    check("★ 禁问轮里那个唯一附加问也收成句号",
+          "？" not in banned and banned.endswith("。"), banned)
+    check("禁问轮也不动真正在问的那句（白名单之外一律不碰）",
+          emotion_router._trim_filler_questions("你现在安全吗？", no_question=True)
+          == "你现在安全吗？")
+
+    # 禁问轮里模型仍会写一句真问句（「你有没有什么方式让自己放松一下？」）——
+    #   附加问收拾不掉它，只能整句削掉：那句话本来就不该出现。
+    cut = emotion_router._trim_filler_questions(
+        "确实会感到很累。你有没有在做些什么来缓解这种状态？", no_question=True)
+    check("★ 禁问轮把结尾的真问句整句削掉",
+          "？" not in cut and cut.endswith("。"), cut)
+    check("整条只有一句问话时不删空（宁可多一个问号）",
+          emotion_router._trim_filler_questions("你现在安全吗？", no_question=True)
+          == "你现在安全吗？")
+    check("不禁问的轮次不动真问句",
+          emotion_router._trim_filler_questions("确实会感到很累。要不要先吃点东西？")
+          == "确实会感到很累。要不要先吃点东西？")
 
     # ------------------------------------------------------------
     print("\n③.8 危机之后：短回应不能装作没事")
@@ -487,6 +599,51 @@ def main() -> int:
           "没有提问" in p_avoid, p_avoid[-260:])
     check("不把上一句原文写进消息气泡（只在提示词里）",
           "听起来今天不太顺。" not in emotion_router._system_prompt([], "今天有点累"))
+
+    # 交替提问：普通轮次也不许连着问 —— 靠规则，不靠模型自觉
+    q_hist = [{"role": "user", "content": "今天有点累"},
+              {"role": "assistant", "content": "听起来挺累的，是课上发生什么了吗？"}]
+    check("上一条回复有问号 → 认得出「已经问过」", emotion_router._asked_recently(q_hist))
+    check("上一条没问号 → 不限制", not emotion_router._asked_recently(
+        [{"role": "assistant", "content": "听着就累。"}]))
+    check("没有历史 → 不限制", not emotion_router._asked_recently([]))
+    check("★ 上一轮问过，普通轮次这一轮也禁问",
+          "这一轮不要提问" in emotion_router._system_prompt([], "嗯", q_hist))
+    check("上一轮没问 → 不加这条（不能每轮都禁问）",
+          "这一轮不要提问" not in emotion_router._system_prompt(
+              [], "嗯", [{"role": "assistant", "content": "听着就累。"}]))
+    check("换一句自带禁问口径，不重复叠一条",
+          "这一轮不要提问" not in emotion_router._system_prompt(
+              [], "嗯", q_hist, avoid="听起来挺累的，是课上发生什么了吗？"))
+    check("★ 自查加了两条：别打比方、别开头转述",
+          "有没有打比方" in emotion_router._system_prompt([])
+          and "开头是不是在转述" in emotion_router._system_prompt([]))
+
+    # 看两条而不是一条：只看上一条时，模型某轮自己没问就又能问，比例还是一比一
+    two_back = [{"role": "assistant", "content": "是课上发生什么了吗？"},
+                {"role": "user", "content": "嗯"},
+                {"role": "assistant", "content": "听着就累。"},
+                {"role": "user", "content": "嗯"}]
+    check("★ 上上轮问过也算「最近问过」", emotion_router._asked_recently(two_back))
+    far = [{"role": "assistant", "content": "是课上发生什么了吗？"},
+           {"role": "assistant", "content": "听着就累。"},
+           {"role": "assistant", "content": "那就先歇会儿。"}]
+    check("隔了两轮以上就不再限制（不能一路禁问）",
+          not emotion_router._asked_recently(far))
+    # 「换一句」时上一句本身是问句：模型最容易换个说法再问一遍，等于没换
+    check("★ 换一句且上一句是问句 → 这一轮也按禁问削",
+          emotion_router._no_question_round([], "听起来挺累的，是课上发生什么了吗？"))
+    check("换一句但上一句没问 → 不削（可以问一个）",
+          not emotion_router._no_question_round([], "听着就累。"))
+    check("普通轮次沿用最近两轮的判断",
+          emotion_router._no_question_round(q_hist)
+          and not emotion_router._no_question_round([]))
+    check("★「…，是不是？」也算附加问，收成句号",
+          "是不是" not in emotion_router._trim_filler_questions(
+              "这种感觉挺耗人的，是不是？有没有觉得脑袋里有点乱？"))
+    check("「…，是吗？」同理",
+          "是吗" not in emotion_router._trim_filler_questions(
+              "这事确实挺难的，是吗？你后来怎么处理的？"))
 
     clean_avoid = emotion_router._clean_history(
         [{"role": "user", "content": "今天有点累"},
@@ -740,8 +897,23 @@ def main() -> int:
 
     async def fake_stream(messages, **kw):
         cases.append(messages)
-        for piece in ("听起来", "是那种", "说不上来的累。"):
+        for piece in ("听起来", "是那种说不上来的累。", "先别急着",
+                      "想明天的事。", "这会儿就躺着。"):
             yield piece
+
+    # 分片规则单测：留最后一个完整句在手里，先发出去的字就不会被尾部清理改掉
+    out, rest = emotion_router._split_tail("第一句。第二句？")
+    check("只发到倒数第二个句末标点", out == "第一句。" and rest == "第二句？",
+          repr((out, rest)))
+    out, rest = emotion_router._split_tail("只有一句。")
+    check("只剩一句时全留在手里（尾部清理可能删掉它）",
+          out == "" and rest == "只有一句。", repr((out, rest)))
+    out, rest = emotion_router._split_tail("一句。两句。三句")
+    check("留最后一个完整句 + 后面没写完的半句",
+          out == "一句。" and rest == "两句。三句", repr((out, rest)))
+    out, rest = emotion_router._split_tail("啊" * 80)
+    check("★ 一整段不打句号时不能一直憋着（否则一个字都不出来）",
+          len(out) == 56 and len(rest) == 24, "%d/%d" % (len(out), len(rest)))
 
     emotion_router.glm_chat_stream = fake_stream
     try:
@@ -775,10 +947,18 @@ def main() -> int:
             texts = [e["t"] for e in events if e.get("t")]
             done = next((e for e in events if e.get("done")), None)
             check("★ 是逐段发的，不是一整段", len(texts) >= 2, str(len(texts)))
-            check("拼起来就是完整回复", "".join(texts) == "听起来是那种说不上来的累。",
-                  "".join(texts))
+            # 这一条是流式的底线：**发出去的字不会再变**。
+            #   如果先发原文、定稿再删，用户就是看着字（或整句话）自己消失 ——
+            #   那比慢半秒糟得多。所以清理必须在发出之前做完。
+            check("★ 拼起来与定稿逐字相同（发出去的字不会再变）",
+                  "".join(texts) == (done or {}).get("reply"),
+                  "%r vs %r" % ("".join(texts), (done or {}).get("reply")))
+            check("句首的「听起来」在发出之前就清掉了（用户看不到它闪一下）",
+                  "听起来" not in "".join(texts), "".join(texts))
             check("最后一定有一个 done（前端据此定稿）", done is not None)
-            check("done 里带完整正文", (done or {}).get("reply") == "听起来是那种说不上来的累。",
+            check("done 里带完整正文",
+                  (done or {}).get("reply")
+                  == "是那种说不上来的累。先别急着想明天的事。这会儿就躺着。",
                   str((done or {}).get("reply")))
             check("done 里 crisis 为空串（前端据此决定不挂求助卡）",
                   (done or {}).get("crisis") == "", str((done or {}).get("crisis")))
@@ -790,7 +970,8 @@ def main() -> int:
                 rows = (db2.query(ChatSession).order_by(ChatSession.id.desc()).limit(1).all())
             check("流式这一轮也记了会话（KPI 不缺）", bool(rows))
             check("★ 存的是完整回复，不是半句",
-                  bool(rows) and rows[0].messages[1]["content"] == "听起来是那种说不上来的累。",
+                  bool(rows) and rows[0].messages[1]["content"]
+                  == "是那种说不上来的累。先别急着想明天的事。这会儿就躺着。",
                   rows[0].messages[1]["content"] if rows else "")
 
             # 危机也走同一条路：一整段 + crisis 字段
@@ -852,9 +1033,12 @@ def main() -> int:
           emo.count("_safe_avoid(data.avoid, data.history)") == 2,
           str(emo.count("_safe_avoid(data.avoid, data.history)")))
     check("★ 换一句时把旧回复从上下文里摘掉", "drop_assistant=avoid" in emo)
-    check("换一句时温度压低（先保证不重复，不是发挥）",
-          emo.count("0.6 if avoid else 0.75") == 2,
-          str(emo.count("0.6 if avoid else 0.75")))
+    check("换一句时温度再压低（先保证不重复，不是发挥）",
+          emo.count("0.62 if avoid else 0.65") == 2,
+          str(emo.count("0.62 if avoid else 0.65")))
+    check("★ 两条入口的记忆检索都有超时（库在境外，慢一次就拖住首字）",
+          emo.count("asyncio.wait_for(") == 2 and "MEMORY_TIMEOUT" in emo
+          and emo.count("except asyncio.TimeoutError") == 2)
 
     # ------------------------------------------------------------
     print("\n⑦ 前端契约")
@@ -883,6 +1067,11 @@ def main() -> int:
           "function greetWord" in js and "greetWord() + \"我是小Y" in js)
     check("换一句的等待文案是「重新说一次」，不是「在读你的话」",
           "我换个说法，重新说一次。" in js)
+    check("★ 换一句也走流式（最急的时候不该等最久）",
+          "avoid: last.content," in js and "await streamReply(" in js)
+    check("★ 换一句失败把旧句子原样放回去（留半句比慢更糟）",
+          "const oldText = bubble ? bubble.textContent : \"\";" in js
+          and "bubble.textContent = oldText;" in js)
     check("开场胶囊点了就是发送", "btn.addEventListener(\"click\", () => send(text))" in js)
     check("新消息只追加（不整段重绘）",
           "function appendMsg" in js and "box.appendChild(wrap)" in js)

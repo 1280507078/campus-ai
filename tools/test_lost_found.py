@@ -210,10 +210,39 @@ def main() -> int:
     #   占位提示若写成「卡套是深蓝色的，背面贴了一张小熊贴纸…」——
     #   一条**具体物品**的例子，套在雨伞/保温杯/耳机上全不对劲，还像被人预填过。
     #   占位只能讲「该写哪类细节」，不能预设物品。这条守住它。
-    claim_ph = lf_js.split("function lfClaimFormHtml", 1)[-1].split("</textarea>", 1)[0]
+    # 两套说法现在都收在 lfClaimWords 里，占位也跟着按启事类型分流。
+    claim_ph = lf_js.split("function lfClaimWords", 1)[-1].split("function lfContactLineHtml", 1)[0]
     check("★ 认领输入框的提示不预设具体物品",
           "卡套" not in claim_ph and "贴纸" not in claim_ph
           and "颜色" in claim_ph and "磕碰" in claim_ph)
+    # 拾获帖（别人捡到）说的是「这是我的」；寻物帖（别人丢了）说的是「我捡到了」。
+    # 一套说法套两种帖子，寻物帖上就会让捡到东西的人证明东西是自己的。
+    check("★ 认领的说法按启事类型分开（拾获=认领 / 寻物=我捡到了）",
+          "想认领？点开这条发起申请" in claim_ph
+          and "捡到了？点开这条告诉失主" in claim_ph
+          and "是他的，通过" in claim_ph and "就是我丢的，通过" in claim_ph)
+    check("★ 发布者处理完申请后如实说「通过」还是「婉拒」",
+          "acceptedCount" in lf_js and "已通过 ${ok} 份" in lf_js
+          and "被婉拒的不能再申请" not in lf_js)
+
+    # ---------------- 静态：手机照片与输入法 ----------------
+    print("\n[1.9] 手机直拍与中文输入")
+    # 手机直拍往往 4~8 MB，服务端只收 3 MB。浏览器先缩到长边 1600 再传：
+    #   原样传等于「拍一张就发」这条最自然的路走不通。
+    check("★ 上传前在浏览器里先缩小（手机照片能直接发）",
+          "async function lfShrink" in lf_js and "LF_EDGE = 1600" in lf_js
+          and "await lfShrink(file)" in lf_js and "image/jpeg" in lf_js)
+    check("★ 原始文件上限放宽，3 MB 只管压缩后的结果",
+          "LF_RAW_MAX = 12 * 1024 * 1024" in lf_js
+          and "send.size > 3 * 1024 * 1024" in lf_js)
+    check("提示里不再让人以为手机照片传不上去",
+          "单张不超过 3 MB" not in lf_html)
+    # 拼音拼到一半就发请求 = 拿半截拼音搜，列表闪「没有匹配」
+    check("★ 搜索框在输入法选字期间不发请求",
+          "compositionstart" in lf_js and "compositionend" in lf_js
+          and "if (composing) return" in lf_js)
+    check("★ 选字中按 Esc 不会把整条搜索清掉",
+          "if (composing || ev.isComposing || ev.keyCode === 229) return" in lf_js)
 
     # ---------------- 静态：管理员页与顶栏 ----------------
     print("\n[2] 管理员侧入口")
@@ -618,6 +647,11 @@ def main() -> int:
         r = c.patch(f"/api/lostfound/claims/{claim_id}", json={"status": "accepted"},
                     headers=alice)
         check("发布者点通过", r.status_code == 200 and r.json()["status"] == "accepted")
+        r = c.get("/api/lostfound", headers=alice)
+        mine_row = next(x for x in r.json() if x["id"] == item["id"])
+        check("★ 通过之后发布者侧 acceptedCount 单独计数（handled 不能只说总数）",
+              mine_row["acceptedCount"] == 1 and mine_row["handledCount"] == 1,
+              str((mine_row["acceptedCount"], mine_row["handledCount"])))
         r = c.get("/api/lostfound", headers=bob)
         got = next(x for x in r.json() if x["id"] == item["id"])
         check("★ 通过之后申请人拿到发布者的联系方式",
@@ -653,6 +687,11 @@ def main() -> int:
         r = c.post(f"/api/lostfound/{umb}/claims",
                    json={"message": "真的是我的那把", "contact": "wx:bob"}, headers=bob)
         check("★ 被婉拒后不能再申请同一条（防反复骚扰）", r.status_code == 409, r.text[:80])
+        mine_row = next(x for x in c.get("/api/lostfound", headers=alice).json()
+                        if x["id"] == umb)
+        check("★ 只有婉拒时 acceptedCount 是 0（不能把婉拒算成通过）",
+              mine_row["acceptedCount"] == 0 and mine_row["handledCount"] == 1,
+              str((mine_row["acceptedCount"], mine_row["handledCount"])))
 
         # 撤回 -> 可以重新申请
         rl_reset()
@@ -841,6 +880,312 @@ def main() -> int:
           "身份证号" in vis_src and "二维码" in vis_src)
     check("★ 提示词把 家具 / 白底实物图 / 屏幕内容 三件事分开写清楚了",
           "家具" in vis_src and "白底商品图" in vis_src and "屏幕内容" in vis_src)
+
+    # ---------------- 自动匹配 ----------------
+    print("\n[6] 自动匹配：我丢的和别人捡到的对起来")
+    import datetime as _dt
+
+    from services import lostfound_match as M
+
+    # 类别抽取：同一把伞，两个人描述用词几乎不会重合，但「伞」一定会出现
+    for text, want in [("黑色长柄伞", "伞"), ("保温杯忘在图书馆", "杯"),
+                       ("校园卡丢了", "卡"), ("AirPods 掉了一只", "耳机"),
+                       ("自行车停错地方", "车"), ("计算器", "计算器")]:
+        check(f"类别：{text} -> {want}", M.cat_of(text) == want, M.cat_of(text))
+    # 「笔记本」既是纸本子也是笔记本电脑 —— 猜错方向比认不出更糟，所以不认
+    check("★「笔记本」不猜类别（纸本子 / 电脑都是它）",
+          M.cat_of("笔记本落在教室") == "", M.cat_of("笔记本落在教室"))
+    check("「书包」算包，不算书", M.cat_of("书包丢了") == "包", M.cat_of("书包丢了"))
+
+    # 地名主干：「图书馆三楼」「图书馆 3 楼」在匹配上是同一个地方
+    check("地名去楼层", M.place_core("图书馆三楼") == "图书馆", M.place_core("图书馆三楼"))
+    check("地名去「3 楼」写法", M.place_core("图书馆 3 楼") == "图书馆",
+          M.place_core("图书馆 3 楼"))
+    check("地名去「门口」", M.place_core("东区食堂门口") == "东区食堂",
+          M.place_core("东区食堂门口"))
+
+    # 主色分档（前端送 RGB 三数，分档规则留在后端一处）
+    check("纯黑 -> 黑", M.tone_of_rgb(20, 20, 22) == "黑", M.tone_of_rgb(20, 20, 22))
+    check("近白 -> 白", M.tone_of_rgb(240, 240, 238) == "白", M.tone_of_rgb(240, 240, 238))
+    check("中灰 -> 灰", M.tone_of_rgb(128, 128, 130) == "灰", M.tone_of_rgb(128, 128, 130))
+    check("深蓝 -> 蓝", M.tone_of_rgb(40, 70, 160) == "蓝", M.tone_of_rgb(40, 70, 160))
+    check("★ 非法 RGB 串当成没给", M.parse_rgb("99999,0,0") == ()
+          and M.parse_rgb("abc") == () and M.parse_rgb("") == ())
+
+    class _It:
+        """给纯函数用的小壳子：只要 find_matches 读的那几个字段。"""
+
+        def __init__(self, i, kind, title, detail, place, hours_ago):
+            self.id, self.kind, self.title = i, kind, title
+            self.detail, self.place, self.cat, self.tone = detail, place, "", ""
+            self.created_at = _dt.datetime.utcnow() - _dt.timedelta(hours=hours_ago)
+
+    target = _It(1, "lost", "黑色长柄伞", "伞柄有个小划痕", "图书馆三楼", 20)
+    same = _It(2, "found", "捡到一把黑伞", "长柄的，放在图书馆三楼", "图书馆", 14)
+    cue = _It(3, "found", "捡到一个保温杯", "白色，杯身有贴纸", "图书馆三楼", 10)
+    s_same, why_same = M.score(target, same, with_reason=True)
+    s_cue, _ = M.score(target, cue, with_reason=True)
+    check("★ 同一把伞要明显高于另一个东西", s_same > s_cue and s_same >= 0.5,
+          f"{s_same:.2f} vs {s_cue:.2f}")
+    check("匹配理由是人话（类别 / 地点 / 时间）",
+          any("伞" in r for r in why_same) and any("图书馆" in r for r in why_same),
+          str(why_same))
+
+    # 最容易「乱推」的一种情况：同一栋楼、同一天，但东西完全不同。
+    #   地点 0.20 + 时间 0.10 = 0.30 正好压线 —— 所以证据门必须有。
+    far = _It(4, "found", "捡到一副眼镜", "黑框", "图书馆三楼", 18)
+    check("★ 同地点同一天但不是同类：不算匹配",
+          M.score(target, far)[0] == 0.0, str(M.score(target, far)[0]))
+    check("地点时间只是加分项，凑不出匹配",
+          not M.find_matches([far], target), str(M.find_matches([far], target)))
+
+    # 已解决的、未审核的、同 kind 的都不该进来（由查询过滤，这里验组合逻辑）
+    hits = M.find_matches([same, cue, far], target, limit=5)
+    check("真匹配排第一", hits and hits[0][0].id == 2, str([h[0].id for h in hits]))
+    check("无关的一条不在结果里", all(h[0].id != 4 for h in hits), str([h[0].id for h in hits]))
+    check("同 kind 不互相匹配（丢了的不该和丢了的对上）",
+          not M.find_matches([_It(5, "lost", "黑色长柄伞", "同款", "图书馆", 10)], target))
+
+    # 整屏角标：一次算完，给「可能匹配 N」
+    bh = M.best_hits([target, same, cue], limit=3)
+    check("整屏角标算出条数", bh.get(1, (0, 0))[1] >= 1, str(bh))
+
+    # ---- 真接口：发两条 -> 审核 -> 列表角标 + /matches ----
+    with TestClient(app) as c:
+        def reg2(name: str) -> dict:
+            r = c.post("/api/auth/register", json={"username": name, "password": "pass12345"})
+            assert r.status_code == 200, r.text
+            return {"X-Campus-Token": r.json()["access_token"]}
+
+        ua, ub = reg2("lf_m_alice"), reg2("lf_m_bob")
+        lost = c.post("/api/lostfound", headers=ua, json={
+            "kind": "lost", "title": "黑色长柄伞", "detail": "伞柄有划痕",
+            "place": "图书馆三楼", "contact": "wx-a"}).json()
+        found = c.post("/api/lostfound", headers=ub, json={
+            "kind": "found", "title": "捡到一把黑伞", "detail": "长柄，在三楼座位上",
+            "place": "图书馆", "contact": "wx-b", "color": "20,20,22"}).json()
+        # 审核由管理员做（真实流程）
+        for it in (lost, found):
+            r = c.patch(f"/api/admin/lostfound/{it['id']}/review",
+                        json={"review": "approved"}, headers=adm)
+            check(f"审核通过 #{it['id']}", r.status_code == 200, r.text[:80])
+
+        rows = c.get("/api/lostfound", headers=ua).json()
+        row_lost = next((x for x in rows if x["id"] == lost["id"]), None)
+        check("★ 公告板卡片带「可能匹配 N」",
+              bool(row_lost) and row_lost["matchCount"] >= 1, str(row_lost and row_lost["matchCount"]))
+
+        ms = c.get(f"/api/lostfound/{lost['id']}/matches", headers=ua).json()
+        check("匹配接口给出对侧那条", bool(ms) and ms[0]["id"] == found["id"], str(ms)[:120])
+        check("匹配结果带理由", bool(ms) and bool(ms[0]["reasons"]), str(ms)[:120])
+        check("★ 理由里说出了类别（发布时算的 cat 真的用上了）",
+              bool(ms) and any("伞" in r for r in ms[0]["reasons"]),
+              str(ms[0]["reasons"] if ms else ""))
+        check("分数是个合理的数", bool(ms) and 0.3 <= ms[0]["score"] <= 1.0,
+              str(ms[0]["score"] if ms else ""))
+
+        # 别人的未审核启事不该被匹配接口吐出来
+        pend = c.post("/api/lostfound", headers=ub, json={
+            "kind": "found", "title": "捡到一把黑伞", "place": "图书馆"}).json()
+        check("未审核的启事不参与匹配",
+              all(m["id"] != pend["id"] for m in
+                  c.get(f"/api/lostfound/{lost['id']}/matches", headers=ua).json()))
+        check("别人查未审核启事的匹配：404",
+              c.get(f"/api/lostfound/{pend['id']}/matches", headers=ua).status_code == 404)
+        check("本人能查自己未审核那条的匹配（刚发完就想看）",
+              c.get(f"/api/lostfound/{pend['id']}/matches", headers=ub).status_code == 200)
+
+    # ---- 前端契约：入口与文案 ----
+    lf_html = (FRONTEND / "lostfound.html").read_text(encoding="utf-8")
+    lf_js = (FRONTEND / "js" / "lostfound.js").read_text(encoding="utf-8")
+    css = (FRONTEND / "css" / "style.css").read_text(encoding="utf-8")
+    check("发布板块有「可能相关的启事」容器", 'id="lf-match"' in lf_html)
+    check("★ 发布成功后立刻拉匹配（闭环最后一段）",
+          "lfShowPostedMatches(created.id)" in lf_js)
+    check("公告板卡片显示「可能匹配」角标", "lf-badge-match" in lf_js and "可能匹配" in lf_js)
+    check("详情小窗里也有「可能相关」", 'id="lf-dlg-match"' in lf_js)
+    check("★ 主色在前端取（服务端 Pillow 是可选依赖）",
+          "lfCenterColor" in lf_js and "getImageData" in lf_js)
+    check("匹配理由渲染成标签", "lf-why-tag" in lf_js and ".lf-why-tag" in css)
+    check("失败不报错（匹配是加分项）", "lf-match-empty" in lf_js and ".lf-match-empty" in css)
+
+    # ---------------- 公告板「拍一张」 ----------------
+    print("\n[8] 公告板拍一张（识别与匹配一次返回）")
+    from unittest.mock import patch as _patch
+
+    from services import lostfound_vision as _lfv
+
+    check("公告板顶上有拍图入口（按钮 + 隐藏的 file input + 结果容器）",
+          all(f'id="lf-scan-{x}"' in lf_html for x in ("pick", "input", "out")))
+    check("★ 拍图入口在公告板板块里、搜索框之后（先搜已知的词，再给不会描述的人）",
+          lf_html.index('id="lf-panel-board"') < lf_html.index('class="lf-filters"')
+          < lf_html.index('class="lf-scan"') < lf_html.index('id="lf-count"'))
+    check("按钮带相机图标（icons.js 里有 camera）",
+          'data-icon="camera"' in lf_html
+          and "camera: `" in read(FRONTEND / "js" / "icons.js"))
+    check("★ 一次请求同时要识别与匹配（不多等一次往返）",
+          '"/lostfound/look"' in lf_js and "r.matches" in lf_js)
+    check("★ 识别结果只填空着的标题 / 补充（不覆盖用户写的）",
+          "!titleEl.value.trim() && lfScan.title" in lf_js
+          and "!detailEl.value.trim() && lfScan.detail" in lf_js)
+    check("「按这个发一条」把图带进发布表单并切板块",
+          "lfImages.push({ file: img.file" in lf_js and 'setTab("post")' in lf_js)
+    check("匹配项可点开详情小窗",
+          'data-hit="${x.id}"' in lf_js and "openDetail(x)" in lf_js)
+    check("认不出来时给「直接发一条」的出路",
+          'data-scan="post"' in lf_js and "直接发一条" in lf_js)
+    check("换一张图时旧图不挂着（先 revoke 再换）",
+          "URL.revokeObjectURL(lfScanImg.localUrl)" in lf_js)
+
+    with TestClient(app) as c:
+        def reg3(name: str) -> dict:
+            r = c.post("/api/auth/register",
+                       json={"username": name, "password": "pass12345"})
+            assert r.status_code == 200, r.text
+            return {"X-Campus-Token": r.json()["access_token"]}
+
+        su = reg3("lf_scan_u")
+        adm3 = {"X-Campus-Token": c.post(
+            "/api/auth/login", json={"username": "admin", "password": "zrc666"}
+        ).json()["access_token"]}
+
+        png2 = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        img3 = c.post("/api/lostfound/images", headers=su,
+                      files={"file": ("s.png", png2, "image/png")}).json()["url"]
+
+        # 公告板里先有一条已审核的拾获启事，供匹配
+        picked = c.post("/api/lostfound", headers=su, json={
+            "kind": "found", "title": "捡到一把黑色折叠伞", "place": "图书馆三楼",
+        }).json()["id"]
+        c.patch(f"/api/admin/lostfound/{picked}/review", json={"review": "approved"},
+                headers=adm3)
+        mine_before = len(c.get("/api/lostfound/mine", headers=su).json())
+
+        async def fake_ok(_url: str) -> dict:
+            return {"ok": True, "title": "黑色雨伞", "detail": "黑色，伞骨为金属材质"}
+
+        with _patch.object(_lfv, "recognize", fake_ok):
+            r = c.post("/api/lostfound/look", headers=su,
+                       json={"url": img3, "color": "30,30,34"})
+        d = r.json() if r.status_code == 200 else {}
+        check("识图 + 匹配一次返回", r.status_code == 200 and d.get("ok") is True, r.text[:100])
+        check("返回标题与外观描述",
+              d.get("title") == "黑色雨伞" and "伞骨" in d.get("detail", ""), str(d)[:120])
+        check("★ 匹配到公告板里那条（两侧都算，不要求先选丢了还是捡到）",
+              any(m["id"] == picked for m in d.get("matches", [])),
+              str([(m["id"], m["title"]) for m in d.get("matches", [])])[:120])
+        check("匹配带分数与人话理由",
+              all(0 < m["score"] <= 1 and m["reasons"] for m in d.get("matches", [])),
+              str(d.get("matches", []))[:140])
+        check("★ 只看不发：不往库里写启事",
+              len(c.get("/api/lostfound/mine", headers=su).json()) == mine_before)
+
+        async def fake_no(_url: str) -> dict:
+            return {"ok": False, "reason": "图里没看出明显的物品，自己写一下也行"}
+
+        with _patch.object(_lfv, "recognize", fake_no):
+            r = c.post("/api/lostfound/look", headers=su, json={"url": img3})
+        check("认不出来也是 200（不是 5xx），matches 为空",
+              r.status_code == 200 and r.json()["ok"] is False
+              and r.json()["matches"] == [], r.text[:100])
+        check("未登录不能拍图",
+              c.post("/api/lostfound/look", json={"url": img3}).status_code == 401)
+
+    # ---------------- [9] 改自己发的启事 ----------------
+    print("\n[9] 改自己发的启事")
+    with TestClient(app) as c:
+        def reg9(name: str) -> dict:
+            r = c.post("/api/auth/register",
+                       json={"username": name, "password": "pass12345"})
+            assert r.status_code == 200, r.text
+            return {"X-Campus-Token": r.json()["access_token"]}
+
+        adm9 = {"X-Campus-Token": c.post(
+            "/api/auth/login", json={"username": "admin", "password": "zrc666"}
+        ).json()["access_token"]}
+        owner, other = reg9("lf_edit_owner"), reg9("lf_edit_other")
+        base = {"kind": "lost", "title": "丢了一个黑色钱包", "detail": "内有校园卡",
+                "place": "一教 101", "contact": "wx-owner"}
+        made = c.post("/api/lostfound", headers=owner, json=base).json()
+        iid = made["id"]
+
+        r = c.put(f"/api/lostfound/{iid}", headers=other,
+                  json={**base, "title": "这条不是你的"})
+        check("别人改不了（403）", r.status_code == 403, r.text[:80])
+
+        r = c.put(f"/api/lostfound/{iid}", headers=owner,
+                  json={**base, "detail": "内有校园卡和现金"})
+        check("本人能改，返回新内容",
+              r.status_code == 200 and r.json()["detail"] == "内有校园卡和现金", r.text[:80])
+        check("没审核过的改完还是未审核", r.json()["reviewStatus"] == "pending")
+
+        c.patch(f"/api/admin/lostfound/{iid}/review", headers=adm9,
+                json={"review": "approved"})
+        r = c.put(f"/api/lostfound/{iid}", headers=owner,
+                  json={**base, "detail": "内有校园卡和现金", "place": "一教 305"})
+        check("★ 已审核的改了内容要重新审核（否则先发正经的、过审再改成广告）",
+              r.json()["reviewStatus"] == "pending", r.text[:80])
+
+        # 只改联系方式：公告板上一个字都不变，不该把这条撤下来重审
+        c.patch(f"/api/admin/lostfound/{iid}/review", headers=adm9,
+                json={"review": "approved"})
+        now = c.get("/api/lostfound/mine", headers=owner).json()
+        cur = next(x for x in now if x["id"] == iid)
+        r = c.put(f"/api/lostfound/{iid}", headers=owner,
+                  json={**base, "detail": cur["detail"], "place": cur["place"],
+                        "contact": "wx-new"})
+        check("★ 只改联系方式不重新审核", r.json()["reviewStatus"] == "approved", r.text[:80])
+        check("联系方式确实换了", r.json()["contact"] == "wx-new")
+
+        c.patch(f"/api/lostfound/{iid}", headers=owner, json={"status": "closed"})
+        r = c.put(f"/api/lostfound/{iid}", headers=owner,
+                  json={**base, "title": "丢了一个黑色短钱包"})
+        check("已解决的改了内容，仍是已解决（改内容不代表找到了）",
+              r.json()["status"] == "closed", r.text[:80])
+
+        r = c.put(f"/api/lostfound/{iid}", headers=owner, json={**base, "place": ""})
+        check("改的时候照样校验地点", r.status_code == 400 and "地点" in r.text, r.text[:80])
+        r = c.put(f"/api/lostfound/{iid}", headers=owner, json={**base, "title": "a"})
+        check("改的时候照样校验标题", r.status_code == 400, r.text[:80])
+        r = c.put("/api/lostfound/999999", headers=owner, json=base)
+        check("改不存在的条目是 404", r.status_code == 404)
+        check("未登录不能改",
+              c.put(f"/api/lostfound/{iid}", json=base).status_code == 401)
+
+    # 前端：编辑走同一张表单，别又长出一个只有三个字段的小窗
+    check("★ 编辑复用发布表单（不是另开一个弹窗）",
+          "function startEdit(" in lf_js and "lfEditing" in lf_js
+          and 'method: "PUT"' in lf_js)
+    check("「我的发布」和公告板卡片上都有编辑入口",
+          lf_js.count('data-act="edit"') >= 2)
+    check("详情小窗里发布者也能改（不用关掉再往下找）",
+          'data-act="dlg-edit"' in lf_js and "onOwnerClick" in lf_js)
+    check("改的时候有「不改了」可退",
+          "lf-cancel-edit" in lf_html and "cancelEdit" in lf_js)
+    check("编辑态按「保存修改」提交、退出后回到「发到公告板」",
+          'textContent = "保存修改"' in lf_js and 'textContent = "发到公告板"' in lf_js)
+    check("★ 改已有启事时不提供「重新识别」（会把改好的字盖掉）",
+          "lfEditing > 0 ||" in lf_js)
+    check("旧图换掉后文件一起删（不留孤儿图）",
+          "gone = [u for u in old_imgs if u not in imgs]" in lf_src
+          or "delete_urls(gone)" in lf_src)
+
+    # 列表与图片选择：两条都关乎「看不见的东西」
+    check("★ 公告板能翻页（上一页 / 3 / 45 / 下一页）",
+          "LF_PAGE_SIZE" in lf_js and "renderPager" in lf_js and ".lf-pager" in css)
+    check("★ 中间那个页码能点开自己输（几十页时不用一页页按）",
+          "lfOpenPageInput" in lf_js and "lf-pg-input" in lf_js)
+    check("换搜索词 / 换筛选 / 清空搜索都回第 1 页（否则搜出 3 条却停在第 5 页）",
+          lf_js.count("lfPage = 1") >= 3)
+    check("★ 总数走响应头 X-Total-Count，body 仍是数组（不牵动别的调用方）",
+          "X-Total-Count" in lf_src and "meta: true" in lf_js)
+    check("当前页比总页数还大时自动退回最后一页",
+          "if (!lfRows.length && lfPage > last)" in lf_js)
+    check("★ 照片换成看得懂的按钮，原生 file 控件收进 sr-only",
+          'id="lf-image-pick"' in lf_html and "lf-file-input" in lf_html
+          and ".field .lf-file-input" in css)
+    check("放满 3 张时按钮置灰并说明（不是突然消失）",
+          "pick.disabled = n >= 3" in lf_js and "已经 3 张了" in lf_js)
 
     # ---------------- 收尾 ----------------
     try:

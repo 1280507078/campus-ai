@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>天气地图导航 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261130c" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261130c" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261130c" />
+  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
   <script>
     (function () {
@@ -20,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261130c" />
+  <link rel="stylesheet" href="css/style.css?v=20261201b" />
 </head>
 <body>
   <main id="main" class="container">
@@ -195,109 +195,19 @@
     </div>
   </main>
 
-  <!-- 小Y 悬浮对话
-       放在 <main> 外面：它是全局限定定位，塞进 .container 会被 max-width 与
-         padding 裁掉；也不能进文档流 —— 地图页一屏锁高，多一个块就把地图挤小。
-       形象是「渐变环 + 笑脸球」：环走 SVG 描边（不是 conic-gradient + mask，
-         那种写法在中低端安卓上环宽会飘）。渐变 stop-color 吃 CSS 变量，
-         所以三套主题不用换图。
--->
-  <div class="y-fab-wrap">
-    <div class="y-fab-hello" id="y-fab-hello" hidden>要去哪儿？我带路</div>
-    <button class="y-fab" id="y-fab" type="button"
-            aria-expanded="false" aria-controls="y-panel" aria-label="打开小Y对话">
-      <!-- 动画只作用在这一层：button 自己必须保持静止，否则它的包围盒每帧都在变，
-           自动化测试（和某些辅助技术）会判定「元素不稳定」点不到。 -->
-      <span class="y-fab-in">
-        <span class="y-halo" aria-hidden="true"></span>
-        <svg class="y-ring" viewBox="0 0 64 64" aria-hidden="true">
-          <defs>
-            <linearGradient id="yRing" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="var(--y-r1)" />
-              <stop offset="52%" stop-color="var(--y-r2)" />
-              <stop offset="100%" stop-color="var(--y-r3)" />
-            </linearGradient>
-          </defs>
-          <circle cx="32" cy="32" r="30" fill="none" stroke="url(#yRing)" stroke-width="4" />
-        </svg>
-        <span class="y-ball" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 100 100">
-            <circle cx="36" cy="46" r="5.4" fill="#fff" />
-            <circle cx="64" cy="46" r="5.4" fill="#fff" />
-            <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
-                  stroke-linecap="round" fill="none" />
-          </svg>
-        </span>
-        <i class="y-dot" aria-hidden="true"></i>
-      </span>
-    </button>
-  </div>
-
-  <section class="y-panel" id="y-panel" hidden role="dialog" aria-modal="false"
-           aria-labelledby="y-title">
-    <header class="y-head">
-      <span class="y-head-ava" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 100 100">
-          <circle cx="36" cy="46" r="5.6" fill="#fff" />
-          <circle cx="64" cy="46" r="5.6" fill="#fff" />
-          <path d="M38 61q12 9 24 0" stroke="#fff" stroke-width="5.5"
-                stroke-linecap="round" fill="none" />
-        </svg>
-      </span>
-      <span class="y-head-txt"><b id="y-title">小Y同学</b><i>只认路，但认得准</i></span>
-      <!-- 画完路线的距离角标：收起面板后还知道这条有多远，不用重新问一遍 -->
-      <span class="y-badge" id="y-badge" hidden></span>
-      <!-- 收起看全图：手机上路线被面板挡掉半张图，这是必须有的一个动作 -->
-      <button class="y-min" id="y-min" type="button" aria-expanded="true"
-              aria-label="收起面板看地图">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-      <button class="y-close" id="y-close" type="button" aria-label="收起对话">×</button>
-    </header>
-    <!-- aria-live：读屏用户不用去猜回答什么时候出来 -->
-    <div class="y-body" id="y-body" aria-live="polite"></div>
-
-    <!-- 语音状态条：只在「在听 / 在想 / 在说」时出现，别的时候不占位 -->
-    <!-- role=status：读屏会把「在听…」「没听到声音」念出来，不用去猜状态条变了没有 -->
-    <div class="y-voice-tip" id="y-voice-tip" role="status" aria-live="polite" hidden>
-      <span class="y-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-      <span id="y-voice-text">在听…</span>
-    </div>
-
-    <form class="y-form" id="y-form">
-      <!-- 按住说话：松开结束并自动发送。浏览器不支持语音识别时整颗按钮不出现 -->
-      <button class="y-mic" id="y-mic" type="button" aria-pressed="false"
-              aria-label="点一下说话（再点一下结束）" hidden>
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
-          <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor"
-                stroke-width="1.8" stroke-linecap="round" />
-        </svg>
-      </button>
-      <input id="y-input" type="text" autocomplete="off"
-             placeholder="说个地方，我带你走…" aria-label="输入问题" />
-      <button class="y-send" id="y-send" type="submit">发送</button>
-    </form>
-  </section>
-
-  <script src="js/config.js?v=20261130c"></script>
-  <script src="js/campus.js?v=20261130c"></script>
-  <script src="js/campus-graph.js?v=20261130c"></script>
-  <script src="js/icons.js?v=20261130c"></script>
-  <script src="js/common.js?v=20261130c"></script>
+  <script src="js/config.js?v=20261201b"></script>
+  <script src="js/campus.js?v=20261201b"></script>
+  <script src="js/campus-graph.js?v=20261201b"></script>
+  <script src="js/icons.js?v=20261201b"></script>
+  <script src="js/common.js?v=20261201b"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261130c"></script>
+  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
   <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
-  <script src="js/weather.js?v=20261130c"></script>
+  <script src="js/weather.js?v=20261201b"></script>
   <!-- 行走几何（纯函数）必须在 nav.js 之前：nav.js 直接调 walkSplit/walkProgress 等
 -->
-  <script src="js/walk-nav.js?v=20261130c"></script>
-  <script src="js/walk-filter.js?v=20261130c"></script>
-  <script src="js/nav.js?v=20261130c"></script>
-  <!-- 小Y 悬浮对话：只依赖 common.js 的 api() / escapeHtml()，放最后不抢地图初始化 -->
-  <script src="js/y-chat.js?v=20261130c"></script>
+  <script src="js/walk-nav.js?v=20261201b"></script>
+  <script src="js/walk-filter.js?v=20261201b"></script>
+  <script src="js/nav.js?v=20261201b"></script>
 </body>
 </html>

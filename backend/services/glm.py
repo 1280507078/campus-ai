@@ -335,8 +335,12 @@ async def _embed_remote(texts: list, timeout: float) -> list:
     now = time.monotonic()
     if now < _embed_down_until:
         return []
-    if now < _embed_probe_until:
-        # 已经有一个请求在探路，别一起打上游（并发时最容易把限速打满）
+    # 探路窗口只用于**熔断恢复期**：这时候上游刚挂过，一次只放一个请求去试，
+    #   免得一堆调用同时撞上去把限速打满。
+    #   健康时不能拦 —— 拦的话，并发的第二个调用会静默拿到空向量，
+    #   表现成「记忆一会儿有一会儿没有」：情绪陪伴每轮有两次调用
+    #   （检索 + 写记忆），后一次常常正好落在前一次的时间窗里。
+    if _embed_down_until and now < _embed_probe_until:
         return []
     _embed_probe_until = now + _EMBED_PROBE
 
