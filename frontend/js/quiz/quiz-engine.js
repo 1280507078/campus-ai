@@ -70,9 +70,9 @@ function quizScore(scaleId, answers) {
 }
 
 /**
- * 存结果：**每个量表各存一份**，不像旧的单键覆盖。
+ * 存结果：**每个量表各存一份**，不用单键覆盖。
  * 否则做完 MBTI 再去做 PHQ，结果页只剩 MBTI，用户会以为「刚才那次白做了」。
- * 键名保留旧值（emotion_assess_result）供「上次结果」继续可用。
+ * 键名沿用 emotion_assess_result，供「上次结果」继续可用。
  */
 const QUIZ_STORE_PREFIX = "emotion_assess_result";
 

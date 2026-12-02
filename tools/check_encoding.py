@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """编码守卫：防止「文件编码」引发的运行期崩溃。
 
-背景：本项目在中文 Windows 上开发/演示，出现过两次同类事故：
-  1. .bat 用 UTF-8 存 -> cmd.exe 按 GBK 读 -> 乱码、goto 失效、闪退
-  2. requirements.txt 用 UTF-8 存 -> pip 按 GBK 读 -> UnicodeDecodeError
+本项目在中文 Windows 上开发/演示，有两类文件会被「非 Python 工具」按
+系统代码页读取，编码不对就会崩：
+  1. .bat 由 cmd.exe 按 GBK 读 —— 存成 UTF-8 会乱码、goto 失效、闪退
+  2. requirements.txt 由 pip 按 GBK 读 —— 存成 UTF-8 会 UnicodeDecodeError
 
 规则：
   A. 会被「非 Python 工具」读取的文件（bat/txt/sql/env/json...）

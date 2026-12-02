@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""数据「输出」的契约测试（换包 / 注销两条路径都必须先把数据输出出来）。
+"""数据「输出」的契约测试（重装 / 注销两条路径都必须先把数据输出出来）。
 
 跑法：python tools/test_data_export.py
 
@@ -86,7 +86,7 @@ for f in _TMP_OUT.glob("*.json"):
     f.unlink()
 DX.EXPORT_DIR = _TMP_OUT
 
-print("\n--- ① 全量输出（换包路径）---")
+print("\n--- ① 全量输出（重装路径）---")
 snap_all = DX.collect()
 check("scope = all", snap_all.get("scope") == "all", str(snap_all.get("scope")))
 sq = snap_all.get("sqlite") or {}
@@ -103,13 +103,13 @@ check("数与库一致：courses / chat_sessions / assessments 均等于库内�
       sq.get("users") == _expected_users
       and (sq.get("courses"), sq.get("chat_sessions"), sq.get("assessments")) == _expected
       and (sq.get("courses") or 0) >= 2, f"库内 {_expected} / 导出 {sq}")
-check("★ 列出了涉及哪些账号（「清了 2 个账号」和「清了谁」是两件事）",
+check("列出了涉及哪些账号（「清了 2 个账号」和「清了谁」是两件事）",
       {"alice", "bob"} <= set(sq.get("usernames") or []), str(sq.get("usernames")))
 check("带上了向量库信息（有没有配、通不通、多少条）",
       "configured" in (snap_all.get("vector") or {}), str(snap_all.get("vector"))[:120])
 
 res = DX.emit(snap_all, "测试：全量")
-check("★ 落盘了一份 JSON", bool(res.get("json")) and Path(res["json"]).exists(), str(res.get("json")))
+check("落盘了一份 JSON", bool(res.get("json")) and Path(res["json"]).exists(), str(res.get("json")))
 check("日志文本里包含账号名与数量",
       "alice" in res["log"] and f"users={_expected_users}" in res["log"])
 saved = json.loads(Path(res["json"]).read_text(encoding="utf-8"))
@@ -124,12 +124,12 @@ check("scope = user 且只清点这一个人",
 check("只统计该用户名下：courses=2 chat_sessions=1 assessments=1",
       sq2.get("courses") == 2 and sq2.get("chat_sessions") == 1
       and sq2.get("assessments") == 1, str({k: sq2.get(k) for k in ("courses", "chat_sessions", "assessments")}))
-check("★ 带出了**明细**（注销后这些就没了，只有这里留得下）",
+check("带出了**明细**（注销后这些就没了，只有这里留得下）",
       len(sq2.get("courses_detail") or []) == 2
       and (sq2.get("courses_detail") or [{}])[0].get("name") == "数据结构")
-check("★ 情绪对话的**原文**也在（不只是条数）",
+check("情绪对话的**原文**也在（不只是条数）",
       "今天好累" in json.dumps(sq2.get("chat_sessions_detail") or [], ensure_ascii=False))
-check("★ 该用户向量条数被记下（注销后无法再查）",
+check("该用户向量条数被记下（注销后无法再查）",
       (snap_u.get("vector") or {}).get("user_points") == 7,
       str((snap_u.get("vector") or {}).get("user_points")))
 res_u = DX.audit_user(ALICE_ID, username="alice", vector_user_points=7)
@@ -149,11 +149,11 @@ _not_a_dir.write_text("x", encoding="utf-8")
 DX.EXPORT_DIR = _not_a_dir / "out"      # 往文件底下建目录 → 必定失败
 try:
     res_bad = DX.emit(snap_all, "测试：写盘失败")
-    check("★ 写盘失败时仍返回结果、不抛异常",
+    check("写盘失败时仍返回结果、不抛异常",
           isinstance(res_bad, dict) and res_bad.get("json") is None)
     check("日志里明确说明落盘失败（不装作成功）", "落盘失败" in res_bad["log"])
 except Exception as e:
-    check("★ 写盘失败时仍返回结果、不抛异常", False, f"抛了 {type(e).__name__}: {e}")
+    check("写盘失败时仍返回结果、不抛异常", False, f"抛了 {type(e).__name__}: {e}")
 DX.EXPORT_DIR = _bak
 
 print("\n--- ④ 静态守卫：顺序与排除规则 ---")
@@ -163,29 +163,29 @@ i_audit = auth_src.find("data_export.audit_user")
 # 所以位置守卫是「输出必须先于 purge_account 调用」；
 # 真正的 db.delete(user) 在 user_purge.py 里，另行断言存在。
 i_purge = auth_src.find("purge_account(db, user")
-check("★ auth.py 里「输出」必须出现在清除 **之前**",
+check("auth.py 里「输出」必须出现在清除 **之前**",
       0 <= i_audit < i_purge, f"audit@{i_audit} purge@{i_purge}")
 purge_src = (BACKEND / "services" / "user_purge.py").read_text(encoding="utf-8")
-check("★ 删除动作（db.delete(user)）在 purge 服务里", "db.delete(user)" in purge_src)
+check("删除动作（db.delete(user)）在 purge 服务里", "db.delete(user)" in purge_src)
 check("auth.py 注销时取了该用户的向量条数（count_user_memory）",
       "count_user_memory" in auth_src)
 
 db_src = (BACKEND / "database.py").read_text(encoding="utf-8")
-check("★ database.py 换包时会先输出数据（_audit_before_reset）",
+check("database.py 重装时会先输出数据（_audit_before_reset）",
       "_audit_before_reset(" in db_src and "audit_all(" in db_src)
-check("★ 清库分支里连向量库一起清（_clear_vector_store）",
+check("清库分支里连向量库一起清（_clear_vector_store）",
       "_clear_vector_store()" in db_src and "clear_all_memory" in db_src)
 i_audit2 = db_src.find("_audit_before_reset(old, cur)")
 i_unlink = db_src.rfind("db_file.unlink()")   # 同上：顶部注释里也提过它
-check("★ 换包的「输出」在 unlink() **之前**（否则输出的是已经没了的库）",
+check("重装的「输出」在 unlink() **之前**（否则输出的是已经没了的库）",
       0 <= i_audit2 < i_unlink, f"audit@{i_audit2} unlink@{i_unlink}")
 
 # 排除规则在「出包脚本」与「tools/gen_structure.py」各维护一份。出包脚本不在
 # 交付包内，若提供了 PACK_ZIP_PATH 就一并核对；无论如何，包内这一份必须自洽。
 _gen_src = (ROOT / "tools" / "gen_structure.py").read_text(encoding="utf-8")
-check("★ gen_structure.py 排除了 data_export（里面是真实用户数据）",
+check("gen_structure.py 排除了 data_export（里面是真实用户数据）",
       '"data_export"' in _gen_src)
-check("★ gen_structure.py 的前缀排除覆盖 campus_ai.db 及其 .bak（换包后旧库）",
+check("gen_structure.py 的前缀排除覆盖 campus_ai.db 及其 .bak（重装前的库）",
       '"backend/campus_ai.db"' in _gen_src and "EXCLUDE_REL_PREFIX" in _gen_src)
 
 pack_env = os.environ.get("PACK_ZIP_PATH", "")
@@ -193,7 +193,7 @@ if pack_env:
     pack_src = Path(pack_env)
     if pack_src.exists():
         _pack = pack_src.read_text(encoding="utf-8")
-        check("★ 出包脚本同样排除了 data_export（两处必须一致）",
+        check("出包脚本同样排除了 data_export（两处必须一致）",
               '"data_export"' in _pack)
     else:
         print(f"  [SKIP] PACK_ZIP_PATH 指向的文件不存在：{pack_env}")

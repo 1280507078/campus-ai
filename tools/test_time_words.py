@@ -104,7 +104,7 @@ for s, want in CASES_2:
     # 问课这条路要 allow_past=True；排计划默认 False（见下一条）
     got = fmt(parse_date_range(s, T, allow_past=True))
     check(f"{s!r} -> {want}", got == want, f"实际 {got}")
-check("★ 但**排计划**不许从昨天开始排（默认 allow_past=False）",
+check("但**排计划**不许从昨天开始排（默认 allow_past=False）",
       parse_date_range("昨天没学完", T) is None,
       fmt(parse_date_range("昨天没学完", T)))
 
@@ -211,7 +211,7 @@ check("「11月5号到月底」起点仍是 5 号",
       fmt(parse_date_range("11月5号到月底", T)))
 # 起点对了、天数却是 1 —— ③.4 的守卫「有日号就整条跳过」
 #   把这类**带日号的范围**也挡掉了，26 天排成 1 天。天数也要一起守。
-check("★「11月5号到月底」是 5 号到月底共 26 天",
+check("「11月5号到月底」是 5 号到月底共 26 天",
       fmt(parse_date_range("11月5号到月底", T)) == "2026-11-05 +25",
       fmt(parse_date_range("11月5号到月底", T)))
 
@@ -260,10 +260,10 @@ COURSES = [{"name": "高等数学", "date": "2026-09-10", "start": "08:10",
 # 是周四：`_course_on_date` 判的是**星期 + 周次**，不是日期相等
 
 txt = _local_ask(COURSES, "后天有没有课", T)[0]
-check("★「后天」的回答里出现「后天」（否则和「周四」那句一字不差）",
+check("「后天」的回答里出现「后天」（否则和「周四」那句一字不差）",
       "后天" in txt, txt.splitlines()[-1] if txt else "")
-check("★ 同时带上换算出的一天「10-22」", "10-22" in txt)
-check("★ 还带上「今天是 10-20」，用户口径不对时一眼能看出来",
+check("同时带上换算出的一天「10-22」", "10-22" in txt)
+check("还带上「今天是 10-20」，用户口径不对时一眼能看出来",
       "今天是 10-20" in txt, txt.splitlines()[0] if txt else "")
 
 txt2 = _local_ask(COURSES, "周四有没有课", T)[0]
@@ -274,15 +274,15 @@ check("问今天时第一行就是今天，不再重复一句「今天是」",
       txt3.startswith("今天（10-20") and "今天是" not in txt3, txt3.splitlines()[0])
 
 txt4 = _local_ask(COURSES, "明后天有没有课", T)[0]
-check("★「明后天」两天都要答，且分别叫明天/后天",
+check("「明后天」两天都要答，且分别叫明天/后天",
       "明天" in txt4 and "后天" in txt4, txt4.replace("\n", " / "))
 
 txt5 = _local_ask(COURSES, "每天有没有课", T)[0]
-check("★「每天」答满 7 天", len(txt5.splitlines()) >= 7,
+check("「每天」答满 7 天", len(txt5.splitlines()) >= 7,
       f"{len(txt5.splitlines())} 行")
 
 txt6 = _local_ask(COURSES, "昨天有课吗", T)[0]
-check("★ 问昨天答昨天（10-19），不是今天",
+check("问昨天答昨天（10-19），不是今天",
       "昨天（10-19" in txt6 and "10-20（周二） 没有课" not in txt6, txt6)
 
 print("\n--- ⑨ 边界：什么时候**不**接管 ---")
@@ -298,11 +298,11 @@ check("「我有课吗」-> 不接管（没点日期，别猜）",
 print("\n--- ⑩ 静态守卫：「每天」只许在问课那条路上 ---")
 # 进了 parse_date_range 就会把「排 3 天，每天 2 小时」顶成 7 天 ——
 # 那个「每天」说的是**作息频率**，不是"排 7 天"。
-check("★「排3天，每天学2小时」的日期仍是 None（不许被顶成 7 天）",
+check("「排3天，每天学2小时」的日期仍是 None（不许被顶成 7 天）",
       parse_date_range("帮我排3天，每天学2小时", T) is None,
       fmt(parse_date_range("帮我排3天，每天学2小时", T)))
 _pl = (BACKEND / "routers" / "planner.py").read_text(encoding="utf-8")
-check("★「每天」的识别写在 routers/planner.py 的 _WEEK_ALL 里",
+check("「每天」的识别写在 routers/planner.py 的 _WEEK_ALL 里",
       "_WEEK_ALL" in _pl and 'r"每天|天天|每晚|每日"' in _pl)
 
 print("\n" + "=" * 60)

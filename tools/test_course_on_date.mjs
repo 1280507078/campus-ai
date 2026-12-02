@@ -7,9 +7,9 @@
  *   哪几周上。所以判断「今天有没有这门课」的正确写法是
  *   **星期相同 + 该日期所在周次在 weeks 里**，不是 `c.date === 今天`。
  *
- *   之前有三处各写各的 `c.date === 今天`（日程提醒页 / 首页今日卡片 /
- *   学业规划开场简报），用户看到的就是「今天 6 节、明天 0 节」，提醒一条都不响。
- *   现在统一走 common.js 的 coursesOnDate() / courseOnDate()。
+ *   三处各写各的 `c.date === 今天`（日程提醒页 / 首页今日卡片 /
+ *   学业规划开场简报）时，用户看到的就是「今天 6 节、明天 0 节」，提醒一条都不响。
+ *   所以统一走 common.js 的 coursesOnDate() / courseOnDate()。
  *
  * 这个文件守两件事，缺一不可：
  *   ① 口径函数**只能有一份**（都在 common.js；planner-core 里同名重复声明会把
@@ -51,9 +51,9 @@ console.log("\n① 口径函数只有一份（都在 common.js）");
   .forEach(fn => {
     check(`common.js 定义 ${fn}()`, new RegExp(`function ${fn}\\s*\\(`).test(common), "");
   });
-check("★★ planner-core.js 不再重复定义 coursesOnDate / courseOnDate（首页不引 core，口径必须搬家）",
+check("planner-core.js 不再重复定义 coursesOnDate / courseOnDate（首页不引 core，口径必须搬家）",
   !/function coursesOnDate\s*\(/.test(core) && !/function courseOnDate\s*\(/.test(core), "");
-check("★★ planner-core.js 不再声明 SEMESTER_START（两个文件都 `const` 会 SyntaxError）",
+check("planner-core.js 不再声明 SEMESTER_START（两个文件都 `const` 会 SyntaxError）",
   !/^const SEMESTER_START/m.test(core), "");
 check("planner-core.js 仍保留按浏览周摆格子用的 weekOffset / weekDates / weekRange",
   /^let weekOffset/m.test(core) && /function weekDates\s*\(/.test(core)
@@ -74,10 +74,10 @@ check("首页今日卡片用 courseOnDate(c, iso)",
 console.log("\n③ 反向守卫：不许再按具体日期比课（注释已剥掉）");
 ["planner-plan.js", "planner-reminder.js", "today-card.js"].forEach((name, i) => {
   const src = [plan, reminder, todayCard][i];
-  check(`★★ ${name} 里没有 \`c.date === …\` 这种老写法`,
+  check(`${name} 里没有 \`c.date === …\` 这种写法`,
     !/\bc\.date\s*===/.test(src) && !/\bc\.date\s*!==/.test(src), "");
 });
-check("★★ 后端也没有按具体日期比课（c[\"date\"] != d）",
+check("后端也没有按具体日期比课（c[\"date\"] != d）",
   // 后端那两处命中的是**注释**（讲历史），断言前先剥掉 # 注释
   !/\[\s*["']date["']\s*\]\s*[!=]=/.test(agent.replace(/#[^\n]*/g, "")), "");
 
@@ -128,9 +128,9 @@ check("每周都上：下一周的周二 10-20 也要上（不是只有录课那
 const gapRec = { name: "计算机网络", date: "2026-09-08", start: "10:00", end: "11:40", weeks: "6-8周" };
 check("weeks='6-8周'：第 6 周周二 10-13 要上", T.courseOnDate(gapRec, "2026-10-13") === true, "");
 check("weeks='6-8周'：第 8 周周二 10-27 要上", T.courseOnDate(gapRec, "2026-10-27") === true, "");
-check("★★ weeks='6-8周'：第 9 周周二 11-03 不上（周次真的在过滤）",
+check("weeks='6-8周'：第 9 周周二 11-03 不上（周次真的在过滤）",
   T.courseOnDate(gapRec, "2026-11-03") === false, "");
-check("★★ weeks='6-8周'：第 5 周周二 10-06 不上", T.courseOnDate(gapRec, "2026-10-06") === false, "");
+check("weeks='6-8周'：第 5 周周二 10-06 不上", T.courseOnDate(gapRec, "2026-10-06") === false, "");
 
 const oddRec = { name: "体育", date: "2026-09-08", start: "16:00", end: "17:40", weeks: "单周" };
 check("单周：第 7 周周二 10-20 要上", T.courseOnDate(oddRec, "2026-10-20") === true, "");
@@ -139,23 +139,23 @@ check("单周：第 6 周周二 10-13 不上", T.courseOnDate(oddRec, "2026-10-1
 // 学期外：课表只覆盖第 1~20 周。`weekNo == null` 时
 //    courseShownInWeek 返回 true（"保守显示"），于是 这种日期会
 //    照搬周一的课表 —— 寒假里首页写「今天有 3 节课」，问答里也照答。
-check("★★ 学期外算不出周次：每周重复的课不再搬到那天（寒假不该有课）",
+check("学期外算不出周次：每周重复的课不再搬到那天（寒假不该有课）",
   T.courseOnDate(tueRec, "2027-03-01") === false, "");
-check("★★ 学期外 courseShownInWeek(c, null) 为 false（两处口径同一套）",
+check("学期外 courseShownInWeek(c, null) 为 false（两处口径同一套）",
   T.courseShownInWeek(tueRec, null) === false, "");
-check("★★ 学期外的 coursesOnDate 不再返回幽灵课",
+check("学期外的 coursesOnDate 不再返回幽灵课",
   T.coursesOnDate([tueRec], "2027-03-01").length === 0,
   JSON.stringify(T.coursesOnDate([tueRec], "2027-03-01").map(c => c.name)));
-check("★ 学期外但日期完全相等：单日记录照样算（活动不能消失）",
+check("学期外但日期完全相等：单日记录照样算（活动不能消失）",
   T.courseOnDate({ name: "活动", date: "2027-03-01", start: "09:00", weeks: "" },
     "2027-03-01") === true, "");
-check("★ 学期外单日记录也能被 coursesOnDate 取到",
+check("学期外单日记录也能被 coursesOnDate 取到",
   T.coursesOnDate([{ name: "活动", date: "2027-03-01", weeks: "" }], "2027-03-01")
     .map(c => c.name).join("|") === "活动", "");
 
 // 跨语言的第二份实现（backend/services/study_agent.py）也必须认单周/双周，
 // 否则课表页只在单周画、AI 却按每周都上来算空档。
-check("★★ 后端 _parse_weeks 也认「单周 / 双周」（别只改前端这一边）",
+check("后端 _parse_weeks 也认「单周 / 双周」（别只改前端这一边）",
   /"单周"\s+in\s+s/.test(agent) && /"双周"\s+in\s+s/.test(agent), "");
 
 const list = [
@@ -179,7 +179,7 @@ console.log(`\n⑤ 真跑日程提醒页的渲染代码（不是只看源码文�
 {
   // 把 common + core + reminder 三个文件按页面里的顺序跑一遍，
   // 给 courses 塞一条「上周同一天录的课」，再看 dayBlockHtml 生成的一日区块里
-  // 到底有没有它。用老写法（c.date === iso）时这里会是 0 项。
+  // 到底有没有它。用 c.date === iso 时这里会是 0 项。
   const ctx2 = {
     console,
     document: stub(),
@@ -210,7 +210,7 @@ console.log(`\n⑤ 真跑日程提醒页的渲染代码（不是只看源码文�
     { name: "上周录的课", date: lastWeekSameDay, start: "08:00", end: "09:40", weeks: "" },
   ]);
   const html = R.dayBlockHtml(today, "今天", 0);
-  check("★★ 上周同一天录的课，今天（同一个星期几）照样列出来",
+  check("上周同一天录的课，今天（同一个星期几）照样列出来",
     html.includes("上周录的课"), html.slice(0, 80));
   check("这门课不是今天「0 项」", !html.includes("共 0 项"), "");
 
@@ -218,7 +218,7 @@ console.log(`\n⑤ 真跑日程提醒页的渲染代码（不是只看源码文�
     { name: "只在第 1 周", date: lastWeekSameDay, start: "08:00", end: "09:40", weeks: "1周" },
   ]);
   const html2 = R.dayBlockHtml(today, "今天", 0);
-  check("★ 但 weeks 不含本周时照样不显示（周次过滤没被绕过）",
+  check("但 weeks 不含本周时照样不显示（周次过滤没被绕过）",
     !html2.includes("只在第 1 周") && html2.includes("共 0 项"), "");
 }
 

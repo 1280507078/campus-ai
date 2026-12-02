@@ -18,7 +18,7 @@
 
    ## ① 为什么坐标转换必须**有条件**
 
-   这是当年「定位不准」的主因，不再想当然：
+   这是「定位不准」的主因，不能想当然：
 
      · 浏览器 `navigator.geolocation` 按规范返回 **WGS-84**；
      · 高德底图与 campus.js 里所有点位、campus-graph.js 的整张路网
@@ -778,17 +778,12 @@ function walkPickCoordByPlaces(lng, lat, places) {
 
 /* 「贴到某栋楼」的**硬上限**（米）。
 
- 第四修（站在学生公寓，箭头贴到商德楼/会计系）。
-   上一版把公式写成 `max(50, min(400, acc * 0.9))`：acc ±87 时允许挪 78 米，
-   看着没毛病 —— 但**显示位置根本不是这里算的**：`pickCoordNoRoute` 为了
-   能把路线起点接进校内路网，用的是 600 米起步的宽口径，先把原始点吸到
-   「会计系」，`meDisplayFix` 再拿到一个**已经吸过的点**，自然什么都不改。
-   于是箭头落在一百九十米外的教学楼，还理直气壮地报楼名。
-
-   现在两级分开、上限写死：
+   两级必须分开、上限写死：
      - 路线起点：宽（600 米起，跟着 acc 放大）—— 优先接偏也要接进路网；
-     - 显示位置：窄（误差圈口径，最多挪 120 米）—— 绝不能替用户搬家。
-   120 米差不多就是"校园里最长的楼"的量级；超过这个数还说"用户在某栋楼"，
+     - 显示位置：窄（误差圈口径，最多挪 120 米）—— 绝不替用户搬家。
+   两级共用一个宽口径时，`meDisplayFix` 拿到的是**已经吸过的点**，
+   箭头会落在几百米外的教学楼还照报楼名。
+   120 米差不多是校园里最长一栋楼的量级；超过这个数还说「用户在某栋楼」
    就是编。
 */
 const WALK_PLACE_MAX_M = 120;
@@ -819,6 +814,27 @@ function walkFixRadius(acc, opt) {
  @param {Array<{name?:string,lng:number,lat:number}>} places
  @returns {{pos:[number,number], name:string, dist:number, type:string}|null}
 */
+/* 地图上不画的类型：与 campus.js 里 PLACE_TYPES 的 `off: true` 同一份口径。
+   单列一份是为了不依赖加载顺序 —— 这份文件先跑也不能把院系名念出去。 */
+const WALK_OFF_TYPES = { facility: 1, parking: 1, campus: 1, school: 1 };
+
+/* 只有「地图上真的画得出来」的点位才配被念出名字。
+
+   院系（会计系 / 经济系 / 商学系…）、停车场、校区、附属学校在 PLACE_TYPES
+   里都是 off —— 图上没有这个点，用户听到名字也没法在地图上找到它，只会以为
+   系统把他放到了别处。会计系离商德楼 12 米，本来是同一栋楼，报「商德楼」就够。
+
+   吸附坐标可以继续用全量（都是真坐标，贴哪栋差别在几十米内）；
+   但凡是要开口说的名字，一律过这一层。
+*/
+function walkSpeakPlaces(places) {
+  const list = Array.isArray(places) ? places : [];
+  const off = (t) => (typeof PLACE_TYPES !== "undefined"
+    ? !!(PLACE_TYPES[t] || {}).off
+    : !!WALK_OFF_TYPES[t]);
+  return list.filter((p) => p && !off(p.type));
+}
+
 function walkNearestPlace(pos, places) {
   if (!Array.isArray(pos) || pos.length < 2) return null;
   let best = null;
@@ -852,8 +868,11 @@ function walkNearestPlace(pos, places) {
 function walkFixPlace(pos, acc, places, nodes, opt) {
   const o = opt || {};
   const radius = walkFixRadius(acc, o);
-  const near = walkNearestPlace(pos, places);
-  const snap = walkSnapToCampus(pos, acc, places, nodes || {},
+  // 报楼名、报「离最近的 X 多远」都只用图上有的点位：否则会说出一栋
+  //   用户在地图上找不到的楼（院系名），把「定位不准」说得更像系统出错了。
+  const say = walkSpeakPlaces(places);
+  const near = walkNearestPlace(pos, say);
+  const snap = walkSnapToCampus(pos, acc, say, nodes || {},
     { outside: true, allow: radius });
   const sureM = Number.isFinite(o.sureM) ? o.sureM : Math.max(radius + 40, 180);
   const sure = near ? near.dist <= sureM : false;
@@ -861,7 +880,7 @@ function walkFixPlace(pos, acc, places, nodes, opt) {
   //   宿舍楼和食堂常常同时在圈里（西区宿舍 ↔ 西区餐厅只隔 ~57 米）。
   //   这时候「最近的那个」只是掷硬币 —— 上层要知道这是猜的（guessy），
   //   文案写「大概在…附近」并把「你在哪」摆出来让人一键纠正。
-  const inCircle = (Array.isArray(places) ? places : [])
+  const inCircle = say
     .filter((p) => p && Number.isFinite(p.lng) && Number.isFinite(p.lat))
     .map((p) => ({ name: p.name, type: p.type || "", dist: walkMeters(pos, [p.lng, p.lat]) }))
     .filter((x) => x.dist <= radius)

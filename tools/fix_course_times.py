@@ -2,9 +2,8 @@
 
 ## 背景
 
-`courses.slot_order` 存的是「当天第几节课」（1=第一节），
-后来统一成 `time_slots.order_no`（3=第一节，因为前面还有 06:00、07:00 两个整点段）。
-老数据没迁移，表现是：
+节次序号的唯一来源是 `time_slots.order_no`（3=第一节，前面还有 06:00、07:00
+两个整点段）。`courses.slot_order` 若按「1=第一节」写，就会与它对不上，表现是：
 
     「高等数学」slot_order=1（=06:00 那行），但 start_time 是 08:10
 
@@ -130,7 +129,7 @@ def main(argv=None) -> int:
                 # 真正的重复：同一天同一节次已经有另一条。不替用户删，只报告。
                 conn.execute("update courses set slot_order = slot_order - 1000 where id=?",
                              (c["id"],))
-                print(f'  ⚠ 冲突跳过 #{c["id"]} {c["name"]}：'
+                print(f'  [跳过] 冲突 #{c["id"]} {c["name"]}：'
                       f'该用户当天已有第 {s["order_no"]} 行（{s["label"]}）的课')
         conn.commit()
         print(f"  写入 {done} 条")

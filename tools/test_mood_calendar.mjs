@@ -116,9 +116,8 @@ check(/ev\.target === sheet/.test(cal), "点遮罩能关面板");
 check(!/Math\.random/.test(cal), "没有随机数");
 
 /* ---------------- ⑧ 这一页只说心情 ---------------- */
-// 用户 报的：心情日历的说明还写着「下面那块是测评问卷的分数曲线」，
-// 页头还挂着「上次结果」按钮 —— 但曲线与明细此处已经搬到测评页，
-// 这两样东西在这一页上根本不存在了。文案说了页面上没有的东西，比没写更糟。
+// 这一页只说心情：曲线与明细在测评页，页面上不存在这两样东西。
+// 文案说了页面上没有的东西，比没写更糟。
 // 先把 HTML 注释剥掉再查：注释里要解释「为什么搬走」，必然会出现这些词。
 console.log("\n--- ⑧ 心情日历只说心情 ---");
 const trendHtml = read("emotion-trend.html");
@@ -129,6 +128,27 @@ check(!/上次结果/.test(visibleTrend), "页头没有「上次结果」按钮�
 check(!/emotion-result\.html/.test(visibleTrend), "页面里没有指向结果页的链接");
 const quizHtml = read("emotion-quiz.html");
 check(/href="emotion-result\.html"/.test(quizHtml), "「上次结果」入口留在测评页（没把功能删掉，只是搬了家）");
+
+/* ---------------- ⑨ 情绪 × 待办的「拆轻一点」 ---------------- */
+// 连着几天心情偏沉 + 待办堆着，才出现的一句提示：纯规则、不调模型、一周最多一次。
+console.log("\n--- ⑨ 情绪 × 待办的提示 ---");
+const nudge = read("js/mood-nudge.js");
+const chatHtml = read("emotion-chat.html");
+const planJs = read("js/planner-plan.js");
+check(/id="mood-nudge"[^>]*hidden/.test(chatHtml) && /js\/mood-nudge\.js\?v=/.test(chatHtml),
+  "情绪页有提示卡（默认隐藏）并引入脚本");
+check(/const LOW_KEYS = \["sad", "anxious", "tired", "confused", "angry"\]/.test(nudge),
+  "「偏低」按 mood-data 的 key 分类，不另起一套词");
+check(/lowDays < 2/.test(nudge), "最近 7 天至少 2 天偏低才提");
+check(/OPEN_HEAVY = 6/.test(nudge) && /PAST_HEAVY = 3/.test(nudge),
+  "待办堆着的门槛：没做完 ≥6 件，或逾期 ≥3 件");
+check(!/emotion\/chat/.test(nudge) && !/fetch\(/.test(nudge),
+  "不调模型：只读 /emotion/moods 与 /todo/list 两条");
+check(!/抑郁|症/.test(nudge), "不做诊断：文案里没有病名");
+check(/mood_nudge_until/.test(nudge) && /7 \* 24 \* 60 \* 60 \* 1000/.test(nudge),
+  "一周最多提一次，点「先不用」也记冷却");
+check(/URLSearchParams\(location\.search\)\.get\("q"\)/.test(planJs)
+  && /plan-msg/.test(planJs), "「把计划改轻」到规划页只预填、不自动发");
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

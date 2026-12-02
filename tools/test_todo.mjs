@@ -61,7 +61,7 @@ check("顶栏高亮仍走 planner（待办是「学习规划」这一组里的�
   /renderTopbar\("planner"\)/.test(js));
 check("页面里的输入控件都有 label[for]（全站无障碍约定）",
   /<label[^>]*for="tf-title"/.test(page) && /<label[^>]*for="tf-due"/.test(page));
-check("★ 可点的都是真元素（button/a），没有 div+onclick",
+check("可点的都是真元素（button/a），没有 div+onclick",
   !/<(div|span)[^>]*onclick=/.test(jsSrc));
 
 /* ============================================================
@@ -81,23 +81,23 @@ for (const f of WANT) {
    ③ 待办**不是**第二套日程
    ============================================================ */
 console.log("\n--- ③ 待办不是第二套日程（节次只属于「放进时间表」）---");
-check("★ 新建待办的表单里**没有**节次选择器（只有标题 + 截止日期）",
+check("新建待办的表单里**没有**节次选择器（只有标题 + 截止日期）",
   !/id="tf-slot"/.test(pageSrc) && /id="tf-title"/.test(pageSrc) && /id="tf-due"/.test(pageSrc));
-check("★ 唯一的节次选择器在「放进时间表」的表单里", /id="tp-slot"/.test(jsSrc));
+check("唯一的节次选择器在「放进时间表」的表单里", /id="tp-slot"/.test(jsSrc));
 const slice = (a, b) => {
   const i = jsSrc.indexOf(a), j = jsSrc.indexOf(b);
   return i >= 0 && j > i ? jsSrc.slice(i, j) : "";
 };
-const rowSrc = slice("function rowHtml", "function render");
+const rowSrc = slice("function rowHtml", "function render(");
 const whenSrc = slice("function whenHint", "function placeFormHtml");
-check("★ 待办行本身**不渲染节次/时间字段**（时间状态交给 whenHint 读后端的 placed_label）",
+check("待办行本身**不渲染节次/时间字段**（时间状态交给 whenHint 读后端的 placed_label）",
   rowSrc.length > 0 && !/slot_order/.test(rowSrc) && /whenHint\(t\)/.test(rowSrc),
   rowSrc ? "" : "切不出 rowHtml 这一段");
-check("★ whenHint 读的是后端算好的 placed_label，不是前端拿节次自己拼",
+check("whenHint 读的是后端算好的 placed_label，不是前端拿节次自己拼",
   whenSrc.length > 0 && /placed_label/.test(whenSrc) && !/slot_order/.test(whenSrc));
-check("★ 「放进时间表」走的是后端 /todo/{id}/place（复用 courses 表，不另建一套）",
+check("「放进时间表」走的是后端 /todo/{id}/place（复用 courses 表，不另建一套）",
   /\/todo\/\$\{id\}\/place/.test(jsSrc));
-check("★ 日期留空时**不自己补今天**（那会把「放进周三」悄悄变成「放进今天」）",
+check("日期留空时**不自己补今天**（那会把「放进周三」悄悄变成「放进今天」）",
   /if \(!date\)/.test(jsSrc));
 check("冲突（409）时保留表单让用户改，不是一关了之",
   /catch[\s\S]{0,320}render\(\)/.test(jsSrc));
@@ -111,11 +111,11 @@ for (const w of BANNED) {
   check(`源码里没有「${w}」（倒计时/逾期/打卡那一套）`,
     !pageSrc.includes(w) && !jsSrc.includes(w) && !today.includes(w));
 }
-check("★ 截止日期只当事实显示（截止 MM-DD），不算天数",
+check("截止日期只当事实显示（截止 MM-DD），不算天数",
   /due_date\.slice\(5\)/.test(jsSrc) && !/Math\.(ceil|round|floor)\([^)]*due/.test(jsSrc));
-check("★ .todo-due 不用危险色（不许因为过期变红）",
+check(".todo-due 不用危险色（不许因为过期变红）",
   !/\.todo-due\s*\{[^}]*danger/.test(css));
-check("★ CSS 里没有任何 overdue/late/urgent 这类催办类名",
+check("CSS 里没有任何 overdue/late/urgent 这类催办类名",
   !/\.todo-(overdue|late|urgent|warn|alert)/.test(css));
 check("页面上写清了「不催你」这条定位",
   /不倒计时/.test(page) && /标红/.test(page));
@@ -129,17 +129,17 @@ console.log("\n--- ⑤ 完成态 / AI 标记 / 空态 / 今日卡片 ---");
 check("勾选框是 <button role=\"checkbox\">（能聚焦、键盘可用）",
   /<button class="todo-check"[^>]*role="checkbox"/.test(jsSrc));
 check("勾选框带 aria-checked（读屏能读出完成状态）", /aria-checked=/.test(jsSrc));
-check("★ 「AI 记的」只在 source===\"agent\" 时出现（谁建的必须是真的）",
+check("「AI 记的」只在 source===\"agent\" 时出现（谁建的必须是真的）",
   /t\.source === "agent"/.test(jsSrc));
 check("空态指向学业规划，并给出「说一句话就能记下来」的例子",
   /plan\.html/.test(jsSrc) && /记一下/.test(jsSrc));
 check("已完成的折叠在 <details> 里（不占主视线）", /todo-done-box/.test(jsSrc));
-check("★ 今日卡片那一行说的是「没安排时间」而不是「今天还有」",
+check("今日卡片那一行说的是「没安排时间」而不是「今天还有」",
   // 必须剥注释：today-card.js 的注释里**故意**写着「不能说『今天还有 N 件事』」，
   //    不剥就会把正确实现判成失败（这种情况本项目出现过几次）。
   /另外还有/.test(todaySrc) && /没安排时间/.test(todaySrc) && !/今天还有[^<]*件/.test(todaySrc));
-check("★ 待办 0 条时那一行不出现（不留一句「0 件事」）", /TODAY_TODOS > 0/.test(today));
-check("★ 今日卡片只拉条数、不把待办清单搬过去（列表只属于待办页）",
+check("待办 0 条时那一行不出现（不留一句「0 件事」）", /TODAY_TODOS > 0/.test(today));
+check("今日卡片只拉条数、不把待办清单搬过去（列表只属于待办页）",
   /\/todo\/list\?status=open/.test(today) && !/todo-item/.test(today));
 
 /* ============================================================
@@ -148,17 +148,18 @@ check("★ 今日卡片只拉条数、不把待办清单搬过去（列表只属
 */
 console.log("\n--- ⑥ 编辑已添加的待办 ---");
 const editSrc = slice("function editFormHtml", "function rowHtml");
-check("★ 每一行都有「编辑」按钮（走 openEdit）", /onclick="openEdit\(\$\{t\.id\}\)"/.test(jsSrc));
+check("每一行都有「编辑」按钮（走 openEdit）", /onclick="openEdit\(\$\{t\.id\}\)"/.test(jsSrc));
 check("编辑表单存在，且只渲染在正在编辑的那一条上",
   editSrc.length > 0 && /editing \? editFormHtml\(t\)/.test(jsSrc));
-check("★ 走 PATCH（局部更新，不传的字段服务端不动）",
-  /method: "PATCH"/.test(jsSrc) && /body: \{ title: title, due_date: dueEl\.value/.test(jsSrc));
-check("★ **编辑表单里没有节次选择器** —— 改了时间就等于把待办做成第二套日程",
+check("走 PATCH（局部更新，不传的字段服务端不动）",
+  /method: "PATCH"/.test(jsSrc) && /due_date: dueEl\.value/.test(jsSrc)
+  && /note: \(noteEl && noteEl\.value\)/.test(jsSrc));
+check("**编辑表单里没有节次选择器** —— 改了时间就等于把待办做成第二套日程",
   !/id="te-slot"|slot_order/.test(editSrc));
 // jsSrc 已剥注释，所以只能断言代码本身，不能断言那句「与…互斥」的注释
 const openPlaceSrc = slice("function openPlace", "function cancelPlace");
 const openEditSrc = slice("function openEdit", "function cancelEdit");
-check("★ 「编辑」与「放进时间表」互斥：一次只展开一个表单",
+check("「编辑」与「放进时间表」互斥：一次只展开一个表单",
   /editingId = 0/.test(openPlaceSrc) && /placingId = 0/.test(openEditSrc),
   `openPlace=${openPlaceSrc.length} openEdit=${openEditSrc.length}`);
 check("编辑表单的两个字段都有 label[for]（全站无障碍约定）",
@@ -179,11 +180,12 @@ check("添加表单里有说明输入框（可选）",
   /id="tf-note"/.test(pageSrc) && /<label[^>]*for="tf-note"/.test(page));
 check("编辑表单里有说明输入框",
   /id="te-note"/.test(jsSrc) && /<label for="te-note"/.test(jsSrc));
-check("★ 新增时把 note 一起发出去（后端字段一直有，前端不传就等于没有）",
-  /body: \{ title: title, due_date: due \|\| "", note: note \|\| "" \}/.test(jsSrc));
-check("★ 编辑时也发 note（PATCH 只改传上来的字段）",
+check("新增时把 note 一起发出去（后端字段一直有，前端不传就等于没有）",
+  /body: \{ title: title, due_date: due \|\| "", note: note \|\| ""/.test(jsSrc)
+  && /tag: tag \|\| ""/.test(jsSrc));
+check("编辑时也发 note（PATCH 只改传上来的字段）",
   /note: \(noteEl && noteEl\.value\) \|\| ""/.test(jsSrc));
-check("★ 列表里显示说明（写了却看不见，等于白写）",
+check("列表里显示说明（写了却看不见，等于白写）",
   /function noteHtml/.test(jsSrc) && /class="todo-note"/.test(jsSrc));
 check("说明有换行/长文本的排版（pre-wrap + 断词）",
   /\.todo-note\s*\{[^}]*white-space:\s*pre-wrap/.test(css));
@@ -194,13 +196,13 @@ check("说明有换行/长文本的排版（pre-wrap + 断词）",
 console.log("\n--- ⑧ 搜索 + 分组 ---");
 check("搜索框有 label（无障碍）",
   /id="tf-q"/.test(pageSrc) && /<label[^>]*for="tf-q"/.test(page));
-check("★ 搜索同时匹配标题和说明", /t\.title \+ " " \+ \(t\.note \|\| ""\)/.test(jsSrc));
+check("搜索同时匹配标题和说明", /t\.title \+ " " \+ \(t\.note \|\| ""\)/.test(jsSrc));
 check("搜不到时有专门的空态 + 清空搜索（不是「还没有待办」）",
   /emptySearchHtml/.test(jsSrc) && /clearSearch\(\)/.test(jsSrc));
-check("★ 分组按日期归类（今天/明天/本周/以后/没定日期）",
+check("分组按日期归类（今天/明天/本周/以后/没定日期）",
   /label: "今天"/.test(jsSrc) && /label: "明天"/.test(jsSrc)
   && /label: "本周"/.test(jsSrc) && /label: "没定日期"/.test(jsSrc));
-check("★ 分组只是归类，没有按天数排序或算剩余天数的代码",
+check("分组只是归类，没有按天数排序或算剩余天数的代码",
   !/Math\.(ceil|round|floor)\([^)]*due/.test(jsSrc) && /bucketOf/.test(jsSrc));
 check("搜索时不再分组（结果少，分组更碎）", /if \(KEY\.trim\(\)\)/.test(jsSrc));
 
@@ -208,11 +210,11 @@ check("搜索时不再分组（结果少，分组更碎）", /if \(KEY\.trim\(\)
    ⑨ 批量：勾几条一起完成 / 删除
    ============================================================ */
 console.log("\n--- ⑨ 批量操作 ---");
-check("★ 批量走一个接口（不是前端循环发 N 次 PATCH）",
+check("批量走一个接口（不是前端循环发 N 次 PATCH）",
   /api\("\/todo\/batch", \{ method: "POST", body: \{ ids: ids, action: "done" \} \}\)/.test(jsSrc));
 check("批量条只在批量模式下出现（默认 hidden，不挤占列表）",
   /id="todo-batch" hidden/.test(pageSrc) && /bar\.hidden = true/.test(jsSrc));
-check("★ 选中状态用 role=checkbox + aria-checked（读屏能读出来）",
+check("选中状态用 role=checkbox + aria-checked（读屏能读出来）",
   /class="todo-check todo-pick"[^>]*role="checkbox"[^>]*aria-checked=/.test(jsSrc));
 check("全选 / 标记完成 / 删除 三个动作都在批量条里",
   /function pickAll/.test(jsSrc) && /function batchDone/.test(jsSrc)
@@ -226,40 +228,40 @@ check("搜索词一变就清空选中（免得删掉看不见的行）",
    ⑩ 撤销：删除 / 勾选都能退回来
    ============================================================ */
 console.log("\n--- ⑩ 撤销 ---");
-check("★ 删除是「先藏起来、到点才真删」（undo 才能原样回来）",
+check("删除是「先藏起来、到点才真删」（undo 才能原样回来）",
   /const pendingDel = new Set\(\)/.test(jsSrc)
   && /pendingDel\.add\(id\)/.test(jsSrc) && /showUndo\(text, \(\) =>/.test(jsSrc));
 check("撤销条是固定条 + 一颗「撤销」按钮（不是只能等它消失）",
   /id="todo-undo"/.test(pageSrc) && /onclick="undoLast\(\)"/.test(pageSrc));
-check("★ 撤销删除只是把 id 拿掉再拉一次列表（服务端没动过，course_id / AI 标记都在）",
+check("撤销删除只是把 id 拿掉再拉一次列表（服务端没动过，course_id / AI 标记都在）",
   /for \(const id of ids\) pendingDel\.delete\(id\);[\s\S]{0,80}refresh\(\)/.test(jsSrc));
-check("★ 撤销窗口被刷新 / 关页打断时，删除记在本地、下次任意一页加载时补发",
+check("撤销窗口被刷新 / 关页打断时，删除记在本地、下次任意一页加载时补发",
   /todoDelMark\(\[id\]\)/.test(jsSrc) && /todoDelMark\(ids\)/.test(jsSrc)
   && /todoDelPending\(\)/.test(jsSrc) && /todoDelFlushPromise/.test(jsSrc));
-check("★ 补发走批量删除、成功后清记录、失败留着下次再试",
+check("补发走批量删除、成功后清记录、失败留着下次再试",
   /function todoDelFlush/.test(COMMON)
   && /action: "delete"/.test(COMMON) && /todoDelUnmark\(ids\)/.test(COMMON));
-check("★ 补发不依赖 pagehide（卸载阶段的请求实测发不出去）",
+check("补发不依赖 pagehide（卸载阶段的请求实测发不出去）",
   !/addEventListener\("pagehide"/.test(jsSrc) && !/keepalive: true/.test(jsSrc));
 check("勾选也有撤销（再点一下改回去）", /已完成「/.test(jsSrc) && /改回来了/.test(jsSrc));
 
 /* ============================================================
    ⑪ 放进时间表：节次下拉要知道哪一节已经被占
    ============================================================ */
-console.log("\n--- ⑪ 放进时间表：不再靠 409 试错 ---");
-check("★ 选日期时会去查那一天的真实占用（不是把全部节次都列出来）",
+console.log("\n--- ⑪ 放进时间表：不靠 409 试错 ---");
+check("选日期时会去查那一天的真实占用（不是把全部节次都列出来）",
   /function loadDayBusy/.test(jsSrc) && /\/planner\/timetable\?start=\$\{date\}&end=\$\{date\}/.test(jsSrc));
-check("★ 被占的节次在下拉里 disabled，并写清被谁占了",
+check("被占的节次在下拉里 disabled，并写清被谁占了",
   /who \? " disabled"/.test(jsSrc) && /已有「/.test(jsSrc));
 check("换日期只刷新下拉与提示（整页重绘会把选择器关掉）",
   /onchange="onPlaceDate\(\)"/.test(jsSrc) && /slotEl\.innerHTML = slotOptionsHtml/.test(jsSrc));
-check("★ 进页面只拉 /todo/list：节次表与建议时段按需取（大多数访问根本不排时间）",
+check("进页面只拉 /todo/list：节次表与建议时段按需取（大多数访问根本不排时间）",
   !/api\("\/planner\/slots"\)/.test(slice("async function loadAll", "let slotsLoading"))
   && /async function ensureSlots/.test(jsSrc)
   && /Promise\.all\(\[ensureSlots\(\), loadSuggest\(\)\]\)/.test(jsSrc));
-check("★ 建议时段一次页面只试一次（失败就当没有建议，不反复打服务端）",
+check("建议时段一次页面只试一次（失败就当没有建议，不反复打服务端）",
   /suggestTried = true/.test(jsSrc) && /if \(SUGGEST \|\| suggestTried\) return/.test(jsSrc));
-check("★ 搜索重绘不把「已完成」的折叠区关回去（一个字就关掉像点错了）",
+check("搜索重绘不把「已完成」的折叠区关回去（一个字就关掉像点错了）",
   /function paintList/.test(jsSrc) && /wasOpen\) \{[\s\S]{0,80}next\.open = true/.test(jsSrc));
 check("当前选的节次被占时自动落到第一个空着的",
   /const free = SLOTS\.find\(\(s\) => !busy\.get\(Number\(s\.order_no\)\)\)/.test(jsSrc));
@@ -272,10 +274,64 @@ check("这一天排满时说人话（不是留一个空下拉让人瞎试）",
 console.log("\n--- ⑫ 手机端行内按钮换行 ---");
 const mobileCss = (css.match(/@media \(max-width: 640px\) \{[\s\S]*?\n\}/g) || [])
   .find((b) => /\.todo-acts/.test(b)) || "";
-check("★ 窄屏下三颗行内按钮换到下一行（标题不再被挤成两三个字一行）",
+check("窄屏下三颗行内按钮换到下一行（标题不再被挤成两三个字一行）",
   /\.todo-acts\s*\{[^}]*flex: 1 1 100%/.test(mobileCss), mobileCss.slice(0, 80));
 check("换行后与正文左对齐（不是贴在最左边）",
   /\.todo-acts\s*\{[^}]*margin-left:\s*34px/.test(mobileCss));
+
+/* ============================================================
+   ⑬ 本周回顾：位置、开关、口径
+   ============================================================ */
+console.log("\n--- ⑬ 本周回顾（周报） ---");
+check("回顾卡在子页签**下面**（它属于待办页的内容，不是全站级的东西）",
+  page.indexOf('id="todo-recap"') > page.indexOf('class="subnav-row"'));
+check("有「本周回顾」入口按钮", /id="btn-recap"/.test(page));
+check("图标柱与统计都是空壳，数字由脚本填（不写死）",
+  /id="recap-stats"[\s\S]{0,40}><\/ul>/.test(page) && /id="recap-bars"[^>]*><\/div>/.test(page));
+check("关掉开关后连按钮一起收起来（不是换个地方藏）",
+  /function recapEnabled/.test(jsSrc) && /rbtn\.hidden = true/.test(jsSrc));
+check("逾期只陈述、不叫「延期」也不染色",
+  !/延期/.test(jsSrc) && /过了自己写的日期/.test(jsSrc));
+check("不统计连续天数、不给拖延排名（口径写进页面，防止以后加回来）",
+  /不统计连续天数/.test(jsSrc));
+check("课时按周次与单日记录算，不拿 date 直比今天",
+  /coursesOnDate\(list, iso\)/.test(jsSrc));
+const accPage = read("frontend/account.html");
+const accJs = stripJs(read("frontend/js/account.js"));
+check("「我的」里有这个开关", /id="toggle-recap"/.test(accPage) && /id="recap-label"/.test(accPage));
+check("开关与待办页用同一个键",
+  /RECAP_KEY = "todoRecapOn"/.test(accJs) && /getItem\("todoRecapOn"\)/.test(jsSrc));
+check("开关默认是开的", /!== "0"/.test(jsSrc) && /!== "0"/.test(accJs));
+
+// 食堂档口的版式（列表 / 卡片）：入口在「我的」，但改的是食堂页的样子。
+//   两边必须是同一个键，否则在我的里点了卡片、进食堂还是列表。
+const canteenJs = stripJs(read("frontend/js/canteen.js"));
+check("「我的」里有食堂档口的版式切换",
+  /id="canteen-view-switch"/.test(accPage)
+  && /data-view="row"/.test(accPage) && /data-view="wall"/.test(accPage));
+check("与食堂页共用 canteenView 键（不是各存一份）",
+  /"canteenView"/.test(accJs) && /"canteenView"/.test(canteenJs));
+check("切换后写 aria-pressed（不只是换颜色）",
+  /setAttribute\("aria-pressed"/.test(accJs));
+check("偏好区按「页面显示 → 小Y」排（回顾、食堂版式都在小Y之前）",
+  accPage.indexOf('id="recap-label"') < accPage.indexOf('id="canteen-view-label"')
+  && accPage.indexOf('id="canteen-view-label"') < accPage.indexOf('id="y-fab-label"'));
+
+/* ---- 类型标签（作业 / 考试 / 社团 / 生活 / 学习） ---- */
+const schemas = read("backend/models/schemas.py");
+check("后端有类型白名单（不是想写什么就写什么）",
+  /TODO_TAGS = \("作业", "考试", "社团", "生活", "学习"\)/.test(schemas));
+check("非法类型 422 并说清可选值",
+  /待办类型只能是/.test(schemas) && /_tag_or_raise/.test(schemas));
+check("出参带 tag（列表能显示徽章）", /tag: str = ""/.test(schemas));
+check("前端有五个类型按钮", /id="tf-tag-row"/.test(read("frontend/todo.html"))
+  && /data-tag="作业"/.test(read("frontend/todo.html")));
+check("卡片显示类型徽章", /function tagChip/.test(jsSrc) && /\.todo-tag\b/.test(css));
+check("筛选按类型过滤，且能一键回「全部」",
+  jsSrc.includes("TAG_FILTER") && jsSrc.includes("setTagFilter('')"));
+check("类型只用来找：不按类型排序（反向守卫）",
+  !/sort\([^)]*\.tag/.test(jsSrc) && !/sort\([^)]*tag/.test(jsSrc));
+check("规划转的待办标成「学习」", /tag="学习"/.test(read("backend/services/study_agent.py")));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

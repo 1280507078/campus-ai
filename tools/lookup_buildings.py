@@ -16,14 +16,14 @@
      否则「知行楼」会搜到全国各地的同名楼。
      生活类点位有些本身含「阳光学院」前缀（如「阳光学院东区餐厅」），
      工具会自动判断，不会拼成「阳光学院阳光学院东区餐厅」。
-  2. 每条结果都会打印 POI 全名 + 地址，方便你判断是不是本校那个。
-  3. 搜不到的点位会明确标出来，提示你用坐标拾取器手动补
+  2. 每条结果都会打印 POI 全名 + 地址，便于核对是否本校点位。
+  3. 搜不到的点位会明确标出来，提示用坐标拾取器手动补
      （https://lbs.amap.com/tools/picker）。
-  4. **注意排除滨海校区** —— 阳光学院在长乐还有个滨海校区，
+  4. **排除滨海校区** —— 阳光学院在长乐还有个滨海校区，
      「阳光学院」关键词会带出十几公里外的点位，工具会按距离自动标注提醒。
 
-注意：本工具用的是高德 **Web 服务 Key**（后端那个），
-不是前端的 JS Key —— 两个不一样，别混。
+本工具用的是高德 **Web 服务 Key**（后端那个），
+不是前端的 JS Key —— 两者不通用。
 """
 import argparse
 import json
@@ -176,7 +176,7 @@ def emit_code(south: dict, north: dict, places: dict = None) -> None:
     all_found = {**(south or {}), **(north or {}), **(places or {})}
     missing = [n for n, p in all_found.items() if not p]
     if missing:
-        print(f"\n⚠️ 还有 {len(missing)} 个没查到，需要手动补：{'、'.join(missing)}")
+        print(f"\n[未找到] 还有 {len(missing)} 个没查到，需要手动补：{'、'.join(missing)}")
         print("   方法：打开 https://lbs.amap.com/tools/picker ，")
         print("        搜学校名定位，把地图拖到该位置，点一下读经纬度，填进注释行。")
 

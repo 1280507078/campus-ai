@@ -96,7 +96,7 @@ console.log("\n④ 取失败要清掉旧值（不能拿上次的晴天冒充）"
 state.apiFails = true;
 const bad = await W.loadWeatherLive(CODE, { force: true });
 check("失败时返回 live=null（调用方按没有处理）", bad.live === null, JSON.stringify(bad));
-check("旧缓存被清掉", W.wxCacheGet(CODE) === null);
+check("已有缓存被清掉", W.wxCacheGet(CODE) === null);
 check("localStorage 里也没有残留", store.size === 0, String(store.size));
 
 console.log("\n⑤ 换城市不串味");
@@ -146,14 +146,14 @@ check("正常卡面：城市/天气/温度/建议各就位",
   && full.tip === "今天不用带伞。", JSON.stringify(full));
 
 const noWeather = wi("福州市 22℃");
-check("★ 天气词缺一个也能读（不再整串匹配失败）",
+check("天气词缺一个也能读（不再整串匹配失败）",
   noWeather && noWeather.temp === 22, JSON.stringify(noWeather));
 
 for (const t of ["暂时拿不到实时天气，出门前记得看一眼窗外。", "正在获取天气…", ""]) {
-  check(`★ 「${t.slice(0, 8)}…」→ 返回 null（不往下拼 null 度）`, wi(t) === null, String(wi(t)));
+  check(`「${t.slice(0, 8)}…」→ 返回 null（不往下拼 null 度）`, wi(t) === null, String(wi(t)));
 }
 
-check("★ 函数体里不再有 temp: null 这种「带着空值往下走」的返回",
+check("函数体里不再有 temp: null 这种「带着空值往下走」的返回",
   !/temp:\s*null/.test(wiSrc));
 
 console.log();

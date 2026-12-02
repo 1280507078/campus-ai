@@ -3,7 +3,7 @@
 
 跑法：python tools/test_plan_quality.py
 
-# # 这个文件在钉什么（全部来自 的实测输出）
+# # 这个文件在钉什么（全部来自实际运行输出）
 
 1. **计划排进课堂**：输入「帮我排这周的复习计划」，返回
        `（周一）：09:00-11:00 复习高等数学`
@@ -154,7 +154,7 @@ def main() -> int:
     check("冒号后的说明不写进标题", tasks[0]["title"] == "复习高等数学", tasks[0]["title"])
     check("limit 生效", len(parse_plan_tasks(plan, limit=1)) == 1)
 
-    # 实测：模型在计划里写「12:00-14:00：午餐时间」
+    # 现象：模型在计划里写「12:00-14:00：午餐时间」
     #   而 `_NON_STUDY` 只有「午饭」→ 这句话被当成学习任务记进待办，
     #   待办页真的多了一条「午餐时间」（证据：/api/todo/list 里能查到）。
     #   三餐的书面说法都要挡，同一件事换个词就漏 = 表本身不够用。
@@ -166,7 +166,7 @@ def main() -> int:
         "- 19:00-21:00 晚餐和散步\n"
     )
     _mt = [t["title"] for t in parse_plan_tasks(_meal_plan)]
-    check("★ 三餐的书面说法也不进待办（午餐 / 晚餐）", _mt == ["复习高数"], str(_mt))
+    check("三餐的书面说法也不进待办（午餐 / 晚餐）", _mt == ["复习高数"], str(_mt))
 
     # ------------------------------------------------------------
     print("\n③ quick 分支不能把「记成待办」当成查清单")
@@ -229,7 +229,7 @@ def main() -> int:
     # 「请注意，由于…所以…」的解释句：
     #   「由于当天没有课程安排，以上时间段均为空闲时间」「由于今天下午有一节
     #   操作系统课程，所以自由学习时间从 19:32 开始」—— 后一句本身还是错的。
-    check("★ 结尾「请注意，由于…」的解释句也剥掉",
+    check("结尾「请注意，由于…」的解释句也剥掉",
           _strip_disclaimer("2026-11-19（周四）：\n- 08:00-10:00 做题\n"
                             "请注意，由于当天没有课程安排，以上时间段均为空闲时间。")
           == "2026-11-19（周四）：\n- 08:00-10:00 做题")
@@ -244,10 +244,10 @@ def main() -> int:
           and _strip_vague_parens("树（二叉树）") == "树（二叉树）")
     # 章节号被删掉后留下的半截话：
     #   「完成线代作业的第一版，写到。」「复习英语，完成到的内容。」
-    check("★ 句尾「，写到。」这种半截话收掉",
+    check("句尾「，写到。」这种半截话收掉",
           _tidy_line_tails("- 19:58-21:58：完成线代作业的第一版，写到。")
           == "- 19:58-21:58：完成线代作业的第一版。")
-    check("★ 句尾「，完成到的内容。」也收掉",
+    check("句尾「，完成到的内容。」也收掉",
           _tidy_line_tails("复习英语，完成到的内容。") == "复习英语。")
     check("本来就完整的句子不动",
           _tidy_line_tails("数据结构：做第3章习题，写到第5题。")
@@ -271,7 +271,7 @@ def main() -> int:
     # 多天版同样走做事节奏（实测：「这周想把线代作业写完」七天排成
     #   「过一遍线代本周要考的范围」+「限时自测，按考试时间做一整套线代题」）。
     _pn_dead7 = _pace_note(7, "这周想把线代作业写完")
-    check("★ 多天的「要交的东西」也走做事节奏（不是考试七步）",
+    check("多天的「要交的东西」也走做事节奏（不是考试七步）",
           "动手做" in _pn_dead7 and "限时自测" not in _pn_dead7
           and "考的范围" not in _pn_dead7, _pn_dead7[:120])
     check("  多天做事节奏每天都不同",
@@ -370,17 +370,17 @@ def main() -> int:
           _sep("- 08:00-10:00：重做错题，继续只重做错题") == "- 08:00-10:00：重做错题",
           _sep("- 08:00-10:00：重做错题，继续只重做错题"))
     # 实测的另一版格式：「科目，动作 - 说明」，重复在破折号两侧
-    check("★「数据结构，基础题 - 只做基础题，补上…」只留一份",
+    check("「数据结构，基础题 - 只做基础题，补上…」只留一份",
           _sep("- 08:00-10:00：数据结构，基础题 - 只做基础题，把前一天标出来的补上")
           == "- 08:00-10:00：数据结构，基础题，把前一天标出来的补上",
           _sep("- 08:00-10:00：数据结构，基础题 - 只做基础题，把前一天标出来的补上"))
-    check("★ 破折号后只是接着做（不重复）时不动",
+    check("破折号后只是接着做（不重复）时不动",
           _sep("- 10:50-12:50：数据结构，综合题 - 继续做跨章节的大题")
           == "- 10:50-12:50：数据结构，综合题 - 继续做跨章节的大题")
-    check("★ 动作词出现两次但不是重复短语也不动",
+    check("动作词出现两次但不是重复短语也不动",
           _sep("- 08:00-10:00：数据结构，只重做错题 - 别开新题，专注于错题的复习")
           == "- 08:00-10:00：数据结构，只重做错题 - 别开新题，专注于错题的复习")
-    check("★ 正常写法一律不动（判宽了会把好句子削掉）",
+    check("正常写法一律不动（判宽了会把好句子削掉）",
           _sep("- 08:00-10:00：复盘，合上讲义过一遍，列出还不会的部分")
           == "- 08:00-10:00：复盘，合上讲义过一遍，列出还不会的部分")
     check("日期标题行不碰",
@@ -403,6 +403,39 @@ def main() -> int:
     check("「今天 10 分钟内…第一步：」标签摘掉、内容留下",
           _drop_dangling_step(_leak) == "翻开教材，标记第一个概念。",
           _drop_dangling_step(_leak))
+
+    # ------------------------------------------------------------
+    print("\n③.8 阶段抬头与冲突标注")
+    # ------------------------------------------------------------
+    from services.study_agent import add_phase_marks
+
+    def plan_days(n: int) -> str:
+        rows = []
+        for i in range(n):
+            rows.append(f"**11月{16 + i}日（周{'一二三四五六日'[i % 7]}）：**")
+            rows.append(f"- 19:00-20:00 复习第{i + 1}天")
+        return "\n".join(rows)
+
+    def marks(text: str) -> list:
+        return [ln for ln in text.split("\n") if ln.startswith("【阶段】")]
+
+    check("三天计划不分阶段", marks(add_phase_marks(plan_days(3))) == [])
+    five = marks(add_phase_marks(plan_days(5)))
+    check("五天计划切成两段", len(five) == 2, str(five))
+    check("五天第一段标的是第 1–2 天", "第 1–2 天" in (five[0] if five else ""), str(five))
+    check("五天第二段标的是第 3–5 天", "第 3–5 天" in (five[1] if len(five) > 1 else ""), str(five))
+    seven = marks(add_phase_marks(plan_days(7)))
+    check("七天计划切成三段", len(seven) == 3, str(seven))
+    # 任务正文里写「复习第 3 天」不能当成新的一天（_PLAN_DAY 会中）
+    check("「第 N 天」写在任务里不额外分段",
+          len(marks(add_phase_marks(plan_days(5)))) == 2)
+
+    moved = fix_class_conflicts(f"{WED}（周三）：\n- 10:05-10:45 复习计算机网络\n", COURSES)
+    check("挪过的段写明清什么冲突", "原定 10:05" in moved and "计算机网络" in moved,
+          moved.replace("\n", " / "))
+    tasks = parse_plan_tasks(moved, base=__import__("datetime").date(2026, 11, 18))
+    check("待办的标题里不带上这句括注",
+          bool(tasks) and "原定" not in tasks[0]["title"], str(tasks[:1]))
 
     # ------------------------------------------------------------
     print("\n④ 接口：记待办真的写库、限制跨轮继承")
@@ -486,7 +519,7 @@ def main() -> int:
                   f"{got.replace(chr(10), ' / ')}  →  {seg}")
 
             # ---- 少写几天：本地补上，而且补的那天不能被清理掉 ----
-            # 实测：「排三天」只交两天，重排两次都卡在 GLM 超时。
+            # 现象：「排三天」只交两天，重排两次都卡在 GLM 超时。
             #   补天是在最后做的 —— 早一步补，「今天没时间」这种没有时段的行
             #   会被 `_fix_untimed_tasks` + `drop_empty_days` 一起清掉（出现过）。
             from datetime import timedelta as _td
@@ -507,7 +540,7 @@ def main() -> int:
                 "courses": [], "history": [],
             }, headers=A)
             txt3 = r3.json().get("plan", "")
-            check("★★ 只交两天时本地补上第三天（补的天没被清理掉）",
+            check("只交两天时本地补上第三天（补的天没被清理掉）",
                   all(x.isoformat() in txt3 for x in (_t0, _t1, _t2)),
                   txt3.replace("\n", " | ")[:120])
 
@@ -531,10 +564,10 @@ def main() -> int:
                 "courses": [], "history": [],
             }, headers=A)
             txt4 = r4.json().get("plan", "")
-            check("★★ 只写了考试当天：交付的是完整本地版（有抬头与怎么用）",
+            check("只写了考试当天：交付的是完整本地版（有抬头与怎么用）",
                   "【学习目标】" in txt4 and "【怎么用这份表】" in txt4,
                   txt4.replace("\n", " | ")[:110])
-            check("★ 考试当天不排复习（那一块被删掉，也不留空标题）",
+            check("考试当天不排复习（那一块被删掉，也不留空标题）",
                   _exam.isoformat() not in txt4,
                   txt4.replace("\n", " | ")[-140:])
             planner_router.run_study_agent = fake_agent
@@ -557,7 +590,7 @@ def main() -> int:
         for i in range(7))
 
     issues_same, hard_same = review_plan(SAME, [], 7, BASE, "期末数据结构冲 90 分")
-    check("★ 七天逐字同一套 → 打回重排", hard_same, " / ".join(issues_same)[:90])
+    check("七天逐字同一套 → 打回重排", hard_same, " / ".join(issues_same)[:90])
     check("  说出来是哪一条在重复", any("复习数据结构" in s for s in issues_same),
           " / ".join(issues_same)[:90])
 
@@ -565,7 +598,7 @@ def main() -> int:
              f"{BASE.fromordinal(BASE.toordinal() + 1).isoformat()}（周二）：\n"
              "- 08:00-10:00 自由学习\n- 14:00-16:00 做第 3 章习题\n")
     issues_ph, hard_ph = review_plan(PLACE, [], 2, BASE, "")
-    check("★ 占位（自由学习 / 复习内容）→ 打回重排", hard_ph, " / ".join(issues_ph)[:90])
+    check("占位（自由学习 / 复习内容）→ 打回重排", hard_ph, " / ".join(issues_ph)[:90])
 
     # 占位词带了尾巴也算占位：「自由学习 - 复习六级」
     #   「自由活动（休息或处理其他事务）」—— 只认整行时，拖个尾巴就漏了。
@@ -577,11 +610,11 @@ def main() -> int:
         "- 08:00-10:00 自由活动（休息或处理其他事务）\n"
         "- 14:00-16:00 限时自测 - 按考试时间做一整套\n")
     issues_pt, hard_pt = review_plan(PLACE_TAIL, [], 2, BASE, "")
-    check("★ 占位带了尾巴也算占位（自由学习 - 复习六级 / 自由活动（…））",
+    check("占位带了尾巴也算占位（自由学习 - 复习六级 / 自由活动（…））",
           hard_pt and any("占位" in s for s in issues_pt),
           " / ".join(issues_pt)[:90])
 
-    # 实测：「过六级」七天四段，奇数天一套、偶数天另一套
+    # 现象：「过六级」七天四段，奇数天一套、偶数天另一套
     #   偶数天只是把同样动作加上「（第 2 轮：比上一轮难一档）」。单条任务
     #   最多跨 3 天、相邻天集合又不相同 —— 跨天与相邻两条旧判据同时漏。
     #   新判据：≥4 天只剩 ≤2 种"一天" → 打回；轮次后缀剥掉才算数。
@@ -594,7 +627,7 @@ def main() -> int:
         + (_odd if i % 2 == 0 else _even)
         for i in range(7))
     issues_alt, hard_alt = review_plan(ALT, [], 7, BASE, "过六级")
-    check("★ 两种「一天」轮着抄 7 天 → 打回重排（换汤不换药骗不过）",
+    check("两种「一天」轮着抄 7 天 → 打回重排（换汤不换药骗不过）",
           hard_alt and any("种排法" in s for s in issues_alt),
           " / ".join(issues_alt)[:90])
 
@@ -609,7 +642,7 @@ def main() -> int:
            "- 08:00-10:00 数据结构：做第 2 章习题\n")
     _iss_adj, _hard_adj = review_plan(_d1 + _d2 + _d3, [], 3, BASE, "期末数据结构",
                                       now_min=0)
-    check("★ 三天计划里两天逐字相同 → 打回（原来要两对才拦）",
+    check("三天计划里两天逐字相同 → 打回（只比两对会漏）",
           _hard_adj and any("逐字相同" in s for s in _iss_adj),
           " / ".join(_iss_adj)[:90])
     _iss_2d, _hard_2d = review_plan(_d1 + _d2, [], 2, BASE, "期末数据结构", now_min=0)
@@ -621,7 +654,7 @@ def main() -> int:
     #    两天就漏过去了 —— 用户拿到的计划少一天，模型也不会被要求补。
     _iss_short, _hard_short = review_plan(_d1 + _d2, [], 3, BASE, "接下来三天复习",
                                           now_min=0)
-    check("★★ 要 3 天只交 2 天 → 打回，并说清缺几天",
+    check("要 3 天只交 2 天 → 打回，并说清缺几天",
           _hard_short and any("只排了 2 天" in s and "3 天" in s for s in _iss_short),
           " / ".join(_iss_short)[:90])
     # 「这周」是范围不是天数：周五晚上说这周，剩下的本来就只有两三天。
@@ -636,7 +669,7 @@ def main() -> int:
            "- 18:00-20:00 综合题 - 做跨章节的大题（第 2 轮：比上一轮难一档）\n")
         for i in range(7))
     _, hard_echo = review_plan(ALT_ECHO, [], 7, BASE, "过六级")
-    check("★ 「（第 2 轮…）」伪差异要被剥掉再判（提示词的回声不是内容）", hard_echo)
+    check("「（第 2 轮…）」伪差异要被剥掉再判（提示词的回声不是内容）", hard_echo)
 
     # 正常推进的计划不触发骨架判（每天集合都不同）
     _prog = ("- 08:00-10:00 数据结构：做第 {n} 章习题\n"
@@ -662,7 +695,7 @@ def main() -> int:
            "- 08:00-10:00 英语写作练习（完成作文）\n")
         for i in range(5))
     issues_cp, hard_cp = review_plan(COPY, [], 5, BASE, "帮我准备考研")
-    check("★ 任务隔 4 天原样重现 → 打回（隔天复制凑数）",
+    check("任务隔 4 天原样重现 → 打回（隔天复制凑数）",
           hard_cp and any("原样出现" in s for s in issues_cp),
           " / ".join(issues_cp)[:90])
     # 日常循环不误伤：每天都出现的任务不算复制
@@ -684,7 +717,7 @@ def main() -> int:
             "- 10:00-11:00 英语：听写 1 套短对话\n"
             "- 20:30-21:10 机动：补没做完的，或者彻底休息\n")
     issues_good, hard_good = review_plan(GOOD, [], 2, BASE, "")
-    check("★ 正常计划不被打回（误伤会让用户白等一轮）", not hard_good,
+    check("正常计划不被打回（误伤会让用户白等一轮）", not hard_good,
           " / ".join(issues_good)[:90])
 
     # 单段 4 小时：不是"排得满"，是这段根本无法执行（模型把整块空档照抄成一段）。
@@ -693,7 +726,7 @@ def main() -> int:
             f"{BASE.fromordinal(BASE.toordinal() + 1).isoformat()}（周二）\n"
             "- 08:30-10:30 英语：精读一篇真题\n")
     issues_long, hard_long = review_plan(LONG, [], 2, BASE, "", now_min=0)
-    check("★ 单段超过 3 小时 → 打回重排（这一段照着做不了）",
+    check("单段超过 3 小时 → 打回重排（这一段照着做不了）",
           hard_long and any("3 小时" in s for s in issues_long),
           " / ".join(issues_long)[:90])
 
@@ -708,7 +741,7 @@ def main() -> int:
             f"{_today.fromordinal(_today.toordinal() + 1).isoformat()}（周{'一二三四五六日'[(_today.weekday() + 1) % 7]}）\n"
             "- 20:00-21:00 英语：背词\n")
     issues_past, _ = review_plan(PAST, [], 2, _today, "", now_min=20 * 60)
-    check("★ 今天已经过去的时段会被指出来（不装看不见）",
+    check("今天已经过去的时段会被指出来（不装看不见）",
           any("已经过去" in s for s in issues_past), " / ".join(issues_past)[:90])
 
     REST = "".join(
@@ -735,7 +768,7 @@ def main() -> int:
                f"{MON}（周一）\n- 08:00-10:00 数据结构：做第 3 章习题\n"
                "- 14:00-16:00 英语：背 20 个词\n")
     _, hard_weekend = review_plan(WEEKEND, [], 3, BASE, "")
-    check("★ 周末写「自由安排」是留白，不算占位（一周排满七天才是问题）",
+    check("周末写「自由安排」是留白，不算占位（一周排满七天才是问题）",
           not hard_weekend)
 
     note = fix_note(["「复习数据结构」在 7 天里出现了 6 次"])
@@ -748,7 +781,7 @@ def main() -> int:
     # ------------------------------------------------------------
     print("\n⑤-2 同一天里同一条重复（跨天去重看不出来）")
     # ------------------------------------------------------------
-    # 实测：一天四段里「数据结构综合题」写了三遍。跨天去重只比
+    # 现象：一天四段里「数据结构综合题」写了三遍。跨天去重只比
     #   "同一条横跨几天"，每天换的是别的条目，所以这条一直到用户提才被发现。
     _CO = [{"name": n} for n in
            ["数据结构", "计算机网络", "操作系统", "高等数学", "大学英语",
@@ -762,7 +795,7 @@ def main() -> int:
                f"{NEXT}（周二）\n"
                "- 08:00-10:00 数据结构：第 4 章 图\n")
     _iss_dup, _hard_dup = review_plan(DUP_DAY, _CO, 2, BASE, "", now_min=0)
-    check("★ 同一天里同一条写三遍 -> 打回重排", _hard_dup, " / ".join(_iss_dup)[:80])
+    check("同一天里同一条写三遍 -> 打回重排", _hard_dup, " / ".join(_iss_dup)[:80])
     check("  说出来是哪一天哪一条", any("3 遍" in s for s in _iss_dup),
           " / ".join(_iss_dup)[:80])
 
@@ -773,13 +806,13 @@ def main() -> int:
                 f"{NEXT}（周二）\n"
                 "- 08:00-10:00 数据结构：第 4 章 图\n")
     _, _hard_twice = review_plan(TWICE_OK, _CO, 2, BASE, "", now_min=0)
-    check("★ 一天里重复两次（早晚各一次错题）不算凑数", not _hard_twice)
+    check("一天里重复两次（早晚各一次错题）不算凑数", not _hard_twice)
 
     # 重排那一轮没拿到结果时（模型侧超时，验证约三分之一），至少要把它压掉：
     #   一次四行一字不差，既没信息量，又让人以为真排了四段。
     from services.plan_review import collapse_same_day_dups
     _fixed = collapse_same_day_dups(DUP_DAY, BASE)
-    check("★ 重排失败时把同一天的三行重复压成一行",
+    check("重排失败时把同一天的三行重复压成一行",
           _fixed.count("数据结构综合题") == 1,
           f"{_fixed.count('数据结构综合题')} 次")
     check("  别的行原样保留（不是整段删掉）",
@@ -791,7 +824,7 @@ def main() -> int:
     ONLY_TWO = (f"{BASE.isoformat()}（周一）\n"
                 "- 08:00-10:00 高数复习，复盘，合上讲义过一遍\n"
                 "- 10:00-12:00 高数复习，复盘，合上讲义过一遍\n")
-    check("★ 一天只有两段且写同一句 → 压成一段（与自检同口径）",
+    check("一天只有两段且写同一句 → 压成一段（与自检同口径）",
           collapse_same_day_dups(ONLY_TWO, BASE).count("复盘") == 1)
     TWO_PLUS_ONE = (ONLY_TWO +
                     "- 14:00-16:00 高数复习，做第 3 章习题\n")
@@ -806,7 +839,7 @@ def main() -> int:
            "- 14:00-16:00 自由学习\n"
            f"{NEXT}（周二）\n"
            "- 08:00-10:00 做基础题\n")
-    check("★ 工作日的「自由学习」被删掉",
+    check("工作日的「自由学习」被删掉",
           "自由学习" not in _dpl(_wk, BASE) and "过一遍范围" in _dpl(_wk, BASE))
     _wkend = (f"{BASE.fromordinal(BASE.toordinal() + 5).isoformat()}（周六）\n"
               "- 08:00-10:00 自由安排\n")
@@ -828,7 +861,7 @@ def main() -> int:
               "- 15:40-17:40：搭建数据结构框架，整理今天的错题\n"
               "- 19:40-22:00：搭建数据结构框架，回顾当天内容\n")
     _hd = dedupe_day_heads(_heads, BASE)
-    check("★ 同一天四段同一开场 → 第 2 段起摘掉开场",
+    check("同一天四段同一开场 → 第 2 段起摘掉开场",
           _hd.count("搭建数据结构框架") == 1, f"{_hd.count('搭建数据结构框架')} 次")
     check("  各段的「做什么」原样保留",
           all(w in _hd for w in ("换一类题型巩固", "整理今天的错题", "回顾当天内容")))
@@ -845,7 +878,7 @@ def main() -> int:
     check("  整句只有开场时保持原样（删了会剩一条空行）",
           dedupe_day_heads(_bare, BASE) == _bare)
     _review_src = (BACKEND / "services" / "plan_review.py").read_text(encoding="utf-8")
-    check("★ 跨天去重不会把同一门课补回每一段的开头",
+    check("跨天去重不会把同一门课补回每一段的开头",
           "total_subj.get(subj, 0) >= 3" in _review_src)
 
     # 整天被复制：重排一次也救不回来（弱模型交回同一份），本地换动作。
@@ -860,7 +893,7 @@ def main() -> int:
     _dv = diversify_copied_days(
         _copy_plan, BASE,
         ("换一类题型巩固，做完立刻对答案", "整理今天的错题，写清错在哪一步"))
-    check("★ 被搬到别的日子的任务换动作，时间和科目一个都不动",
+    check("被搬到别的日子的任务换动作，时间和科目一个都不动",
           _dv.count("搭建知识框架") == 1
           and "08:55-10:55：大学物理，换一类题型巩固" in _dv
           and "08:00-10:00：大学物理，整理今天的错题" in _dv
@@ -873,7 +906,7 @@ def main() -> int:
               "- 18:00-20:00：大学物理 - 复盘，合上讲义过一遍\n\n"
               "2026-11-22（周日）：\n- 08:00-10:00：大学物理 - 复盘，合上讲义过一遍")
     _sd = diversify_copied_days(_slide, BASE, ("换一类题型巩固，做完立刻对答案",))
-    check("★ 滑动复制也换（前一晚的任务不能原样变成第二天早上）",
+    check("滑动复制也换（前一晚的任务不能原样变成第二天早上）",
           _sd.count("限时自测") == 1 and _sd.count("复盘") == 1
           and "08:00-10:00：大学物理，换一类题型巩固" in _sd,
           _sd.replace("\n", " | ")[:200])
@@ -886,20 +919,20 @@ def main() -> int:
                             % d for d in ("2026-11-20", "2026-11-21", "2026-11-22"))
     _as = diversify_copied_days(_all_same, BASE, ("换一类题型巩固，做完立刻对答案",
                                                  "整理今天的错题，写清错在哪一步"))
-    check("★ 三天都写同一条 → 后两天换动作（「每天都有」不是免死金牌）",
+    check("三天都写同一条 → 后两天换动作（「每天都有」不是免死金牌）",
           _as.count("过一遍这一章内容") == 1
           and "换一类题型巩固" in _as and "整理今天的错题" in _as,
           _as.replace("\n", " | ")[:160])
 
     # 换动作时科目前缀要留着（括号里是"做什么"，不是科目）
     from services.plan_review import _task_subject
-    check("★ 从「大学物理复习（搭框架）」取科目叫「大学物理」，不取整个括号句",
+    check("从「大学物理复习（搭框架）」取科目叫「大学物理」，不取整个括号句",
           _task_subject("大学物理复习（搭框架）") == "大学物理"
           and _task_subject("接着往下做，把上一段没做完的收尾") == ""
           and _task_subject("限时自测，按考试时间做一整套") == "")
     _two_copy = ("2026-11-21（周六）：\n- 08:00-10:00：复习高数\n\n"
                  "2026-11-22（周日）：\n- 08:00-10:00：复习高数")
-    check("★ 两天的计划不误伤（「周末两天都复习高数」是用户自己要的）",
+    check("两天的计划不误伤（「周末两天都复习高数」是用户自己要的）",
           diversify_copied_days(_two_copy, BASE, ("换一类题型巩固",)) == _two_copy)
 
     # 晚上十点提需求，第一行还是下午的安排
@@ -910,10 +943,10 @@ def main() -> int:
              "2026-11-20（周五）：\n- 08:00-10:00：复习高数")
     _pp = strip_past_segments(_past, _dt(2026, 11, 19).date(),
                               _dt(2026, 11, 19, 22, 2), _dt(2026, 11, 19).date())
-    check("★ 今天已经整段过去的安排删掉（还没结束的留着）",
+    check("今天已经整段过去的安排删掉（还没结束的留着）",
           "14:45-16:45" not in _pp and "20:00-22:30" in _pp
           and "08:00-10:00" in _pp, _pp.replace("\n", " | "))
-    check("★ 计划从明天开始时一行都不动",
+    check("计划从明天开始时一行都不动",
           strip_past_segments("2026-11-20（周五）：\n- 08:00-10:00：复习高数",
                               _dt(2026, 11, 19).date(), _dt(2026, 11, 19, 22, 2),
                               _dt(2026, 11, 19).date())
@@ -923,26 +956,26 @@ def main() -> int:
     #   模板天生"每天同一套、段落还长"，自检必判不过，于是一判就重排，
     #   再等一个同样的超时 —— 验证「这两周把六级过了」白等 92 秒，两次都是模板。
     _planner_src = (BACKEND / "routers" / "planner.py").read_text(encoding="utf-8")
-    check("★ 降级计划不再触发重排（否则白等一个超时）",
+    check("降级计划不再触发重排（否则白等一个超时）",
           "_degraded = not plan" in _planner_src
           and "not _degraded" in _planner_src)
-    check("★ 重排之后一定会压掉同一天的重复（重排成功也照样会留）",
+    check("重排之后一定会压掉同一天的重复（重排成功也照样会留）",
           "collapse_same_day_dups(repair_placeholder_heads(plan)" in _planner_src)
-    check("★ 重排后的清洗链同样会删纯占位行",
+    check("重排后的清洗链同样会删纯占位行",
           "drop_placeholder_lines(" in _planner_src)
-    check("★ 第一版与重排版都过一遍「A，做A」去重复",
+    check("第一版与重排版都过一遍「A，做A」去重复",
           _planner_src.count("strip_echo_phrases(plan)") == 2,
           str(_planner_src.count("strip_echo_phrases(plan)")))
     # 重排会再走一遍工具（读课表、算空档），进度条看着像倒回去了 ——
     #   必须先说一句为什么，否则用户以为卡住
-    check("★ 重排前先告诉用户原因（那一段要等 40 秒）",
+    check("重排前先告诉用户原因（那一段要等 40 秒）",
           "这一版有几处不合适，正在重排一次" in _planner_src)
 
     from routers.planner import _count_slots
     check("数得出计划里有几个时段",
           _count_slots("**2026-12-01（周二）**\n- 08:00-10:00：A\n- 10:00-12:00：B") == 2)
     check("日期标题行不算段", _count_slots("**2026-12-01（周二）**") == 0)
-    check("★ 重排版缩水到七成以下就留第一版（重排是为了修硬伤，不是重写）",
+    check("重排版缩水到七成以下就留第一版（重排是为了修硬伤，不是重写）",
           "_n2 * 10 >= _n1 * 7" in _planner_src)
 
     # ------------------------------------------------------------
@@ -956,13 +989,13 @@ def main() -> int:
              "- 14:00-16:00 数据结构：第 3 章 二叉树\n")
     _iss_d, _hard_d = review_plan(DRIFT, _CO, 2, BASE, "期末数据结构冲 90 分",
                                   now_min=0)
-    check("★ 点名数据结构却排了五天别的课 -> 打回重排", _hard_d,
+    check("点名数据结构却排了五天别的课 -> 打回重排", _hard_d,
           " / ".join(_iss_d)[:90])
     check("  说出来目标是哪门课", any("目标是" in s for s in _iss_d),
           " / ".join(_iss_d)[:90])
 
     _iss_n, _hard_n = review_plan(DRIFT, _CO, 2, BASE, "期末复习怎么安排", now_min=0)
-    check("★ 目标没点课名（「期末复习」）-> 不判跑题（会把好计划打回去白等一轮）",
+    check("目标没点课名（「期末复习」）-> 不判跑题（会把好计划打回去白等一轮）",
           not _hard_n, " / ".join(_iss_n)[:90])
 
     ONE_SIDE = (f"{BASE.isoformat()}（周一）\n"
@@ -974,7 +1007,7 @@ def main() -> int:
                 "- 14:00-16:00 数据结构：第 6 章 查找\n")
     _, _hard_one = review_plan(ONE_SIDE, _CO, 2, BASE, "期末数据结构冲 90 分",
                                now_min=0)
-    check("★ 只掺一条（顺手背单词）不算跑题", not _hard_one)
+    check("只掺一条（顺手背单词）不算跑题", not _hard_one)
 
     CLASS_OK = (f"{BASE.isoformat()}（周一）\n"
                 "- 09:00-11:00 计算机网络：上课\n"
@@ -984,7 +1017,7 @@ def main() -> int:
                 "- 14:00-16:00 数据结构：第 4 章 图\n")
     _, _hard_cls = review_plan(CLASS_OK, _CO, 2, BASE, "期末数据结构冲 90 分",
                                now_min=0)
-    check("★ 自己本来要上的课不算跑题", not _hard_cls)
+    check("自己本来要上的课不算跑题", not _hard_cls)
 
     _no_courses, _ = review_plan(DRIFT, [], 2, BASE, "期末数据结构冲 90 分", now_min=0)
     check("没有课表时不瞎判跑题", not any("跑题" in s for s in _no_courses),
@@ -1018,44 +1051,44 @@ def main() -> int:
         for _bs, _be in (("10:50", "11:35"), ("14:45", "15:30")):
             if _m(_a) < _m(_be) and _m(_b) > _m(_bs):
                 _overlap.append(f"{_a}-{_b}")
-    check("★★ 兜底计划不许把自习排在课上（原来 08:00-11:30 压在 10:50 的课上）",
+    check("兜底计划不许把自习排在课上（排在课上会与课表冲突）",
           not _overlap, " / ".join(_overlap))
 
     _long = [f"{a}-{b}" for a, b, _t in _segs if _m(b) - _m(a) > 120]
-    check("★★ 每段都不超过 2 小时（原来 3~3.5 小时，和提示词自相矛盾）",
+    check("每段都不超过 2 小时（超过会和提示词自相矛盾）",
           not _long, " / ".join(_long[:3]))
 
     _meal = [f"{a}-{b}" for a, b, _t in _segs
              if (_m(a) < 13 * 60 and _m(b) > 12 * 60)
              or (_m(a) < 19 * 60 and _m(b) > 17 * 60 + 30)]
-    check("★ 不排「11:35-13:35」这种跨饭点的段", not _meal, " / ".join(_meal[:3]))
+    check("不排「11:35-13:35」这种跨饭点的段", not _meal, " / ".join(_meal[:3]))
 
     _firsts = []
     for d in _days_txt:
         got = _seg_re.findall(d)
         if got:
             _firsts.append(got[0][2])
-    check("★ 每天的第一段重点不同（原来十四天一字不差）",
+    check("每天的第一段重点不同（十四天一字不差会被判重复）",
           len(set(_firsts)) == len(_firsts), f"{len(set(_firsts))}/{len(_firsts)}")
 
     _fb_empty = _local_plan([], "期末复习", 2, start=_D(2026, 11, 16))
     check("空课表也照样按 08:00-22:00 排出时段",
           len(_seg_re.findall(_fb_empty)) >= 4,
           str(len(_seg_re.findall(_fb_empty))))
-    # 实测：对话框里说「改成下周」，模型超时走兜底
-    #   第一行印的是「【学习目标】改成下周」—— 指令被当成目标，用户看不出要学什么。
+    # 对话框里说「改成下周」、模型超时走兜底时，
+    #   第一行会印成「【学习目标】改成下周」—— 指令被当成目标，用户看不出要学什么。
     #   认不出"学什么"的句子不照抄原文；认得出的照旧保留原文。
     _fb_cmd = _local_plan([], "改成下周", 3, start=_D(2026, 11, 16))
-    check("★ 兜底计划的「学习目标」不照抄指令句（改成下周）",
+    check("兜底计划的「学习目标」不照抄指令句（改成下周）",
           "【学习目标】按你的要求排的安排" in _fb_cmd
           and "【学习目标】改成下周" not in _fb_cmd,
           _fb_cmd.split("\n")[0])
     _fb_cmd2 = _local_plan([], "你重新排一下", 3, start=_D(2026, 11, 16))
-    check("★ 同上（你重新排一下）",
+    check("同上（你重新排一下）",
           "【学习目标】按你的要求排的安排" in _fb_cmd2,
           _fb_cmd2.split("\n")[0])
     _fb_keep = _local_plan([], "这两周把六级过了", 3, start=_D(2026, 11, 16))
-    check("★ 认得出学什么的句子仍保留原话",
+    check("认得出学什么的句子仍保留原话",
           "【学习目标】这两周把六级过了" in _fb_keep,
           _fb_keep.split("\n")[0])
 
@@ -1063,11 +1096,11 @@ def main() -> int:
     #   否则标题印「按你的要求排的安排」、下面几段却写着「数据结构：…」——
     #   同一份计划里，标题说不知道学什么、正文又说得很具体。
     _fb_named = _local_plan(_CO2[:1], "这周复习数据结构", 1, start=_D(2026, 11, 16))
-    check("★ 标题与正文的科目一致（课表里没有这门课也不丢）",
+    check("标题与正文的科目一致（课表里没有这门课也不丢）",
           "【学习目标】这周复习数据结构" in _fb_named,
           _fb_named.split("\n")[0])
 
-    # 实测：AI 超时走兜底时，「每天只学一小时」被排成
+    # 现象：AI 超时走兜底时，「每天只学一小时」被排成
     #   6 天 40 分钟 + 1 天 90 分钟 —— 用户给的时间一个都不对。
     #   兜底必须和 AI 那条路共用 `parse_daily_hours` 的口径。
     def _daily_totals(plan_text):
@@ -1080,40 +1113,40 @@ def main() -> int:
 
     _fb_1h = _local_plan([], "每天只学一小时", 3, start=_D(2026, 11, 16))
     _t1 = _daily_totals(_fb_1h)
-    check("★ 兜底按「每天一小时」排（每天合计 60 分钟）",
+    check("兜底按「每天一小时」排（每天合计 60 分钟）",
           bool(_t1) and all(x == 60 for x in _t1), str(_t1))
-    check("★ 说明里写清每天合计，而不只说每段上限",
+    check("说明里写清每天合计，而不只说每段上限",
           "每天合计约 1 小时" in _fb_1h, _fb_1h[:220])
     _fb_2h = _local_plan([], "每天只学两小时", 3, start=_D(2026, 11, 16))
     _t2 = _daily_totals(_fb_2h)
-    check("★ 兜底按「每天两小时」排（每天合计 120 分钟）",
+    check("兜底按「每天两小时」排（每天合计 120 分钟）",
           bool(_t2) and all(x == 120 for x in _t2), str(_t2))
     _t3 = _daily_totals(_local_plan([], "每天三小时", 3, start=_D(2026, 11, 16)))
-    check("★ 「每天三小时」拆成 2 段也不超总量",
+    check("「每天三小时」拆成 2 段也不超总量",
           bool(_t3) and all(x == 180 for x in _t3), str(_t3))
     # 兜底计划必须带上用户点名的对象（实测：「数据结构期末」降级后
     #   十四天没有一个「数据结构」，「背 50 个单词」三十天没有「单词」）。
     _fb_sub = _local_plan(_CO2, "我要准备数据结构期末考试，还有两周", 3,
                           start=_D(2026, 11, 16))
-    check("★ 兜底计划带上点名的科目（数据结构：…）",
+    check("兜底计划带上点名的科目（数据结构：…）",
           "数据结构：" in _fb_sub.split("【执行建议】")[0],
           _fb_sub[-160:])
     _fb_dl = _local_plan(_CO2, "这周五要交操作系统实验报告，还没写", 2,
                          start=_D(2026, 11, 16))
-    check("★ 报告类兜底按做事节奏排（没写「限时自测」）",
+    check("报告类兜底按做事节奏排（没写「限时自测」）",
           "操作系统实验报告" in _fb_dl and "限时自测" not in _fb_dl,
           _fb_dl[-160:])
     # 背单词有自己的动作表（不能印「背单词：做跨章节的大题」）
     _fb_wd = _local_plan([], "每天背50个单词，坚持一个月", 3, start=_D(2026, 11, 16))
-    check("★ 背单词的兜底用背记动作，不是应试动作",
+    check("背单词的兜底用背记动作，不是应试动作",
           "背单词：" in _fb_wd and "跨章节" not in _fb_wd and "限时自测" not in _fb_wd,
           _fb_wd[-160:])
     _wd_segs = _seg_re.findall(_fb_wd.split("【执行建议】")[0])
-    check("★ 背单词按早晚各 1 小时排（不是连着 2 小时）",
+    check("背单词按早晚各 1 小时排（不是连着 2 小时）",
           bool(_wd_segs) and int(_wd_segs[0][0][:2]) < 12
           and int(_wd_segs[-1][0][:2]) >= 18 and len(_wd_segs) <= 6,
           str(_wd_segs[:3]))
-    check("★ 背单词的说明讲「重复次数」，不套「上午难题 / 下午动手」",
+    check("背单词的说明讲「重复次数」，不套「上午难题 / 下午动手」",
           "重复次数" in _fb_wd and "下午做需要动手的" not in _fb_wd,
           _fb_wd[:300].replace("\n", " | "))
 
@@ -1124,43 +1157,43 @@ def main() -> int:
     _fb_eve = _local_plan([], "每天晚上复习两小时英语", 3, start=_D(2026, 11, 16),
                           window=(18 * 60, 22 * 60))
     _eve_segs = _seg_re.findall(_fb_eve)
-    check("★ 只排晚上：兜底里没有白天时段",
+    check("只排晚上：兜底里没有白天时段",
           _eve_segs and all(int(h.split(":")[0]) >= 18 for h, _m2, _s in _eve_segs),
           str(_eve_segs[:6]))
-    check("★ 只排晚上时说清「只排这一小段」，不再讲上午/下午分工",
+    check("只排晚上时说清「只排这一小段」，不再讲上午/下午分工",
           "只排你点的那一段" in _fb_eve and "上午留给最难的内容" not in _fb_eve,
           _fb_eve[:200])
     # 有课表 + 点了时段：说明要说是按**你定的时段**排的，
     #   不能说是"按时间表空档"—— 后者会让人以为白天也能安排。
     _fb_eve_c = _local_plan(_CO2, "每天晚上复习两小时英语", 1,
                             start=_D(2026, 11, 16), window=(18 * 60, 22 * 60))
-    check("★ 有课表 + 点了时段：说「按你定的时段」，不说「按时间表空档」",
+    check("有课表 + 点了时段：说「按你定的时段」，不说「按时间表空档」",
           "按你定的时段" in _fb_eve_c and "按你的时间表空档" not in _fb_eve_c,
           _fb_eve_c[:260].replace("\n", " | "))
-    check("★ 课表为空也认得出「英语」这个科目",
+    check("课表为空也认得出「英语」这个科目",
           _goal_subject("每天晚上复习两小时英语", []) == "英语",
           _goal_subject("每天晚上复习两小时英语", []))
     # 用户把窗口收得很窄（九点到十点）时，空档 19:00-22:00 要**裁**成 21:00-22:00，
     #   不能因为"整段不在窗口里"就判成没空档 —— 那样七天有六天印「留白就行」。
     _fb_nine = _local_plan([], "每天晚上九点到十点背单词", 3, start=_D(2026, 11, 16),
                            window=(21 * 60, 22 * 60))
-    check("★ 窄窗口：跨出窗口的段裁进来，不印「没有可排的空档」",
+    check("窄窗口：跨出窗口的段裁进来，不印「没有可排的空档」",
           "没有可排的空档" not in _fb_nine and "21:00-22:00" in _fb_nine,
           _fb_nine[-220:].replace("\n", " | "))
 
     # 用户没说每日总量时也要有默认上限：没有上限时一天最多 4 段 × 2 小时 = 8 小时，
     #   而同一份计划的执行建议里还写着「排太满的计划一定执行不下去」。
     _t_def = _daily_totals(_fb)
-    check("★★ 没说每日总量时，兜底每天合计不超过 4 小时",
+    check("没说每日总量时，兜底每天合计不超过 4 小时",
           bool(_t_def) and all(x <= 240 for x in _t_def), str(_t_def))
-    check("★ 说明里写出每天的总量（只说每段 2 小时，用户会以为一天能排 8 小时）",
+    check("说明里写出每天的总量（只说每段 2 小时，用户会以为一天能排 8 小时）",
           "每天合计不超过 4 小时" in _fb, _fb[:260].replace("\n", " | "))
 
     # 一天点了两门科目（「数据结构和英语」）：两门第一天都要有，
     #   不能 4 段全排一门、另一门等到第二天 —— 用户说的"都复习"当天只兑现一半。
     _fb_two = _local_plan(_CO2, "复习数据结构和英语", 2, start=_D(2026, 11, 16))
     _two_day1 = re.split(r"^· 第 \d+ 天", _fb_two, flags=re.M)[1]
-    check("★ 两门科目在第一天都排到（按段轮换，不是整天一门）",
+    check("两门科目在第一天都排到（按段轮换，不是整天一门）",
           "数据结构" in _two_day1 and "英语" in _two_day1,
           _two_day1.replace("\n", " | ")[:160])
 
@@ -1171,20 +1204,20 @@ def main() -> int:
         "这周复习数据结构", 1, start=_D(2026, 11, 16))
     _order_re = re.compile(r"^\s+- (?:已有安排：)?(\d{2}):(\d{2})-", re.M)
     _starts = [int(h) * 60 + int(mm) for h, mm in _order_re.findall(_fb_order)]
-    check("★ 当天条目按时间先后排（课与自习混在一起也不乱序）",
+    check("当天条目按时间先后排（课与自习混在一起也不乱序）",
           len(_starts) >= 2 and _starts == sorted(_starts), str(_starts))
 
     # 口径：用户看到的说明里不写"模型"，并且给出**能照着说**的下一步。
     from routers.planner import MAX_PLAN_NOTE
     from services import refusals as R
-    check("★ 超 7 天的说明不暴露实现（不出现「模型」）",
+    check("超 7 天的说明不暴露实现（不出现「模型」）",
           "模型" not in MAX_PLAN_NOTE, MAX_PLAN_NOTE)
-    check("★ 超 7 天的说明给出可直接照说的下一步（接着排下一周）",
+    check("超 7 天的说明给出可直接照说的下一步（接着排下一周）",
           "接着排下一周" in MAX_PLAN_NOTE, MAX_PLAN_NOTE)
-    check("★ 空时间表的提示指向**真实页面名**（「时间表」页，不是「课表页」）",
+    check("空时间表的提示指向**真实页面名**（「时间表」页，不是「课表页」）",
           "「时间表」页" in R.NO_TIMETABLE and "课表页" not in R.NO_TIMETABLE,
           R.NO_TIMETABLE.replace("\n", " | ")[:160])
-    check("★ 破折号后有空格（「—— 硬排出来」），不粘成一句",
+    check("破折号后有空格（「—— 硬排出来」），不粘成一句",
           "—— 硬排出来的计划" in R.NO_TIMETABLE,
           R.NO_TIMETABLE.split("\n")[0])
 
@@ -1194,10 +1227,10 @@ def main() -> int:
     _win_out = clamp_daily_window(
         _WIN_PLAN, 18 * 60, 22 * 60, BASE,
         lambda iso: "- 19:00-21:00 英语：补一条（%s）" % iso)
-    check("★ 窗口外的白天段被剪掉",
+    check("窗口外的白天段被剪掉",
           "08:00-10:00" not in _win_out and "19:30-21:30" in _win_out,
           _win_out.replace(chr(10), " | "))
-    check("★ 被剪空的那天补了一条（不留光标题）",
+    check("被剪空的那天补了一条（不留光标题）",
           "补一条（%s）" % FRI in _win_out, _win_out.replace(chr(10), " | "))
     check("全在窗内的计划原样返回",
           clamp_daily_window(f"{MON}（周一）：\n- 19:30-21:30 英语：过一遍范围",
@@ -1220,7 +1253,7 @@ def main() -> int:
         f"{MON}（周一）：\n- 19:30-21:30 英语：过一遍范围\n\n"
         f"{_tom_h}\n基础题训练\n专项突破，挑最弱的一块集中攻\n", [], BASE)
     _ut_fri = _ut.split(_tom_h)[-1]
-    check("★ 那天一条带时间的都没有 → 接上空档（能看出几点做）",
+    check("那天一条带时间的都没有 → 接上空档（能看出几点做）",
           bool(_seg_re.search(_ut_fri)), _ut_fri.strip()[:80])
     check("  其余重复行删掉，只留一条", "专项突破" not in _ut_fri, _ut_fri.strip()[:80])
     check("  有带时间的段那天不动",
@@ -1228,7 +1261,7 @@ def main() -> int:
           == f"{MON}（周一）：\n- 19:30-21:30 英语：过一遍范围")
     _ut_tail = (f"{MON}（周一）：\n- 19:30-21:30 英语：过一遍范围\n\n"
                 "【执行建议】\n1. 先做最难的\n2. 每 50 分钟歇 10 分钟\n")
-    check("★「【执行建议】」之后的文字不当成任务行",
+    check("「【执行建议】」之后的文字不当成任务行",
           _fix_untimed_tasks(_ut_tail, [], BASE) == _ut_tail)
 
     # 「已有安排：10:05-10:50 计算机网络」是**课表事实**，不是任务。
@@ -1240,17 +1273,17 @@ def main() -> int:
         _fact,
         [{"date": MON, "start": "10:05", "end": "10:50", "name": "计算机网络"}],
         start=BASE)
-    check("★★ 「已有安排」不许被当成任务挪走（印错上课时间，用户照着去就错了）",
+    check("「已有安排」不许被当成任务挪走（印错上课时间，用户照着去就错了）",
           "10:05-10:50" in _fact_out and "10:50-11:35" not in _fact_out,
           _fact_out.replace("\n", " | "))
-    check("★ 兜底计划不再走一遍「剪/挪」（它就是按空档拼的，再挪只会挪歪）",
+    check("兜底计划不再走一遍「剪/挪」（它就是按空档拼的，再挪只会挪歪）",
           "if not _degraded:" in _planner_src)
 
     # 假上课行：写「上课」但时间不在课上 -> 删；真在课上 -> 留
     FAKE = (f"{WED}（周三）\n- 11:35-13:35 计算机网络：上课\n"
             "- 10:05-10:50 计算机网络：上课\n")
     FIXED = drop_fake_class_lines(FAKE, COURSES, BASE)
-    check("★ 「课下两小时还写着上课」的那行被删掉", "11:35-13:35" not in FIXED,
+    check("「课下两小时还写着上课」的那行被删掉", "11:35-13:35" not in FIXED,
           FIXED.replace(chr(10), " / "))
     check("真在课上的提醒保留", "10:05-10:50 计算机网络：上课" in FIXED)
 
@@ -1259,7 +1292,7 @@ def main() -> int:
     _sport = fix_class_conflicts(
         f"{MON}（周一）：\n- 18:00-20:00：体育（羽毛球），限时自测\n",
         COURSES, start=BASE)
-    check("★ 体育不排「限时自测」那一行", "体育" not in _sport,
+    check("体育不排「限时自测」那一行", "体育" not in _sport,
           _sport.replace("\n", " | "))
 
     pace7 = _pace_note(7)
@@ -1283,22 +1316,22 @@ def main() -> int:
     _cplan = (f"{BASE.isoformat()}（周一）20:54-22:00的学习计划如下：\n"
               "- 20:54-21:54 复习高等数学（重点复习）")
     _fixed = fix_class_conflicts(_cplan, _CH, start=BASE)
-    check("★ 日期标题里的时段不算任务（否则首条任务被挪到下午）",
+    check("日期标题里的时段不算任务（否则首条任务被挪到下午）",
           "20:54-21:54" in _fixed and "14:45" not in _fixed,
           _fixed.replace("\n", " | "))
     _fixed_w = fix_class_conflicts(_cplan, _CH, start=BASE, window=("20:54", "22:00"))
-    check("★ 给了时段边界时，挪动不许越出这一段",
+    check("给了时段边界时，挪动不许越出这一段",
           "20:54-21:54" in _fixed_w and "14:45" not in _fixed_w,
           _fixed_w.replace("\n", " | "))
 
-    check("★ 降级路径用到的 parse_duration_days 真的 import 了",
+    check("降级路径用到的 parse_duration_days 真的 import 了",
           hasattr(planner_router, "parse_duration_days"))
 
     # AI 只写了两天、要求三天时，重排两次都卡在「GLM 请求超时」，
     #    用户白等二十多秒拿到的还是两天。补一天是算得出来的事，本地补。
     _mp = "**2026-11-17（周二）**\n- 08:00-10:00：高数复习\n"
     _mf = planner_router._fill_missing_days(_mp, [], "复习高数三天", BASE, 3)
-    check("★★ 只写了中间一天 → 首尾都补上",
+    check("只写了中间一天 → 首尾都补上",
           "2026-11-16" in _mf and "2026-11-18" in _mf, _mf.replace("\n", " | ")[:130])
     check("  补进来的那天不用本地序号（不出现两个「第 1 天」）",
           "第 1 天" not in _mf, _mf.replace("\n", " | ")[:110])
@@ -1308,20 +1341,20 @@ def main() -> int:
     check("  中间缺一天不补（插进去会乱序）",
           planner_router._fill_missing_days(_mid, [], "复习三天", BASE, 3) == _mid)
 
-    # 实测：「这周复习数据结构，周五有小测」只排周五 1 天、114 字。
+    # 现象：「这周复习数据结构，周五有小测」只排周五 1 天、114 字。
     #    根因是「③ 单天」先把「周五」当成范围终点 → `_need_days=1` → 质检认为
     #    "要的就是 1 天"、补天又被 `_WEEK_SCOPE` 跳过。范围词与事件日期同时出现时，
     #    范围优先（事件不是终点）。
     _wk_need = planner_router._plan_days_of("这周复习数据结构，周五有小测", 3, BASE)
-    check("★★ 「这周…周五小测」按整周算，不是周五一天", _wk_need >= 5, str(_wk_need))
+    check("「这周…周五小测」按整周算，不是周五一天", _wk_need >= 5, str(_wk_need))
     _wk_one = "2026-11-20（周五）\n- 08:00-10:00：复习数据结构\n"
     _wk_filled = planner_router._fill_missing_days(
         _wk_one, [], "这周复习数据结构", BASE, _wk_need)
-    check("★★ 只排 1 天也会被本地补到整周",
+    check("只排 1 天也会被本地补到整周",
           len(re.findall(r"\d{4}-\d{1,2}-\d{1,2}", _wk_filled)) >= 5,
           _wk_filled.replace("\n", " | ")[:130])
 
-    # 实测：模型只写 3 天、用户又说「每天一小时」时
+    # 现象：模型只写 3 天、用户又说「每天一小时」时
     #   补天若被整条跳过（怕本地 2 小时的段破上限），只会交 3 天。
     #   现在把每日总量传进去，补的那几天也按 1 小时排。
     _three = ("- 2026-11-16（周一）\n  - 20:00-21:00：高等数学 - 复习\n\n"
@@ -1330,11 +1363,11 @@ def main() -> int:
     _filled_1h = planner_router._fill_missing_days(
         _three, [], "太满了，改成每天一小时", BASE, 7, daily_min=60)
     _days_n = len(re.findall(r"\d{4}-\d{1,2}-\d{1,2}", _filled_1h))
-    check("★ 说了「每天一小时」也要补齐 7 天（不能再跳过补天）",
+    check("说了「每天一小时」也要补齐 7 天（不能再跳过补天）",
           _days_n == 7, str(_days_n))
     _filled_lens = [(_m(b) - _m(a)) for a, b in re.findall(
         r"(\d{1,2}:\d{2})-(\d{1,2}:\d{2})", _filled_1h)]
-    check("★ 补进来的那几天也按 1 小时排（不是本地默认的 2 小时）",
+    check("补进来的那几天也按 1 小时排（不是本地默认的 2 小时）",
           _filled_lens and all(x <= 60 for x in _filled_lens), str(_filled_lens))
 
     # 用户口径：「某天要干什么」那天是**事件日**，不是排期起点。
@@ -1342,37 +1375,37 @@ def main() -> int:
     #    正确：从今天排到**那天前一天**。BASE 是周二，周五 → 3 天（24/25/26）。
     _ev_start = planner_router._plan_start_of("这周五考试，帮我复习", BASE, 19 * 60)
     _ev_days = planner_router._plan_days_of("这周五考试，帮我复习", 7, BASE, 19 * 60)
-    check("★★ 「这周五考试」从今天开始排（不是周五当天）", _ev_start == BASE, str(_ev_start))
+    check("「这周五考试」从今天开始排（不是周五当天）", _ev_start == BASE, str(_ev_start))
     # 期望值现算：BASE 是周日还是周五，天数完全不同（断言不许写死星期几）
     _fri = planner_router.parse_date_range("这周五考试", BASE)[0]
-    check("★★ 「这周五考试」排到前一天", _ev_days == max(1, (_fri - _ev_start).days),
+    check("「这周五考试」排到前一天", _ev_days == max(1, (_fri - _ev_start).days),
           f"days={_ev_days} 事件日={_fri} 起点={_ev_start}")
     _wed = planner_router.parse_date_range("下周三模考", BASE)[0]
     _ev2 = planner_router._plan_days_of("下周三模考", 7, BASE, 19 * 60)
-    check("★★ 「下周三模考」按到考前一天的跨度算（上限 7）",
+    check("「下周三模考」按到考前一天的跨度算（上限 7）",
           _ev2 == min(planner_router.MAX_PLAN_DAYS, max(1, (_wed - BASE).days)),
           f"days={_ev2} 事件日={_wed}")
     _ev3 = planner_router._plan_days_of("明天要交高数作业，还没写", 7, BASE, 19 * 60)
     # 截止型与考试型差一天：截止当天「上午把作业交了」是正经一步，
     #   不能像考试当天那样剪掉。
-    check("★ 截止在明天 → 今天 + 明天（当天要交，不能剪）", _ev3 == 2, str(_ev3))
+    check("截止在明天 → 今天 + 明天（当天要交，不能剪）", _ev3 == 2, str(_ev3))
     _ev3b = planner_router._plan_days_of("明天考试", 7, BASE, 19 * 60)
-    check("★ 考试在明天 → 只有今天 1 天，不硬凑", _ev3b == 1, str(_ev3b))
+    check("考试在明天 → 只有今天 1 天，不硬凑", _ev3b == 1, str(_ev3b))
     _ev4 = planner_router._plan_days_of("这周末想放松一下", 7, BASE, 19 * 60)
-    check("★ 「周末」不是事件日，起点仍是周六、2 天", _ev4 == 2, str(_ev4))
+    check("「周末」不是事件日，起点仍是周六、2 天", _ev4 == 2, str(_ev4))
     _ev5 = planner_router._plan_days_of("这周复习数据结构，周五有小测", 3, BASE)
-    check("★ 范围词 + 事件：仍按整周（事件不抢范围）", _ev5 >= 5, str(_ev5))
+    check("范围词 + 事件：仍按整周（事件不抢范围）", _ev5 >= 5, str(_ev5))
 
     # 「下周」说的是**什么时候**，「三天」才是**排多久**。
     #   只看范围时，「下周」正好是 7 天，用户亲口报的 3 天被吃掉，
     #   交付的是七天的表 —— 用户要的是一份三天冲刺。
     _dur1 = planner_router._plan_days_of(
         "下周要考数据结构，帮我排三天的复习，每天两小时", 7, BASE)
-    check("★★ 「下周…三天」按三天排（范围不是天数）", _dur1 == 3, str(_dur1))
+    check("「下周…三天」按三天排（范围不是天数）", _dur1 == 3, str(_dur1))
     _dur2 = planner_router._plan_days_of("这周排三天", 7, BASE)
-    check("★ 「这周排三天」也按三天", _dur2 == 3, str(_dur2))
+    check("「这周排三天」也按三天", _dur2 == 3, str(_dur2))
     _dur3 = planner_router._plan_days_of("下周一到周三复习", 7, BASE)
-    check("★ 范围里写了明确终点时仍按范围（3 天，没有天数可抢）",
+    check("范围里写了明确终点时仍按范围（3 天，没有天数可抢）",
           _dur3 == 3, str(_dur3))
 
     # 天数算对了还不够：模型仍会写一块「周五（考试当天）的学习计划」，
@@ -1386,16 +1419,16 @@ def main() -> int:
                 "- 08:00-10:00：C\n")
     _ev_out = planner_router._drop_event_day(
         _ev_plan, "这周五考试，帮我复习", BASE, BASE)
-    check("★★ 计划里删掉考试当天那一块",
+    check("计划里删掉考试当天那一块",
           f"{_ev_day.month}月{_ev_day.day}日" not in _ev_out
           and _ev_day.isoformat() not in _ev_out,
           _ev_out.replace("\n", " | ")[:120])
     check("  前一天的复习内容原样保留",
           _ev_prev.isoformat() in _ev_out, _ev_out.replace("\n", " | ")[:120])
-    check("★ 截止型不删（「明天要交作业」当天要交作业）",
+    check("截止型不删（「明天要交作业」当天要交作业）",
           f"{_ev_day.month}月{_ev_day.day}日" in planner_router._drop_event_day(
               _ev_plan, "这周五要交实验报告，还没写", BASE, BASE))
-    check("★ 区间型不删（说了「几号到几号」，最后一天也是复习日）",
+    check("区间型不删（说了「几号到几号」，最后一天也是复习日）",
           f"{_ev_day.month}月{_ev_day.day}日" in planner_router._drop_event_day(
               _ev_plan, "从11月16号到20号复习高数", BASE, BASE))
     # 正文里提到的日期不是「新的一天」：
@@ -1407,30 +1440,30 @@ def main() -> int:
         f"· {_ev_day.isoformat()}\n- 08:00-10:00：考前过一遍\n")
     _body_out = planner_router._drop_event_day(
         _body_date_plan, "这周五考试，帮我复习", BASE, BASE)
-    check("★ 正文里提到考试日期的行不被当成标题（内容保留）",
+    check("正文里提到考试日期的行不被当成标题（内容保留）",
           "整理错题" in _body_out, _body_out.replace("\n", " | ")[:140])
-    check("★ 真正的考试日块仍然删掉",
+    check("真正的考试日块仍然删掉",
           _ev_day.isoformat() not in _body_out,
           _body_out.replace("\n", " | ")[:140])
     from services.study_agent import _day_mark as _dm, _is_day_head as _dh
     _bd = f"- 20:00-21:00：整理错题（{_ev_day.month}月{_ev_day.day}日考试重点）"
-    check("★ 带时段的正文 `_day_mark` 不认日期", _dm(_bd, BASE, {})[0] is None,
+    check("带时段的正文 `_day_mark` 不认日期", _dm(_bd, BASE, {})[0] is None,
           str(_dm(_bd, BASE, {})))
-    check("★ 标题行的 `_is_day_head` 认得", _dh(f"· {_ev_day.isoformat()}（周五）"))
-    check("★ 带时段的正文 `_is_day_head` 不认", not _dh(_bd), _bd)
+    check("标题行的 `_is_day_head` 认得", _dh(f"· {_ev_day.isoformat()}（周五）"))
+    check("带时段的正文 `_is_day_head` 不认", not _dh(_bd), _bd)
     # 截止型天数：交报告 /「X 号之前」= 今天 → 截止日（含当天）。
     #   不专门处理时这两类都只排 1 天，而且那天还是截止日。
     for _goal in ("下周一交实验报告", "12月31号之前复习完", "周五前交报告"):
         _rng = planner_router.parse_date_range(_goal, BASE)[0]
         _exp = min(planner_router.MAX_PLAN_DAYS, (_rng - BASE).days + 1)
         _got = planner_router._plan_days_of(_goal, 7, BASE, 19 * 60)
-        check("★「%s」从今天排到截止日（%d 天，上限 7）" % (_goal, _exp), _got == _exp, str(_got))
+        check("「%s」从今天排到截止日（%d 天，上限 7）" % (_goal, _exp), _got == _exp, str(_got))
     # 一次最多 7 天：模型写一个月容易漏天、也容易撞上读取超时。
-    check("★★ 计划天数硬上限 7（显式要 30 天也只排 7 天）",
+    check("计划天数硬上限 7（显式要 30 天也只排 7 天）",
           planner_router.MAX_PLAN_DAYS == 7
           and planner_router._plan_days_of("排一个月的复习计划", 30, BASE, 19 * 60) == 7,
           str(planner_router._plan_days_of("排一个月的复习计划", 30, BASE, 19 * 60)))
-    check("★★ 超过 7 天有兜底说明（截断不静悄悄）",
+    check("超过 7 天有兜底说明（截断不静悄悄）",
           "最多排 7 天" in planner_router.MAX_PLAN_NOTE
           and "接着排" in planner_router.MAX_PLAN_NOTE
           and planner_router._plan_days_of("12月31号之前复习完", 30, BASE, 19 * 60,
@@ -1445,7 +1478,7 @@ def main() -> int:
     import inspect as _inspect
     _src_impl = _inspect.getsource(planner_router._plan_impl)
     _at = _src_impl.find("_drop_event_day(plan")
-    check("★ 裁剪之后紧跟「空计划改本地空档版」的兜底",
+    check("裁剪之后紧跟「空计划改本地空档版」的兜底",
           _at >= 0 and "_local_plan(" in _src_impl[_at:_at + 700],
           _src_impl[_at:_at + 120].replace("\n", " ") if _at >= 0 else "找不到调用")
 
@@ -1461,7 +1494,7 @@ def main() -> int:
             "2026-11-20（周五）\n- 08:00-10:00：复盘，继续复盘，列出还不会的部分\n"
             "- 18:00-20:00：复盘，继续复盘，列出还不会的部分\n")
     _dv_out = _dv2(_dup, BASE, ("换一类题型巩固", "整理错题", "回顾当天内容"))
-    # 实测：「11月28号到30号复习高数」的周六上午
+    # 现象：「11月28号到30号复习高数」的周六上午
     #    08:00 与 10:00 两段一字不差 —— 按天统计时同一天的第二处永远改不到。
     _dup_same_day = ("**2026-11-28（周六）**\n"
                      "- 08:00-10:00 高数：过一遍本周要考的范围，标出不会的部分\n"
@@ -1473,10 +1506,10 @@ def main() -> int:
                      "- 08:00-10:00 高数：挑最弱的一块集中攻\n")
     _sd_out = planner_router.diversify_copied_days(
         _dup_same_day, BASE, ("换一类题型巩固", "整理错题", "回顾当天内容"))
-    check("★★ 同一天里写两遍，第二处也要改写",
+    check("同一天里写两遍，第二处也要改写",
           _sd_out.count("过一遍本周要考的范围") == 1,
           _sd_out.replace("\n", " | ")[:150])
-    check("★★ 同一天写两遍不算「每日习惯」，仍要改写",
+    check("同一天写两遍不算「每日习惯」，仍要改写",
           _dv_out.count("复盘，继续复盘") == 1,
           _dv_out.replace("\n", " | ")[:160])
 
@@ -1485,7 +1518,7 @@ def main() -> int:
     _lp = planner_router._local_plan([], "复习数据结构", 6, start=BASE)
     _lp_tasks = [l.split("：", 1)[-1].strip() for l in _lp.split("\n")
                  if re.match(r"^\s*[-·*]\s*\d{1,2}:\d{2}", l)]
-    check("★★ 降级计划 6 天不许出现重复任务",
+    check("降级计划 6 天不许出现重复任务",
           len(_lp_tasks) - len(set(_lp_tasks)) <= 1,
           f"{len(_lp_tasks)} 段 / {len(set(_lp_tasks))} 种")
 
@@ -1500,17 +1533,17 @@ def main() -> int:
            "**2026-11-20（周五）**\n- 08:55-10:55：基础题\n\n"
            "**2026-11-21（周六）**\n- 08:00-10:00：学习操作系统，综合题练习\n")
     _ep2 = planner_router._echo_subjects(_ep, "每天学习两小时", [], BASE)
-    check("★ 漏了科目的那天按前后两天补上",
+    check("漏了科目的那天按前后两天补上",
           "08:55-10:55：操作系统，基础题" in _ep2, _ep2.replace("\n", " | ")[:110])
-    check("★ 已经有科目的行不重复补",
+    check("已经有科目的行不重复补",
           _ep2.count("操作系统，综合题") == 1 and "学习操作系统，综合" in _ep2)
 
     _ep3 = "**2026-11-20（周五）**\n- 08:55-10:55：基础题\n"
-    check("★ 判不出科目时原样留着（宁可少补，不可乱补）",
+    check("判不出科目时原样留着（宁可少补，不可乱补）",
           planner_router._echo_subjects(_ep3, "每天学习两小时", [], BASE) == _ep3)
     _ep4 = "**2026-11-20（周五）**\n- 12:00-13:00：午餐\n- 08:55-10:55：基础题\n"
     _ep5 = planner_router._echo_subjects(_ep4, "复习英语", [], BASE)
-    check("★ 午餐行不补科目，只补学习行", "午餐" in _ep5 and "英语，基础题" in _ep5,
+    check("午餐行不补科目，只补学习行", "午餐" in _ep5 and "英语，基础题" in _ep5,
           _ep5.replace("\n", " | ")[:110])
     # 弱模型常见：前三天写科目，尾巴几天全忘 —— 相邻规则救不到最后一天。
     _ep6 = ("**2026-11-19（周四）**\n- 20:00-21:00：学习操作系统，搭框架\n\n"
@@ -1519,7 +1552,7 @@ def main() -> int:
             "**2026-11-22（周日）**\n- 20:00-21:00：基础题\n\n"
             "**2026-11-23（周一）**\n- 20:00-21:00：综合题\n")
     _ep7 = planner_router._echo_subjects(_ep6, "每天学习两小时", [], BASE)
-    check("★ 尾巴几天全漏科目时，按整份计划的主科目补",
+    check("尾巴几天全漏科目时，按整份计划的主科目补",
           "操作系统，基础题" in _ep7 and "操作系统，综合题" in _ep7,
           _ep7.replace("\n", " | ")[:150])
     # 课表里的课程名（「人工智能导论」不在固定词表里）也必须算科目，
@@ -1528,47 +1561,47 @@ def main() -> int:
             "**2026-11-20（周五）**\n- 20:00-21:00：学习人工智能导论，重做错题\n")
     _ep9 = planner_router._echo_subjects(_ep8, "每天学习两小时",
                                          [{"name": "人工智能导论"}], BASE)
-    check("★ 课表里的课程名也算科目（不往前补一个错的）",
+    check("课表里的课程名也算科目（不往前补一个错的）",
           "操作系统，学习人工智能" not in _ep9, _ep9.replace("\n", " | ")[:120])
     # 报告类目标里，「论文/报告」前面那截不一定科目：「这周要写一篇三千字论文」
     #   剥成「要写一篇三千字」当科目时，出口补出来是「要写一篇三千字，撰写论文第一版」。
-    check("★ 报告类目标的科目不能是动作/字数（这周要写一篇三千字论文 → 不取）",
+    check("报告类目标的科目不能是动作/字数（这周要写一篇三千字论文 → 不取）",
           not planner_router._goal_subject("这周要写一篇三千字论文", [])
           and planner_router._goal_subject("这周五要交操作系统实验报告", [])
           == "操作系统实验报告")
-    # 实测：「月底要交实验报告」的兜底计划印出
+    # 现象：「月底要交实验报告」的兜底计划印出
     #   「月底，动手做实验报告，完成这一章内容」—— 「月底」被当成了科目。
     #   时间范围词和日期数字都必须剥干净，剥空了退回「实验报告」。
     for _g, _want in (("月底要交实验报告", "实验报告"),
                       ("12月31号之前交论文", "论文"),
                       ("下周一交实验报告", "实验报告"),
                       ("这学期末交课程设计", "课程设计")):
-        check(f"★ 报告类目标的科目不带时间词（{_g} → {_want}）",
+        check(f"报告类目标的科目不带时间词（{_g} → {_want}）",
               planner_router._goal_subject(_g, []) == _want,
               repr(planner_router._goal_subject(_g, [])))
     _ep10 = "**2026-11-20（周五）**\n- 08:00-10:00：撰写论文第一版\n"
-    check("★ 写论文的目标不会给任务行补一个「要写一篇三千字」",
+    check("写论文的目标不会给任务行补一个「要写一篇三千字」",
           planner_router._echo_subjects(_ep10, "这周要写一篇三千字论文", [], BASE) == _ep10)
 
-    check("★ 句尾光杆动词被剪掉（完成内容 / 检查和 / 完成的修改）",
+    check("句尾光杆动词被剪掉（完成内容 / 检查和 / 完成的修改）",
           _tidy_line_tails("- 动手做线代作业，完成内容") == "- 动手做线代作业。"
           and _tidy_line_tails("- 修改线代作业，检查和") == "- 修改线代作业。"
           and _tidy_line_tails("- 继续修改线代作业，完成的修改") == "- 继续修改线代作业。")
-    check("★ 删掉编造的章节号后剩的「完成至的内容」也剪掉",
+    check("删掉编造的章节号后剩的「完成至的内容」也剪掉",
           _tidy_line_tails("- 08:00-10:00：复习英语，完成至的内容") == "- 08:00-10:00：复习英语。")
-    check("★ 真任务尾巴不动（背单词 / 整体复习）",
+    check("真任务尾巴不动（背单词 / 整体复习）",
           _tidy_line_tails("- 复习英语，背单词") == "- 复习英语，背单词"
           and _tidy_line_tails("- 检查线代作业，整体复习") == "- 检查线代作业，整体复习")
 
     from services.study_agent import _drop_phase_echo
-    check("★ 光杆阶段名不重复写两遍（基础题，只做基础题 → 只做基础题）",
+    check("光杆阶段名不重复写两遍（基础题，只做基础题 → 只做基础题）",
           _drop_phase_echo("英语复习，基础题，只做基础题，把前一天补上")
           == "英语复习，只做基础题，把前一天补上")
-    check("★ 带动作的阶段名保留（综合题练习 / 做综合题）",
+    check("带动作的阶段名保留（综合题练习 / 做综合题）",
           _drop_phase_echo("学习操作系统，综合题练习") == "学习操作系统，综合题练习"
           and _drop_phase_echo("英语复习，综合题，做跨章节的大题")
           == "英语复习，综合题，做跨章节的大题")
-    check("★ 「基础题练习，只做基础题」也去重（练习后缀也认）",
+    check("「基础题练习，只做基础题」也去重（练习后缀也认）",
           _drop_phase_echo("基础题练习，只做基础题，补上前一天的部分")
           == "只做基础题，补上前一天的部分")
 
@@ -1578,57 +1611,57 @@ def main() -> int:
         "- 08:00-10:05：学习高等数学，学习体育（羽毛球）。\n"
         "- 18:00-20:00：体育（羽毛球），限时自测\n"
         "- 已有安排：08:10-08:55 体育（羽毛球）\n")
-    check("★ 「学习体育（羽毛球）」这类段被剪掉，课表事实不动",
+    check("「学习体育（羽毛球）」这类段被剪掉，课表事实不动",
           "学习高等数学。" in _np and "限时自测" not in _np
           and "已有安排：08:10-08:55 体育（羽毛球）" in _np,
           _np.replace("\n", " | ")[:150])
-    check("★ 科目在前的「体育（羽毛球）复习」整行删（是词序变了，不是没认出来）",
+    check("科目在前的「体育（羽毛球）复习」整行删（是词序变了，不是没认出来）",
           _drop_non_study_parts(
               "- 10:00-11:00：体育（羽毛球）复习，重点复习动作要领") == ""
           and _drop_non_study_parts("- 08:00-10:00：体育复习") == "")
-    check("★ 「体育（羽毛球）- 基础题练习」只剪科目，不留「- 基础题」",
+    check("「体育（羽毛球）- 基础题练习」只剪科目，不留「- 基础题」",
           _drop_non_study_parts(
               "- 08:55-09:55：体育（羽毛球）- 基础题练习，补前一天标出的部分")
           == "- 08:55-09:55：基础题练习，补前一天标出的部分")
     from services.study_agent import _strip_vague_parens
-    check("★ 「（这一章内容）」这种空括号删掉，真任务（这一章的习题）不动",
+    check("「（这一章内容）」这种空括号删掉，真任务（这一章的习题）不动",
           _strip_vague_parens("- 08:55-10:55：写高数作业（这一章内容）")
           == "- 08:55-10:55：写高数作业"
           and _strip_vague_parens("- 08:55-10:55：写高数作业（这一章的习题）")
           == "- 08:55-10:55：写高数作业（这一章的习题）")
     from services.study_agent import _drop_sport_skill
-    check("★ 「整理羽毛球技巧」串进来的体育内容剪掉，真运动目标不动",
+    check("「整理羽毛球技巧」串进来的体育内容剪掉，真运动目标不动",
           _drop_sport_skill("- 08:55-09:55：操作系统，课后复习，整理羽毛球技巧")
           == "- 08:55-09:55：操作系统，课后复习"
           and _drop_sport_skill("- 08:00-09:00：打羽毛球") == "- 08:00-09:00：打羽毛球")
-    check("★ 「体育（羽毛球）课后，基础题练习」剪完不留一个「课后，」",
+    check("「体育（羽毛球）课后，基础题练习」剪完不留一个「课后，」",
           _drop_non_study_parts("- 09:00-10:00：体育（羽毛球）课后，基础题练习")
           == "- 09:00-10:00：基础题练习")
     from services.study_agent import _strip_slot_label
-    check("★ 「上午自由时段：」这种时段名删掉，时间范围已经写了",
+    check("「上午自由时段：」这种时段名删掉，时间范围已经写了",
           _strip_slot_label("- 08:55-10:55 上午自由时段：限时自测，做一套模拟题")
           == "- 08:55-10:55 限时自测，做一套模拟题"
           and _strip_slot_label("- 18:00-20:00：自由时段") == ""
           and _strip_slot_label("- 08:00-10:00：上午复习高数")
           == "- 08:00-10:00：上午复习高数")
-    check("★ 「体育（羽毛球）后，基础题复习」只留后半句（那是时间标记，不是任务）",
+    check("「体育（羽毛球）后，基础题复习」只留后半句（那是时间标记，不是任务）",
           _drop_non_study_parts(
               "- 08:55-10:25：体育（羽毛球）后，基础题复习")
           == "- 08:55-10:25：基础题复习",
           _drop_non_study_parts("- 08:55-10:25：体育（羽毛球）后，基础题复习"))
 
-    check("★ 目标里的第二件事也不丢（数据结构 + 六级）",
+    check("目标里的第二件事也不丢（数据结构 + 六级）",
           planner_router._goal_subjects(
               "期末数据结构冲90分，顺便把六级过了", []) == ["数据结构", "英语"],
           str(planner_router._goal_subjects(
               "期末数据结构冲90分，顺便把六级过了", [])))
-    check("★ 「六级」写成「英语」、「单词 / 背单词」算同一门",
+    check("「六级」写成「英语」、「单词 / 背单词」算同一门",
           planner_router._goal_subjects("每天背50个单词", []) == ["背单词"]
           and planner_router._goal_subjects("这周想把线代作业写完", []) == ["线性代数"],
           str(planner_router._goal_subjects("每天背50个单词", [])))
     _multi = planner_router._local_plan(
         [], "期末数据结构冲90分，顺便把六级过了", 6, start=BASE)
-    check("★ 兜底计划按天轮换科目（不再十四天全是数据结构）",
+    check("兜底计划按天轮换科目（不再十四天全是数据结构）",
           "数据结构：" in _multi and "英语：" in _multi,
           _multi.replace("\n", " | ")[:140])
 
@@ -1640,16 +1673,16 @@ def main() -> int:
                    [], days=3, start=BASE, goal="帮我排这周的学习计划")
     _dl = _review("2026-11-17（周二）：\n- 08:00-10:00：完成高数作业",
                   [], days=3, start=BASE, goal="明天要交高数作业")
-    check("★ 要 3 天只交明天一天 → 打回重排（今晚不能一个字没有）",
+    check("要 3 天只交明天一天 → 打回重排（今晚不能一个字没有）",
           _one[1] and any("只排了 1 天" in x for x in _one[0]), str(_one[0])[:90])
-    check("★ 从今天开始排的两天不误伤", not _two[1], str(_two[0])[:90])
-    check("★ 截止型目标只排截止日不算漏排（不白等一轮重排）", not _dl[1])
+    check("从今天开始排的两天不误伤", not _two[1], str(_two[0])[:90])
+    check("截止型目标只排截止日不算漏排（不白等一轮重排）", not _dl[1])
 
     _ps = planner_router._plan_start_of("明天要交高数作业，还没写")
-    check("★ 截止日不是排计划起点：明天要交 → 从今天排", _ps == _D.today(), str(_ps))
+    check("截止日不是排计划起点：明天要交 → 从今天排", _ps == _D.today(), str(_ps))
 
     from services.study_agent import _strip_rest_minutes
-    check("★ 休息行不和时间段打架（10:00-10:30：休息10分钟 → 休息）",
+    check("休息行不和时间段打架（10:00-10:30：休息10分钟 → 休息）",
           _strip_rest_minutes("- 10:00-10:30：休息10分钟") == "- 10:00-10:30：休息"
           and _strip_rest_minutes("- 22:00-22:10：洗漱") == "- 22:00-22:10：洗漱")
 
@@ -1663,36 +1696,36 @@ def main() -> int:
     _capped = enforce_daily_cap(_cap_plan, 0.5)
     _loose = [ln for ln in _capped.split("\n")
               if ln.strip() and not re.search(r"\d{1,2}:\d{2}", ln)]
-    check("★ 压每日上限时不把任务剪成半句（「写清错在哪一步」不单独成行）",
+    check("压每日上限时不把任务剪成半句（「写清错在哪一步」不单独成行）",
           all(ln.strip().endswith("：") for ln in _loose), _capped.replace("\n", " | "))
-    check("★ 预算只有半小时时保留那 30 分钟，不砍成白纸",
+    check("预算只有半小时时保留那 30 分钟，不砍成白纸",
           "20:00-20:30" in _capped and "写清错在哪一步" not in _capped)
 
-    # 实测：出口天花板对 ≤1 小时不能加半小时余量。
+    # 现象：出口天花板对 ≤1 小时不能加半小时余量。
     #   「每天复习高数一小时」若按 1.5 小时封顶，模型会交回 90 分钟（20:15-21:45）。
     from routers.planner import _daily_cap_hours
-    check("★ 每天半小时不加余量（否则半小时变一小时）",
+    check("每天半小时不加余量（否则半小时变一小时）",
           _daily_cap_hours(0.5) == 0.5, str(_daily_cap_hours(0.5)))
-    check("★ 每天一小时也不加余量（否则一小时变 90 分钟）",
+    check("每天一小时也不加余量（否则一小时变 90 分钟）",
           _daily_cap_hours(1.0) == 1.0, str(_daily_cap_hours(1.0)))
-    check("★ 每天两小时仍给半小时余量（容忍对齐课间）",
+    check("每天两小时仍给半小时余量（容忍对齐课间）",
           _daily_cap_hours(2.0) == 2.5, str(_daily_cap_hours(2.0)))
     _one_hour = enforce_daily_cap("2026-11-19（周四）：\n"
                                   "- 20:15-21:45：复习高数，搭框架\n", 1.0)
-    check("★ 一小时目标把 90 分钟的段压到 60 分钟",
+    check("一小时目标把 90 分钟的段压到 60 分钟",
           "20:15-21:15" in _one_hour and "21:45" not in _one_hour, _one_hour)
 
     from services.plan_review import drop_empty_days
     _empty = "2026-11-19（周四）：\n2026-11-20（周五）：\n- 08:00-10:00：复习高数"
-    check("★ 只有日期标题的空天，标题也删掉",
+    check("只有日期标题的空天，标题也删掉",
           drop_empty_days(_empty, BASE) == "2026-11-20（周五）：\n- 08:00-10:00：复习高数",
           drop_empty_days(_empty, BASE).replace("\n", " | "))
-    check("★ 日期行自带任务的不算空天",
+    check("日期行自带任务的不算空天",
           drop_empty_days("2026-11-19（周四）：08:00-10:00 复习高数", BASE)
           == "2026-11-19（周四）：08:00-10:00 复习高数")
-    # 实测：模型把日期写成「**（周五）：**」
+    # 现象：模型把日期写成「**（周五）：**」
     #   冒号后是「**」—— 非空，于是空标题留了下来（用户看到一天什么都没有）。
-    check("★ 冒号后只剩 Markdown 记号也算空天",
+    check("冒号后只剩 Markdown 记号也算空天",
           drop_empty_days("**2026-11-19（周四）：**\n**2026-11-20（周五）：**\n"
                           "- 08:00-10:00：复习高数", BASE)
           == "**2026-11-20（周五）：**\n- 08:00-10:00：复习高数",
@@ -1701,35 +1734,35 @@ def main() -> int:
 
     _dw_cn = parse_daily_window("每天晚上九点到十点背单词")
     _dw_pm = parse_daily_window("每天下午两点半到四点半做数学")
-    check("★ 用户写死的钟点优先（晚上九点到十点 → 21:00-22:00）",
+    check("用户写死的钟点优先（晚上九点到十点 → 21:00-22:00）",
           bool(_dw_cn) and _dw_cn["from"] == "21:00" and _dw_cn["to"] == "22:00",
           str(_dw_cn))
-    check("★ 下午两点半 → 14:30（中文数字 + 半）",
+    check("下午两点半 → 14:30（中文数字 + 半）",
           bool(_dw_pm) and _dw_pm["from"] == "14:30" and _dw_pm["to"] == "16:30",
           str(_dw_pm))
 
-    check("★ 目标原句被抄成任务前缀时剪掉（要写一篇三千字，继续撰写论文）",
+    check("目标原句被抄成任务前缀时剪掉（要写一篇三千字，继续撰写论文）",
           _strip_goal_echo("- 08:00-10:00：要写一篇三千字，继续撰写论文。",
                            "这周要写一篇三千字论文")
           == "- 08:00-10:00：继续撰写论文。")
-    check("★ 含科目的话不剪（复习英语不能被当成目标回声）",
+    check("含科目的话不剪（复习英语不能被当成目标回声）",
           _strip_goal_echo("- 08:00-10:00：复习英语，做阅读", "这周复习英语")
           == "- 08:00-10:00：复习英语，做阅读")
 
-    check("★ 「帮我调整作息，早睡早起」判成排计划，不再回没看懂",
+    check("「帮我调整作息，早睡早起」判成排计划，不再回没看懂",
           is_habit_goal("帮我调整作息，早睡早起")
           and intent_of("帮我调整作息，早睡早起") == "plan")
-    check("★ 「怎么调整作息」也给具体作息表，不再回没看懂",
+    check("「怎么调整作息」也给具体作息表，不再回没看懂",
           intent_of("怎么调整作息") == "plan" and is_habit_goal("怎么调整作息"))
-    check("★ 「上午几点上课」不是作息目标（问的是全校作息）",
+    check("「上午几点上课」不是作息目标（问的是全校作息）",
           not is_habit_goal("上午几点上课"))
 
     _hp = planner_router._habit_plan("帮我调整作息，早睡早起", 7, BASE)
-    check("★ 作息表每天固定起床点，入睡时间逐段提前",
+    check("作息表每天固定起床点，入睡时间逐段提前",
           _hp.count("06:50 起床") == 7 and "23:30 上床" in _hp and "23:00 上床" in _hp,
           "%d 行" % len(_hp.split("\n")))
-    check("★ 作息表不排学习内容", "复习" not in _hp and "高数" not in _hp)
-    check("★ 目标里写了钟点就按用户的来",
+    check("作息表不排学习内容", "复习" not in _hp and "高数" not in _hp)
+    check("目标里写了钟点就按用户的来",
           planner_router._habit_targets("想 22:30 前睡，7 点起") == (22 * 60 + 30, 7 * 60))
 
     # ⑧ 课表事实行 / 章节残留 / 每日时长 / 运动表
@@ -1737,67 +1770,67 @@ def main() -> int:
                  "- 已有安排：14:00-14:45 操作系统\n"
                  "- 20:00-22:00：复习高数\n")
     _cf = enforce_daily_cap(_cap_fact, 0.5)
-    check("★ 压每日上限不裁「已有安排」课表行（45 分钟的课不能被剪成 30 分钟）",
+    check("压每日上限不裁「已有安排」课表行（45 分钟的课不能被剪成 30 分钟）",
           "已有安排：14:00-14:45 操作系统" in _cf and "20:00-20:30" in _cf,
           _cf.replace("\n", " | "))
 
     from services.study_agent import (strip_fake_progress, parse_daily_hours,
                                       is_sport_goal, _strip_class_marker,
                                       _fix_weekday, _norm_time_display)
-    check("★ 「高等数学课后，」这种时间标记剪掉，只留任务",
+    check("「高等数学课后，」这种时间标记剪掉，只留任务",
           _strip_class_marker("- 09:00-10:00：高等数学课后，复习操作系统错题")
           == "- 09:00-10:00：复习操作系统错题"
           and _strip_class_marker("- 课后作业，写完第 3 章")
           == "- 课后作业，写完第 3 章")
-    check("★ 全角时间的「课后」也认（08：55-10：55：课后，…）",
+    check("全角时间的「课后」也认（08：55-10：55：课后，…）",
           _strip_class_marker("- 08：55-10：55：课后，重点练习这一章基础题")
           == "- 08：55-10：55：重点练习这一章基础题")
-    check("★ 日期行星期几按真实日期重算（11-20 是周五，不是周日）",
+    check("日期行星期几按真实日期重算（11-20 是周五，不是周日）",
           _fix_weekday("2026年11月20日（周日）：") == "2026年11月20日（周五）："
           and _fix_weekday("2026-11-22（周二）：") == "2026-11-22（周日）："
           and _fix_weekday("2026-11-20（周五）：") == "2026-11-20（周五）：")
-    check("★ 全角时间归一成半角（前端时间列只认半角）",
+    check("全角时间归一成半角（前端时间列只认半角）",
           _norm_time_display("- 08：55－10：55：复习高数")
           == "- 08:55-10:55：复习高数"
           and _norm_time_display("- 第 3 天：08:00 起") == "- 第 3 天：08:00 起")
     _sf1 = strip_fake_progress("- 继续写论文，完成第 1 章节。", "这周要写一篇三千字论文")
     _sf2 = strip_fake_progress("- 修改论文，重点关注引言和第 2 章节。", "这周要写一篇三千字论文")
-    check("★ 「第 1 章节」不留「完成节」：换成「这一章」，编号删掉",
+    check("「第 1 章节」不留「完成节」：换成「这一章」，编号删掉",
           _sf1.endswith("完成这一章。") and "第" not in _sf1, _sf1)
-    check("★ 删完章节号不留悬空的「和」", _sf2.endswith("引言。") and "和" not in _sf2, _sf2)
+    check("删完章节号不留悬空的「和」", _sf2.endswith("引言。") and "和" not in _sf2, _sf2)
 
     # 章节号换成「这一章」之后，「重点复习这一章内容」是一句空话：
     #   只说复习这一章、没给做法。换成能照着做的动作。
     _sf3 = strip_fake_progress("- 14:45-15:45：操作系统复习，重点复习这一章内容",
                                "帮我排个复习计划")
-    check("★ 章节空话换成动作（不留「重点复习这一章内容」）",
+    check("章节空话换成动作（不留「重点复习这一章内容」）",
           "把这一章的内容过一遍" in _sf3 and "这一章内容" not in _sf3, _sf3)
     _sf4 = strip_fake_progress("- 14:45-15:45：重点复习这一章内容", "帮我排个复习计划")
-    check("★ 整行只剩这一句也要换成动作，不能留一个光时段",
+    check("整行只剩这一句也要换成动作，不能留一个光时段",
           "把这一章的内容过一遍" in _sf4 and _sf4.rstrip().endswith("标出没懂的"),
           _sf4)
 
-    check("★ 「每天运动一小时」「每天跑四十分钟」都算每日时长",
+    check("「每天运动一小时」「每天跑四十分钟」都算每日时长",
           parse_daily_hours("每天运动一小时") == 1
           and parse_daily_hours("每天跑四十分钟") == 0.67,
           "%s / %s" % (parse_daily_hours("每天运动一小时"),
                        parse_daily_hours("每天跑四十分钟")))
 
-    check("★ 运动目标认得出，问方法的不抢",
+    check("运动目标认得出，问方法的不抢",
           is_sport_goal("我想每天跑步半小时") and is_sport_goal("每天运动一小时")
           and not is_sport_goal("怎么跑步不伤膝盖")
           and not is_sport_goal("想减肥，顺便复习高数"))
 
     _sp = planner_router._sport_plan("我想每天跑步半小时", 3, BASE, [])
-    check("★ 运动表每天一段，且不排学习内容（不出现「综合题」「错题」）",
+    check("运动表每天一段，且不排学习内容（不出现「综合题」「错题」）",
           _sp.count("20:00-20:30") == 3 and "综合题" not in _sp and "错题" not in _sp,
           _sp.replace("\n", " | ")[:140])
-    check("★ 说了「早上跑步四十分钟」就排 07:00-07:40",
+    check("说了「早上跑步四十分钟」就排 07:00-07:40",
           "07:00-07:40" in planner_router._sport_plan("每天早上跑步四十分钟", 1, BASE, []))
-    check("★ 背单词兜底动作 7 天内不重复（至少 7 条）",
+    check("背单词兜底动作 7 天内不重复（至少 7 条）",
           len(planner_router._FALLBACK_WORDS) >= 7,
           str(len(planner_router._FALLBACK_WORDS)))
-    check("★ 背单词目标排成应试卷（科目对、动作不对）也认得出",
+    check("背单词目标排成应试卷（科目对、动作不对）也认得出",
           planner_router._words_plan_off(
               "- 21:00-22:00：背单词，搭框架，标出不会的部分\n"
               "- 21:00-22:00：背单词，基础题，补上不会的部分\n"

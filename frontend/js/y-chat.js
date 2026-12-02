@@ -41,6 +41,7 @@
   const tipText = document.getElementById("y-voice-text");
   const badge = document.getElementById("y-badge");
   const minBtn = document.getElementById("y-min");
+  const stopSpeakBtn = document.getElementById("y-stop-speak");
   if (!fab || !panel || !body || !form) return;   // 别的页面引到这份脚本不该报错
 
   const HELLO_KEY = "yFabHelloSeen";
@@ -263,6 +264,16 @@
       .replace(/\b119\b/g, "幺幺九");
   }
 
+  /* 「08:10」念成「8 点 10 分」，不按字面念「零八，一零」。
+     课表、截止时间、路线耗时里到处是这个格式；冒号换成逗号之后引擎会一个数字
+     一个数字地蹦，听的人得在脑子里再拼一次。 */
+  function clockWords(h, m) {
+    const hh = Number(h);
+    const mm = Number(m);
+    if (!(mm > 0)) return hh + " 点";
+    return hh + " 点 " + (mm < 10 ? "零" + mm : mm) + " 分";
+  }
+
   /* 把回答洗成「能念顺」的句子。
      直接念原文会念出「·」「——」「℃」这些符号，或者把「（校内路线）」
      这种备注也念进去，听感很机械。这里逐类换成人话：
@@ -276,6 +287,25 @@
       .replace(/^#{1,6}\s*/gm, "")
       .replace(/\*\*|__|`/g, "")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
+      /* 时间段先处理：09:55–10:40 两头的冒号都要变成「点 / 分」，
+         而且必须在下面「冒号换逗号」之前 —— 否则就成了「零九，五五」。 */
+      .replace(/(\d{1,2}):(\d{2})\s*[–—\-~～至到]\s*(\d{1,2}):(\d{2})/g,
+        function (m, h1, m1, h2, m2) {
+          return clockWords(h1, m1) + " 到 " + clockWords(h2, m2);
+        })
+      .replace(/(\d{1,2}):(\d{2})/g, function (m, h, mi) {
+        return clockWords(h, mi);
+      })
+      /* 日期同理：回答里写的是「12-03 截止」，按字面念是「十二杠零三」。
+         先认完整日期，再认 MM-DD（本项目两处都补零，所以卡两位）。 */
+      .replace(/(\d{4})-(\d{1,2})-(\d{1,2})/g, function (m, y, mo, d) {
+        return Number(y) + " 年 " + Number(mo) + " 月 " + Number(d) + " 日";
+      })
+      .replace(/(\d{2})-(\d{2})/g, function (m, mo, d) {
+        return Number(mo) + " 月 " + Number(d) + " 日";
+      })
+      /* 「信息楼-402」中间那道杠，引擎会念成「杠」。断成两截更像人说话。 */
+      .replace(/([\u4e00-\u9fa5])-(?=\d)/g, "$1 ")
       /* 「」不是删掉，是换成停顿：直接删会念成「说从图书馆到东区餐厅我把路线…」，
          一长串没有呼吸。换成逗号后「说，从图书馆到东区餐厅，我把路线…」才像人话。
          连着的逗号下面会合并。 */
@@ -492,16 +522,28 @@
   function speakServer(text, token, chain) {
     const pieces = planPieces(text);
     let i = 0;
-    /* 预取的那一句随时可能被作废（换一条朗读、点停止、关面板都会 abort）。
-       拒绝要就地吃掉：否则浏览器把它记成「未处理的 Promise 拒绝」，
-       控制台上看着像页面崩了一次，而这其实是正常打断。 */
+    /* 正在播（或正要播）的那一片的下标。半路降级要**从这里**接着念，
+       不是回到开头 —— 前半段人已经听过了。 */
+    let playIdx = 0;
+    /* 同一次朗读只降级一次（play() 被拒与 onerror 会先后报到） */
+    let fellBack = false;
+    /* 预取：音频拿回来的同时就把 <audio> 建好、src 设上、preload 打开。
+       等上一句播完再 new Audio() 的话，建元素 + 解码要几十毫秒，
+       句与句之间会有一个能听出来的空档。拒绝要就地吃掉：否则浏览器把它记成
+       「未处理的 Promise 拒绝」，控制台上看着像页面崩了一次，而这其实是正常打断。 */
     function prefetch(piece) {
-      const pr = fetchSpeak(piece);
+      const pr = fetchSpeak(piece).then(function (url) {
+        const a = new Audio();
+        a.preload = "auto";
+        // 变速不变调：语速只影响节奏，别把人声变成快进磁带
+        if ("preservesPitch" in a) a.preservesPitch = true;
+        a.playbackRate = voiceRate > 1 ? voiceRate : 1;   // 「慢」由服务端做
+        a.src = url;
+        return { a: a, url: url };
+      });
       pr.catch(function () {});
       return pr;
     }
-    /* 先取第一句，之后每播一句就把下一句取回来 —— 句间那次往返
-       （本机 0.2 秒、线上近 1 秒）变成一个几乎听不出来的停顿。 */
     let pending = pieces.length ? prefetch(pieces[0]) : null;
 
     function drop(url) {
@@ -510,36 +552,44 @@
 
     function fallback() {
       if (token !== speakToken) return;
+      /* play() 被拒和 onerror 可能先后都报到，同一个失败只降级一次 ——
+         否则同一条回答会用本机音色念两遍。 */
+      if (fellBack) return;
+      fellBack = true;
       /* 这一句先用本机音色念出来，别让人干等；后端还试不试由失败次数决定 */
       noteServerVoiceFail();
       releaseAudio();
-      speakLocal(text, token, chain);
+      /* 预取到一半的下一片一起作废：降级之后不会再走 next()，
+         它拿到的那块 blob 既没人播、也没人回收。 */
+      if (pending) pending.then(function (o) { drop(o.url); }).catch(function () {});
+      pending = null;
+      const rest = pieces.slice(playIdx).join("");
+      if (!rest) { finishSpeak(token, chain); return; }
+      speakLocal(rest, token, chain);
     }
 
     function next() {
       if (token !== speakToken) {
         // 已经换了新的朗读：把预取到一半的那句作废，别占着 blob
-        if (pending) pending.then(drop).catch(function () {});
+        if (pending) pending.then(function (o) { drop(o.url); }).catch(function () {});
         return;
       }
       if (!pending) { finishSpeak(token, chain); return; }
       const cur = pending;
-      i++;
+      playIdx = i;
+      i += 1;
       pending = (i < pieces.length) ? prefetch(pieces[i]) : null;
-      cur.then(function (url) {
-        if (token !== speakToken) { drop(url); return; }
-        const a = new Audio(url);
+      cur.then(function (o) {
+        if (token !== speakToken) { drop(o.url); return; }
+        const a = o.a;
         audioEl = a;
-        // 变速不变调：语速只影响节奏，别把人声变成快进磁带
-        if ("preservesPitch" in a) a.preservesPitch = true;
-        a.playbackRate = voiceRate > 1 ? voiceRate : 1;   // 「慢」由服务端做
         a.onended = function () {
-          drop(url);
+          drop(o.url);
           if (audioEl === a) audioEl = null;
           next();
         };
         a.onerror = function () {
-          drop(url);
+          drop(o.url);
           if (audioEl === a) audioEl = null;
           fallback();
         };
@@ -958,7 +1008,7 @@
      解析、校验、执行全在前端本地跑完，能执行的只有这几个入口 ——
        startNav() / clearRoute() / locateMe() / toggleType() / map.setZoomAndCenter()
        / 读写起点终点两个输入框。
-     任何一步对不上就老实说「没听懂 / 没这个点」，绝不替用户猜一个目的地。
+     任何一步对不上就直说「没听懂 / 没这个点」，绝不替用户猜一个目的地。
 
      边界（用户明确要求「只能操作地图、只读地图页信息」）：
        不写任何用户数据、不调任何写接口、不改 localStorage、不碰课表与情绪。
@@ -1039,7 +1089,17 @@
   const PLACE_HINT = /楼|馆|厅|场|舍|公寓|区|门|中心|学院|系|教室|餐厅|食堂|超市|驿站|停车场|操场/;
 
   function spots() {
-    return (typeof POIS !== "undefined" && Array.isArray(POIS)) ? POIS : [];
+    if (typeof POIS !== "undefined" && Array.isArray(POIS)) return POIS;
+    /* 非地图页没有 nav.js，也就没有 POIS —— 但 campus.js 一直在。
+       只认 POIS 时，首页问「今天吃什么」会拿到空列表，一路掉到「没听懂」。
+       这里按同一套过滤口径从 CAMPUS_PLACES 推一份，与地图页看到的点位一致。 */
+    if (typeof CAMPUS_PLACES !== "undefined" && Array.isArray(CAMPUS_PLACES)) {
+      const types = (typeof PLACE_TYPES !== "undefined" && PLACE_TYPES) || {};
+      return CAMPUS_PLACES.filter(function (p) {
+        return !((types[p.type] || {}).off);
+      });
+    }
+    return [];
   }
 
   /* findPlace 查的是 CAMPUS_PLACES（44 个），地图上画的却只有 POIS（24 个）：
@@ -1342,7 +1402,11 @@
       const meters = m ? Number(m[1]) : 0;
       const mins = m ? Number(m[2]) : 0;
       /* 起点是「我点的位置」时要说出来：说「从现在的位置」会让人以为是 GPS
-         （点上一次之后它跟 GPS 是两回事，说清哪个起点才不会被骂"算错了"）。 */
+         （点上一次之后它跟 GPS 是两回事，说清哪个起点才不会被骂"算错了"）。
+         人在校外时卡片上会有一行 route-note：路线其实从最近的校门/点位起算，
+         照说「从现在的位置」就是把估的起点说成脚下 —— 要按那行改口。 */
+      const noteEl = stepsEl.querySelector(".route-note");
+      const noteName = noteEl ? (noteEl.getAttribute("data-name") || "") : "";
       const od = inherited
         ? "接着从「" + inherited + "」出发，到「" + toName + "」"
         : from
@@ -1350,7 +1414,9 @@
           : (_mf
             ? "从你点的位置" + (_mf.name ? "（" + _mf.name + "附近）" : "")
               + "到「" + toName + "」"
-            : "从现在的位置到「" + toName + "」");
+            : noteName
+              ? "从「" + noteName + "」附近（起点是估的）到「" + toName + "」"
+              : "从现在的位置到「" + toName + "」");
       const dist = m
         ? "，" + meters + " 米，走 " + mins + " 分钟"
         : "，" + text.replace(/[（(]校内路线[)）]/g, "").trim();
@@ -1364,7 +1430,7 @@
          起点填了具体楼时路线已经算好，却会因没定位权限弹一条 error toast。
          按 toast 判会把一条画好的路线说成「没走通」。
        没画出来时，摘要、起点、终点**一起**还原：只还原摘要会出现
-         「图上还是去餐厅的线，输入框却写着游泳馆」，现场一看就是错的。
+         「图上还是去餐厅的线，输入框却写着游泳馆」，一眼就能看出不对。
 */
     stepsEl.innerHTML = before;
     oEl.value = beforeFrom;
@@ -1459,7 +1525,7 @@
 
   /* 拿一个「够用」的当前位置：先吃浏览器缓存（快、几乎必成），
      拿不到再让 nav.js 连采几帧（准，但页面刚起时经常空手）。
-     两个地方都要用：只写一份，免得「我在哪」修好了、「最近的食堂」还犯同样的错。
+     两个地方都要用：只写一份，避免只改一处、另一处仍出错。
 */
   /* 最近一次拿到的坐标。定位偶尔会抽风 —— 尤其是路线那边还挂着 watchPosition
      的时候，再开一个 getCurrentPosition 可能几秒都回不来。60 秒内拿不到新的
@@ -2323,6 +2389,11 @@
           ? "起点换个校内点位就行 —— 终点「" + b.spot.name + "」我认识。" : "");
       }
       if (b.kind === "none") {
+        /* 「去上课来得及吗」会被切成「去 + 上课」，resolveSpot 认不出「上课」。
+           先让课表问答接一次：它只认时间类问法（来得及 / 还有几节 / 几点上课），
+           真问「去教学楼怎么走」仍会落回下面的转介与未知地点。 */
+        const tt = await coursesAnswer(q);
+        if (tt) return tt;
         // 先看是不是在问办事流程 / 课表 —— 那类问题该指向别的页面，不是「没有这个点」
         const off = offTopicAnswer(q);
         if (off) return off;
@@ -2341,7 +2412,7 @@
         return "「" + a.word + "」有好几处：" + spotNames(a.list) + "。你要从哪一处出发？";
       }
       /* 「从图书馆到最近的食堂」：起点已知，直接按直线距离挑最近的，
-         别反问「你要去哪一处」—— 人家已经说了「最近的」。 */
+         别反问「你要去哪一处」—— 用户已经说了「最近的」。 */
       if (b.kind === "many" && wantNearest && (a.kind === "one" || a.kind === "here")) {
         /* 起点是「这」时也要按定位挑最近 —— 只认具体点位时
            「从这到最近的食堂」会被反问「你要去哪一处」，等于没听懂「最近的」。
@@ -2448,6 +2519,8 @@
         }
         if (b.kind === "here") return "你就在这儿。想去哪儿，说个点位名？";
         if (b.kind === "none") {
+          const tt = await coursesAnswer(q);
+          if (tt) return tt;
           const food = await foodAnswer(q);
           if (food) return food;
           const off = offTopicAnswer(q);
@@ -2564,14 +2637,26 @@
     /* 开放/营业时间这类，地图页没有这份数据（食堂时间也不采集），
        不编一个数字，指到有手册的地方去。 */
     { re: /几点(开门|关门|闭馆|打烊)|(开门|关门|开放|营业|闭馆)时间/,
-      topic: "开放和营业时间", page: "学业规划（手册问答）" }
+      topic: "开放和营业时间", page: "学业规划（手册问答）" },
+    /* 校历、宿舍作息这些在手册里有原文（47 篇里带校历与作息），
+       小Y 手里没有这份数据，落兜底会变成「我没听明白」——
+       那是把问题听错的意思，比指错路更糟。 */
+    { re: /放假|开学|校历|报到|寒假|暑假|考试周|门禁|熄灯|热水|快递|驿站/,
+      topic: "校历、作息和校园服务", page: "学业规划（手册问答）" }
   ];
 
   function offTopicAnswer(q) {
     for (let i = 0; i < OFF_TOPIC.length; i++) {
       if (OFF_TOPIC[i].re.test(q)) {
+        /* 光说「去学业规划看更准」，人还得自己找入口。给一颗胶囊，
+           点一下就走 —— 长的排计划请求正是这么被送过去的。 */
+        const pageName = OFF_TOPIC[i].page.split("（")[0];
+        const go = GO_PAGES.filter(function (g) { return g.name === pageName; })[0];
+        setOptions([go
+          ? { label: "去" + pageName, href: go.href }
+          : { label: "去" + pageName, say: "去" + pageName }]);
         return "这个我在这儿答不了 —— " + OFF_TOPIC[i].topic
-          + "这类，去「" + OFF_TOPIC[i].page + "」看更准。";
+          + "这类，去「" + pageName + "」看更准。";
       }
     }
     return null;
@@ -2579,7 +2664,30 @@
 
   function rawWeather() {
     const el = document.getElementById("weather-text");
-    return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+    let t = el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+    /* 只有地图页有 #weather-text；首页（以及任何挂「今天」卡的页）天气在
+       `.today-wx` 这个 chip 上。小Y 每页都在，只认地图页那个 id 时，
+       在首页问天气永远答「没取到」——而屏幕右上角正显示着「多云 17℃」。 */
+    if (!t || /正在获取|正在取|暂时拿不到/.test(t)) {
+      const chip = document.querySelector(".today-wx");
+      const s = chip ? chip.textContent.replace(/\s+/g, " ").trim() : "";
+      if (s) t = s;
+    }
+    /* 页面还没画出来（刚打开就问）时读 weather.js 的 5 分钟缓存：
+       只读、不发请求，取不到就算了，由上层说「没取到」。 */
+    if (!t || /正在获取|正在取|暂时拿不到/.test(t)) {
+      if (typeof wxCacheGet === "function") {
+        const code = (typeof CONFIG !== "undefined" && CONFIG.CITY_ADCODE) || "350100";
+        let hit = null;
+        try { hit = wxCacheGet(code); } catch (e) { hit = null; }
+        const lv = hit && hit.live;
+        if (lv && (lv.temperature || lv.weather)) {
+          t = [lv.city || "", lv.weather || "",
+            lv.temperature ? lv.temperature + "℃" : ""].filter(Boolean).join(" ");
+        }
+      }
+    }
+    return t;
   }
 
   /* 天气直接读页面上那张卡（同一个数据源，不重复请求）。
@@ -2682,15 +2790,108 @@
     return spots().filter(p => p.type === "food");
   }
 
+  /* 食堂页上「当前真有的东西」：进了某个食堂就是档口，没进就是食堂列表。
+     从 DOM 读而不是调接口 —— 小Y 与页面看的是同一份数据，不会出现
+     「页面说 7 家、我报 5 家」这种对不上的情况。 */
+  function canteenItems() {
+    const stalls = Array.prototype.slice.call(document.querySelectorAll(".stall"))
+      .map(function (el) {
+        const n = el.querySelector(".stall-name");
+        const m = el.querySelector(".stall-meta");
+        return {
+          name: n ? (n.textContent || "").trim() : "",
+          meta: m ? (m.textContent || "").trim() : "",
+        };
+      })
+      .filter(function (x) { return x.name; });
+    if (stalls.length) return { kind: "stall", items: stalls };
+
+    const cards = Array.prototype.slice.call(
+      document.querySelectorAll(".canteen-card, .cw-card, .cw-feature"));
+    const list = cards.map(function (el) {
+      const n = el.querySelector(".cc-name, .cw-name, .cw-card-name");
+      const c = el.querySelector(".cc-count, .cw-card-count, .cw-meta");
+      return {
+        name: n ? (n.textContent || "").trim() : "",
+        meta: c ? (c.textContent || "").replace(/\s+/g, " ").trim() : "",
+        href: el.getAttribute("href") || "",
+      };
+    }).filter(function (x) { return x.name; });
+    return { kind: "canteen", items: list };
+  }
+
+  /* 「帮我随便选一家吃的」不是没听懂 —— 是把选择交出来了。
+     食堂页按当前这一层/这个食堂的档口挑；其它页交给 foodAnswer 按定位挑最近吃处。 */
+  let canteenPickIdx = 0;
+  function canteenPickAnswer(q) {
+    const wantPick = /随便|你定|你选|你帮我(选|挑)|帮我(选|挑)|挑一家|选一家|来一家|推荐一家|哪家好|换一家|换一个|再换/.test(q);
+    const wantList = /有什么|有哪些|都有啥|啥好吃|几(家|个|层)|看看/.test(q);
+    if (!wantPick && !wantList) return null;
+    const got = canteenItems();
+    if (!got.items.length) return null;
+
+    if (wantPick) {
+      const i = canteenPickIdx % got.items.length;
+      canteenPickIdx += 1;
+      const one = got.items[i];
+      const tail = got.kind === "stall"
+        ? "点开卡片能看它在哪个窗口。不想吃这个就说「换一家」。"
+        : "说「带我去" + one.name + "」，我给你画路线。";
+      setOptions(got.kind === "stall"
+        ? [{ label: "换一家", say: "换一家" }]
+        : [{ label: "带我去" + one.name, say: "带我去" + one.name }]);
+      return "就这家：「" + one.name + "」" + (one.meta && !/待补充/.test(one.meta) ? "（" + one.meta + "）" : "")
+        + "。" + tail;
+    }
+
+    /* 点名了某一个（「东区餐厅有什么」）：别回一句「一共 5 个食堂」——
+       人家问的就是那一家。报它的档口数，给一颗直接进去的胶囊。 */
+    const named = got.items.filter(function (x) { return q.indexOf(x.name) >= 0; })[0];
+    if (named) {
+      setOptions([named.href
+        ? { label: "进去看", href: named.href }
+        : { label: "帮我选一家", say: "帮我随便选一家吃的" }]);
+      return "「" + named.name + "」" + (named.meta ? "：" + named.meta : "")
+        + (got.kind === "canteen" ? "。点「进去看」能看到具体窗口。" : "");
+    }
+
+    const names = got.items.map(function (x) { return x.name; });
+    const head = got.kind === "stall"
+      ? "这一层今天有 " + names.length + " 家："
+      : "一共 " + names.length + " 个食堂：";
+    const shown = names.slice(0, 8).join("、") + (names.length > 8 ? " 等" : "");
+    setOptions([{ label: "帮我选一家", say: "帮我随便选一家吃的" }]);
+    return head + shown + "。不知道吃哪家就说「帮我选一家」，我替你挑。";
+  }
+
   /* 「想吃什么」这种不给具体店名的问法：报出所有吃处，让用户挑一家。
      「带我去吃早饭」是祈使句，不是让系统报菜名 —— 那种直接挑最近的画线；
        只有「早饭有什么」这类真在问清单的，才列五家。
 */
+  let foodPickIdx = 0;
   async function foodAnswer(q) {
     const meal = /早饭|午饭|晚饭|夜宵|宵夜|早餐|午餐|晚餐|吃饭|干饭/.test(q);
-    if (!meal && !/(想|要)?吃(点|些)?(什么|啥|点啥|饭|东西|哪家)|饿了|去哪吃|哪有好吃的|好吃的|好吃/.test(q)) return null;
+    /* 「帮我随便选一家吃的」把选择权交出来了，不是问「有哪些」。
+       原先只认「吃什么 / 哪家」，这句会一路掉到兜底「没听懂」。 */
+    const wantPick = /随便|你定|你选|帮我(选|挑)|挑一家|选一家|来一家|推荐一家|哪家好|换一家|换一个|再换/.test(q);
+    if (!meal && !wantPick
+      && !/(想|要)?吃(点|些)?(什么|啥|点啥|饭|东西|哪家)|饿了|去哪吃|哪有好吃的|好吃的|好吃/.test(q)) return null;
     const list = foodSpots();
     if (!list.length) return null;
+
+    if (wantPick) {
+      const me = await myPos();
+      const ranked = list.map(function (p) {
+        return { p: p, d: me && me.pos ? Math.round(metersBetween(me.pos, [p.lng, p.lat])) : null };
+      });
+      if (me && me.pos) ranked.sort(function (a, b) { return a.d - b.d; });
+      const one = ranked[foodPickIdx % ranked.length];
+      foodPickIdx += 1;
+      setOptions([{ label: "带我去" + one.p.name, say: "带我去" + one.p.name }]);
+      return "就这家：「" + one.p.name + "」"
+        + (one.d != null ? "，" + distPhrase(one.d) : "")
+        + "。点一下就走；不想这个就说「换一家」。";
+    }
 
     if (meal && !/有什么|有哪些|啥|哪家|几个|几处/.test(q)) {
       const me = await myPos();
@@ -2918,29 +3119,31 @@
        想更细的，下一句说「详细点」还有一份更全的（见 SMALL_TALK）。
        只列**真做得到**的：课表、成绩、心情在别的页面，这里得说清。
 */
-    /* 没有地图的页面上不能说「路线直接画在图上」—— 图上什么也不会出现，
-       人会觉得点了没反应。这一页能给的是「带你去地图页，路线那边画好」。 */
-    const routeLine = hasMap()
-      ? "① 带路 —— 「从图书馆到东区餐厅」「带我去吃早饭」，路线直接画在图上，还报多少米、几分钟；"
-      : "① 带路 —— 说「从图书馆到东区餐厅」，我把你送去地图页，路线、多少米、几分钟都在那边给；";
-    return (hasMap()
-      ? "我在导航页能帮你这些："
-      : "我在这一页能帮你这些 —— 画路线得回地图页，我会把你带过去：")
-      + routeLine
+    /* 有地图的页面上，九成的问题都是指路，按「想干的事」分类列全。
+       没有地图的页面上不能这么答：人在主页问「你能干什么」，最想听的是
+       「今天有几节课、有哪些待办」，先讲一堆路线等于答的是另一个页面。
+       这一页先说自己，再一句把指路交代清楚（要点开地图页才画得出来）。 */
+    if (!hasMap()) {
+      const pg = pageOf();
+      return "我在「" + (PAGE_NAME[pg] || "这一页") + "」能帮你两件事："
+        + "一是这一页自己的事 —— " + (PAGE_CAN[pg] || "换到别的页、看天气") + "；"
+        + "二是指路 —— 说「从图书馆到东区餐厅」，我把你送去地图页，"
+        + "路线、多少米、几分钟都在那边给，找地方、路上怎么走、哪家食堂能去也在那边问。"
+        + "想听这一页怎么用，说「这页能干什么」；下面也可以直接点一个试试。";
+    }
+    return "我在导航页能帮你这些："
+      + "① 带路 —— 「从图书馆到东区餐厅」「带我去吃早饭」，路线直接画在图上，还报多少米、几分钟；"
       + "② 找地方 —— 「游泳馆在哪」「最近的操场」「图书馆和游泳馆哪个近」；"
       + "③ 路上 —— 「还有多久到」「走反了」「现在往哪走」；"
       + "④ 吃 —— 「食堂随便推荐一家」「食堂有什么好吃的」；"
       + "⑤ 天气和位置 —— 「今天天气怎么样」「我在哪」；"
-      + (hasMap() ? "⑥ 手指一下也行 —— 在地图上点个位置，我就从那儿帮你算路"
-        + "（不用站在那儿，也不用先定位）。" : "")
-      + "想听更细的就说「详细点」；下面也可以直接点一个试试。"
-      /* 没有地图的页面上，①②③ 要先回地图页才能办 —— 提前说一句，
-         不然人点完发现被带走，会觉得是答错了。 */
-      + (hasMap() ? "" : "（路线、找地方这些要点开地图页，说「去地图」我就带你过去。）");
+      + "⑥ 手指一下也行 —— 在地图上点个位置，我就从那儿帮你算路"
+      + "（不用站在那儿，也不用先定位）。"
+      + "想听更细的就说「详细点」；下面也可以直接点一个试试。";
   }
 
   const SMALL_TALK = [
-    { re: /^(你好|您好|hi|hello|嗨|哈喽|在吗|在不在)[!！。~～\s]*$/i,
+    { re: /^(你好|您好|hi|hello|嗨|哈喽|在吗|在不在|你在吗|你在不在|你在嘛|小Y在吗)[!！。~～\s]*$/i,
       r: () => GREET[dayPart()] + "。我在，要去哪儿？" },
     { re: /谢谢|谢了|感谢|thx|thanks/i,
       r: () => pick(["不客气，路上慢点。", "客气啦，找不到再喊我。", "不用谢，认路这事交给我。"]) },
@@ -2983,10 +3186,12 @@
     { re: /^(?:你)?(?:念给我听|读一下|读给我听|打开朗读|开始念|你念吧)[。！!~～\s]*$/,
       r: () => { voiceOn = true; return "好，我接着念。"; } },
     /* 连着听：答完自动开麦。嫌它一直亮着（在图书馆、旁边有人说话）就关掉，
-       关掉之后每句仍要点一次话筒 —— 不是把语音功能一起关了。 */
-    { re: /^(?:关(?:掉)?|别|不用|不要|不需要)(?:连着)?(?:听|接听|连续对话)(?:了|啦)?[。！!~～\s]*$/,
+       关掉之后每句仍要点一次话筒 —— 不是把语音功能一起关了。
+       叫法有三种：连着听 / 连续听 / 连续对话（「我的」页那个开关叫「连续对话」），
+       混着说的人不少（「关掉连续听」就是两种叫法的拼接），三个都收。 */
+    { re: /^(?:关(?:掉)?|别|不用|不要|不需要)(?:(?:连着|连续)?听|接听|连续对话)(?:了|啦)?[。！!~～\s]*$/,
       r: () => { setAuto(false); return "好，我答完就停。要接着听就说「继续听」。"; } },
-    { re: /^(?:(?:继续|接着)(?:听|连着听)|(?:打开|开启|恢复)连续(?:对话|收听))[。！!~～\s]*$/,
+    { re: /^(?:(?:继续|接着)(?:听|连着听)|(?:打开|开启|恢复)(?:连续(?:对话|收听|听)|连着听))[。！!~～\s]*$/,
       r: () => { setAuto(true); return "好，答完我接着听。"; } },
     /* 语速：老人、风大的路上都嫌快。改的是下一句的 rate，不是这一句。 */
     { re: /^(?:(?:你)?说慢(?:一)?(?:点|点儿|些)|慢(?:一)?(?:点|点儿|些)说)[。！!~～\s]*$/,
@@ -3075,14 +3280,611 @@
       const mm = d.getMinutes();
       return "现在 " + hh + " 点" + (mm ? " " + mm + " 分" : "") + "。";
     }
-    if (/(几号|几月几号)|(今天|现在)(是)?(几|什么)(号|日)/.test(q)) {
+    /* 「几号」也得整句：「我几号放假」问的是校历，不是今天几号。 */
+    if (/^(今天|现在)?(是)?(几号|几月几号|几月几日|什么日子)[？?。！!]*$/.test(q)
+      || /(今天|现在)(是)?(几|什么)(号|日)/.test(q)) {
       return "今天是 " + (d.getMonth() + 1) + " 月 " + d.getDate() + " 日，周"
         + "日一二三四五六".charAt(d.getDay()) + "。";
     }
-    if (/星期几|周几/.test(q)) {
+    if (/^(今天|现在)?(是)?(星期几|周几)[？?。！!]*$/.test(q)) {
       return "今天周" + "日一二三四五六".charAt(d.getDay()) + "。";
     }
     return null;
+  }
+
+  /* ---------------- 课表 / 今天要做的事 ----------------
+
+     小Y 挂在每一页，但课表数据在 `planner-core.js` 的模块作用域里
+     （`let courses`），面板读不到；`planner-timetable.js` 也没有把课程表
+     挂到 window。所以这里走一次**只读**接口，30 秒内复用 ——
+     问「今天有课吗」不该每句都发请求，更不能读不到就编一节课出来。
+  */
+  let ttCache = { at: 0, list: [] };
+
+  function isoOfDate(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  /** 这一周的周一（本地零点）。 */
+  function weekMonday(d) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return x;
+  }
+
+  /** 整学期课程（第 1 周 ~ 最后一周）；读不到返回 null。
+     一次取整学期，是因为「这学期几门课」和「今天有课吗」用的是同一份数据 ——
+     分两次取会出现「今天有课、学期 0 门」这种自相矛盾。 */
+  async function timetableList() {
+    if (Date.now() - ttCache.at < 30000) return ttCache.list;
+    if (typeof api !== "function") return null;
+    let start, end;
+    if (typeof semRange === "function") {
+      const sem = semRange();
+      start = sem.start;
+      end = sem.end;
+    } else if (typeof semesterStart === "function") {
+      /* 规划页之外没有 semRange（它跟 planner-core 一起加载）。
+         这里按同一个锚点自己算：开学第 1 周周一 + 整学期周数。 */
+      const mon = semesterStart();
+      const weeks = (typeof SEM_WEEKS_AFTER === "number" ? SEM_WEEKS_AFTER + 1 : 20);
+      const last = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + weeks * 7 - 1);
+      start = isoOfDate(mon);
+      end = isoOfDate(last);
+    } else {
+      const mon = weekMonday(new Date());
+      const last = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 13);
+      start = isoOfDate(mon);
+      end = isoOfDate(last);
+    }
+    try {
+      const data = await api("/planner/timetable?start=" + start + "&end=" + end);
+      ttCache = { at: Date.now(), list: (data && data.courses) || [] };
+      return ttCache.list;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 这句在问哪一天；没有日子词返回 null。「周三」在本周已过时说下周。 */
+  function dayOfAsk(q) {
+    const now = new Date();
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const shift = (n) => {
+      const x = new Date(base);
+      x.setDate(x.getDate() + n);
+      return x;
+    };
+    if (/前天/.test(q)) return shift(-2);
+    if (/昨天|昨日/.test(q)) return shift(-1);
+    if (/后天/.test(q)) return shift(2);
+    if (/明天|明日|明儿/.test(q)) return shift(1);
+    if (/今天|今日|今儿/.test(q)) return base;
+
+    /* 「下周」是**前缀**，不是和「周」并列的一整块：写成 (下周|…)?(?:周|…)
+       之后「下周三」永远匹配不到那一组（下后面跟的是三，不是周），
+       于是「下周三有课吗」被当成本周三 = 今天。 */
+    const m = q.match(/(下|这|本|上)?(?:个)?(?:周|星期|礼拜)([一二三四五六日天1-7])/);
+    if (!m) return null;
+    const ch = m[2];
+    const idx = /[1-7]/.test(ch) ? Number(ch) % 7 : "日一二三四五六".indexOf(ch);
+    const x = weekMonday(base);
+    x.setDate(x.getDate() + (idx === 0 ? 6 : idx - 1));
+    if (m[1] === "下") x.setDate(x.getDate() + 7);
+    else if (m[1] === "上") x.setDate(x.getDate() - 7);
+    else if (!m[1] && x < base) x.setDate(x.getDate() + 7);
+    return x;
+  }
+
+  /* 只换了日子的追问：「那明天呢」「那下周三呢」。返回「明天」「下周三」这类原词；
+     别的「那X呢」（那东区餐厅呢）不算 —— 那是地点，交给 contextAnswer。 */
+  function followUpDay(q) {
+    const t = String(q || "").replace(/[？?。！!，,、\s]+/g, "").replace(/[呢呐]$/, "");
+    const m = t.match(/^(?:那|那么)?((?:下|这|本|上)?(?:个)?(?:周|星期|礼拜)[一二三四五六日天1-7]|这周|本周|明天|后天|昨天|今天)$/);
+    return m ? m[1] : null;
+  }
+
+  function dayLabel(d) {
+    const now = new Date();
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diff = Math.round((d - base) / 86400000);
+    if (diff === 0) return "今天";
+    if (diff === 1) return "明天";
+    if (diff === 2) return "后天";
+    if (diff === -1) return "昨天";
+    return "周" + "日一二三四五六".charAt(d.getDay())
+      + "（" + (d.getMonth() + 1) + "月" + d.getDate() + "日）";
+  }
+
+  function hmMin(hm) {
+    const m = String(hm || "").match(/^(\d{1,2}):(\d{2})$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+
+  function courseLine(c) {
+    const t = c.start ? c.start + (c.end ? "–" + c.end : "") : "";
+    /* 课表里 location 常常自己就带着楼名（「信息楼-402」），再接上 building
+       就成了「信息楼 信息楼-402」—— 屏幕上重复一遍，念出来还要听两遍。 */
+    const bd = String(c.building || "").trim();
+    const loc = String(c.location || "").trim();
+    const where = loc && bd && loc.indexOf(bd) === 0 ? loc : [bd, loc].filter(Boolean).join(" ");
+    return (t ? t + " " : "") + (c.name || "一节课") + (where ? "（" + where + "）" : "");
+  }
+
+  /** 此刻正上着的那一节（开始 ≤ 现在 < 结束）；没有就返回 null。
+   *  「现在有课吗」和「还有多久下课」都要它 —— 两处各写一遍，改一处忘一处。 */
+  function runningNow(rows, nowMin) {
+    return (rows || []).find((c) => {
+      const s = hmMin(c.start);
+      const e = hmMin(c.end);
+      return s != null && e != null && s <= nowMin && nowMin < e;
+    }) || null;
+  }
+
+  /* 口语里的课名简称 → 课名里出现的词。只收真正常用的几个，**不猜**：
+     没命中就说那天没有这门课，不拿一个像的名字凑数。
+     （「高数」按字面在「高等数学」里是找不到的，只能靠这张表。） */
+  const COURSE_ALIAS = [
+    ["高数", "高等数学"], ["线代", "线性代数"], ["大英", "大学英语"],
+    ["计网", "计算机网络"], ["数构", "数据结构"], ["大物", "大学物理"],
+    ["概统", "概率统计"], ["马原", "马克思主义"], ["思修", "思想道德"],
+  ];
+
+  /** 课名有没有在这句话里被提到（全名 / 简称 / 名字里两字以上的词）。
+   *  返回 true 才算「问的是某一门课」；「今天有课吗」一个都不命中。 */
+  function nameHit(name, q) {
+    const n = String(name || "").replace(/\s+/g, "");
+    const s = String(q || "").replace(/\s+/g, "");
+    if (!n || !s) return false;
+    if (s.includes(n)) return true;
+    for (let i = 0; i < COURSE_ALIAS.length; i++) {
+      if (s.includes(COURSE_ALIAS[i][0]) && n.includes(COURSE_ALIAS[i][1])) return true;
+    }
+    /* 「英语」「篮球」这种：课名里连续两个字出现在问句里就算认出来了。
+       只认两个字以上的片段，单字太容易撞（「课」「学」）。 */
+    for (let i = 0; i + 2 <= n.length; i++) {
+      if (s.includes(n.slice(i, i + 2))) return true;
+    }
+    return false;
+  }
+
+  /** 整学期课名里被问到的第一门课；一句里提到两门时只看第一门，不猜。 */
+  function courseNamed(list, q) {
+    for (let i = 0; i < (list || []).length; i++) {
+      if (list[i] && list[i].name && nameHit(list[i].name, q)) return list[i];
+    }
+    return null;
+  }
+
+  /** 「今天/明天/周三有什么课」「这周几门课」「下一节是什么」 */
+  const TT_ASK = /(有课|上课|几节课|几门课|什么课|哪些课|第几节|第一节课|课表|没课|课程|下一节|下节课|下课|放学|几点结束|早八)/;
+
+  /* 「周三有高数吗」这种句子里根本没有「课」字 —— 光看 TT_ASK 会漏。
+     但也不能见到「吗」就去拉一次课表（「你在吗」不该发请求），
+     所以要求句子里带日子词：日子 + 有/上/没…吗，才当成在问某一门课。 */
+  const COURSE_ASK_DAY = /(今天|明天|后天|昨天|周[一二三四五六日天1-7]|星期[一二三四五六日天1-7]|礼拜[一二三四五六日天1-7]|这周|本周|下周)/;
+
+  /* 学期进度：第几周 / 还剩几周。不依赖账号数据，全部从学期锚点算 ——
+     「这周是第几周」在时间表、主页、日程页都会被问，答不上来很扎眼。 */
+  function termAnswer(q) {
+    if (!/(第几周|几周了|周次|还有几周|还剩几周|几周放假|学期几周|什么时候放假)/.test(q)) {
+      return null;
+    }
+    const wk = typeof weekNumberByDate === "function" ? weekNumberByDate(todayIso()) : null;
+    const total = typeof SEM_WEEKS_AFTER === "number" ? SEM_WEEKS_AFTER + 1 : 20;
+    if (!wk) {
+      return "现在不在学期里 —— 这学期从 " + (typeof SEMESTER_START === "string" ? SEMESTER_START : "开学那周")
+        + " 开始，共 " + total + " 周。";
+    }
+    if (/还有几周|还剩几周|几周放假|什么时候放假/.test(q)) {
+      const left = total - wk;
+      return left <= 0
+        ? "已经是第 " + wk + " 周，这学期就到这周了。"
+        : "现在是第 " + wk + " 周，这学期共 " + total + " 周，还剩 " + left + " 周。";
+    }
+    return "现在是第 " + wk + " 周（这学期共 " + total + " 周）。";
+  }
+
+  /* 上一轮答的是哪一类。只用来解「那明天呢」这种只换了日子的追问：
+     接着说地点（那东区餐厅呢）时，这里不是 courses，追问答不会抢。 */
+  let lastKind = "";
+
+  async function coursesAnswer(q) {
+    const r = await coursesAnswer0(q);
+    if (r) lastKind = "courses";
+    return r;
+  }
+
+  async function coursesAnswer0(q) {
+    /* 「吗 / 嘛 / 有没有」才算问某门课在不在。不能收「么」——
+       「今天有什么事要做」里的「什么」也带个么，会把总览那句抢过来。 */
+    const named = COURSE_ASK_DAY.test(q) && /(有|上|没).{0,8}(吗|嘛|没有)/.test(q);
+    /* 「这周哪天空 / 哪天有空」不含「课」字，也不含「有课吗」——
+       光看 TT_ASK 会整句掉到兜底。它问的是一周里哪天没排课。 */
+    const freeAsk = /(这|本|下)周/.test(q) && /(哪天|哪几天|周几)/.test(q)
+      && /(空|没课)/.test(q);
+    if (!TT_ASK.test(q) && !named && !freeAsk) return null;
+    /* 「课表在哪 / 课表怎么走」是在问位置，不是问内容 —— 交给地图那支。 */
+    if (/课表.{0,4}(在哪|怎么走|哪个页面)/.test(q)) return null;
+
+    const list = await timetableList();
+    if (!list) {
+      return "课表这会儿读不到（可能没登录或网络断了）—— 去「时间表」页看一眼更稳。";
+    }
+    if (!list.length) {
+      return "你的课表还是空的 —— 去「时间表」加几节，之后我就能直接说哪天有课。";
+    }
+
+    const todayRows = typeof coursesOnDate === "function"
+      ? coursesOnDate(list, isoOfDate(new Date())) : [];
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const upcoming = todayRows.filter((c) => {
+      const s = hmMin(c.start);
+      return s != null && s > nowMin;
+    });
+
+    /* 「这周哪天有课 / 哪天没课」：一周里按天分两堆报。
+       这句话问的是**排布**，不是某一天有几节，所以不能落到某个日子分支上。 */
+    if ((freeAsk
+      || (/(哪几天|哪天|周几).{0,4}(有课|没课)|(有课|没课).{0,4}(哪几天|哪天)/.test(q)
+        && !/(这|本|下)周[一二三四五六日天]/.test(q)))) {
+      const mon0 = weekMonday(new Date());
+      const has = [];
+      const none = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon0.getFullYear(), mon0.getMonth(), mon0.getDate() + i);
+        const rows = typeof coursesOnDate === "function" ? coursesOnDate(list, isoOfDate(d)) : [];
+        (rows.length ? has : none).push("周" + "一二三四五六日".charAt(i));
+      }
+      if (!has.length) return "这周都没课。";
+      return "这周有课的是 " + has.join("、")
+        + (none.length ? "；" + none.join("、") + " 没课。" : "，每天都有课。");
+    }
+
+    /* 「现在有课吗 / 我正在上课吗」问的是**此刻**，不是今天一共几节。
+       答这一句要带「还有几分钟下课」—— 决定了现在能不能走开。 */
+    if (/现在.{0,3}(有课|上课|在上课)|正在(上|上课)|这会儿.{0,3}(有课|上课)/.test(q)) {
+      const running = runningNow(todayRows, nowMin);
+      if (running) {
+        const left = hmMin(running.end) - nowMin;
+        return "现在正在上 " + courseLine(running)
+          + (left > 0 ? "，还有 " + left + " 分钟下课。" : "。");
+      }
+      if (upcoming.length) return "现在没课。下一节 " + courseLine(upcoming[0]) + "。";
+      return todayRows.length ? "现在没课，今天的课都上完了。" : "今天没课。";
+    }
+
+    /* 「还有多久下课 / 离下课还有几分钟」——上着课就报剩余分钟；
+       没在上课就说下一节几点下，别拿今天最后一节冒充。 */
+    if (/(还有|还剩)?\s*(多久|几分钟|多长时间).{0,3}(下课|放学)|离下课/.test(q)) {
+      const running = runningNow(todayRows, nowMin);
+      if (running) return "还有 " + (hmMin(running.end) - nowMin) + " 分钟下课（" + running.end + "）。";
+      if (upcoming.length) {
+        const nx = upcoming[0];
+        return "现在没在上课。下一节 " + courseLine(nx)
+          + (nx.end ? "，" + nx.end + " 下课。" : "，下课时间没写。");
+      }
+      return todayRows.length ? "今天的课都上完了。" : "今天没课。";
+    }
+
+    /* 「有早八吗」：早八 = 第一节在 8:30 之前。没说是哪天就是今天。 */
+    if (/早八/.test(q)) {
+      const d0 = dayOfAsk(q) || new Date();
+      const rows0 = typeof coursesOnDate === "function" ? coursesOnDate(list, isoOfDate(d0)) : [];
+      const label0 = dayLabel(d0);
+      if (!rows0.length) return label0 + "没课。";
+      const first0 = rows0.filter((c) => hmMin(c.start) != null)[0];
+      if (!first0) return label0 + "的课没写开始时间。";
+      return hmMin(first0.start) <= 8 * 60 + 30
+        ? label0 + "有早八：" + courseLine(first0) + "。"
+        : label0 + "没有早八，第一节 " + first0.start + " 开始。";
+    }
+
+    /* 「这周还有几节」= 今天还没上的 + 之后到周日；「这周几节课」= 整周总数。
+       两句只差一个「还有」，答案差一截：都按「还有」算时，
+       周中问「这周几节课」会少报已经上完的那几节。 */
+    if (/(这|本)周/.test(q) && /(还有|还剩|剩下|剩几|几节)/.test(q)) {
+      const base = new Date();
+      base.setHours(0, 0, 0, 0);
+      const mon = weekMonday(base);
+      const onlyLeft = /还有|还剩|剩下|剩几/.test(q);
+      let count = 0;
+      const names = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+        if (onlyLeft && d < base) continue;
+        const rows = typeof coursesOnDate === "function"
+          ? coursesOnDate(list, isoOfDate(d)) : [];
+        rows.forEach((c) => {
+          if (onlyLeft && d.getTime() === base.getTime()) {
+            const st = hmMin(c.start);
+            if (st == null || st <= nowMin) return;
+          }
+          count += 1;
+          if (c.name && names.indexOf(c.name) < 0) names.push(c.name);
+        });
+      }
+      if (!count) return onlyLeft ? "这周的课都上完了。" : "这周没课。";
+      if (!onlyLeft && /几门|多少门/.test(q)) {
+        return "这周 " + names.length + " 门课：" + names.join("、") + "。";
+      }
+      return (onlyLeft ? "这周还有 " : "这周共 ") + count + " 节"
+        + (names.length ? "（" + names.join("、") + "）" : "") + "。";
+    }
+
+    /* 「下周有几节课」：下周一整周的总数。带具体星期几（下周三）不算，
+       那是在问那一天，交给下面的日子分支。 */
+    if (/下周/.test(q) && !/下周[一二三四五六日天1-7]/.test(q)
+      && /(几节|多少节|几门|什么课|哪些课|有课|课多)/.test(q)) {
+      const mon = weekMonday(new Date());
+      mon.setDate(mon.getDate() + 7);
+      let count = 0;
+      const names = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+        const rows = typeof coursesOnDate === "function"
+          ? coursesOnDate(list, isoOfDate(d)) : [];
+        count += rows.length;
+        rows.forEach((c) => {
+          if (c.name && names.indexOf(c.name) < 0) names.push(c.name);
+        });
+      }
+      if (!count) return "下周没课。";
+      if (/几门|多少门/.test(q)) return "下周 " + names.length + " 门课：" + names.join("、") + "。";
+      return "下周 " + count + " 节" + (names.length ? "（" + names.join("、") + "）" : "") + "。";
+    }
+
+    /* 「今天还有几节」问的是**还没上的**，不是今天一共几节。 */
+    if (/还有几节|还剩几节|剩下几节|今天还有课/.test(q)) {
+      if (!upcoming.length) return todayRows.length ? "今天的课都上完了。" : "今天没课。";
+      return "今天还有 " + upcoming.length + " 节：" + upcoming.map(courseLine).join("；") + "。";
+    }
+
+    if (/下午(有课|的课|有安排)/.test(q)) {
+      const pm = todayRows.filter((c) => {
+        const s = hmMin(c.start);
+        return s != null && s >= 12 * 60;
+      });
+      return pm.length
+        ? "下午 " + pm.length + " 节：" + pm.map(courseLine).join("；") + "。"
+        : "下午没课。";
+    }
+
+    /* 「来得及吗 / 几点上课」：给下一节和剩余时间，不给一句「去学业规划」。
+       「下节课几点**下课**」问的是结束时间，先让给下面那支；
+       「**明天**几点上课」问的是那一天 —— 拿今天下一节顶上去就是答错了日子。 */
+    const askDay0 = dayOfAsk(q);
+    const aboutToday = !askDay0 || isoOfDate(askDay0) === isoOfDate(new Date());
+    if (aboutToday
+      && /来得及|赶得上|赶不及|几点上课|什么时候上课|下节课?几点/.test(q)
+      && !/(下课|放学|结束)/.test(q)) {
+      const nx = upcoming[0];
+      if (!nx) return todayRows.length ? "今天的课都上完了。" : "今天没课。";
+      const mins = hmMin(nx.start) - nowMin;
+      const left = mins >= 60
+        ? Math.floor(mins / 60) + " 小时" + (mins % 60 ? " " + (mins % 60) + " 分钟" : "")
+        : mins + " 分钟";
+      return "下一节 " + courseLine(nx) + "，"
+        + (mins <= 10 ? "就剩 " + left + "，现在走正好。" : "还有 " + left + "。");
+    }
+
+    /* 「下一节」：只认今天还没开始的。今天没了就直说，别拿明天的顶上。
+       句子里带「下课 / 结束」时补一句几点下课。 */
+    if (/下一节|下节课|接下来.{0,3}课/.test(q)) {
+      if (!upcoming.length) return todayRows.length ? "今天没课了。" : "今天没课。";
+      const nx = upcoming[0];
+      if (/(下课|放学|结束|上到)/.test(q)) {
+        return "下一节 " + courseLine(nx) + (nx.end ? "，" + nx.end + " 下课。" : "，下课时间没写。");
+      }
+      return "下一节是 " + courseLine(nx) + "。";
+    }
+
+    /* 「明天有英语课吗 / 周三有高数吗」：问的是**那门课**在不在那天。
+       先看整学期课名里能不能认出这门课，认不出就不接 —— 否则「今天有课吗」
+       也会被当成「问某一门课」。认出来了才按天（或按这周 / 下周）数。 */
+    const asked = courseNamed(list, q);
+    if (asked && /(有没有|有|上|没|是不是).{0,6}(课|吗|么|嘛)/.test(q)) {
+      const name = String(asked.name || "");
+      const same = (c) => String(c.name || "") === name;
+      const weekOff = /(这|本)周/.test(q) ? 0 : (/下周/.test(q) ? 1 : -1);
+      if (weekOff >= 0) {
+        const mon = weekMonday(new Date());
+        mon.setDate(mon.getDate() + weekOff * 7);
+        const hits = [];
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+          const rows = typeof coursesOnDate === "function"
+            ? coursesOnDate(list, isoOfDate(d)) : [];
+          rows.filter(same).forEach((c) => {
+            hits.push("周" + "一二三四五六日".charAt(i) + " " + courseLine(c));
+          });
+        }
+        const when = weekOff === 0 ? "这周" : "下周";
+        if (!hits.length) return when + "没有" + name + "。";
+        return when + "有 " + hits.length + " 节" + name + "：" + hits.join("；") + "。";
+      }
+      const d1 = dayOfAsk(q) || new Date();
+      const label1 = dayLabel(d1);
+      const rows1 = typeof coursesOnDate === "function" ? coursesOnDate(list, isoOfDate(d1)) : [];
+      const hit1 = rows1.filter(same);
+      if (hit1.length) {
+        return label1 + "有" + (hit1.length > 1 ? " " + hit1.length + " 节" : "")
+          + name + "：" + hit1.map(courseLine).join("；") + "。";
+      }
+      return label1 + "没有" + name
+        + (rows1.length ? "，那天的课是：" + rows1.map(courseLine).join("；") + "。" : "，那天没课。");
+    }
+
+    const day = dayOfAsk(q);
+    if (!day) {
+      if (/几门|多少门/.test(q)) {
+        const names = [];
+        const isTerm = /这学期|整学期|一学期|全学期|学期.*几门/.test(q);
+        if (isTerm) {
+          list.forEach((c) => {
+            if (c.name && names.indexOf(c.name) < 0) names.push(c.name);
+          });
+        } else {
+          /* 没说「学期」就按本周算：一周里出现过的课名去重。 */
+          const mon = weekMonday(new Date());
+          for (let i = 0; i < 7; i++) {
+            const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+            const rows = typeof coursesOnDate === "function"
+              ? coursesOnDate(list, isoOfDate(d)) : [];
+            rows.forEach((c) => {
+              if (c.name && names.indexOf(c.name) < 0) names.push(c.name);
+            });
+          }
+        }
+        return (isTerm ? "这学期 " : "这周 ") + names.length + " 门课：" + names.join("、") + "。";
+      }
+      return null;
+    }
+
+    const iso = isoOfDate(day);
+    const rows = typeof coursesOnDate === "function" ? coursesOnDate(list, iso) : [];
+    const label = dayLabel(day);
+    if (!rows.length) return label + "没课。";
+    /* 「第一节课几点」：问的是最早那一节，不是一天有几节。
+       「明天几点上课」问的也是这个 —— 只是没点明「第一节」。 */
+    if (/第一节|头一节|最早.{0,3}课|几点上课|什么时候上课/.test(q)) {
+      const first = rows.filter((c) => c.start)[0];
+      if (!first) return label + "的课没写开始时间。";
+      return label + "第一节 " + first.start + " 开始：" + courseLine(first) + "。";
+    }
+    /* 「几点下课」问的是最后一节的结束时间，不是今天有几节。 */
+    if (/几点(下课|放学|结束)|什么时候(下课|放学)|下课时间/.test(q)) {
+      const last = rows.filter((c) => c.end).pop();
+      if (!last) return label + "的课没写结束时间。";
+      return label + "最后一节到 " + last.end + " 下课。";
+    }
+    return label + " " + rows.length + " 节：" + rows.map(courseLine).join("；") + "。";
+  }
+
+  async function openTodoList() {
+    if (typeof api !== "function") return null;
+    try {
+      const r = await api("/todo/list?status=open");
+      return (r && r.todos) || [];
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 「今天有什么要做 / 这周有什么要做」：课和待办各说一句，不猜。
+     没有日期词时说今天 —— 「有什么要做」默认就是问眼前这一天。 */
+  async function todayPlanAnswer(q) {
+    const isWeek = /这周|本周|这一周/.test(q);
+    const isToday = /今天|今日|今儿/.test(q);
+    /* 有日子词还不够：得是问「要做什么」。「今天几点下课」「今天有课吗」
+       都不是这一支的事，光看「今天」会把它们抢过来答成一天的总览。 */
+    const wants = /(要做|做什么|干什么|干嘛|安排|任务|忙不忙|有什么)/.test(q);
+    if (!wants) return null;
+    /* 「明天有什么安排 / 周五要做什么」也是同一件事，只是换了日子。
+       只认「今天 / 这周」时，问明天就掉进兜底。 */
+    const askDay = isToday ? null : dayOfAsk(q);
+    if (!isWeek && !isToday && !askDay) return null;
+
+    const list = await timetableList();
+
+    /* 问「这周」就不能只报今天：一周 7 天加起来，待办只算本周到期的。 */
+    if (isWeek && !isToday) {
+      const todos = await openTodoList();
+      if (!list && !todos) return null;
+      const mon = weekMonday(new Date());
+      const names = [];
+      let count = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+        const rows = typeof coursesOnDate === "function"
+          ? coursesOnDate(list || [], isoOfDate(d)) : [];
+        count += rows.length;
+        rows.forEach((c) => {
+          if (c.name && names.indexOf(c.name) < 0) names.push(c.name);
+        });
+      }
+      const parts = [count
+        ? "这周 " + count + " 节课（" + names.join("、") + "）"
+        : "这周没课"];
+      if (todos) {
+        const monIso = isoOfDate(mon);
+        const sunIso = isoOfDate(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6));
+        const due = todos.filter((t) => t.due_date && t.due_date >= monIso && t.due_date <= sunIso);
+        parts.push(due.length ? "待办这周到期 " + due.length + " 条" : "这周没有到期的待办");
+      }
+      return parts.join("；") + "。";
+    }
+
+    /* 「明天要做什么」：那一天几节课 + 那天到期的待办。 */
+    if (askDay && !isToday) {
+      const todosD = await openTodoList();
+      if (!list && !todosD) return null;
+      const iso = isoOfDate(askDay);
+      const label = dayLabel(askDay);
+      const rows = typeof coursesOnDate === "function" && list ? coursesOnDate(list, iso) : [];
+      const parts = [rows.length
+        ? label + " " + rows.length + " 节课：" + rows.map(courseLine).join("；") + "。"
+        : label + "没课。"];
+      if (todosD) {
+        const due = todosD.filter((t) => t.due_date === iso);
+        if (due.length) {
+          parts.push("那天到期 " + due.length + " 条待办：" + due.map((t) => "「" + t.title + "」").join("、") + "。");
+        }
+      }
+      return parts.join("");
+    }
+
+    const todos = await openTodoList();
+    if (!list && !todos) return null;
+
+    const parts = [];
+    if (list) {
+      const rows = typeof coursesOnDate === "function"
+        ? coursesOnDate(list, isoOfDate(new Date())) : [];
+      parts.push(rows.length
+        ? "今天 " + rows.length + " 节课：" + rows.map(courseLine).join("；") + "。"
+        : "今天没课。");
+    }
+    if (todos) {
+      if (!todos.length) parts.push("待办也清空了。");
+      else {
+        const sorted = todos.slice().sort((a, b) =>
+          String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
+        const first = sorted[0];
+        parts.push("待办还有 " + todos.length + " 条没做"
+          + (first && first.title ? "，最近的一条是「" + first.title + "」"
+            + (first.due_date ? "（" + String(first.due_date).slice(5) + "）" : "") : "")
+          + "。");
+      }
+    }
+    return parts.join("");
+  }
+
+  /* 「还有几条待办 / 最早到期的是哪条」：数数与最近一条。
+     只报事实，不排优先级、不说「你该先做」—— 排序是人的事。 */
+  async function todoAnswer(q) {
+    const wantCount = /(几条|多少条|几件|多少个|还剩).{0,5}(待办|任务|事)|(待办|任务).{0,5}(几条|多少条|几件|还剩|剩几)/.test(q);
+    const wantNear = /(最早|最近|最先).{0,4}到期|先做哪|哪个最急|最急的|最紧的/.test(q);
+    if (!wantCount && !wantNear) return null;
+    const todos = await openTodoList();
+    if (!todos) return null;
+    const todayIso = isoOfDate(new Date());
+    const sorted = todos.slice().sort((a, b) =>
+      String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")));
+    if (wantNear) {
+      if (!todos.length) return "待办清空了，没有要赶的。";
+      const f = sorted[0];
+      if (!f.due_date) return "最早的一条是「" + f.title + "」，没定截止日。";
+      const d = String(f.due_date);
+      return "最早到期的是「" + f.title + "」（" + d.slice(5) + "）"
+        + (d < todayIso ? "，已经过期了。" : d === todayIso ? "，就是今天。" : "。");
+    }
+    if (!todos.length) return "待办清空了，一件没剩。";
+    const overdue = todos.filter((t) => t.due_date && String(t.due_date) < todayIso).length;
+    return "还有 " + todos.length + " 条待办没做"
+      + (overdue ? "，其中 " + overdue + " 条过期了" : "")
+      + "。要问先做哪条，就说「最早到期的是哪条」。";
   }
 
   /* 兜底 = 「没听明白」这一种。口径要和学业规划一致（refusals.UNRECOGNIZED）：
@@ -3168,19 +3970,19 @@
   };
 
   /* 每页「小Y 真的能做到」的那几件事。兜底句直接读这张表 ——
-     原来所有页面都念同一句「指路、看天气、换页面」，在待办页问一句
+     所有页面念同一句「指路、看天气、换页面」时，在待办页问一句
      得到的是地图页的能力清单，等于答另一页的问题。 */
   const PAGE_CAN = {
     home: "看今天有几节课、有哪些待办，换到别的页",
     plan: "把目标说清楚让我排计划、清空对话重来",
-    timetable: "看整周课表、点格子改课、复制到下一周",
+    timetable: "问哪天有课、点格子改课、复制到下一周",
     reminder: "看哪天有什么要做、把做完的勾掉",
     todo: "加一条待办、数还有几条没做完",
-    mood: "看某一天的记录、补两句当天的事",
+    mood: "点某天选中、补记那天的感受",
     emotion: "陪你聊，或者带你去测评",
     quiz: "带你去情绪测评、说说结果怎么看",
     lostfound: "发布寻物 / 拾物、切到公告板",
-    canteen: "按窗口看今天有什么、看营业时间",
+    canteen: "按窗口看今天有什么、看窗口在哪儿",
     account: "改昵称、密码、邮箱、换主题",
     feedback: "把光标放进反馈框",
     map: "画路线、找地方、看天气",
@@ -3192,11 +3994,11 @@
     timetable: "这一页是时间表：点格子改课，整周的课可以一次复制到下一周。",
     reminder: "这一页是日程提醒：按天列着要做的事，做完勾掉。",
     todo: "这一页是待办：上面一行加一条，下面按「今天 / 本周 / 以后」分组。说「加一条待办 明天交实验报告」，我直接替你加。",
-    mood: "这一页是心情日历：点某一天看当天的记录，下面能再补两句。",
+    mood: "这一页是心情日历：点某一天选中它，下面的按钮能补记那天的感受，再往下是这段时间的记录。",
     emotion: "这一页是情绪陪伴：想说什么直接说，我不打分，也不劝你「想开点」。",
     quiz: "这一页是情绪测评：按最近两周的真实感受选，没有标准答案。",
     lostfound: "这一页是失物招领：公告板上是别人发的，切到「发布」能发自己的。说「我要发布寻物」我把表单打开。",
-    canteen: "这一页是食堂：按窗口看今天有什么，点开能看窗口和营业时间。",
+    canteen: "这一页是食堂：按窗口看今天有什么，点开能看窗口在哪儿。",
     account: "这一页是我的：昵称、密码、邮箱、语音方式、主题都在这儿。说「改昵称」「换夜间模式」，我直接替你打开。",
     feedback: "这一页是反馈：写清楚遇到什么，管理员会看到。",
     map: "这一页是地图：说「从图书馆到东区餐厅」，我把路线画在图上，还报多少米、几分钟。",
@@ -3258,6 +4060,18 @@
       { re: /换过?密码|密码.{0,4}(改|换)过|密码是什么/, run: () => {
         return "密码只存加密后的，我读不出来，也不知道你上次什么时候改的 —— 想换就说「改密码」。";
       } },
+      /* 「我叫什么 / 我邮箱是什么」是在问，不是要改 —— 落到下面 /昵称/、/邮箱/
+         那两条会直接弹窗，像被按了什么键。先按页面上显示的值答一句。 */
+      { re: /我(叫|是)什么|我叫啥|我的?昵称(是|叫)|昵称是什么/, run: () => {
+        const el = document.getElementById("acc-nick-value") || document.getElementById("acc-name");
+        const v = el ? (el.textContent || "").trim() : "";
+        return v && v !== "—" ? "你叫「" + v + "」。" : "这页还没显示昵称 —— 点「昵称」能改一个。";
+      } },
+      { re: /我.{0,3}邮箱(是|多少|什么)|邮箱(是|多少|什么)|绑的?邮箱/, run: () => {
+        const el = document.getElementById("acc-email-value");
+        const v = el ? (el.textContent || "").trim() : "";
+        return v && v !== "未填写" ? "你绑的邮箱是 " + v + "。" : "还没绑邮箱 —— 点「邮箱」能绑一个。";
+      } },
       { re: /昵称|改个?名字/, run: () => pageCall("openNick") ? "昵称的窗口打开了，改完点保存。" : null },
       { re: /改密码|换密码|修改密码|重设密码|忘记密码|密码忘了/, run: () => pageCall("openPassword") ? "改密码的窗口打开了，按提示填两次。" : null },
       { re: /邮箱/, run: () => pageCall("openEmail") ? "邮箱设置打开了。" : null },
@@ -3267,9 +4081,9 @@
       { re: /跟随系统/, run: () => pageCall("setTheme", "auto") ? "改成跟随系统了。" : null },
     ],
     lostfound: [
-      /* 先分清「问」还是「发」：「有没有人捡到伞」是在打听。以前「捡到」
-         直接命中发布规则，把用户推进表单、类型还选成拾获 ——
-         他手上的东西没丢，倒是替别人发了一条启事。 */
+      /* 先分清「问」还是「发」：「有没有人捡到伞」是在打听，不是要发布。
+         「捡到」若直接命中发布规则，会把用户推进表单、类型还选成拾获 ——
+         他手上的东西没丢，却替别人发了一条启事。 */
       { re: /有没有|有人.{0,3}(捡|拾)|谁(捡|拾)|找到没/, run: () => {
         const q = document.getElementById("lf-q");
         if (q) q.focus();
@@ -3290,6 +4104,18 @@
       { re: /公告板|别人.{0,3}发|有哪些/, run: () => pageCall("setTab", "board") ? "切到公告板了。" : null },
     ],
     todo: [
+      /* 「有几条逾期」也含「几条」，必须排在数总数之前 —— 否则会答成
+         「列表里 2 条」，把「逾期」听成「一共」。 */
+      { re: /逾期|过期|超期|拖了多久|拖了几天/, run: async () => {
+        const todos = await openTodoList();
+        if (!todos) return null;
+        const today = todayIso();
+        const late = todos.filter((t) => t.due_date && t.due_date < today);
+        if (!late.length) return "没有逾期的 —— 到期的都处理完了。";
+        const head = late.slice(0, 3).map((t) =>
+          "「" + t.title + "」（" + String(t.due_date).slice(5) + "）").join("、");
+        return "有 " + late.length + " 条逾期：" + head + (late.length > 3 ? " 等" : "") + "。";
+      } },
       { re: /几条|多少条/, run: () => {
         const box = document.getElementById("todo-list");
         if (!box) return null;
@@ -3310,10 +4136,21 @@
         await window.addTodo(t.title, t.due, "");
         return "加好了：「" + t.title + "」" + (t.due ? "，截止 " + t.due : "，没定日期") + "。";
       } },
+      /* 「把第一条标成完成」：直接点那颗勾，让页面自己走完（含撤销、分组重排）。
+         小Y 只负责找到「还没做完的第一条」，不去碰 todos 数组。 */
+      { re: /(第一条|第一个|第一项|最上面|头一条).{0,6}(完成|勾|做掉|打勾)|把.{0,8}(标成|标记).{0,3}完成/, run: () => {
+        const row = document.querySelector("#todo-list .todo-item:not(.is-done):not(.is-pick)");
+        if (!row) return "列表里没有还没做完的待办了。";
+        const btn = row.querySelector(".todo-check");
+        if (!btn) return null;
+        const label = (btn.getAttribute("aria-label") || "").replace(/^标记完成[:：]\s*/, "");
+        btn.click();
+        return "把「" + (label || "第一条") + "」勾掉了。";
+      } },
     ],
     emotion: [
       /* 「我最近很累」在这一页不是问路、也不是考它认不认识这个词 ——
-         人是站在情绪陪伴页上，犹豫要不要开口。以前这句会落到兜底
+         人是站在情绪陪伴页上，犹豫要不要开口。落到兜底
          （「这句我没听明白」），等于把刚鼓起的一点劲推回去。 */
       { re: /累|难受|焦虑|难过|想哭|压力|失眠|委屈|崩溃|烦躁/, run: () => {
         const el = document.getElementById("msg");
@@ -3327,16 +4164,37 @@
       } },
     ],
     canteen: [
-      /* 这一页本身就是食堂，「食堂有什么好吃的」是关于当前页的问题。
-         以前会落到 notMappedAnswer，答「「食堂」这类点图上没有」——
-         人站在食堂页，被告知食堂不在图上。 */
-      { re: /食堂|窗口|营业|好吃|吃啥|吃什么|推荐|几点(关|开)/, run: () => {
-        return "这页按窗口列着今天有什么 —— 点一个能看窗口位置和营业时间。"
-          + "想知道怎么走，说「食堂怎么走」，我带你去地图上画。";
+      /* 营业时间**没有采集**（canteens.json 里就没有这个字段，页面也不显示）。
+         所以不能答「点一个能看营业时间」—— 点开根本没有，
+         等于替页面许了一个它做不到的承诺。 */
+      { re: /几点(关|开|营业|打烊)|营业时间|打烊|最晚|最早|开到|关到/, run: () => {
+        return "档口的营业时间我没采集 —— 这页只列今天有什么、在哪个窗口，"
+          + "不写几点开门几点关。具体时间问一下窗口，或者看食堂门口贴的那张。";
       } },
+      /* 这一页本身就是食堂，「食堂有什么好吃的」是关于当前页的问题。
+         落到 notMappedAnswer 会答「「食堂」这类点图上没有」——
+         人站在食堂页，被告知食堂不在图上。 */
+      /* 距离要对着地图和定位算，这一页两样都没有。
+         不编「东区最近」——把原话带去地图页，那边按位置挑。 */
+      { re: /哪个|哪家|最近|近不近|远不远/, run: (q) => {
+        if (!/食堂|餐厅|吃|饭/.test(q)) return null;
+        setOptions([{ label: "去地图上问", href: "nav.html?q=" + encodeURIComponent("最近的食堂") }]);
+        return "哪个近得对着地图和你的位置算 —— 这一页没有地图。"
+          + "点下面那颗按钮，到地图上我按你的位置挑最近的食堂。";
+      } },
+      { re: /随便|你定|你选|帮我(选|挑)|挑一家|选一家|来一家|推荐一家|哪家好|换一家|换一个|再换/, run: canteenPickAnswer },
+      { re: /食堂|窗口|好吃|吃啥|吃什么|推荐|有什么|有哪些|都有啥/, run: canteenPickAnswer },
     ],
     plan: [
       { re: /清空(对话|聊天|记录)|重新开始(聊|说)/, run: () => pageCall("clearPlanChat") ? "计划对话清空了，重新说一遍目标就行。" : null },
+    ],
+    mood: [
+      /* 这页本来就是他自己这段时间的记录。答「去情绪陪伴」等于把人从
+         有数据的页推到还没开口的页 —— 先告诉他这页能看什么。 */
+      { re: /心情|情绪|状态|记录|日历|坚持/, run: () => {
+        return "这页的日历就是你最近这段时间的记录 —— 点某一天选中它，"
+          + "下面的按钮能看 / 补记那天的心情。想接着说几句，去「情绪陪伴」，那边我陪你聊。";
+      } },
     ],
     feedback: [
       { re: /反馈|意见|建议|说说|吐槽/, run: () => {
@@ -3367,7 +4225,8 @@
   ];
 
   function goPageAnswer(q) {
-    if (!/^(去|到|打开|回到|返回|我要去|我想去|带我去|看看|看下|进)/.test(q)) return null;
+    /* 「能打开待办页吗」「帮我打开待办」也是换页，不是问能力。 */
+    if (!/^(去|到|打开|回到|返回|我要去|我想去|带我去|看看|看下|进|能|可以|帮我|我想|我要)/.test(q)) return null;
     for (let i = 0; i < GO_PAGES.length; i++) {
       const g = GO_PAGES[i];
       if (!g.re.test(q)) continue;
@@ -3446,6 +4305,23 @@
     if (wx) return wx;
     const dt = dateAnswer(q);
     if (dt) return dt;
+    const term = termAnswer(q);
+    if (term) return term;
+    /* 课表和待办都放在转介之前：漏在转介后面时，「今天有课吗」会被
+       OFF_TOPIC 归到「课表和学习」推去学业规划，而答案其实就在账号里。 */
+    const tt = await coursesAnswer(q);
+    if (tt) return tt;
+    /* 「那明天呢」：上一轮答的是课表，这一句就只是换了日子。 */
+    const fu = followUpDay(q);
+    if (fu && lastKind === "courses") {
+      /* 「那这周呢」问的是整周还剩几节，不是某一天有没有课。 */
+      const again = await coursesAnswer(/^(这|本)周$/.test(fu) ? "这周还有几节课" : fu + "有课吗");
+      if (again) return again;
+    }
+    const today = await todayPlanAnswer(q);
+    if (today) return today;
+    const todoN = await todoAnswer(q);
+    if (todoN) return todoN;
     const ctx = contextAnswer(q);
     if (ctx) return ctx;
     const off = offTopicAnswer(q);
@@ -3471,7 +4347,7 @@
     turn += 1;
     pendingOptions = [];
     clearOptions();          // 旧候选已经过期，留着会点错
-    clearReplay();           // 旧的重听按钮一起摘掉，屏幕上只留最新一条
+    clearReplay();           // 上一次的重听按钮一起摘掉，屏幕上只留最新一条
     stopSpeak();
     fab.classList.add("is-busy");
     input.disabled = true;
@@ -3520,8 +4396,8 @@
     input.disabled = false;
     sendBtn.disabled = false;
     // 手机上不要抢焦点：openPanel / setMin 都特意判了
-    //   `pointer: coarse`（软键盘一弹，面板上半截被顶出视口），这里漏了 ——
-    //   每答一句键盘就弹回来盖住气泡。同一套判断，不再各写各的。
+    //   `pointer: coarse`（软键盘一弹，面板上半截被顶出视口），这里也要判；
+    //   否则每答一句键盘就弹回来盖住气泡。同一套判断，不再各写各的。
     if (!window.matchMedia("(pointer: coarse)").matches) {
       input.focus({ preventScroll: true });
     }
@@ -3724,6 +4600,16 @@
     });
   }
 
+  /* 小窗（收起看地图）里的那个「停」：状态条在小窗下是隐藏的，
+     不给一个按钮就只能先展开再停。 */
+  if (stopSpeakBtn) {
+    stopSpeakBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      stopSpeak();
+      hideTip();
+    });
+  }
+
   /* 正在念的时候点这段回答 = 别念了。听到一半想让它停，人的第一反应是
      点那段文字，不是回上面找那行状态条。只认气泡本身：点候选胶囊、点输入框
      都不该停 —— 那些是「我要问下一句」，不是「别说了」。 */
@@ -3750,9 +4636,16 @@
       });
       mic.addEventListener("pointerup", function (e) { e.preventDefault(); stopListen(); });
       mic.addEventListener("pointercancel", stopListen);
-      /* 按住时也会补一个 click，不要让它再 toggle 一次（否则松手立刻又开听）
-*/
-      mic.addEventListener("click", function (e) { e.preventDefault(); });
+      /* 按住时也会补一个 click，不要让它再 toggle 一次（否则松手立刻又开听）。
+         但键盘激活（Enter / 空格）没有「按住」这回事：detail === 0 的 click
+         一律走「按一下开、再按一下停」，否则键盘和读屏用户在这个模式下
+         根本用不了语音 —— 按下去什么也不会发生。 */
+      mic.addEventListener("click", function (e) {
+        e.preventDefault();
+        if (e.detail !== 0) return;
+        if (listening) stopListen();
+        else startListen();
+      });
     } else {
       mic.setAttribute("aria-label", "点一下说话（再点一下结束）");
       mic.addEventListener("click", function (e) {

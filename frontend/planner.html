@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>时间表 · 学业规划 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
+  <link rel="icon" href="favicon.ico?v=20261202l" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261202l" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261202l" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261201b" />
+  <link rel="stylesheet" href="css/style.css?v=20261202l" />
 </head>
 <body>
   <main id="main" class="container">
@@ -50,6 +50,26 @@
       <a class="subnav-pill" href="plan.html">学业规划</a>
     </div>
 
+    <!-- 空时间表的引导：不是一句「还没有数据」就完事，
+         两条路都摆出来 —— 导入自己的时间表，或先放一份示例看看排出来什么样。
+         有任何一门课时这块整体收起来（见 renderTimetable）。 -->
+    <section class="card tt-empty" id="tt-empty" hidden>
+      <h2 class="tt-empty-title">还没有时间表</h2>
+      <p class="muted tt-empty-lead">
+        从教务系统导出 Excel 时间表导入，最省事；也可以先放一份示例，
+        看看排出来是什么样 —— 示例里的课随时能改、能删。
+      </p>
+      <div class="row tt-empty-actions">
+        <button class="btn" type="button" onclick="importTimetable()">
+          <span class="h-ico" data-icon="upload" data-icon-size="16"></span>导入我的时间表
+        </button>
+        <button class="btn ghost" type="button" onclick="insertSampleTimetable()">
+          <span class="h-ico" data-icon="wand" data-icon-size="16"></span>先看示例时间表
+        </button>
+      </div>
+      <p class="muted tt-empty-note">示例只有 5 门课，会放在当前这一周，用来试「下一节课 / 空档 / 导航」这些功能。</p>
+    </section>
+
     <div class="card" style="margin-bottom:22px;">
       <div class="spread week-bar">
         <div class="week-picker">
@@ -73,7 +93,14 @@
           <tbody id="tt-body"><!-- JS 生成 --></tbody>
         </table>
       </div>
-      <p class="muted" style="margin-top:10px;">点格子里的「＋」添加，点卡片看详情并导航。「导入时间表」支持 <b>Excel 时间表</b>（.xls/.xlsx）和 JSON / CSV：导入后先弹核对表，确认后才写进格子，存疑的会<b>标黄</b>提醒你补。</p>
+      <div class="tt-foot">
+        <p class="muted">点格子里的「＋」添加，点卡片看详情并导航。「导入时间表」支持 <b>Excel 时间表</b>（.xls/.xlsx）和 JSON / CSV：导入后先弹核对表，确认后才写进格子，存疑的会<b>标黄</b>提醒你补。</p>
+        <div class="row tt-foot-actions">
+          <button class="btn ghost sm" type="button" onclick="clearWeekCourses()">清空本周</button>
+          <button class="btn ghost sm tt-danger" type="button" onclick="clearAllCourses()">清空全部</button>
+        </div>
+      </div>
+      <p class="tt-undo" id="tt-undo" hidden></p>
     </div>
   </main>
 
@@ -86,7 +113,7 @@
     </div>
   </div>
 
-  <!-- 文件解析进度（Excel / JSON / CSV；截图识别已下线） -->
+  <!-- 文件解析进度（Excel / JSON / CSV；不支持图片） -->
   <div class="modal-mask" id="scan-mask">
     <div class="modal modal-narrow">
       <h2><span class="h-ico" data-icon="wand" data-icon-size="20"></span>正在解析时间表…</h2>
@@ -109,14 +136,14 @@
   <!-- 教学楼候选（表单里用 <input list> 引用，可下拉选也可自由输入） -->
   <datalist id="building-list"><!-- JS 填充 --></datalist>
 
-  <script src="js/config.js?v=20261201b"></script>
-  <script src="js/campus.js?v=20261201b"></script>
-  <script src="js/icons.js?v=20261201b"></script>
-  <script src="js/common.js?v=20261201b"></script>
+  <script src="js/config.js?v=20261202l"></script>
+  <script src="js/campus.js?v=20261202l"></script>
+  <script src="js/icons.js?v=20261202l"></script>
+  <script src="js/common.js?v=20261202l"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261202l"></script>
   <!-- 注意顺序：core 必须在页脚本之前，页脚本依赖 core 里的 onEl / bootPlanner -->
-  <script src="js/planner-core.js?v=20261201b"></script>
-  <script src="js/planner-timetable.js?v=20261201b"></script>
+  <script src="js/planner-core.js?v=20261202l"></script>
+  <script src="js/planner-timetable.js?v=20261202l"></script>
 </body>
 </html>

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>失物招领 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、失物招领、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
+  <link rel="icon" href="favicon.ico?v=20261202l" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261202l" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261202l" />
   <script>
     (function () {
       try {
@@ -19,7 +19,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261201b" />
+  <link rel="stylesheet" href="css/style.css?v=20261202l" />
 </head>
 <body>
   <!--    失物招领挂在「地图导航」这一组下，作为第三个页签：
@@ -179,7 +179,7 @@
           <!-- 图片：
                选完自动上传，三张图一起让 AI 看一遍。结果不直接写进输入框，
                而是出一张卡片（像是「一把黑伞」+ ［填进表单］［系统自己写］）
-               点了才填，填完还能撤销 —— 之前直接覆盖，先写了标题的人根本
+               点了才填，填完还能撤销 —— 直接覆盖时，先写了标题的人
                感觉不到识别发生过。
 -->
           <div class="field">
@@ -273,7 +273,7 @@
     <!--      详情小窗。
         卡片整块可点（键盘 Enter / 空格也行），点「标记已解决 / 删除」不会误触 ——
         JS 先看有没有 [data-act]，再看点在不在卡片里。
-        内容**打开时才渲染**，关掉之后 DOM 里不留上一次的字，读屏也不会念到旧启事。
+        内容**打开时才渲染**，关掉之后 DOM 里不留内容，读屏也不会念到已关闭的启事。
 -->
     <div class="lf-dlg-mask" id="lf-dlg" hidden>
       <div class="lf-dlg" role="dialog" aria-modal="true" aria-labelledby="lf-dlg-title" tabindex="-1">
@@ -290,13 +290,13 @@
       </div>
     </div>
 
-  <script src="js/config.js?v=20261201b"></script>
+  <script src="js/config.js?v=20261202l"></script>
   <!-- 点位候选与地图页共用同一份数据，不要在这里再抄一遍地名
 -->
-  <script src="js/campus.js?v=20261201b"></script>
-  <script src="js/icons.js?v=20261201b"></script>
-  <script src="js/common.js?v=20261201b"></script>
-  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
-  <script src="js/lostfound.js?v=20261201b"></script>
+  <script src="js/campus.js?v=20261202l"></script>
+  <script src="js/icons.js?v=20261202l"></script>
+  <script src="js/common.js?v=20261202l"></script>
+  <script type="module" src="js/theme-morph.js?v=20261202l"></script>
+  <script src="js/lostfound.js?v=20261202l"></script>
 </body>
 </html>

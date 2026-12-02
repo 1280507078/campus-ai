@@ -112,7 +112,7 @@ def _grid_to_text(rows: list, col_headers: list) -> str:
         cells = r.get("cells") or []
         if not isinstance(cells, list):
             continue
-        # 优先用这一行自带的分节文字（新版 grid 格式把节次放在 label 里，
+        # 优先用这一行自带的分节文字（grid 格式把节次放在 label 里，
         # 且 label 是图上原文，比一个行号数字更利于模型对上位置）
         label = str(r.get("label") or "").strip()
         where = label if label else f"第{r.get('slot')}节"
@@ -145,12 +145,12 @@ def _grid_to_text(rows: list, col_headers: list) -> str:
 def _row_count(data: dict) -> int:
     """这一份结果里实际读到了几个**节次行**（两种格式都支持）。
 
-    为什么不只看 `rows`：
-       新版提示词让模型输出 `{"grid": [[表头行], [节次行], ...]}` ——
+    只看 `rows` 不够：
+       提示词让模型输出 `{"grid": [[表头行], [节次行], ...]}` ——
        表头就是第 0 行，所以「节次行数 = grid 长度 - 1」。
-       早期这里只认 `rows`，于是新格式的结果被判定成「0 行」，
+       只认 `rows` 时，grid 格式的结果会被判定成「0 行」，
        直接被当成识别失败去追问，白白多跑一轮还拿不到数据。
-    这里统一成「节次行数」，让新旧两种格式走同一套判断。
+    这里统一成「节次行数」，让两种格式走同一套判断。
     """
     if not isinstance(data, dict):
         return 0
@@ -162,7 +162,7 @@ def _row_count(data: dict) -> int:
 
 
 def _is_grid_format(data: dict) -> bool:
-    """这份结果是不是新版二维 grid 格式。"""
+    """这份结果是不是二维 grid 格式。"""
     return isinstance(data, dict) and isinstance(data.get("grid"), list) and bool(data["grid"])
 
 
@@ -394,9 +394,9 @@ async def recognize_timetable(image_b64: str, prompt: str, detail_prompt: str,
         return "", "", ["AI 识别服务暂时没响应（可能是 GLM_API_KEY 未配置、额度用尽或网络不通）。"
                         "你可以先手动添加课程，或稍后重试。"], {}
 
-    # ---- 统一成「旧格式的 rows + col_headers」，让下游只认一种形状 ----
+    # ---- 统一成 rows + col_headers 形状，让下游只认一种 ----
     #
-    # 新版 grid 格式：第 0 行是表头，第 1 行起每行是 [节次, 各列内容...]。
+    # grid 格式：第 0 行是表头，第 1 行起每行是 [节次, 各列内容...]。
     # 这里就地转成 rows/col_headers，好处是**下游（含 planner 那边）只需要认一种格式**，
     # 不用到处写 `if grid ... elif rows ...`。
     grid_rows = grid_data.get("grid")

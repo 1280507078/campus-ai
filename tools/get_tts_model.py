@@ -11,8 +11,8 @@
 
 ## 为什么从镜像下
 
-HuggingFace 在国内经常连不上（本机实测走代理返回 502）。hf-mirror 是它的
-公开镜像，路径完全一致，直连即可 —— 注意**不要**挂代理，挂了反而 502。
+HuggingFace 在国内经常连不上（走代理常返回 502）。hf-mirror 是它的
+公开镜像，路径完全一致，直连即可 —— 挂代理反而 502。
 """
 from __future__ import annotations
 

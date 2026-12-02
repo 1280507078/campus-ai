@@ -91,8 +91,8 @@ async function sendCode(btn) {
     const codeInput = /** @type {HTMLInputElement} */ (document.getElementById("reset-code"));
     if (note) {
       note.hidden = false;
-      // 去掉了「演示模式」分支：服务器没配发信邮箱时接口直接 503，
-      //   走不到这里。验证码唯一的去处是用户自己的邮箱，页面上不再显示它。
+      // 不存在「演示模式」分支：服务器没配发信邮箱时接口直接 503，
+      //   走不到这里。验证码唯一的去处是用户自己的邮箱。
       note.className = "code-note";
       note.textContent = "验证码已发到 " + email + "，" + r.ttl +
                          " 分钟内有效。没收到的话看一眼垃圾箱。";

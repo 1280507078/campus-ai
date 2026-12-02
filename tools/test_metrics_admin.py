@@ -127,7 +127,7 @@ check("前端取 /admin/runtime", '"/admin/runtime?hours=24"' in home_js)
 check("三条趋势是请求/P95/降级",
       '"req"' in home_js and '"p95"' in home_js and '"degraded"' in home_js)
 check("前端按本机时区显示小时", "getHours()" in home_js)
-check("不再渲染旧的四数字", 'ahNum("ah-users"' not in home_js)
+check("不渲染四个数字卡片", 'ahNum("ah-users"' not in home_js)
 
 print("\n== 4. 埋点位置 ==")
 planner_py = (ROOT / "backend" / "routers" / "planner.py").read_text(encoding="utf-8")

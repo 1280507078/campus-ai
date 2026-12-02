@@ -67,26 +67,6 @@ def _only_users(q, model, admin_ids):
     return q
 
 
-def _users_of(db: Session, model, since=None, col=None, exclude=None) -> set:
-    """某一类记录里出现过的**去重用户**。
-
-    时间列不能默认写 `model.created_at`：`PlanChat` 是「一人一条、原地覆盖」，
-       根本没有 created_at（只有 updated_at）。出现过一次 —— 默认值在函数开头求值，
-       即使 not since（不用时间列）也会先 `AttributeError`，统计接口直接 500。
-       所以这里按「created_at → updated_at」顺序找，找不到才报错。
-    """
-    if col is None:
-        col = getattr(model, "created_at", None) or getattr(model, "updated_at", None)
-    q = db.query(model.user_id).distinct()
-    if exclude:
-        q = q.filter(~model.user_id.in_(exclude))
-    if since is not None:
-        if col is None:
-            raise AttributeError(f"{model.__name__} 既没有 created_at 也没有 updated_at")
-        q = q.filter(col >= since)
-    return {int(uid) for (uid,) in q.all() if uid}
-
-
 def _daily_buckets(db: Session, model, col, since, exclude=None) -> dict:
     """按**服务器本地日期**分桶计数：{"": 3, ...}。"""
     out: dict = {}
@@ -128,7 +108,7 @@ def stats(db: Session = Depends(get_db)):
     """全站概览。数字全部是**真实库里的**，没有演示用的假数据。
 
     为什么分成 users / courses / plans / emotion / todos / feedback 六组：
-    答辩时最常被问的三个问题是「有多少人用」「有多少真实数据」「AI 真被用了吗」，
+    看板要回答的三个问题是「有多少人用」「有多少真实数据」「AI 真被用了吗」，
     分组之后一眼能答；平铺十几个数字反而没人看。
 
     `active7d` 的口径写清楚：近 7 天**产生过动作**（测评 / 伴学对话 /
@@ -140,7 +120,7 @@ def stats(db: Session = Depends(get_db)):
     since30 = now - timedelta(days=30)
 
     # 统计**不含管理员账号**：admin 是系统内置的，把它算进「注册用户」
-    #   会让看板永远多 1 个人，答辩时说「有 1 个真实用户」对不上数字。
+    #   会让看板永远多 1 个人，与真实用户数对不上。
     #   活跃用户也要扣掉 —— 管理员自己进来看看板不该算「有人在用」。
     admin_ids = {int(i) for (i,) in
                  db.query(User.id).filter(User.is_admin == True).all()}   # noqa: E712
@@ -197,7 +177,7 @@ def stats(db: Session = Depends(get_db)):
     # 前端趋势图也是这个口径（emotion-chart.js 的 trendCuts），两边别各写各的。
     emo_max = max([int((r or {}).get("max") or 0) for r in phq_recent] or [0]) or 27
 
-    # ---- 各量表各做过几次（答辩要能答「五种测评都有人用」）----
+    # ---- 各量表各做过几次（回答「五种测评都有人用」）----
     SCALE_LABELS = [
         ("phq-full", "精简 16 题"),
         ("scl90", "完整 SCL-90"),

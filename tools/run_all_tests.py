@@ -47,8 +47,8 @@ PY_TESTS = [
     "test_canteen_api.py",
     "test_data_export.py",
     # 向量记忆隔离：两把过滤器要是**并集**、只 count 一次、检索/写入都带 scope。
-    # 这个脚本若不进清单，实现改成 should 并集后
-    #   里面 4 条断言会静默失效 —— 手工跑是红的，全量却一直绿。
+    # 这个脚本若不进清单，向量记忆隔离的 4 条断言会静默失效 ——
+    #   手工跑是红的，全量却一直绿。
     "test_memory_scope.py",
     "test_lan_ip.py",
     "test_launcher_url.py",

@@ -12,7 +12,7 @@
    也钉**反向**（todos 表里不许出现 slot_order / start_time 字段）。
 
 **2. 空档建议不许编。**
-   「建议时段」是待办唯一的差异化点（别人家的待办不知道你几点下课）。
+   「建议时段」是待办唯一的差异化点（其他待办工具不知道用户几点下课）。
    但建议错了比没有建议更糟 —— 用户会照着排，然后发现时间不对。
    所以这里钉两条：建议出来的 (日期, 节次) **真的没被占用**；
    7 天全排满时必须**诚实地说没有建议**，而不是随便给一个。
@@ -68,15 +68,15 @@ from models.orm import Todo                              # noqa: E402
 
 cols = {c.name for c in Todo.__table__.columns}
 check("todos 表存在且有 user_id（按用户隔离）", "user_id" in cols)
-check("★ todos 表**没有** slot_order（待办不是「什么时候上什么课」）",
+check("todos 表**没有** slot_order（待办不是「什么时候上什么课」）",
       "slot_order" not in cols, str(sorted(cols)))
-check("★ todos 表**没有** start_time / end_time（没有时间点，时间由放进时间表决定）",
+check("todos 表**没有** start_time / end_time（没有时间点，时间由放进时间表决定）",
       "start_time" not in cols and "end_time" not in cols)
 check("有 course_id（记「放进时间表」那一次转化）", "course_id" in cols)
 check("有 source（区分是用户手填还是 AI 记的）", "source" in cols)
 check("有 done + done_at（完成状态）", "done" in cols and "done_at" in cols)
 check("有 due_date（可空的截止日期）", "due_date" in cols)
-check("★ **没有** priority / streak / 逾期标记这类字段（不接情绪那条线）",
+check("**没有** priority / streak / 逾期标记这类字段（不接情绪那条线）",
       not ({"priority", "streak", "overdue", "remind_count"} & cols), str(sorted(cols)))
 
 # ===========================================================================
@@ -86,10 +86,10 @@ de_src = (BACKEND / "services" / "data_export.py").read_text(encoding="utf-8")
 # 注销清理已抽到 services/user_purge.py，按 ORM 自动发现带 user_id 的表 ——
 # todos 有 user_id，所以天然被覆盖（不必再在 auth.py 里点名）。
 purge_src = (BACKEND / "services" / "user_purge.py").read_text(encoding="utf-8")
-check("★ 注销按 ORM 自动发现表（todos 有 user_id，漏不掉）",
+check("注销按 ORM 自动发现表（todos 有 user_id，漏不掉）",
       "Base.registry.mappers" in purge_src and "user_id" in purge_src)
-check("★ data_export 的清点里有 todos 计数", '"todos"' in de_src)
-check("★ data_export 里有待办明细（注销前要能输出「个人的库里数据」）",
+check("data_export 的清点里有 todos 计数", '"todos"' in de_src)
+check("data_export 里有待办明细（注销前要能输出「个人的库里数据」）",
       "todos_detail" in de_src)
 check("输出清单里打得出「待办」这一行", '("todos_detail", "待办")' in de_src)
 
@@ -123,7 +123,7 @@ with TestClient(app) as client:
                     headers=A)
     check("建待办 -> 200", r.status_code == 200, str(r.status_code))
     t1 = r.json()
-    check("★ source 记 user（不是客户端说了算）", t1["source"] == "user")
+    check("source 记 user（不是客户端说了算）", t1["source"] == "user")
     check("还没放进时间表时 placed=False", t1["placed"] is False)
 
     r = client.post("/api/todo", json={"title": "买牙膏"}, headers=A)
@@ -134,9 +134,9 @@ with TestClient(app) as client:
     #   接口层返回 422，并把「为什么」写进 detail。
     bad = client.post("/api/todo", json={"title": "买牙膏2", "due_date": "2026-13-45"},
                       headers=A)
-    check("★ 不存在的日期 -> 422（不再默默存成「没有截止」）",
+    check("不存在的日期 -> 422（不再默默存成「没有截止」）",
           bad.status_code == 422, str(bad.json())[:140])
-    check("★ 而且一条都没建进库（422 不该留下半个对象）",
+    check("而且一条都没建进库（422 不该留下半个对象）",
           all(x["title"] != "买牙膏2"
               for x in client.get("/api/todo/list", headers=A).json()["todos"]))
     check("空标题 -> 422", client.post("/api/todo", json={"title": "   "},
@@ -159,29 +159,29 @@ with TestClient(app) as client:
           len(client.get("/api/todo/list?status=open", headers=A).json()["todos"]) == 2)
     # 任意字符串都当 all 的话，调用方以为自己筛过了、实际拿到全量，
     #   只有界面看着不对，最难查。写错就 422。
-    check("★ status 写错 -> 422（不静默退回 all）",
+    check("status 写错 -> 422（不静默退回 all）",
           client.get("/api/todo/list?status=doing", headers=A).status_code == 422)
 
     # ---- 编辑（改内容 / 截止日期）----
-    # 需求：「已经添加的可以改」。前端只发这两个字段，
+    # 已添加的待办可以修改。前端只发这两个字段，
     # 这里同时钉住「局部更新」这条语义：没传的字段不许被清掉。
     r = client.patch(f"/api/todo/{t2['id']}",
                      json={"title": "买牙膏和洗发水", "due_date": "2026-10-25"}, headers=A)
     check("改内容 + 截止日期 -> 200", r.status_code == 200, str(r.status_code))
     e = r.json()
-    check("★ 两个字段都改到了",
+    check("两个字段都改到了",
           e["title"] == "买牙膏和洗发水" and e["due_date"] == "2026-10-25", str(e))
-    check("★ due_date 传空串 = 清掉截止（不是「删不掉」）",
+    check("due_date 传空串 = 清掉截止（不是「删不掉」）",
           client.patch(f"/api/todo/{t2['id']}", json={"due_date": ""},
                        headers=A).json()["due_date"] == "")
     only_note = client.patch(f"/api/todo/{t2['id']}", json={"note": "看看有没有优惠"},
                              headers=A).json()
-    check("★ 只传 note 时 title 不动（PATCH 是局部更新，不是整条覆盖）",
+    check("只传 note 时 title 不动（PATCH 是局部更新，不是整条覆盖）",
           only_note["title"] == "买牙膏和洗发水", str(only_note["title"]))
     check("改内容为空 -> 422",
           client.patch(f"/api/todo/{t2['id']}", json={"title": "  "},
                        headers=A).status_code == 422)
-    check("编辑时给坏日期 -> 422（不是静悄悄把原来的截止日期清掉）",
+    check("编辑时给坏日期 -> 422（不是静悄悄把截止日期清空）",
           client.patch(f"/api/todo/{t2['id']}", json={"due_date": "10/25"},
                        headers=A).status_code == 422)
     check("编辑不改完成状态（done 没传就不动）",
@@ -198,12 +198,12 @@ with TestClient(app) as client:
           r.status_code == 200 and r.json().get("count") == 2, str(r.json()))
     done_now = [x["title"] for x in
                 client.get("/api/todo/list?status=done", headers=A).json()["todos"]]
-    check("★ 两条都真的变成已完成", sorted(done_now) == ["批量一", "批量二"], str(done_now))
+    check("两条都真的变成已完成", sorted(done_now) == ["批量一", "批量二"], str(done_now))
     r = client.post("/api/todo/batch",
                     json={"ids": [b1["id"], b2["id"]], "action": "open"}, headers=A)
     check("批量取消完成（撤销用）-> 200",
           r.status_code == 200 and r.json().get("count") == 2, str(r.json()))
-    check("★ 两条又回到未完成",
+    check("两条又回到未完成",
           {b1["id"], b2["id"]} <= {x["id"] for x in
                                   client.get("/api/todo/list?status=open",
                                              headers=A).json()["todos"]})
@@ -215,8 +215,8 @@ with TestClient(app) as client:
     _bx = client.post("/api/todo", json={"title": "B 的一条"}, headers=B0).json()
     r = client.post("/api/todo/batch", json={"ids": [_bx["id"]], "action": "delete"},
                     headers=A)
-    check("★★ 批量删除别人的 id -> 一条也没删到", r.json().get("count") == 0, str(r.json()))
-    check("★★ 别人的那条还在", any(x["id"] == _bx["id"] for x in
+    check("批量删除别人的 id -> 一条也没删到", r.json().get("count") == 0, str(r.json()))
+    check("别人的那条还在", any(x["id"] == _bx["id"] for x in
                               client.get("/api/todo/list", headers=B0).json()["todos"]))
     r = client.post("/api/todo/batch",
                     json={"ids": [b1["id"], b2["id"]], "action": "delete"}, headers=A)
@@ -231,13 +231,13 @@ with TestClient(app) as client:
     B = mkuser(client)
     # B 自己的那条：注销 A 之后它必须还在（"别人的待办没被误删"要有东西可验）
     client.post("/api/todo", json={"title": "B 自己的待办"}, headers=B)
-    check("★ 改别人的待办 -> 404", client.patch(f"/api/todo/{t1['id']}",
+    check("改别人的待办 -> 404", client.patch(f"/api/todo/{t1['id']}",
                                             json={"done": True},
                                             headers=B).status_code == 404)
-    check("★ 删别人的待办 -> 404", client.delete(f"/api/todo/{t1['id']}",
+    check("删别人的待办 -> 404", client.delete(f"/api/todo/{t1['id']}",
                                              headers=B).status_code == 404)
     blist = client.get("/api/todo/list", headers=B).json()["todos"]
-    check("★ 别人的列表看不到我的待办（只有他自己那条）",
+    check("别人的列表看不到我的待办（只有他自己那条）",
           [x["title"] for x in blist] == ["B 自己的待办"], str([x["title"] for x in blist]))
 
     # ---- 放进时间表 ----
@@ -250,13 +250,13 @@ with TestClient(app) as client:
                     json={"date": day, "slot_order": 3}, headers=A)
     check("放进时间表 -> 200", r.status_code == 200, str(r.status_code))
     pl = r.json()
-    check("★ 真的建出一条 activity（课表页/日程提醒/今日卡片都认得它）",
+    check("真的建出一条 activity（课表页/日程提醒/今日卡片都认得它）",
           pl["course"]["type"] == "activity" and pl["course"]["name"] == "交形策论文")
-    check("★ 起止时间来自节次表（不是待办自己编的）",
+    check("起止时间来自节次表（不是待办自己编的）",
           pl["course"]["start"] == slot3["start"] and pl["course"]["end"] == slot3["end"],
           f"{pl['course']['start']}-{pl['course']['end']} vs {slot3['start']}-{slot3['end']}")
     # 节次名必须和课表格子里的叫法一致（order_no 是排序序号，3 对应「第一节」）
-    check("★ 待办回写 placed + placed_label（用节次表里的名字，不是序号）",
+    check("待办回写 placed + placed_label（用节次表里的名字，不是序号）",
           pl["todo"]["placed"] is True and slot3["label"] in pl["todo"]["placed_label"],
           f"{pl['todo']['placed_label']} vs {slot3['label']}")
 
@@ -272,7 +272,7 @@ with TestClient(app) as client:
                                 "slot_order": _hour_slot["order_no"]}, headers=A)
         _lab = ((_rh.json() or {}).get("todo") or {}).get("placed_label", "") \
             if _rh.status_code == 200 else ""
-        check("★ 整点槽的 placed_label 不把时间印两遍",
+        check("整点槽的 placed_label 不把时间印两遍",
               bool(_lab) and _lab.count(_hour_slot["start"]) == 1,
               f"{_lab!r}（start={_hour_slot['start']}）")
 
@@ -281,15 +281,15 @@ with TestClient(app) as client:
     from datetime import date as _dd
     from services.study_agent import _week_number
     _wk = _week_number(_dd.fromisoformat(day))
-    check("★★ 放进去的活动只在该周显示（weeks 钉到那一周）",
+    check("放进去的活动只在该周显示（weeks 钉到那一周）",
           pl["course"].get("weeks") == f"{_wk}周", str(pl["course"].get("weeks")))
 
     tm = client.get(f"/api/planner/timetable?start={day}&end={day}", headers=A).json()
-    check("★ 时间表里查得到这条活动",
+    check("时间表里查得到这条活动",
           any(c["name"] == "交形策论文" and c["type"] == "activity" for c in tm["courses"]))
 
     t3 = client.post("/api/todo", json={"title": "另一件"}, headers=A).json()
-    check("★ 同一个节次再放一条 -> 409（一个时间点只放一条安排）",
+    check("同一个节次再放一条 -> 409（一个时间点只放一条安排）",
           client.post(f"/api/todo/{t3['id']}/place",
                       json={"date": day, "slot_order": 3}, headers=A).status_code == 409)
     check("不存在的节次 -> 400",
@@ -304,7 +304,7 @@ with TestClient(app) as client:
     client.delete(f"/api/planner/timetable/{cid}", headers=A)
     after = next(x for x in client.get("/api/todo/list", headers=A).json()["todos"]
                  if x["id"] == t1["id"])
-    check("★★ 时间表里那条活动被删掉后，待办不再显示「已安排」（悬空引用要当没安排）",
+    check("时间表里那条活动被删掉后，待办不再显示「已安排」（悬空引用要当没安排）",
           after["placed"] is False and after["placed_label"] == "")
 
     # ---- 删待办**不**连带删时间表里的安排 ----
@@ -313,7 +313,7 @@ with TestClient(app) as client:
     cid2 = r.json()["course"]["id"]
     check("删待办 -> 200", client.delete(f"/api/todo/{t1['id']}", headers=A).status_code == 200)
     tm2 = client.get(f"/api/planner/timetable?start={day}&end={day}", headers=A).json()
-    check("★★ 删待办**不**连带删掉时间表里那条活动（那是交付，不是副本）",
+    check("删待办**不**连带删掉时间表里那条活动（那是交付，不是副本）",
           any(c["id"] == cid2 for c in tm2["courses"]))
 
     # ---- 保存课表（区间内整段删了重插）之后，待办的「已安排」不能丢 ----
@@ -334,14 +334,14 @@ with TestClient(app) as client:
     check("保存课表（区间内整段重插）→ 200", r.status_code == 200, str(r.status_code))
     _after = next(x for x in client.get("/api/todo/list", headers=A).json()["todos"]
                   if x["id"] == t4["id"])
-    check("★★ 保存课表后待办仍是「已安排」（主键重生，course_id 要跟着搬）",
+    check("保存课表后待办仍是「已安排」（主键重生，course_id 要跟着搬）",
           _after["placed"] is True and bool(_after["placed_label"]),
           f"{_after['placed']} {_after['placed_label']}")
     _tm_after = client.get(f"/api/planner/timetable?start={day}&end={day}",
                            headers=A).json()["courses"]
     _act = [x for x in _tm_after if x["name"] == "保存课表后还在"]
-    check("★ 并且那条活动真的还在时间表里（不是只改了个标记）", len(_act) == 1)
-    check("★ 主键确实变了（证明是靠映射搬过去的，不是恰好没重生）",
+    check("并且那条活动真的还在时间表里（不是只改了个标记）", len(_act) == 1)
+    check("主键确实变了（证明是靠映射搬过去的，不是恰好没重生）",
           bool(_act) and _act[0]["id"] != _old_cid,
           f"{_old_cid} -> {_act[0]['id'] if _act else None}")
 
@@ -352,12 +352,12 @@ with TestClient(app) as client:
           bool(sg["date"]) and sg["slot_order"] > 0 and sg["reason"], str(sg["reason"]))
     # 不要写死「第 X 节」：晚上的建议会落在 21:00 这类钟点上，实现这时用
     #   时钟时间更直观（「第 17 节」没人注意住）。两种都算人话。
-    check("★ 建议的理由是人话（含「空着」+ 节次或钟点）",
+    check("建议的理由是人话（含「空着」+ 节次或钟点）",
           "空着" in sg["reason"] and ("节" in sg["reason"] or ":" in sg["reason"]),
           sg["reason"])
     busy = client.get(f"/api/planner/timetable?start={sg['date']}&end={sg['date']}",
                       headers=S).json()["courses"]
-    check("★★ 建议出来的 (日期, 节次) 真的没被占用 —— 编一个假建议比没建议更糟",
+    check("建议出来的 (日期, 节次) 真的没被占用 —— 编一个假建议比没建议更糟",
           not any((c["slot_order"] or 0) == sg["slot_order"] for c in busy),
           f"{sg['date']} 第 {sg['slot_order']} 节")
 
@@ -373,7 +373,7 @@ with TestClient(app) as client:
     r = client.post("/api/planner/timetable", json={"courses": bulk}, headers=S)
     check("把 7 天排满 -> 200", r.status_code == 200, str(r.status_code))
     sg2 = client.get("/api/todo/suggest", headers=S).json()
-    check("★★ 排满之后**诚实地说没有建议**（不编一个时间出来）",
+    check("排满之后**诚实地说没有建议**（不编一个时间出来）",
           sg2["date"] == "" and sg2["slot_order"] == 0, sg2["reason"])
     check("没有建议时也给一句人话解释", "排满" in sg2["reason"], sg2["reason"])
 
@@ -394,7 +394,7 @@ with TestClient(app) as client:
         all_n = db.query(Todo).count()
     finally:
         db.close()
-    check("★★ 注销后这个人的待办一条不剩（漏了就是隐私事故）",
+    check("注销后这个人的待办一条不剩（漏了会泄露隐私）",
           before > 0 and after_n == 0, f"注销前 {before} 条 -> 注销后 {after_n} 条")
     check("别人的待办没被误删", all_n > 0, f"库里还剩 {all_n} 条")
 
@@ -414,8 +414,8 @@ try:
     # 直接调同步工具表（_run_tool 是 async 的，这里不需要绕一圈）
     res, summary = agent._SYNC_TOOLS["create_todo"](ctx, {"title": "预习第三章",
                                                           "due_date": "2026-11-01"})
-    check("★ create_todo 落库成功", res.get("title") == "预习第三章", str(res))
-    check("★ Agent 建的那条 source=agent（待办页会显示「AI 记的」）",
+    check("create_todo 落库成功", res.get("title") == "预习第三章", str(res))
+    check("Agent 建的那条 source=agent（待办页会显示「AI 记的」）",
           sdb.query(Todo).filter(Todo.user_id == u.id, Todo.source == "agent").count() == 1)
     check("摘要里带上日期（前端「Agent 调用记录」直接显示这句话）",
           "11-01" in summary, summary)
@@ -424,7 +424,7 @@ try:
     check("空标题不建库、返回 error", "error" in res2 and "没给事项" in s2)
 
     res3, s3 = agent._SYNC_TOOLS["create_todo"](ctx, {"title": "编日期", "due_date": "下周"})
-    check("★ 模型给出坏日期时被吞成空，不写进库", res3.get("due_date") == "", str(res3))
+    check("模型给出坏日期时被吞成空，不写进库", res3.get("due_date") == "", str(res3))
 
     # 一句话里有好几件事（「记一下：周三交论文、周五交报告」）：
     #   只能一条一条调时，模型经常只记下第一条就收尾。
@@ -434,11 +434,11 @@ try:
         {"title": "交报告", "due_date": "2026-11-07"},
         {"title": "   "},
     ]})
-    check("★★ items 一次建多条（空白标题跳过，不整批失败）",
+    check("items 一次建多条（空白标题跳过，不整批失败）",
           res5.get("count") == 2 and len(res5.get("todos") or []) == 2, str(res5)[:140])
-    check("★ 摘要把两条都说出来了（前端轨迹直接显示这句）",
+    check("摘要把两条都说出来了（前端轨迹直接显示这句）",
           s5.count("条") and "交论文" in s5 and "交报告" in s5, s5)
-    check("★ 超过 5 条时只建前 5 条（工具描述里的上限要真的生效）",
+    check("超过 5 条时只建前 5 条（工具描述里的上限要真的生效）",
           agent._SYNC_TOOLS["create_todo"](
               ctx, {"items": [{"title": f"第{i}件"} for i in range(8)]}
           )[0].get("count") == 5)
@@ -448,13 +448,13 @@ try:
     sdb.query(Todo).filter(Todo.id == todo_id).update({Todo.done: True})
     sdb.commit()
     res4, s4 = _SYNC_TOOLS["list_todos"](ctx, {})
-    check("★ list_todos 只返回**未完成**的（已完成的不该占 Agent 的上下文）",
+    check("list_todos 只返回**未完成**的（已完成的不该占 Agent 的上下文）",
           all(x["title"] != "预习第三章" for x in res4["todos"]), str(res4))
     check("list_todos 的摘要说清了几条", "待办" in s4, s4)
 
     # 空档算两次必须一样（待办页与 学业规划共用同一份实现）
     fs = agent.free_slots([], "2026-11-03", 1)
-    check("★ free_slots 的对外入口能跑（待办的「建议时段」复用它）",
+    check("free_slots 的对外入口能跑（待办的「建议时段」复用它）",
           bool(fs.get("days")) and fs["days"][0]["date"] == "2026-11-03")
     check("空课表时整天都是空档（08:00-22:00 = 840 分钟）",
           fs["days"][0]["free_total_minutes"] == 840,

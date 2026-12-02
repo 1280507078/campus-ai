@@ -90,9 +90,9 @@ def main() -> int:
     lf_css = read(FRONTEND / "css" / "style.css")
 
     check("地图页有「失物招领」页签", 'href="lostfound.html">失物招领' in nav_html)
-    # 用户圈出地图按钮排那颗按钮：「这里不要放失物招领」。
-    # 入口只留页头那排页签一处；按钮排只放和地图本身有关的动作。
-    check("★ 地图按钮排不再放失物招领（入口只留页签）",
+    # 入口只留页头那排页签一处；按钮排只放和地图本身有关的动作，
+    # 不放失物招领。
+    check("地图按钮排不再放失物招领（入口只留页签）",
           'class="btn ghost" href="lostfound.html"' not in nav_html)
     check("食堂页同一排页签也有失物招领", 'href="lostfound.html">失物招领' in canteen_html)
     check("失物招领页自己高亮当前页签",
@@ -114,12 +114,12 @@ def main() -> int:
     # 需求原文：「我是想要只能打字」。所以这里是**自由文本**：
     #   没有下拉、也没有 datalist —— 写「图书馆三楼」「博文楼 201」都行。
 
-    check("★ 地点是自由文本，不是下拉 / datalist（需求原文「只能打字」）",
+    check("地点是自由文本，不是下拉 / datalist（需求原文「只能打字」）",
           '<input id="lf-place"' in lf_html
           and '<select id="lf-place"' not in lf_html
           and "lf-places" not in lf_html
           and "optgroup" not in lf_js)
-    check("★ 发布按钮只留一颗（「只留发布」）",
+    check("发布按钮只留一颗（「只留发布」）",
           lf_html.count('id="lf-submit"') == 1
           and 'data-act="go-board"' not in lf_html
           and 'data-act="go-board"' not in lf_js)
@@ -130,34 +130,34 @@ def main() -> int:
     # 「证件交给宿管或保卫处」同理不写。
     # 提示仍在两个板块外面（切到「发布」也看得到），也不做可关闭。
     safety = lf_html.split('class="lf-safety"', 1)[1].split("</p>", 1)[0]
-    check("★ 公告板上面有一条交接提示（多半能找回来 / 约在食堂图书馆见一面）",
+    check("公告板上面有一条交接提示（多半能找回来 / 约在食堂图书馆见一面）",
           "多半能找回来" in safety and "食堂" in safety and "图书馆" in safety)
-    check("★ 不用社会上的防电诈话术（用户：「这是大学不是社会」）",
+    check("不用社会上的防电诈话术（用户：「这是大学不是社会」）",
           all(w not in safety for w in ("转账", "验证码", "付款码", "身份证照片", "骗")))
-    check("★ 也不写「交给宿管或保卫处」（用户：「这个不要」）",
+    check("也不写「交给宿管或保卫处」（用户：「这个不要」）",
           "宿管" not in safety and "保卫处" not in safety)
-    check("★ 交接提示在两个板块外面（切到「发布」也看得到）",
+    check("交接提示在两个板块外面（切到「发布」也看得到）",
           lf_html.index('class="lf-tabs-wrap"') < lf_html.index('class="lf-safety"')
           < lf_html.index('id="lf-panel-board"'))
     check("  交接提示不可关闭（没有关闭按钮 / 不读 localStorage）",
           "lf-safety-x" not in lf_html and "lfSafety" not in lf_js)
-    check("★ 公告 / 发布是两个可切换板块（tab 语义）",
+    check("公告 / 发布是两个可切换板块（tab 语义）",
           'role="tablist"' in lf_html and 'id="lf-tab-post"' in lf_html
           and 'id="lf-panel-board"' in lf_html and 'id="lf-panel-post"' in lf_html)
     check("表单在「发布」板块里、列表在「公告板」板块里",
           lf_html.index('id="lf-panel-board"') < lf_html.index('id="lf-list"')
           < lf_html.index('id="lf-panel-post"') < lf_html.index('id="lf-form"'))
-    check("★ 发布页底部有「我的发布」",
+    check("发布页底部有「我的发布」",
           'id="lf-mine-list"' in lf_html and "我的发布" in lf_html)
-    check("★ 本人发布的启事有「我发布的」标记",
+    check("本人发布的启事有「我发布的」标记",
           "lf-badge-mine" in lf_js and "我发布的" in lf_js and "is-mine" in lf_js)
-    check("★ 我的发布标了「未审核 / 已审核」",
+    check("我的发布标了「未审核 / 已审核」",
           "lf-review" in lf_js and "reviewLabel" in lf_js
           and "is-pending" in lf_js and "is-approved" in lf_js)
     check("发布表单能选图片（最多 3 张）",
           'id="lf-image-input"' in lf_html and "multiple" in lf_html
           and "3 张" in lf_html)
-    check("★ 选图后会自动上传并让 AI 认是什么",
+    check("选图后会自动上传并让 AI 认是什么",
           '"/lostfound/images"' in lf_js and '"/lostfound/recognize"' in lf_js
           and "runRecognize" in lf_js)
     check("AI 识别只填空字段，不覆盖用户写的字",
@@ -165,46 +165,46 @@ def main() -> int:
     check("板块切换记在地址栏（刷新不跳回公告板）",
           "#post" in lf_js and "replaceState" in lf_js)
     # 详情小窗
-    check("★ 卡片整块可点，打开详情小窗（tabindex + aria-haspopup）",
+    check("卡片整块可点，打开详情小窗（tabindex + aria-haspopup）",
           'tabindex="0" aria-haspopup="dialog"' in lf_js
           and 'id="lf-dlg"' in lf_html and "function openDetail" in lf_js)
-    check("★ 小窗是真对话框语义（role=dialog / aria-modal / 标题关联）",
+    check("小窗是真对话框语义（role=dialog / aria-modal / 标题关联）",
           'role="dialog"' in lf_html and 'aria-modal="true"' in lf_html
           and 'aria-labelledby="lf-dlg-title"' in lf_html)
-    check("★ 卡里的「标记已解决 / 删除」不会顺带打开小窗",
+    check("卡里的「标记已解决 / 删除」不会顺带打开小窗",
           'if (t.closest("[data-act], a, button")) return null;' in lf_js)
-    check("★ Esc / 点遮罩 / 关闭按钮都能关，关掉把焦点还回卡片",
+    check("Esc / 点遮罩 / 关闭按钮都能关，关掉把焦点还回卡片",
           'if (ev.key === "Escape")' in lf_js and "back.focus()" in lf_js
           and "data-dlg-close" in lf_html)
     check("  关掉之后清空内容（不留上一条的字）",
           'lfEl("lf-dlg-body").innerHTML = ""' in lf_js)
     # 布局：页签跟内容左对齐、宽屏两列
-    check("★ 公告板/发布页签不再跟表单一起居中",
+    check("公告板/发布页签不再跟表单一起居中",
           ".lf-tabs-wrap," not in lf_css and "#lf-panel-post { max-width: 732px" in lf_css)
-    check("★ 宽屏公告板两列，空状态与骨架跨列",
+    check("宽屏公告板两列，空状态与骨架跨列",
           "grid-template-columns: repeat(2, minmax(0, 1fr))" in lf_css
           and "#lf-list > .empty" in lf_css)
-    # 用户 ：「把去这里去掉」。启事卡片只留地点胶囊，
-    # 不能再拼 nav.html?to= 深链 —— 认领是私下联系，不是线上下单。
+    # 启事卡片只留地点胶囊，不拼 nav.html?to= 深链 ——
+    # 认领是私下联系，不是线上下单。
     card_src = lf_js.split("function lfItemHtml", 1)[-1].split("function lfPhotosHtml", 1)[0]
-    check("★ 启事卡不再有「去这里」跳地图的链接",
+    check("启事卡不再有「去这里」跳地图的链接",
           "lf-go" not in lf_js and "nav.html?to=" not in lf_js
           and "去这里" not in card_src)
     check("地点胶囊还在（去掉的是按钮，不是地点）",
           "lf-place" in lf_js and "data-icon=\"pin\"" in lf_js)
     # 这句若对所有非本人显示，看完没有任何下一步 ——
     #   「想认领就去点位找人 / 管理员牵线」两条路都不成立（place 不是保管点，
-    #   管理员页也没有牵线功能）。现在换成按 myClaim 分流的五种说法。
-    check("★ 不再有「联系方式仅本人与管理员可见」这句死胡同",
+    #   管理员页也没有牵线功能）。所以按 myClaim 分流成五种说法。
+    check("不再有「联系方式仅本人与管理员可见」这句死胡同",
           "联系方式仅本人与管理员可见" not in lf_js
           and "想认领？点开这条发起申请" in lf_js)
-    check("★ 详情小窗里有认领区块（我要认领 / 查看申请）",
+    check("详情小窗里有认领区块（我要认领 / 查看申请）",
           "lfClaimBoxHtml" in lf_js and "我要认领" in lf_js
           and "data-act=\"claim-submit\"" in lf_js)
-    check("★ 发布页底部有「我发出的认领」",
+    check("发布页底部有「我发出的认领」",
           'id="lf-myclaims-list"' in lf_html and "我发出的认领" in lf_html
           and "lfMyClaimRows" in lf_js)
-    check("★ 申请人先交自己的联系方式，通过后才拿到对方的（单向）",
+    check("申请人先交自己的联系方式，通过后才拿到对方的（单向）",
           "只给这条启事的发布者看" in lf_js and "lf-myclaim-contact" in lf_js)
     # 用户指着认领表单的输框说「怎么可能每个东西都这样」：
     #   占位提示若写成「卡套是深蓝色的，背面贴了一张小熊贴纸…」——
@@ -212,16 +212,16 @@ def main() -> int:
     #   占位只能讲「该写哪类细节」，不能预设物品。这条守住它。
     # 两套说法现在都收在 lfClaimWords 里，占位也跟着按启事类型分流。
     claim_ph = lf_js.split("function lfClaimWords", 1)[-1].split("function lfContactLineHtml", 1)[0]
-    check("★ 认领输入框的提示不预设具体物品",
+    check("认领输入框的提示不预设具体物品",
           "卡套" not in claim_ph and "贴纸" not in claim_ph
           and "颜色" in claim_ph and "磕碰" in claim_ph)
     # 拾获帖（别人捡到）说的是「这是我的」；寻物帖（别人丢了）说的是「我捡到了」。
     # 一套说法套两种帖子，寻物帖上就会让捡到东西的人证明东西是自己的。
-    check("★ 认领的说法按启事类型分开（拾获=认领 / 寻物=我捡到了）",
+    check("认领的说法按启事类型分开（拾获=认领 / 寻物=我捡到了）",
           "想认领？点开这条发起申请" in claim_ph
           and "捡到了？点开这条告诉失主" in claim_ph
           and "是他的，通过" in claim_ph and "就是我丢的，通过" in claim_ph)
-    check("★ 发布者处理完申请后如实说「通过」还是「婉拒」",
+    check("发布者处理完申请后如实说「通过」还是「婉拒」",
           "acceptedCount" in lf_js and "已通过 ${ok} 份" in lf_js
           and "被婉拒的不能再申请" not in lf_js)
 
@@ -229,19 +229,19 @@ def main() -> int:
     print("\n[1.9] 手机直拍与中文输入")
     # 手机直拍往往 4~8 MB，服务端只收 3 MB。浏览器先缩到长边 1600 再传：
     #   原样传等于「拍一张就发」这条最自然的路走不通。
-    check("★ 上传前在浏览器里先缩小（手机照片能直接发）",
+    check("上传前在浏览器里先缩小（手机照片能直接发）",
           "async function lfShrink" in lf_js and "LF_EDGE = 1600" in lf_js
           and "await lfShrink(file)" in lf_js and "image/jpeg" in lf_js)
-    check("★ 原始文件上限放宽，3 MB 只管压缩后的结果",
+    check("原始文件上限放宽，3 MB 只管压缩后的结果",
           "LF_RAW_MAX = 12 * 1024 * 1024" in lf_js
           and "send.size > 3 * 1024 * 1024" in lf_js)
     check("提示里不再让人以为手机照片传不上去",
           "单张不超过 3 MB" not in lf_html)
     # 拼音拼到一半就发请求 = 拿半截拼音搜，列表闪「没有匹配」
-    check("★ 搜索框在输入法选字期间不发请求",
+    check("搜索框在输入法选字期间不发请求",
           "compositionstart" in lf_js and "compositionend" in lf_js
           and "if (composing) return" in lf_js)
-    check("★ 选字中按 Esc 不会把整条搜索清掉",
+    check("选字中按 Esc 不会把整条搜索清掉",
           "if (composing || ev.isComposing || ev.keyCode === 229) return" in lf_js)
 
     # ---------------- 静态：管理员页与顶栏 ----------------
@@ -253,10 +253,10 @@ def main() -> int:
     common_js = read(FRONTEND / "js" / "common.js")
 
     # 需求原文：「账号管理页面不要了」「管理员弄个主页」
-    check("★ 账号管理页与脚本都已删除",
+    check("账号管理页与脚本不存在",
           not (FRONTEND / "admin-accounts.html").exists()
           and not (FRONTEND / "js" / "admin-accounts.js").exists())
-    check("★ 管理员有主页（运行指标 + 三个入口）",
+    check("管理员有主页（运行指标 + 三个入口）",
           'id="ah-req"' in ah_html and 'id="ah-p95"' in ah_html
           and 'id="ah-qc"' in ah_html and "admin-data.html" in ah_html
           and "admin-feedback.html" in ah_html and "admin-lostfound.html" in ah_html)
@@ -264,21 +264,21 @@ def main() -> int:
           "/admin/users" not in ah_js and "/admin/stats" in ah_js)
     check("失物招领管理页存在且只有审核列表",
           'id="al-list"' in alf_html and 'id="al-form"' not in alf_html)
-    check("★ 管理员界面没有发布表单（「管理员界面是审核，不用发布」）",
+    check("管理员界面没有发布表单（「管理员界面是审核，不用发布」）",
           "代发一条" not in alf_html and 'id="al-title"' not in alf_html)
     check("后端也没有管理员发布接口",
           '@admin_router.post("", response_model=LostItemOut)'
           not in read(BACKEND / "routers" / "lostfound.py"))
-    check("★ 管理端筛选用「组标签 + 胶囊」（照测评记录页那一套）",
+    check("管理端筛选用「组标签 + 胶囊」（照测评记录页那一套）",
           'class="tr-filters"' in alf_html and 'class="tr-label"' in alf_html
           and alf_html.index('class="tr-label"') < alf_html.index('data-review="pending"'))
     check("管理端默认只看未审核",
           'data-review="pending"' in alf_html and 'alReview = "pending"' in alf_js)
-    check("★ 管理端能通过 / 撤回审核",
+    check("管理端能通过 / 撤回审核",
           "/review" in alf_js and "通过并公开" in alf_js and "撤回审核" in alf_js)
     check("管理端列表显示发布人与联系方式",
           "x.username" in alf_js and "x.contact" in alf_js)
-    check("★ 管理顶栏第一项是「主页」，且没有「账号管理」",
+    check("管理顶栏第一项是「主页」，且没有「账号管理」",
           'href="admin-home.html"' in common_js
           and "admin-accounts.html" not in common_js
           and ">账号管理</a>" not in common_js)
@@ -287,7 +287,7 @@ def main() -> int:
     check("adminView 标记认得管理页（名单含 <a>/nav 判断，不是硬编码正则）",
           "ADMIN_PAGES" in common_js and "admin-data.html" in common_js)
     # 需求原文：「回到的是管理员的主页，在用户视图的才是回到用户视图的主页」
-    check("★ 顶栏按视角切换，「主页」落点跟着变",
+    check("顶栏按视角切换，「主页」落点跟着变",
           "showAdminNav" in common_js and "homeHref" in common_js
           and 'index.html?view=user' in common_js)
 
@@ -310,29 +310,29 @@ def main() -> int:
           "admin_router = APIRouter(dependencies=[Depends(get_admin_user)])" in lf_src)
     # 后台只做「看数字 + 回反馈 / 审核启事」：账号管理接口一旦回来，
     #   就等于任何管理员都能重设别人密码、删别人账号。
-    check("★ 后台没有账号管理接口（/users 已删）",
+    check("后台没有账号管理接口（/users 不存在）",
           '@router.get("/users"' not in admin_src
           and '@router.delete("/users' not in admin_src
           and "reset-password" not in admin_src)
     check("后台不再 import purge_account（删除只走用户自己的 /auth/account）",
           "purge_account" not in admin_src)
-    check("★ 联系方式只在本人 / 管理员 / 认领通过后下发",
+    check("联系方式只在本人 / 管理员 / 认领通过后下发",
           "visible = bool(admin_view or mine or released)" in lf_src)
-    check("★ 公告板只查已审核", 'LostItem.review_status == "approved"' in lf_src)
+    check("公告板只查已审核", 'LostItem.review_status == "approved"' in lf_src)
     check("搜索在服务端做，标题 / 描述 / 地点三列都参与",
           "LostItem.title.like(like" in lf_src
           and "LostItem.detail.like(like" in lf_src
           and "LostItem.place.like(like" in lf_src)
-    check("★ 用户发布的默认未审核", 'review_status="pending"' in lf_src)
-    check("★ 图片只认上传接口生成的 UUID URL",
+    check("用户发布的默认未审核", 'review_status="pending"' in lf_src)
+    check("图片只认上传接口生成的 UUID URL",
           "_URL_RE" in img_src and "MAX_PER_ITEM = 3" in img_src)
     check("上传按文件头判类型，不看 Content-Type",
           "_kind_of" in img_src and "PNG" in img_src)
-    check("★ lost_items 有 user_id（注销自动带走，不留孤儿）",
+    check("lost_items 有 user_id（注销自动带走，不留孤儿）",
           re.search(r'class LostItem[\s\S]*?user_id = Column', orm_src) is not None)
     # 认领申请也带 user_id：注销时 user_purge 靠反射自动发现，不用改注销代码。
     # 少了它，账号没了、用户申请认领时留的微信号还挂在别人的启事下面。
-    check("★ lost_claims 也有 user_id（注销自动带走，不留联系方式）",
+    check("lost_claims 也有 user_id（注销自动带走，不留联系方式）",
           re.search(r'class LostClaim[\s\S]*?user_id = Column', orm_src) is not None)
     check("数据导出也列了失物招领（注销前留一份）",
           '"lost_items"' in export_src and "lost_items_detail" in export_src)
@@ -361,7 +361,7 @@ def main() -> int:
 
         check("未登录看公告板是 401", c.get("/api/lostfound").status_code == 401)
         check("未登录不能发", c.post("/api/lostfound", json={"title": "x"}).status_code == 401)
-        check("★ 账号列表接口已不存在", c.get("/api/admin/users", headers=adm).status_code == 404)
+        check("账号列表接口已不存在", c.get("/api/admin/users", headers=adm).status_code == 404)
         check("普通用户进不了失物招领管理",
               c.get("/api/admin/lostfound", headers=alice).status_code == 403)
         check("普通用户不能审核",
@@ -399,23 +399,23 @@ def main() -> int:
                    headers=alice)
         item = r.json()
         check("发一条成功", r.status_code == 200 and item["id"] > 0)
-        check("★ 新发的是「未审核」", item["reviewStatus"] == "pending"
+        check("新发的是「未审核」", item["reviewStatus"] == "pending"
               and item["reviewLabel"] == "未审核")
         check("发布者自己看得到联系方式", item["contact"] == "wx:alice" and item["mine"])
         check("图片跟着启事一起存下", item["images"] == [img_url])
 
         r = c.get("/api/lostfound", headers=bob)
-        check("★ 未审核的不出现在公告板",
+        check("未审核的不出现在公告板",
               all(x["id"] != item["id"] for x in r.json()))
         r = c.get("/api/lostfound/mine", headers=alice)
-        check("★ 发布者在「我的发布」里看得到（含未审核）",
+        check("发布者在「我的发布」里看得到（含未审核）",
               any(x["id"] == item["id"] and x["reviewStatus"] == "pending" for x in r.json()))
         r = c.get("/api/lostfound/mine", headers=bob)
         check("别人看不到我的发布", all(x["id"] != item["id"] for x in r.json()))
 
         # ---- 审核 ----
         r = c.get("/api/admin/lostfound?review=pending", headers=adm)
-        check("★ 管理员默认视图（未审核）里能拿到",
+        check("管理员默认视图（未审核）里能拿到",
               any(x["id"] == item["id"] for x in r.json()))
         got = next(x for x in r.json() if x["id"] == item["id"])
         check("管理员看得到联系方式与发布人",
@@ -426,8 +426,8 @@ def main() -> int:
         check("通过审核", r.status_code == 200 and r.json()["reviewStatus"] == "approved")
         r = c.get("/api/lostfound", headers=bob)
         got = next((x for x in r.json() if x["id"] == item["id"]), None)
-        check("★ 通过后才出现在公告板", got is not None)
-        check("★ 别人看不到联系方式（空串 + visible=false）",
+        check("通过后才出现在公告板", got is not None)
+        check("别人看不到联系方式（空串 + visible=false）",
               bool(got) and got["contact"] == "" and got["contactVisible"] is False)
         check("别人能看到图片", bool(got) and got["images"] == [img_url])
         check("别人也不能改状态",
@@ -440,7 +440,7 @@ def main() -> int:
                     json={"review": "pending"}, headers=adm)
         check("可以撤回审核", r.status_code == 200 and r.json()["reviewStatus"] == "pending")
         r = c.get("/api/lostfound", headers=bob)
-        check("★ 撤回后公告板上又看不到了",
+        check("撤回后公告板上又看不到了",
               all(x["id"] != item["id"] for x in r.json()))
         c.patch(f"/api/admin/lostfound/{item['id']}/review",
                 json={"review": "approved"}, headers=adm)
@@ -487,19 +487,19 @@ def main() -> int:
             return r.json()["plan"]
 
         p_umb = ask_plan("有没有人捡到我的伞")
-        check("★「有没有人捡到我的伞」列出公告板上未解决的招领",
+        check("「有没有人捡到我的伞」列出公告板上未解决的招领",
               "黑色折叠伞" in p_umb and "图书馆" in p_umb, p_umb[:60])
-        check("★★ 已解决的招领**不列**，只报数（用户明确要求）",
+        check("已解决的招领**不列**，只报数",
               "蓝格长柄伞" not in p_umb and "已解决" in p_umb
               and "1 条" in p_umb)
         p_cup = ask_plan("有没有人捡到保温杯")
-        check("★ 没审核的启事也不进答案（和公告板同一条线）",
+        check("没审核的启事也不进答案（和公告板同一条线）",
               "白色保温杯" not in p_cup and "现在没有" in p_cup, p_cup[:60])
         p_none = ask_plan("有人捡到耳机吗")
-        check("★ 没有就明说「现在没有」，并给出三条出路",
+        check("没有就明说「现在没有」，并给出三条出路",
               "现在没有" in p_none and "寻物启事" in p_none and "挂失" in p_none)
         p_entry = ask_plan("我手机丢了")
-        check("★ 只丢了东西（没问有没有人捡到）仍回入口文案，不查库",
+        check("只丢了东西（没问有没有人捡到）仍回入口文案，不查库",
               "这类事走**失物招领**页" in p_entry
               and "公告板上现在有" not in p_entry)
         check("前提：伞那条仍是 open、已解决那条确实在库里、保温杯那条未审核",
@@ -532,7 +532,7 @@ def main() -> int:
         check("多词是「都要满足」（地点 + 物品同时中才算）",
               umb_open in ids(board(q="图书馆 伞"))
               and board(q="图书馆 杯") == [])
-        check("★ 通配符按字面处理：搜 % 不会把全表倒出来", board(q="%") == [])
+        check("通配符按字面处理：搜 % 不会把全表倒出来", board(q="%") == [])
 
         # 抽取本身也钉一下：词表外的东西要能退到中心词（不影响上面的接口）。
         from services import lostfound_search as LS
@@ -546,7 +546,7 @@ def main() -> int:
         # ---- 管理员不能发布（只审核）----
         r = c.post("/api/admin/lostfound", json={"kind": "found", "title": "管理员发的",
                                                  "place": "商德楼"}, headers=adm)
-        check("★ 管理员发布接口已移除（405/404）", r.status_code in (404, 405), str(r.status_code))
+        check("管理员发布接口已移除（405/404）", r.status_code in (404, 405), str(r.status_code))
 
         # ---- 图片 URL 校验 ----
         r = c.post("/api/lostfound", json={"kind": "lost", "title": "测试非法图",
@@ -570,12 +570,12 @@ def main() -> int:
         check("临时启事带图发布成功", r.status_code == 200)
         r = c.delete(f"/api/lostfound/{tmp_item['id']}", headers=alice)
         check("本人删掉启事", r.status_code == 200)
-        check("★ 启事删了图片文件也没了", c.get(img2).status_code == 404)
+        check("启事删了图片文件也没了", c.get(img2).status_code == 404)
 
         # ---- 认领申请单----
         #
-        # 用户问：「失物招领只能本人和管理员看到联系方式，丢失的人该怎么
-        # 联系捡到的人？」这一组钉的就是那条通道：
+        # 「失物招领只能本人和管理员看到联系方式」时，丢失的人无法联系
+        # 捡到的人。这一组钉的就是那条通道：
         #   申请人先交自己的联系方式 -> 发布者凭线索判断 -> 通过后双方互见。
         # 上一条断言（visible = ... or released）是它的安全边界。
         print("\n[4.5] 认领申请")
@@ -589,7 +589,7 @@ def main() -> int:
         r = c.post(f"/api/lostfound/{pending_id}/claims",
                    json={"message": "食堂门口的伞是我的", "contact": "wx:bob"},
                    headers=bob)
-        check("★ 未审核的启事不能被认领（还没公开，能看到的只有本人）",
+        check("未审核的启事不能被认领（还没公开，能看到的只有本人）",
               r.status_code == 400, r.text[:80])
 
         r = c.post(f"/api/lostfound/{item['id']}/claims",
@@ -612,21 +612,21 @@ def main() -> int:
         check("提交认领申请成功", r.status_code == 200 and claim["status"] == "applied",
               r.text[:100])
         check("申请人看得到自己填的联系方式", claim["contact"] == "wx:bob")
-        check("★ 通过前拿不到发布者的联系方式", claim["ownerContact"] == "")
+        check("通过前拿不到发布者的联系方式", claim["ownerContact"] == "")
 
         r = c.post(f"/api/lostfound/{item['id']}/claims",
                    json={"message": "再说一遍", "contact": "wx:bob"}, headers=bob)
-        check("★ 同一条不能申请两次", r.status_code == 409, r.text[:80])
+        check("同一条不能申请两次", r.status_code == 409, r.text[:80])
 
         r = c.get("/api/lostfound", headers=bob)
         got = next(x for x in r.json() if x["id"] == item["id"])
-        check("★ 公告板带出「我申请到哪一步」（myClaim）",
+        check("公告板带出「我申请到哪一步」（myClaim）",
               got["myClaim"] == "applied", str(got["myClaim"]))
-        check("★ 卡片上仍是「想认领」而不是一句死胡同 —— 联系方式还是空",
+        check("卡片上仍是「想认领」而不是一句死胡同 —— 联系方式还是空",
               got["contact"] == "" and got["contactVisible"] is False)
         check("旁观者拿不到「几人申请」", got["claimCount"] == 0)
 
-        check("★ 申请人看不到申请名单（那是别人留下的联系方式）",
+        check("申请人看不到申请名单（那是别人留下的联系方式）",
               c.get(f"/api/lostfound/{item['id']}/claims", headers=bob).status_code == 403)
         r = c.get(f"/api/lostfound/{item['id']}/claims", headers=alice)
         rows = r.json()
@@ -637,7 +637,7 @@ def main() -> int:
         check("名单标了 owner（前端据此画「通过 / 婉拒」）", rows[0]["owner"] is True)
 
         r = c.get("/api/lostfound/mine", headers=alice)
-        check("★ 「我的发布」带出「N 人申请」",
+        check("「我的发布」带出「N 人申请」",
               next(x for x in r.json() if x["id"] == item["id"])["claimCount"] == 1)
 
         check("申请人不能自己通过自己的申请",
@@ -649,27 +649,27 @@ def main() -> int:
         check("发布者点通过", r.status_code == 200 and r.json()["status"] == "accepted")
         r = c.get("/api/lostfound", headers=alice)
         mine_row = next(x for x in r.json() if x["id"] == item["id"])
-        check("★ 通过之后发布者侧 acceptedCount 单独计数（handled 不能只说总数）",
+        check("通过之后发布者侧 acceptedCount 单独计数（handled 不能只说总数）",
               mine_row["acceptedCount"] == 1 and mine_row["handledCount"] == 1,
               str((mine_row["acceptedCount"], mine_row["handledCount"])))
         r = c.get("/api/lostfound", headers=bob)
         got = next(x for x in r.json() if x["id"] == item["id"])
-        check("★ 通过之后申请人拿到发布者的联系方式",
+        check("通过之后申请人拿到发布者的联系方式",
               got["contact"] == "wx:alice" and got["contactVisible"] is True,
               str(got["contact"]))
         check("状态同步成 accepted", got["myClaim"] == "accepted")
         r = c.get("/api/lostfound/my-claims", headers=bob)
         myc = r.json()
-        check("★ 「我发出的认领」里带出 ownerContact",
+        check("「我发出的认领」里带出 ownerContact",
               len(myc) == 1 and myc[0]["ownerContact"] == "wx:alice", r.text[:120])
 
         other = reg("lf_carol")
         got = next(x for x in c.get("/api/lostfound", headers=other).json()
                    if x["id"] == item["id"])
-        check("★ 第三人依旧看不到联系方式（通过只对这一对人生效）",
+        check("第三人依旧看不到联系方式（通过只对这一对人生效）",
               got["contact"] == "" and got["myClaim"] == "")
 
-        check("★ 已通过的申请不能撤回（双方已经互见）",
+        check("已通过的申请不能撤回（双方已经互见）",
               c.delete(f"/api/lostfound/claims/{claim_id}", headers=bob).status_code == 400)
 
         # 婉拒 -> 不能再申请
@@ -686,10 +686,10 @@ def main() -> int:
                 headers=alice)
         r = c.post(f"/api/lostfound/{umb}/claims",
                    json={"message": "真的是我的那把", "contact": "wx:bob"}, headers=bob)
-        check("★ 被婉拒后不能再申请同一条（防反复骚扰）", r.status_code == 409, r.text[:80])
+        check("被婉拒后不能再申请同一条（防反复骚扰）", r.status_code == 409, r.text[:80])
         mine_row = next(x for x in c.get("/api/lostfound", headers=alice).json()
                         if x["id"] == umb)
-        check("★ 只有婉拒时 acceptedCount 是 0（不能把婉拒算成通过）",
+        check("只有婉拒时 acceptedCount 是 0（不能把婉拒算成通过）",
               mine_row["acceptedCount"] == 0 and mine_row["handledCount"] == 1,
               str((mine_row["acceptedCount"], mine_row["handledCount"])))
 
@@ -712,13 +712,13 @@ def main() -> int:
 
         # 删启事要把申请一起带走（SQLite 默认不级联）
         c.delete(f"/api/lostfound/{pb}", headers=alice)
-        check("★ 删启事后申请不留孤儿（否则永远等不到确认）",
+        check("删启事后申请不留孤儿（否则永远等不到确认）",
               all(x["itemId"] != pb
                   for x in c.get("/api/lostfound/my-claims", headers=bob).json()))
 
         r = c.get(f"/api/admin/lostfound/{item['id']}/claims", headers=adm)
         check("管理员能看申请名单（处理纠纷用）", r.status_code == 200 and len(r.json()) == 1)
-        check("★ 管理员只读：普通用户进不去管理端名单",
+        check("管理员只读：普通用户进不去管理端名单",
               c.get(f"/api/admin/lostfound/{item['id']}/claims",
                     headers=bob).status_code == 403)
         check("未登录不能申请",
@@ -727,19 +727,19 @@ def main() -> int:
 
         # `_claims_of` 不带 for_user 时返回的是 {"applied": n, "handled": m}
         #    整个 dict，管理列表却直接把它丢给 claim_count → int(dict) TypeError。
-        #    之前跑到这里时那条启事还没人申请；一旦有申请，管理列表整页 500
+        #    一旦有申请，管理列表整页 500
         #    （角标也跟着消失）。
         r = c.get("/api/admin/lostfound?status=all&review=all", headers=adm)
         rows = r.json() if r.status_code == 200 else []
         hit = next((x for x in rows if x["id"] == item["id"]), None)
-        check("★★ 管理列表里有「有人认领」的启事时仍是 200（int(dict) 会整页 500）",
+        check("管理列表里有「有人认领」的启事时仍是 200（int(dict) 会整页 500）",
               r.status_code == 200 and hit is not None
               and isinstance(hit.get("claimCount"), int)
               and (hit["claimCount"] + hit.get("handledCount", 0)) >= 1,
               f"{r.status_code} {r.text[:80]}")
 
         # ---- 后台不提供账号管理：这些接口应当不存在 ----
-        check("★ /api/admin/users 已不存在（404，不是 403）",
+        check("/api/admin/users 已不存在（404，不是 403）",
               c.get("/api/admin/users", headers=adm).status_code == 404)
 
         # ---- 注销：启事与图片都要一起清（走用户自己的注销，不再由管理员代删）----
@@ -754,7 +754,7 @@ def main() -> int:
               all(x["id"] != item["id"]
                   for x in c.get("/api/admin/lostfound?status=all&review=all",
                                  headers=adm).json()))
-        check("★ 注销后这个账号的图片文件也清掉了",
+        check("注销后这个账号的图片文件也清掉了",
               c.get(img_url).status_code == 404)
         check("注销后账号登不进去",
               c.post("/api/auth/login", json={"username": "lf_alice",
@@ -801,7 +801,7 @@ def main() -> int:
         chain_free = lf._vision_models()
     finally:
         cfg.GLM_VISION_MODEL = old_model
-    check("★ 配置写 glm-4v 也只剩免费 flash（用户：不要切付费模型）",
+    check("配置写 glm-4v 也只剩免费 flash（用户：不要切付费模型）",
           chain_paid == ("glm-4v-flash",), str(chain_paid))
     check("配置写 glm-4v-plus 同样被挡掉", chain_plus == ("glm-4v-flash",), str(chain_plus))
     check("配置就是 flash 时原样用它", chain_free == ("glm-4v-flash",), str(chain_free))
@@ -810,12 +810,12 @@ def main() -> int:
     #    那条链若补上 glm-4v / glm-4v-plus，flash 一失败就会静默切付费。
     #    所以只留 flash，这条守卫防止再被加回来。
     from services import glm as _glm
-    check("★ glm_vision 的默认链只有免费 flash（课表识图也不许切付费）",
+    check("glm_vision 的默认链只有免费 flash（课表识图也不许切付费）",
           tuple(_glm.FREE_VISION_MODELS) == ("glm-4v-flash",), str(_glm.FREE_VISION_MODELS))
     glm_src = read(BACKEND / "services" / "glm.py")
-    check("★ glm.py 里没有把付费模型写进候选链",
+    check("glm.py 里没有把付费模型写进候选链",
           '"glm-4v"' not in glm_src and '"glm-4v-plus"' not in glm_src)
-    check("★ 识图请求带 temperature=0（同一张图不能每次换个说法）",
+    check("识图请求带 temperature=0（同一张图不能每次换个说法）",
           "temperature=0.0" in vis_src)
 
     # ② 送模型前压缩 + 转正（可选依赖：没有 Pillow 就跳过这组）
@@ -828,7 +828,7 @@ def main() -> int:
         buf = _io.BytesIO()
         im.save(buf, "JPEG", exif=ex)
         out = Image.open(_io.BytesIO(lf._prepare(buf.getvalue())))
-        check("★ 长边压到 1024，并按 EXIF 转成竖图",
+        check("长边压到 1024，并按 EXIF 转成竖图",
               max(out.size) == 1024 and out.size[0] < out.size[1], str(out.size))
         small = lf._prepare(buf.getvalue())
         check("压缩后体积明显变小（同一张图 3000px→1024px）",
@@ -840,7 +840,7 @@ def main() -> int:
     rej_flag = lf._clean({"item": False, "kind": "", "title": "一张课桌", "detail": ""})
     check("模型说 item=false 就整个拒掉", rej_flag["ok"] is False)
     rej_other = lf._clean({"item": True, "kind": "其他", "title": "", "detail": ""})
-    check("★ kind=其他 不会被当成标题印出来（用户会看到「其他」两个字）",
+    check("kind=其他 不会被当成标题印出来（用户会看到「其他」两个字）",
           rej_other["ok"] is False)
     kind_only = lf._clean({"item": True, "kind": "雨伞", "title": "", "detail": ""})
     check("只有类别时用类别名补位", kind_only.get("title") == "雨伞", str(kind_only))
@@ -851,13 +851,13 @@ def main() -> int:
     check("描述开头重复标题时削掉", dup["detail"] == "伞面有磨损", dup["detail"])
     pii = lf._clean({"item": True, "kind": "校园卡", "title": "一张校园卡",
                      "detail": "学号 20230123456 姓名：张三"})
-    check("★ 学号这类长数字与「姓名：」被抹掉",
+    check("学号这类长数字与「姓名：」被抹掉",
           "2023" not in pii["detail"] and "张三" not in pii["detail"], pii["detail"])
 
     # ②.5 按 71 张网图测评补的三道（每条都对着一个真实错例）
     scr = lf._clean({"scene": "微信聊天界面", "item": True, "kind": "手机",
                      "title": "黑色智能手机", "detail": "黑色外壳，无明显标记"})
-    check("★ scene 自己说是聊天/界面时，填了「手机」也当截图拒掉（假聊天生成器那张）",
+    check("scene 自己说是聊天/界面时，填了「手机」也当截图拒掉（假聊天生成器那张）",
           scr["ok"] is False, str(scr))
     dull = lf._clean({"item": True, "kind": "书包", "title": "蓝色书包",
                       "detail": "蓝色，布料材质，无明显标记"})
@@ -865,9 +865,9 @@ def main() -> int:
           dull["detail"] == "蓝色，布料材质", dull["detail"])
     chair = lf._clean({"item": True, "kind": "书包", "title": "蓝色书包",
                        "detail": "蓝色，有靠背和四条腿"})
-    check("★ 类别像包、描述又说靠背/四条腿 → 当椅子拒掉（成排课桌椅那次误报）",
+    check("类别像包、描述又说靠背/四条腿 → 当椅子拒掉（成排课桌椅那次误报）",
           chair["ok"] is False, str(chair))
-    check("★ 类别表里有自行车（校园最常见失物之一，原来只能靠标题碰）",
+    check("类别表里有自行车（校园最常见失物之一，只靠标题会漏）",
           "自行车" in lf.KINDS)
     check("空字节不抛异常，返回 ok=false",
           asyncio.run(lf.recognize_bytes(b""))["ok"] is False)
@@ -878,7 +878,7 @@ def main() -> int:
           and "KINDS" in vis_src and "校园卡" in vis_src)
     check("提示词明确禁止抄录证件信息",
           "身份证号" in vis_src and "二维码" in vis_src)
-    check("★ 提示词把 家具 / 白底实物图 / 屏幕内容 三件事分开写清楚了",
+    check("提示词把 家具 / 白底实物图 / 屏幕内容 三件事分开写清楚了",
           "家具" in vis_src and "白底商品图" in vis_src and "屏幕内容" in vis_src)
 
     # ---------------- 自动匹配 ----------------
@@ -893,7 +893,7 @@ def main() -> int:
                        ("自行车停错地方", "车"), ("计算器", "计算器")]:
         check(f"类别：{text} -> {want}", M.cat_of(text) == want, M.cat_of(text))
     # 「笔记本」既是纸本子也是笔记本电脑 —— 猜错方向比认不出更糟，所以不认
-    check("★「笔记本」不猜类别（纸本子 / 电脑都是它）",
+    check("「笔记本」不猜类别（纸本子 / 电脑都是它）",
           M.cat_of("笔记本落在教室") == "", M.cat_of("笔记本落在教室"))
     check("「书包」算包，不算书", M.cat_of("书包丢了") == "包", M.cat_of("书包丢了"))
 
@@ -909,7 +909,7 @@ def main() -> int:
     check("近白 -> 白", M.tone_of_rgb(240, 240, 238) == "白", M.tone_of_rgb(240, 240, 238))
     check("中灰 -> 灰", M.tone_of_rgb(128, 128, 130) == "灰", M.tone_of_rgb(128, 128, 130))
     check("深蓝 -> 蓝", M.tone_of_rgb(40, 70, 160) == "蓝", M.tone_of_rgb(40, 70, 160))
-    check("★ 非法 RGB 串当成没给", M.parse_rgb("99999,0,0") == ()
+    check("非法 RGB 串当成没给", M.parse_rgb("99999,0,0") == ()
           and M.parse_rgb("abc") == () and M.parse_rgb("") == ())
 
     class _It:
@@ -925,7 +925,7 @@ def main() -> int:
     cue = _It(3, "found", "捡到一个保温杯", "白色，杯身有贴纸", "图书馆三楼", 10)
     s_same, why_same = M.score(target, same, with_reason=True)
     s_cue, _ = M.score(target, cue, with_reason=True)
-    check("★ 同一把伞要明显高于另一个东西", s_same > s_cue and s_same >= 0.5,
+    check("同一把伞要明显高于另一个东西", s_same > s_cue and s_same >= 0.5,
           f"{s_same:.2f} vs {s_cue:.2f}")
     check("匹配理由是人话（类别 / 地点 / 时间）",
           any("伞" in r for r in why_same) and any("图书馆" in r for r in why_same),
@@ -934,7 +934,7 @@ def main() -> int:
     # 最容易「乱推」的一种情况：同一栋楼、同一天，但东西完全不同。
     #   地点 0.20 + 时间 0.10 = 0.30 正好压线 —— 所以证据门必须有。
     far = _It(4, "found", "捡到一副眼镜", "黑框", "图书馆三楼", 18)
-    check("★ 同地点同一天但不是同类：不算匹配",
+    check("同地点同一天但不是同类：不算匹配",
           M.score(target, far)[0] == 0.0, str(M.score(target, far)[0]))
     check("地点时间只是加分项，凑不出匹配",
           not M.find_matches([far], target), str(M.find_matches([far], target)))
@@ -972,13 +972,13 @@ def main() -> int:
 
         rows = c.get("/api/lostfound", headers=ua).json()
         row_lost = next((x for x in rows if x["id"] == lost["id"]), None)
-        check("★ 公告板卡片带「可能匹配 N」",
+        check("公告板卡片带「可能匹配 N」",
               bool(row_lost) and row_lost["matchCount"] >= 1, str(row_lost and row_lost["matchCount"]))
 
         ms = c.get(f"/api/lostfound/{lost['id']}/matches", headers=ua).json()
         check("匹配接口给出对侧那条", bool(ms) and ms[0]["id"] == found["id"], str(ms)[:120])
         check("匹配结果带理由", bool(ms) and bool(ms[0]["reasons"]), str(ms)[:120])
-        check("★ 理由里说出了类别（发布时算的 cat 真的用上了）",
+        check("理由里说出了类别（发布时算的 cat 真的用上了）",
               bool(ms) and any("伞" in r for r in ms[0]["reasons"]),
               str(ms[0]["reasons"] if ms else ""))
         check("分数是个合理的数", bool(ms) and 0.3 <= ms[0]["score"] <= 1.0,
@@ -1000,11 +1000,11 @@ def main() -> int:
     lf_js = (FRONTEND / "js" / "lostfound.js").read_text(encoding="utf-8")
     css = (FRONTEND / "css" / "style.css").read_text(encoding="utf-8")
     check("发布板块有「可能相关的启事」容器", 'id="lf-match"' in lf_html)
-    check("★ 发布成功后立刻拉匹配（闭环最后一段）",
+    check("发布成功后立刻拉匹配（闭环最后一段）",
           "lfShowPostedMatches(created.id)" in lf_js)
     check("公告板卡片显示「可能匹配」角标", "lf-badge-match" in lf_js and "可能匹配" in lf_js)
     check("详情小窗里也有「可能相关」", 'id="lf-dlg-match"' in lf_js)
-    check("★ 主色在前端取（服务端 Pillow 是可选依赖）",
+    check("主色在前端取（服务端 Pillow 是可选依赖）",
           "lfCenterColor" in lf_js and "getImageData" in lf_js)
     check("匹配理由渲染成标签", "lf-why-tag" in lf_js and ".lf-why-tag" in css)
     check("失败不报错（匹配是加分项）", "lf-match-empty" in lf_js and ".lf-match-empty" in css)
@@ -1017,15 +1017,15 @@ def main() -> int:
 
     check("公告板顶上有拍图入口（按钮 + 隐藏的 file input + 结果容器）",
           all(f'id="lf-scan-{x}"' in lf_html for x in ("pick", "input", "out")))
-    check("★ 拍图入口在公告板板块里、搜索框之后（先搜已知的词，再给不会描述的人）",
+    check("拍图入口在公告板板块里、搜索框之后（先搜已知的词，再给不会描述的人）",
           lf_html.index('id="lf-panel-board"') < lf_html.index('class="lf-filters"')
           < lf_html.index('class="lf-scan"') < lf_html.index('id="lf-count"'))
     check("按钮带相机图标（icons.js 里有 camera）",
           'data-icon="camera"' in lf_html
           and "camera: `" in read(FRONTEND / "js" / "icons.js"))
-    check("★ 一次请求同时要识别与匹配（不多等一次往返）",
+    check("一次请求同时要识别与匹配（不多等一次往返）",
           '"/lostfound/look"' in lf_js and "r.matches" in lf_js)
-    check("★ 识别结果只填空着的标题 / 补充（不覆盖用户写的）",
+    check("识别结果只填空着的标题 / 补充（不覆盖用户写的）",
           "!titleEl.value.trim() && lfScan.title" in lf_js
           and "!detailEl.value.trim() && lfScan.detail" in lf_js)
     check("「按这个发一条」把图带进发布表单并切板块",
@@ -1071,13 +1071,13 @@ def main() -> int:
         check("识图 + 匹配一次返回", r.status_code == 200 and d.get("ok") is True, r.text[:100])
         check("返回标题与外观描述",
               d.get("title") == "黑色雨伞" and "伞骨" in d.get("detail", ""), str(d)[:120])
-        check("★ 匹配到公告板里那条（两侧都算，不要求先选丢了还是捡到）",
+        check("匹配到公告板里那条（两侧都算，不要求先选丢了还是捡到）",
               any(m["id"] == picked for m in d.get("matches", [])),
               str([(m["id"], m["title"]) for m in d.get("matches", [])])[:120])
         check("匹配带分数与人话理由",
               all(0 < m["score"] <= 1 and m["reasons"] for m in d.get("matches", [])),
               str(d.get("matches", []))[:140])
-        check("★ 只看不发：不往库里写启事",
+        check("只看不发：不往库里写启事",
               len(c.get("/api/lostfound/mine", headers=su).json()) == mine_before)
 
         async def fake_no(_url: str) -> dict:
@@ -1123,7 +1123,7 @@ def main() -> int:
                 json={"review": "approved"})
         r = c.put(f"/api/lostfound/{iid}", headers=owner,
                   json={**base, "detail": "内有校园卡和现金", "place": "一教 305"})
-        check("★ 已审核的改了内容要重新审核（否则先发正经的、过审再改成广告）",
+        check("已审核的改了内容要重新审核（否则先发正经的、过审再改成广告）",
               r.json()["reviewStatus"] == "pending", r.text[:80])
 
         # 只改联系方式：公告板上一个字都不变，不该把这条撤下来重审
@@ -1134,7 +1134,7 @@ def main() -> int:
         r = c.put(f"/api/lostfound/{iid}", headers=owner,
                   json={**base, "detail": cur["detail"], "place": cur["place"],
                         "contact": "wx-new"})
-        check("★ 只改联系方式不重新审核", r.json()["reviewStatus"] == "approved", r.text[:80])
+        check("只改联系方式不重新审核", r.json()["reviewStatus"] == "approved", r.text[:80])
         check("联系方式确实换了", r.json()["contact"] == "wx-new")
 
         c.patch(f"/api/lostfound/{iid}", headers=owner, json={"status": "closed"})
@@ -1153,7 +1153,7 @@ def main() -> int:
               c.put(f"/api/lostfound/{iid}", json=base).status_code == 401)
 
     # 前端：编辑走同一张表单，别又长出一个只有三个字段的小窗
-    check("★ 编辑复用发布表单（不是另开一个弹窗）",
+    check("编辑复用发布表单（不是另开一个弹窗）",
           "function startEdit(" in lf_js and "lfEditing" in lf_js
           and 'method: "PUT"' in lf_js)
     check("「我的发布」和公告板卡片上都有编辑入口",
@@ -1164,24 +1164,24 @@ def main() -> int:
           "lf-cancel-edit" in lf_html and "cancelEdit" in lf_js)
     check("编辑态按「保存修改」提交、退出后回到「发到公告板」",
           'textContent = "保存修改"' in lf_js and 'textContent = "发到公告板"' in lf_js)
-    check("★ 改已有启事时不提供「重新识别」（会把改好的字盖掉）",
+    check("改已有启事时不提供「重新识别」（会把改好的字盖掉）",
           "lfEditing > 0 ||" in lf_js)
     check("旧图换掉后文件一起删（不留孤儿图）",
           "gone = [u for u in old_imgs if u not in imgs]" in lf_src
           or "delete_urls(gone)" in lf_src)
 
     # 列表与图片选择：两条都关乎「看不见的东西」
-    check("★ 公告板能翻页（上一页 / 3 / 45 / 下一页）",
+    check("公告板能翻页（上一页 / 3 / 45 / 下一页）",
           "LF_PAGE_SIZE" in lf_js and "renderPager" in lf_js and ".lf-pager" in css)
-    check("★ 中间那个页码能点开自己输（几十页时不用一页页按）",
+    check("中间那个页码能点开自己输（几十页时不用一页页按）",
           "lfOpenPageInput" in lf_js and "lf-pg-input" in lf_js)
     check("换搜索词 / 换筛选 / 清空搜索都回第 1 页（否则搜出 3 条却停在第 5 页）",
           lf_js.count("lfPage = 1") >= 3)
-    check("★ 总数走响应头 X-Total-Count，body 仍是数组（不牵动别的调用方）",
+    check("总数走响应头 X-Total-Count，body 仍是数组（不牵动别的调用方）",
           "X-Total-Count" in lf_src and "meta: true" in lf_js)
     check("当前页比总页数还大时自动退回最后一页",
           "if (!lfRows.length && lfPage > last)" in lf_js)
-    check("★ 照片换成看得懂的按钮，原生 file 控件收进 sr-only",
+    check("照片换成看得懂的按钮，原生 file 控件收进 sr-only",
           'id="lf-image-pick"' in lf_html and "lf-file-input" in lf_html
           and ".field .lf-file-input" in css)
     check("放满 3 张时按钮置灰并说明（不是突然消失）",

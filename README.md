@@ -6,7 +6,7 @@
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
   <img alt="tests" src="https://img.shields.io/badge/tests-74%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--12--01--b-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--12--02--l-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -27,7 +27,7 @@
 
 本项目将这些入口收敛为一个：
 
-- **学业规划**——按周次渲染的时间表、Excel / CSV 导入（含解析预览）、可调用工具读取真实数据的 AI 排程、待办清单与计划互转；
+- **学业规划**——按周次渲染的时间表（空表可一键放示例体验）、Excel / CSV 导入（含解析预览）、清空本周 / 全部并可撤回、可调用工具读取真实数据的 AI 排程、带类型标签与筛选的待办清单、计划与待办互转；
 - **学校事务问答**——将学校各部门公开的 47 篇办事指南、校历与校园生活说明（教务处 22、图书馆 11、后勤与信息化 5、学生工作处 6、校历作息食堂 3）构建为可检索知识库，回答时**标注原文出处**，未收录则明确说明；
 - **情绪陪伴**——心情日历、低门槛对话（流式回复、长期记忆、危机识别）、五种测评（两种筛查量表 + 三种趣味量表）；这一页只做陪伴，食堂 / 失物 / 课表 / 排计划这类事务问题固定转介到对应页面；
 - **天气地图导航**——高德底图叠加**自建校园步道路网**，给出校内实际步行路线与里程，附当日天气与实时行走；
@@ -44,7 +44,7 @@
 
 | 模块 | 能力 | 页面 |
 |------|------|------|
-| 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、按教学楼切换南北区作息、AI 生成计划（流式进度）、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
+| 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、空表放示例、按周 / 全部清空并可撤回、按教学楼切换南北区作息、AI 生成计划（流式进度）、待办类型标签与筛选、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
 | 学校事务问答 | 47 篇语料的双通道检索（向量 + BM25）、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | 心情日历（12 种心情）、情绪对话（流式、长期记忆、危机识别与求助卡）、五种测评（精简 16 题 / 完整 SCL-90 90 题 / MBTI / DISC / 大五）、结果分级与建议、趋势曲线 | `emotion-chat.html` `emotion-quiz.html` `emotion-quiz-run.html` `emotion-result.html` `emotion-trend.html` |
 | 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示、页内语音助手（语音问路 / 报位置，本地神经语音朗读，答完自动续听） | `nav.html` |
@@ -55,7 +55,7 @@
 | 反馈 | 学生提交反馈、查看历史与回复 | `feedback.html` |
 | 管理端 | 管理首页（六项运行指标 + 三入口 + 近 24 小时走势）、数据看板、反馈处理、失物审核 | `admin-home.html` `admin-data.html` `admin-feedback.html` `admin-lostfound.html` |
 
-> 管理端四页统一按 `admin-*` 命名。数据页为 `admin-data.html`；`admin.html` 保留为一个跳板页，旧链接（含 `?sharecode=…`）会自动转到新地址。
+> 管理端四页统一按 `admin-*` 命名。数据页为 `admin-data.html`；`admin.html` 保留为一个跳板页，既有链接（含 `?sharecode=…`）会自动转到新地址。
 
 首页 `index.html` 为轮播、今日卡牌（今天 / 待办 / 一句）与三张功能卡。
 
@@ -186,7 +186,7 @@ cd backend && PORT=3000 python main.py
 # 打开 http://127.0.0.1:3000/app/
 
 # 仅启动前端静态服务（需后端另起）
-cd frontend && python -m http.server 5500
+cd frontend && python serve_nocache.py 5500 --bind 0.0.0.0
 ```
 
 ### 首次启动做了什么
@@ -247,7 +247,7 @@ httpx
 xlrd
 openpyxl
 qdrant-client        # 可选，缺失只降级检索与记忆
-piper-tts            # 小Y 的本地神经语音（模型随包，backend/tts_voice）
+piper-tts            # 可选，小Y 的本地神经语音（模型随包，缺失回落浏览器语音）
 # pandas             # 可选，缺失时解析器走 xlrd/openpyxl 直读
 ```
 
@@ -313,7 +313,7 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 使用 `admin` 登录后进入独立视角（顶栏只保留「数据 | 反馈」）：
 
 - **管理首页**：近 1 小时请求、P95 响应、流式首字、模型降级、检索空结果、计划质检失败六项运行指标，附三个入口卡与近 24 小时三条迷你趋势；
-- **数据看板**：9 张指标卡（注册用户、7 天活跃、有课表的人、学业规划对话、情绪测评、心情打卡、情绪对话、待办、待回复反馈）+ 6 张图表（7 日走势、反馈类型、用户构成、待办完成率、情绪状态、测评类型分布），每 10 秒轮询；
+- **数据看板**：12 张指标卡（注册用户、7 天活跃、有课表的人、学业规划对话、情绪测评、心情打卡、心情文字、情绪陪伴对话、待办、待回复反馈、失物招领、失物认领）+ 7 张图表（7 日走势、反馈类型、用户构成、待办完成率、失物招领状态、情绪状态、测评类型分布），每 10 秒轮询；
 - **反馈**：按状态筛选、查看与处理；
 - **失物审核**：通过、驳回、下架、删除；只审核，不代发。
 

@@ -114,7 +114,7 @@ def main() -> int:
         again = c.delete(f"/api/feedback/{fid}", headers=A)
         check("再撤同一个 id → 404（真删了，不是打标记）", again.status_code == 404,
               str(again.status_code))
-        check("404 的文案不泄露「它曾经存在」",
+        check("404 的文案不泄露该记录是否存在",
               "撤回" in again.json().get("detail", ""), again.json().get("detail", "")[:30])
 
         # ------------------------------------------------------------

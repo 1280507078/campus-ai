@@ -38,7 +38,7 @@ BACKEND = ROOT / "backend"
 
 # 先改数据库指向再 import backend 模块（config 在导入时就实例化 settings）。
 #   这个测试用不到数据库，但 study_agent -> config 这条链会建库文件；
-#   让 backend/campus_ai.db 冒出来是部署事故（会被原样推上线上覆盖真实数据）。
+#   让 backend/campus_ai.db 冒出来会污染部署（会被原样推上线上覆盖真实数据）。
 _TMP_DB = Path(tempfile.gettempdir()) / "campus_ai_rag_test.db"
 if _TMP_DB.exists():
     _TMP_DB.unlink()
@@ -144,9 +144,9 @@ for d in DOCS:
     if 0 < chars < 120:
         thin.append(f"{d['name']}({chars}字)")
 
-check("★ 每篇开头都带「来源：」", not no_src, "缺失：" + "、".join(no_src) if no_src else "")
-check("★ 每篇都带教务处原文链接（可追溯）", not no_url, "缺失：" + "、".join(no_url) if no_url else "")
-check("★ 没有只有图占位、零可执行信息的空壳", not hollow,
+check("每篇开头都带「来源：」", not no_src, "缺失：" + "、".join(no_src) if no_src else "")
+check("每篇都带教务处原文链接（可追溯）", not no_url, "缺失：" + "、".join(no_url) if no_url else "")
+check("没有只有图占位、零可执行信息的空壳", not hollow,
       "、".join(hollow) if hollow else "")
 if thin:
     # 薄页不判失败（官网原文就短），但要打出来让人复核 —— 悄悄留着才是问题
@@ -154,7 +154,7 @@ if thin:
 
 # 校历只认当前学年：留着往年校历，RAG 会用错年份的日子回答（比不答更糟）
 xl = [d["name"] for d in DOCS if "校历" in d["name"]]
-check("★ 校历只剩当前学年一份（往年校历会答错日期）", len(xl) == 1, "、".join(xl) or "一份都没有")
+check("校历只剩当前学年一份（往年校历会答错日期）", len(xl) == 1, "、".join(xl) or "一份都没有")
 check("当前校历标的是 2026-2027 学年", any("2026-2027" in n for n in xl), "、".join(xl))
 
 # 抓取脚本会把「官网发布：时间：」这种残缺字段留在头部时
@@ -182,7 +182,7 @@ tiny = [c for c in chunks if len(c["text"]) < R.MIN_CHUNK]
 check("没有低于 MIN_CHUNK 的碎块", not tiny, f"{len(tiny)} 块")
 
 miss = [c for c in chunks if not c.get("source") or not c.get("section")]
-check("★ 每块都带 source（答案要标出处，没 source 就没法标）", not miss, f"{len(miss)} 块缺")
+check("每块都带 source（答案要标出处，没 source 就没法标）", not miss, f"{len(miss)} 块缺")
 check("每块都带 section（片段定位到小节，模型才知道上下文）",
       all(c.get("section") for c in chunks))
 
@@ -197,7 +197,7 @@ for d in DOCS:
     hit = any(probe in c["text"] for c in chunks if c["source"] == d["name"])
     if not hit:
         lost.append(d["name"])
-check("★ 切块不丢正文（抽查每篇最长一行）", not lost, "、".join(lost))
+check("切块不丢正文（抽查每篇最长一行）", not lost, "、".join(lost))
 
 # 元信息行（`> 来源：…`）不该进正文块 —— 它会把检索分数带偏
 leak = [c for c in chunks if c["text"].lstrip().startswith(">")]
@@ -218,13 +218,13 @@ for w in ("申请", "办理", "流程", "材料", "怎么", "什么"):
 # 真出现过的假命中：校园卡补办 vs 毕业证明补办
 FALSE_HIT = ("毕业、学位证明书办理流程。学生遗失毕业证书或学位证书，"
              "可申请补办证明书，需提交申请表、身份证复印件。")
-check("★ 假命中被拦：「校园卡丢了怎么补」不应锚定到毕业证明",
+check("假命中被拦：「校园卡丢了怎么补」不应锚定到毕业证明",
       not Q._lex_anchored("校园卡丢了怎么补", FALSE_HIT))
 
 # 真答案不能被顺便切掉：寒假那条向量分只有 0.44，低于强阈值
 TRUE_HIT = ("第 20 周为期末考试周，寒假自 2027 年 1 月 21 日起放假。"
             "学生应在寒假开始前完成宿舍清退。")
-check("★ 真答案留得住：「什么时候放寒假」应有字面锚点",
+check("真答案留得住：「什么时候放寒假」应有字面锚点",
       Q._lex_anchored("什么时候放寒假", TRUE_HIT))
 
 check("锚点对完全无关的内容为假",
@@ -286,14 +286,14 @@ finally:
     Q.is_configured = _orig_cfg
     _glm_mod.glm_embed = _orig_embed
 
-check("★ 余弦低但字面贴的排在余弦高但跑题的前面",
+check("余弦低但字面贴的排在余弦高但跑题的前面",
       bool(_hits) and "寒假" in _hits[0]["text"], str(_hits[:1])[:110])
 _mix = next((h for h in _hits if h.get("cos") == 0.44), None)
-check("★ 排序分是混合分，原始余弦单独留在 cos 里",
+check("排序分是混合分，原始余弦单独留在 cos 里",
       bool(_mix) and {"score", "cos", "lex"} <= set(_mix)
       and _mix["score"] > Q.DOCS_RANK_VEC * _mix["cos"],
       str(_mix)[:130] if _mix else "没有 cos=0.44 的命中")
-check("★ 门槛仍只看余弦：0.44 靠字面锚点过关，不因为排序分高就跳过判据",
+check("门槛仍只看余弦：0.44 靠字面锚点过关，不因为排序分高就跳过判据",
       0.40 <= 0.44 < Q.DOCS_STRONG_SCORE,
       f"strong={Q.DOCS_STRONG_SCORE}")
 
@@ -313,7 +313,7 @@ check("空问题直接返回 []（连 embedding 都不算）",
 
 # 公共知识库不许按 user_id 过滤（它是公共知识，不是隐私）
 src_qdrant = (BACKEND / "services" / "qdrant.py").read_text(encoding="utf-8")
-check("★★ 候选定下来后接一次融合重排（有评测支撑，不是拍脑袋）",
+check("候选定下来后接一次融合重排（有评测支撑，不是拍脑袋）",
       "rerank_docs.rank" in src_qdrant and "rerank_docs" in src_qdrant)
 
 i_search = src_qdrant.find("async def search_docs")
@@ -323,7 +323,7 @@ seg = src_qdrant[i_search:i_clear] if 0 <= i_search < i_clear else ""
 # 不剔掉的话这条断言永远是假失败（比不写还糟）。
 seg_code = re.sub(r'""".*?"""', "", seg, flags=re.S)
 seg_code = re.sub(r"#[^\n]*", "", seg_code)
-check("★ search_docs 的代码里没有 user_id 过滤（文档是公共知识）",
+check("search_docs 的代码里没有 user_id 过滤（文档是公共知识）",
       bool(seg_code) and "user_id" not in seg_code,
       f"代码段 {len(seg_code)} 字符")
 
@@ -332,10 +332,10 @@ check("★ search_docs 的代码里没有 user_id 过滤（文档是公共知识
 #   **不会自动重建**（要手工跑 rag_docs.ingest）—— 线上表现为"RAG 突然哑了"。
 i_clr = src_qdrant.find("def clear_all_memory")
 clr_body = src_qdrant[i_clr:src_qdrant.find("\ndef ", i_clr + 10)] if i_clr > 0 else ""
-check("★ clear_all_memory 不删 campus_docs",
+check("clear_all_memory 不删 campus_docs",
       bool(clr_body) and "DOCS_COLLECTION" not in clr_body,
       "clr_body 长度 %d" % len(clr_body))
-check("★ 文档库另有显式入口 clear_docs（要重置只能手工调）",
+check("文档库另有显式入口 clear_docs（要重置只能手工调）",
       "def clear_docs" in src_qdrant)
 
 # ===========================================================================
@@ -370,9 +370,9 @@ finally:
     A.glm_chat = _orig_chat
     Q.search_docs = _orig_search
 
-check("★ 检索为空时不调模型（调了就说明「不编」全靠模型自觉）",
+check("检索为空时不调模型（调了就说明「不编」全靠模型自觉）",
       _calls["n"] == 0, f"模型被调用了 {_calls['n']} 次")
-check("★ 拒答口径明说「没有写」", "没有写" in ans, ans[:40])
+check("拒答口径明说「没有写」", "没有写" in ans, ans[:40])
 # 校园卡/一卡通归一站式与后勤，**不是**教务处（补卡跑的是服务中心窗口，
 # 打到教务处只会被再转一次）。号码取 refusals 里的常量，不要在这里写死数字。
 check("拒答口径给出该找谁的电话（让学生有下一步）",
@@ -381,7 +381,7 @@ check("拒答时不假装有出处（没有「来源：《」）", "来源：《
 
 # 三态里的「查过、没有」：ok=True（跑通了）+ hit=False（没这一条）。
 #   画成绿勾等于告诉学生手册里有，拒答就成了敷衍。
-check("★ 拒答的 trace 是「查过、没有」：ok=True、hit=False",
+check("拒答的 trace 是「查过、没有」：ok=True、hit=False",
       bool(ans_tr) and ans_tr[0]["tool"] == "search_campus_docs"
       and ans_tr[0]["ok"] is True and ans_tr[0]["hit"] is False,
       str(ans_tr)[:90])
@@ -409,7 +409,7 @@ finally:
 check("检索有结果时确实调用了模型", _calls["n"] == 1, f"{_calls['n']} 次")
 check("检索有结果时把答案透传出来", "教务处" in ans2, ans2[:40])
 
-check("★ 命中时 trace 附原文片段（前端折成「查看依据」）",
+check("命中时 trace 附原文片段（前端折成「查看依据」）",
       bool(ans2_tr) and ans2_tr[0]["hit"] is True
       and len(ans2_tr[0]["snippets"]) == 1, str(ans2_tr)[:100])
 _sn = (ans2_tr[0]["snippets"] or [{}])[0]
@@ -507,21 +507,21 @@ if route_of:
 
     fake_recharge = [{"text": "校园一卡通线上充值操作指南。绑定校园卡，填写姓名、"
                               "卡号、校园卡密码，选择工行聚合支付宝通道完成充值。"}]
-    check("★ 「丢了怎么补」能识别出「丢了」在片段里没有",
+    check("「丢了怎么补」能识别出「丢了」在片段里没有",
           "丢了" in _missing_actions("校园卡丢了怎么补", fake_recharge),
           str(_missing_actions("校园卡丢了怎么补", fake_recharge)))
-    check("★ 「怎么充值」不误报（片段讲的就是充值）",
+    check("「怎么充值」不误报（片段讲的就是充值）",
           _missing_actions("校园卡怎么充值", fake_recharge) == [],
           str(_missing_actions("校园卡怎么充值", fake_recharge)))
     # 反向：不能把「报修」也判成缺失，否则本来答得对的题会答成不知道
     fake_repair = [{"text": "校园报修系统使用指南。进入报修系统，填写报修内容并提交。"}]
-    check("★ 「怎么报修」不误报（片段里真有「报修」）",
+    check("「怎么报修」不误报（片段里真有「报修」）",
           _missing_actions("宿舍坏了怎么报修", fake_repair) == [],
           str(_missing_actions("宿舍坏了怎么报修", fake_repair)))
 
     # -----------------------------------------------------------------
     # 启动自检：语料没进库时，系统必须**自己补**，不能等人手工跑命令。
-    #   防的是这个真实事故形态：
+    #   防的是这种形态：
     #   换 Qdrant 实例部署后集合是空的，检索返回空 → 走「手册里没写」拒答口径。
     #   学生看到「手册里没写」，运维看到「一切正常」——不报错的错最难查。
     # -----------------------------------------------------------------
@@ -529,27 +529,27 @@ if route_of:
 
     main_src = (BACKEND / "main.py").read_text(encoding="utf-8")
     check("main.py 定义了 _warm_docs", "async def _warm_docs" in main_src)
-    check("★ lifespan 里真的调了它", "create_task(_warm_docs())" in main_src)
-    check("★ 后台跑、不 await（否则健康检查会超时）",
+    check("lifespan 里真的调了它", "create_task(_warm_docs())" in main_src)
+    check("后台跑、不 await（否则健康检查会超时）",
           "await _warm_docs()" not in main_src)
     # 自检失败绝不能拖垮启动：整个函数体必须包在 try 里，且 except 只打印
     i_warm = main_src.find("async def _warm_docs")
     i_body = main_src.find("async def lifespan")
     seg = main_src[i_warm:i_body] if 0 <= i_warm < i_body else ""
-    check("★ 自检异常不会抛出去（不拖垮启动）", "except Exception" in seg)
-    check("★ 未配置向量库时只提示、不报错",
+    check("自检异常不会抛出去（不拖垮启动）", "except Exception" in seg)
+    check("未配置向量库时只提示、不报错",
           "is_configured()" in seg and "return" in seg)
 
     # 指纹要稳定：同一份语料连算两次必须相同，否则每次启动都会重导一遍
     fp1, fp2 = R.fingerprint(), R.fingerprint()
-    check("★ 语料指纹稳定（同一份语料两次一致）", fp1 == fp2, f"{fp1} / {fp2}")
+    check("语料指纹稳定（同一份语料两次一致）", fp1 == fp2, f"{fp1} / {fp2}")
     check("指纹不是空串（目录里确实读到了文件）", bool(fp1), fp1)
 
     # 指纹要能往返（写进去读出来一致），否则「已就绪」这条分支永远走不到
     old_fp = R.read_fingerprint()
     try:
         R.write_fingerprint("TEST-FP-123")
-        check("★ 指纹可写入并原样读回", R.read_fingerprint() == "TEST-FP-123",
+        check("指纹可写入并原样读回", R.read_fingerprint() == "TEST-FP-123",
               R.read_fingerprint())
     finally:
         if old_fp:
@@ -565,7 +565,7 @@ if route_of:
     dockerignore = _docker.read_text(encoding="utf-8") if _docker.exists() else ""
     gen_src = (BACKEND.parent / "tools" / "gen_structure.py").read_text(encoding="utf-8")
     if _docker.exists():
-        check("★ .docs_fingerprint 不进 docker 镜像",
+        check(".docs_fingerprint 不进 docker 镜像",
               "docs_fingerprint" in dockerignore or "data/.*" in dockerignore,
               "（.dockerignore 里没显式排除）")
     else:
@@ -573,7 +573,7 @@ if route_of:
         # 没这个文件就没这条规则可查 —— 报 SKIP 而不是 FAIL，
         # 免得「本树根本没有的东西」被算成失败（假失败比不查更糟）。
         print("  [SKIP] 本树没有 .dockerignore（无容器产物），跳过镜像排除检查")
-    check("★ 包内结构清单也不统计它",
+    check("包内结构清单也不统计它",
           "docs_fingerprint" in gen_src,
           "（清单脚本没排除，会出现在 包内结构.txt 里）")
 

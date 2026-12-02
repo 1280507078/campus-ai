@@ -447,6 +447,7 @@ async function renderTrend() {
       <div class="trend-chart">${buildTrendChart(points, maxScore, 30)}</div>
       <p class="muted" style="margin:10px 0 0; font-size:12.5px;">
         共 ${points.length} 次。虚线是量表的「中等 / 偏高」参考线，不是诊断线。
+        这条线只是你自己填过的分数，用来看变化，<b>不做预测</b>。
         完整的曲线和明细在 <a href="emotion-quiz.html">测评页</a>。
       </p>`;
   } catch {

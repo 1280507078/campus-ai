@@ -5,9 +5,9 @@
 写错一句的代价不是难看，是用户照着抄一句、收到「手册里没有写这一条」，
 之后就不再信这个页面了 —— 这比少列两条能力严重得多。
 
-就是这么坏过一次：「下周三第几节、在哪」被 `quick_kind` 判成
-`place`（撞上 `_WHERE_Q` 的「在哪」），拿整句去查楼名表，答
-「校园教学楼表里没有『下周三第几节』」。而这句正是清单里写给用户抄的。
+这类句子容易被判错：「下周三第几节、在哪」会撞上 `_WHERE_Q` 的「在哪」
+被判成 `place`，拿整句去查楼名表，答「校园教学楼表里没有『下周三第几节』」——
+而这句正是清单里写给用户抄的。
 
 判据（全部离线，不调模型、不连 Qdrant）：
   ① 不能被判成 `unclear`（等于"没听懂"）；
@@ -65,7 +65,7 @@ def capability_text() -> str:
     for _pat, reply in P._SMALL_TALK:
         if isinstance(reply, str) and reply.startswith("我大概能帮你办这些事"):
             return reply
-    raise SystemExit("找不到能力清单文案 —— 是不是改写了开头那句？改开头要同步改这个守卫。")
+    raise SystemExit("找不到能力清单文案 —— 开头那句可能已改写，改开头要同步改这个守卫。")
 
 
 def examples(text: str) -> list:

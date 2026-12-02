@@ -23,7 +23,7 @@ def _mysql_connect_args(url: str) -> dict:
     """MySQL 连接参数：URL 没写 charset 时补 utf8mb4。
 
     心情日历存的是 emoji。驱动默认 charset 不一定是 utf8mb4（mysqlclient
-      老版本是 latin1），写 emoji 会直接报 `Incorrect string value` —— 而
+      默认 latin1），写 emoji 会直接报 `Incorrect string value` —— 而
       SQLite 上永远看不到这个问题。URL 里显式写了 charset 的以 URL 为准。
     """
     if "charset" in (url or "").lower():
@@ -87,7 +87,7 @@ def _tune_sqlite(engine) -> None:
     failed: list[str] = []
     # journal_mode 是**持久属性**（写进库文件头），只需要在第一条连接上设一次。
     #   每条新连接都执行一次的话，正好撞上别人在写就会抛 "database is locked"，
-    #   而它本来早就生效了 —— 白等一次锁，还刷一行假警告。
+    #   而它已经生效了 —— 白等一次锁，还刷一行假警告。
     state = {"wal_pending": True, "warned": False}
 
     def _on_connect(dbapi_conn, _record):        # noqa: ANN001 —— SQLAlchemy 回调签名
@@ -121,8 +121,8 @@ def sqlite_checkpoint() -> None:
     谁需要调用它：**任何「直接复制 campus_ai.db 文件」的地方**。
       WAL 模式下最近的提交可能还只在 `campus_ai.db-wal` 里，
       只 `copy2` 主库会得到一份「少了最后几条」的备份 ——
-      备份看起来成功、数据却是旧的，比备份失败更难发现。
-      `_reset_if_stale_package` 换包前留备份就是这个场景。
+      备份看起来成功、数据却是上一次的，比备份失败更难发现。
+      `_reset_if_stale_package` 包更新前留备份就是这个场景。
     """
     engine = _engine
     if engine is None or engine.dialect.name != "sqlite":
@@ -247,18 +247,18 @@ def init_db():
         print("\n" + "=" * 58)
         print("[提示] 检测到数据库是新建的：里面只有启动时内置的账号")
         print("       （管理员 / 演示账号，见 config.py），还没有你自己注册的账号。")
-        print("       如果你之前注册过账号却登录不上，多半是 campus_ai.db")
-        print("       被删除或更换了位置 —— 这个文件就是账号数据的全部。")
+        print("       已注册账号无法登录时，通常是 campus_ai.db 被删除或换了位置")
+        print("       —— 这个文件就是账号数据的全部。")
         print("       重新注册一个账号即可继续使用。")
         print("=" * 58 + "\n")
 
 
 # =====================================================================
-# 换包检测（不自动删库）
+# 包更新检测（不自动删库）
 # ---------------------------------------------------------------------
 # 自动删库的风险高于它解决的问题：重新发布会让源码 mtime 变化，被判定成
 #   「换了包」，已注册账号随之清空；浏览器里还留着旧 token，每个请求都 401，
-#   用户看到的是「一直登录不了」。本机把新包解压到旧目录同样会静默丢掉
+#   用户看到的是「一直登录不了」。本机把安装包解压到原目录同样会静默丢掉
 #   课表与情绪记录。因此这里只提示、不删除。
 #
 #   现在的行为：
@@ -267,7 +267,7 @@ def init_db():
 #     · 只有显式设了 CAMPUS_RESET_DB=1 才真的删库重建（给确实要干净环境的人）。
 #   一句话：数据只在用户亲手要求时才消失。
 #
-# 注意：只有在使用默认 SQLite 时才涉及这段；配了 MySQL 的属于自己管数据，一律不动。
+# 只在使用默认 SQLite 时涉及这段；配了 MySQL 的属于自己管数据，一律不动。
 # =====================================================================
 
 
@@ -300,10 +300,10 @@ def _marker_path():
 
 
 def _audit_before_reset(old: str, cur: str) -> None:
-    """换包前的「数据输出」：把**全部**库数据 + 向量库数据打印出来并落一份 JSON。
+    """包更新前的「数据输出」：把**全部**库数据 + 向量库数据打印出来并落一份 JSON。
 
     这里**必须自己吞异常**：导出只是"观测手段"，绝不能因为导出失败
-       就把换包流程带崩（那是用新故障换掉旧手段）。
+       就把包更新流程带崩（那是用新故障换掉旧手段）。
     用同步调用，**不要**在这里 `asyncio.run()` —— 本函数是在 FastAPI 的
        lifespan 里被调用的，那时事件循环已经在跑，会直接抛
        "cannot be called from a running event loop"。
@@ -312,7 +312,7 @@ def _audit_before_reset(old: str, cur: str) -> None:
         from services import data_export
         data_export.audit_all(f"检测到新压缩包（包标识 {old} -> {cur}）")
     except Exception as e:                                   # noqa: BLE001
-        print(f"[警告] 换包前的数据输出失败（不影响换包本身）：{type(e).__name__}: {e}",
+        print(f"[警告] 包更新前的数据输出失败（不影响包更新本身）：{type(e).__name__}: {e}",
               flush=True)
 
 
@@ -333,7 +333,7 @@ def _clear_vector_store() -> None:
 
 
 def _reset_if_stale_package():
-    """换了新包时：默认**保留数据并另存备份**；只有 CAMPUS_RESET_DB=1 才真删库。"""
+    """包标识变化时：默认**保留数据并另存备份**；只有 CAMPUS_RESET_DB=1 才真删库。"""
     if not settings.resolved_database_url().startswith("sqlite"):
         return                                    # MySQL 不动
     db_file = BASE_DIR / "campus_ai.db"
@@ -347,12 +347,12 @@ def _reset_if_stale_package():
         old = ""
     cur = _package_id()
 
-    # 没换包（old == cur），或老版本包没留标记、无从判断（not old）—— 都不动。
+    # 包标识未变（old == cur），或原包没留标记、无从判断（not old）—— 都不动。
     if not old or old == cur:
         return
 
-    # 确实是换包了。**先把库里有什么输出出来**。
-    #   范围 = 「全部」：换包这条路要么清库、要么整份换掉，
+    # 包标识确实变了。**先把库里有什么输出出来**。
+    #   范围 = 「全部」：包更新这条路要么清库、要么整份换掉，
     #   而"删掉了什么、涉及哪些账号"必须留下痕迹 —— 库被重建、账号全没时，
     #   用户侧只表现为"登录不上"，事后无从追溯。
     _audit_before_reset(old, cur)
@@ -362,7 +362,7 @@ def _reset_if_stale_package():
             # 顺序：先丢连接池，再删文件。
             #   Windows 上只要还有连接占着这个文件，unlink 就会失败（WinError 32），
             #   而失败被下面的 except OSError 接住后只打一句「请手动删除」——
-            #   用户以为清库了，其实一条没删。开了 WAL 之后还多两个旁文件
+            #   用户以为清库了，实际一条没删。开了 WAL 之后还多两个旁文件
             #   （-wal / -shm），更必须先放开句柄。
             get_engine().dispose()
             db_file.unlink()
@@ -382,7 +382,7 @@ def _reset_if_stale_package():
             _clear_vector_store()
             print("=" * 58 + "\n")
         except OSError as e:
-            print(f"[警告] 想清空旧数据库但失败了：{e}。"
+            print(f"[警告] 想清空既有数据库但失败了：{e}。"
                   f"请手动删除 {db_file} 后重启。", flush=True)
         return
 
@@ -391,16 +391,16 @@ def _reset_if_stale_package():
     saved = False
     try:
         # WAL 模式下最近提交可能还在 -wal 里，先并回主库再复制，
-        # 否则备份出来的是一份「少了最后几条」的旧数据。
+        # 否则备份出来的是一份「少了最后几条」的数据。
         sqlite_checkpoint()
         if not backup.exists():
             shutil.copy2(db_file, backup)
         saved = True
     except OSError as e:
-        print(f"[警告] 想给旧数据库留备份但没成功：{e}（数据本身没有被改动）。", flush=True)
+        print(f"[警告] 想给既有数据库留备份但没成功：{e}（数据本身没有被改动）。", flush=True)
 
     print("\n" + "=" * 58)
-    print("[提示] 检测到程序包已更新（换了一份新包）。", flush=True)
+    print("[提示] 检测到安装包已更新。", flush=True)
     print("       为**不丢数据**，现有账号 / 课表 / 情绪记录继续沿用，没有清空。", flush=True)
     if saved:
         print(f"       旧库另存了一份备份：{backup.name}", flush=True)
@@ -431,7 +431,7 @@ def _is_fresh_db() -> bool:
         return False
 
 
-# 兼容旧名（老脚本 / 文档里可能仍按这个名字找）
+# 兼容别名（脚本或文档可能按这个名字找）
 _is_fresh_sqlite = _is_fresh_db
 
 
@@ -601,6 +601,7 @@ def _ensure_columns():
         # 由 _backfill_memory_scope 生成随机值。
         # 失物招领的审核与图片。已有启事在加审核前就是公开的，补列时默认
         #   approved，避免把已经在公告板上的内容隐藏。
+        "todos": [("tag", "VARCHAR(8) DEFAULT ''")],
         "lost_items": [("review_status", "VARCHAR(10) DEFAULT 'approved'"),
                        ("reviewed_at", "DATETIME"),
                        ("reviewed_by", "INTEGER"),
@@ -642,7 +643,7 @@ def _ddl_for(dialect: str, ddl: str) -> str:
     MySQL 的 TEXT / BLOB / JSON **不允许字面默认值**：
         ALTER TABLE lost_items ADD COLUMN images TEXT DEFAULT '[]'
         -> (1101, "BLOB, TEXT, GEOMETRY or JSON column 'images' can't have a default value")
-      `init_db()` 在建表之前就跑 `_ensure_columns()`，所以老库（缺 images 列）
+      `init_db()` 在建表之前就跑 `_ensure_columns()`，所以旧库（缺 images 列）
       一换到 MySQL 就直接抛异常、**服务起不来** —— 新建库反而看不出问题
       （新库走 create_all，SQLAlchemy 不会给 Text 生成 server_default）。
 

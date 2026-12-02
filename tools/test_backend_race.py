@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """后端「换库 / 并发 / 边界」守卫。
 
-对应这轮实测发现的三个真问题：
+覆盖三类真实边界：
 
 1. **并发注册同名 → 500**
-   先查重、再插入挡不住并发；唯一索引抛 IntegrityError 没被接住。
-   修法：把 IntegrityError 翻成 400（和上面那句「已被注册」同一句）。
+   先查重、再插入挡不住并发；唯一索引抛 IntegrityError 未被接住。
+   处理：把 IntegrityError 翻成 400（与「已被注册」同一句）。
 
 2. **入参长度没对齐数据库列宽**
    SQLite 不校验 VARCHAR 长度，300 字课名也能存；MySQL 是
    `1406 Data too long` → 500，而且整批课表都存不进去。
-   修法：schema 的 max_length 与 orm 列宽一致。
+   处理：schema 的 max_length 与 orm 列宽一致。
 
 3. **伴学对话快照可能超过 MySQL TEXT**
    12 条 × 4000 字中文 ≈ 14 万字节，TEXT 只有 65535。
-   修法：存入前按 UTF-8 字节裁掉最旧的几条。
+   处理：存入前按 UTF-8 字节裁掉最早的几条。
 
 跑法：python tools/test_backend_race.py
 全程临时库 + 关模型/向量库，不碰 backend/campus_ai.db。

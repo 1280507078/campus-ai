@@ -103,6 +103,9 @@ check(/没有测评记录/.test(HISTORY), "没记录时给的是「这 N 天里�
 check(/emotion-quiz-run\.html\?scale=phq-full/.test(HISTORY), "空状态直接给一个「去做精简测评」的入口（16 题那个）");
 check(/换一个更长的时间范围/.test(HISTORY), "提示可以换更长窗口");
 
+check(/不做预测/.test(HISTORY), "曲线旁写明「不做预测」（只回看，不预测）");
+check(/不是诊断线/.test(HISTORY), "参考线说明仍在（不是诊断线）");
+
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);
 console.log("=".repeat(60));

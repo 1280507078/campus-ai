@@ -11,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 class Settings(BaseSettings):
     # ===== 智谱 GLM（学业计划 / 情绪陪伴对话）=====
-    GLM_API_KEY: str = ""                       # TODO: 填入智谱 API Key
+    GLM_API_KEY: str = ""                       # 填入智谱 API Key
     GLM_MODEL: str = "glm-4-flash"
     GLM_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4/"
     # 排学习计划单独使用的模型。**留空表示与 GLM_MODEL 一致（免费档）**。
@@ -44,13 +44,13 @@ class Settings(BaseSettings):
     EMBED_DIM: int = 2048                       # 必须等于 EMBED_MODEL 的输出维度
 
     # ===== Qdrant Cloud（情绪陪伴长期记忆检索）=====
-    QDRANT_URL: str = ""                        # TODO: 填入 Qdrant Cloud 地址
-    QDRANT_API_KEY: str = ""                    # TODO: 填入 Qdrant Cloud Key
+    QDRANT_URL: str = ""                        # 填入 Qdrant Cloud 地址
+    QDRANT_API_KEY: str = ""                    # 填入 Qdrant Cloud Key
 
     # ===== 高德（天气用 Web 服务 Key，地图用 JS API Key）=====
-    AMAP_WEB_KEY: str = ""                      # TODO: 高德 Web 服务 Key（后端天气/地理编码）
-    AMAP_JS_KEY: str = ""                       # TODO: 高德 JS API Key（前端地图，写在前端 config.js）
-    AMAP_SECURITY_CODE: str = ""                # TODO: 高德 JS API 安全密钥（前端用）
+    AMAP_WEB_KEY: str = ""                      # 高德 Web 服务 Key（后端天气/地理编码）
+    AMAP_JS_KEY: str = ""                       # 高德 JS API Key（前端地图，写在前端 config.js）
+    AMAP_SECURITY_CODE: str = ""                # 高德 JS API 安全密钥（前端用）
 
     # ===== 数据库 =====
     # 默认 SQLite：零配置，解压即可运行。数据库文件固定放在 backend/ 目录下
@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     WEB_PORT: int = 5500
 
     # ===== 鉴权 =====
-    # 注意：密钥长度建议 >= 32 字节，否则 PyJWT 会给出 InsecureKeyLengthWarning。
+    # 密钥长度必须 >= 32 字节，否则 PyJWT 会给出 InsecureKeyLengthWarning。
     # 部署前请在 .env 里改成自己的随机串，例如：
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
     SECRET_KEY: str = "campus-ai-assistant-dev-secret-key-change-me-in-production-2026"
@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     # ===== 演示账号（seed.py 的 seed_demo 在启动时建号 + 写一份示例课表）=====
     # 与管理员同一套规则：只在**账号不存在**时创建，已存在就不动密码与课表。
     # 配空任意一个 = 不建演示账号（不留空口令账号）。
-    # 想换口令就在 .env 里覆盖；要重建请先删掉该账号再重启。
+    # 想换口令就在 .env 里覆盖；重建前需删掉该账号并重启。
     DEMO_USERNAME: str = "demo"
     DEMO_PASSWORD: str = "demo123456"
 
@@ -119,7 +119,7 @@ class Settings(BaseSettings):
     #   自己的待办，重启又被塞回来）。
     SEED_DEMO_CONTENT: bool = False
 
-    # 注销/换包前导出的审计文件保留天数（0 = 永不清理）。
+    # 注销/包更新前导出的审计文件保留天数（0 = 永不清理）。
     # 导出 JSON 里含完整对话原文，属于短期审计材料，不宜无限期留存在服务器上。
     EXPORT_RETENTION_DAYS: int = 30
 

@@ -42,7 +42,6 @@ let alDelTimer = null;
 let alDlgRow = null;
 /** @type {Element|null} */
 let alDlgFrom = null;
-let alDlgOverflow = "";
 
 /* ---------- 工具 ---------- */
 
@@ -229,8 +228,7 @@ function alOpenDetail(x) {
   alRenderDetail();
   if (!wasOpen) {
     alDlgFrom = document.activeElement;
-    alDlgOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockPageScroll();
     mask.hidden = false;
     const box = mask.querySelector(".lf-dlg");
     if (box instanceof HTMLElement) box.focus();
@@ -244,7 +242,7 @@ function alCloseDetail() {
   mask.hidden = true;
   alDlgRow = null;
   alEl("al-dlg-body").innerHTML = "";     // 不留上一条的字，读屏也不会念到旧内容
-  document.body.style.overflow = alDlgOverflow || "";
+  unlockPageScroll();
   const back = alDlgFrom;
   alDlgFrom = null;
   if (back instanceof HTMLElement && back.isConnected) back.focus();

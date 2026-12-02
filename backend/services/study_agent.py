@@ -65,7 +65,7 @@ MAX_ROUNDS = 4
 # 单轮工具调用的读取超时：工具轮不需要长文输出，给 60 秒足够
 TOOL_TIMEOUT = 60.0
 # 一次回答的字数上限（tokens）。免费档的模型是**按输出长度**慢下来的：
-#   实测 1600 字的七天计划要 40 秒，正好撞上总预算，最后降级成本地模板。
+#   1600 字的七天计划要 40 秒，会撞上总预算而降级成本地模板。
 #   压到 1500 tokens（约 1100 字，够 7 天每天 3~4 段）能在 25 秒内回来。
 #   工具轮也带这个上限，不影响 —— 工具调用本身就是几个字段的 JSON。
 PLAN_MAX_TOKENS = 1500
@@ -320,10 +320,6 @@ def _minutes(hhmm: str) -> int:
         return int(h) * 60 + int(m)
     except Exception:
         return -1
-
-
-def _today() -> str:
-    return _date.today().isoformat()
 
 
 def _safe_date(v):
@@ -786,7 +782,7 @@ def _tool_create_todo(ctx: dict, args: dict) -> tuple[dict, str]:
         due = norm_date(it.get("due_date") or "")
         made.append(Todo(user_id=uid, title=title[:128],
                          note=str(it.get("note") or "").strip()[:500],
-                         due_date=due, source="agent"))
+                         due_date=due, tag="学习", source="agent"))
     if not made:
         return {"error": "title 不能为空"}, "没给事项，跳过"
 
@@ -874,8 +870,8 @@ def _tool_get_building_info(ctx: dict, args: dict) -> tuple[dict, str]:
     # `_norm_building(raw, location)` 是**两个参数**、返回三个值
     #    `(building, location, uncertain)` —— 它本来用于「楼名 + 教室号」两列输入。
     #    这里只有一个字符串，所以第二参传空串，把整串都当候选去匹配。
-    #    （第一次写成了单参数调用，直接 TypeError，被 `_run_tool` 兜住变成了
-    #      "工具执行失败" —— 结论：跨模块调私有函数前先看签名。）
+    #    传错参数个数会被 `_run_tool` 兜成"工具执行失败"，所以跨模块调
+    #    私有函数前先看签名。
     b, _loc, uncertain = planner_mod._norm_building(text, "")
     # **`uncertain` 一定要看**：`_norm_building` 的最后一档兜底是
     #    「对不上任何楼 -> 把原文原样返回，同时 uncertain=True」（那是给前端标黄用的）。
@@ -1384,7 +1380,7 @@ SYSTEM_PROMPT = (
     "**不要编**。诚实比看起来很努力更重要。\n"
     "\n"
     "⑬ **用户给了「时间配方」时，一律照抄，不许自己再分配**：\n"
-    "   如果用户消息里出现「★ 用户给了**明确的时间配方**」那张算好的时刻表，"
+    "   如果用户消息里出现「用户给了**明确的时间配方**」那张算好的时刻表，"
     "那就是用户要的**逐日时刻**，你的任务只剩「按天重复 + 写上具体内容」：\n"
     "   · **每一天**都按那张表排，七天就是七段，一天都不许漏 ——"
     "更不许拿「自由学习」「机动」「自行安排」占位（排「18:00-22:00 自由学习」，"
@@ -1420,7 +1416,7 @@ _WEEKDAY_IDX = {
 # ---------------------------------------------------------------------------
 # 「**不要**排哪天 / 哪一段」—— 约束的识别
 # ---------------------------------------------------------------------------
-# 定义在日期解析之前是有原因的：这些短语里带着"周末 / 上午"，如果先交给日期
+# 定义在日期解析之前：这些短语里带着"周末 / 上午"，如果先交给日期
 #   解析，它会把"周末"当成**要排的目标**。「帮我排下周的计划，周末别排」
 #   就被解析成"只排 10-24 到 10-25 这 2 天"，模型只好排了周末 ——
 #   输入里说的实际是"别排周末"。
@@ -2689,8 +2685,8 @@ def enforce_daily_cap(plan: str, cap_hours) -> str:
          ② "不超过 2 小时 = 120 分钟，可 1 段 120 或 2 段各 60" → 仍是 100+120
          ③ "每天最多 2 段、每段 60 分钟"      → 仍是 100+120
        原因不是不听话，而是**它在照抄空闲区间的边界**（08:00-09:40、09:40-11:40），
-       根本没在算"这几段加起来多少分钟"。让它做加法，跟当初「时间配方」是同一个问题
-       —— 那时候的解法是"后端算好让它抄"，这里同理：**算不清就由后端算**。
+       根本没在算"这几段加起来多少分钟"。让它做加法，与「时间配方」是同一个问题
+       —— 解法同样是"后端算好让它抄"：**算不清就由后端算**。
 
        做法是**只删不加**：按天按顺序保留，超预算的那一段把结束时间提前，
        不够 20 分钟的整段删掉。不改内容、不加内容、不重排顺序 ——
@@ -3068,9 +3064,109 @@ def drop_fake_class_lines(plan: str, courses: list, start: _date | None = None) 
 
 # 兜底计划里的「已有安排：10:05-10:50 计算机网络」—— 这是**课表事实**，不是任务。
 # 不能让它进 `fix_class_conflicts` 的"剪/挪"流程：它正好落在自己的上课时间里，
-#   一判就冲突，于是被挪到下一段（验证 10:05-10:50 → 10:50-11:35）
-#   印出来的上课时间跟真实课表对不上，用户照着去就是错的。
+#   一判就冲突，于是被挪到下一段，印出来的上课时间跟真实课表对不上，
+#   用户照着去就是错的。
 _FACT_LINE = re.compile(r"^\s*[-·*•+]?\s*已有安排\s*[：:]")
+
+# 「**（周一）：**」这种写法：`_PLAN_DAY` 的星期分支不认前面的括号，
+#   但模型确实会这么写。分段只用来数"有几个日期块"，认宽一点没副作用。
+_DAY_HEAD_LOOSE = re.compile(r"^[\s>*#·•\-（(]*\s*(?:周|星期|礼拜)[一二三四五六日天]")
+
+
+def _clash_course_name(courses: list, day: _date, s: int, e: int) -> str:
+    """这段时间里压着的那门课叫什么（没有就返回空串）。"""
+    for c in courses:
+        try:
+            if not _course_on_date(c, day):
+                continue
+            cs, ce = _minutes(c.get("start")), _minutes(c.get("end"))
+        except Exception:                   # noqa: BLE001 —— 一条脏数据不该打断整份计划
+            continue
+        if 0 <= cs < ce and max(s, cs) < min(e, ce):
+            name = str(c.get("name") or "").strip()
+            if name:
+                return name
+    return ""
+
+
+def _annotate_shifted(text: str, day: _date, s: int, e: int, courses: list) -> str:
+    """被挪过的段，在原处补一句「为什么改了时间」。
+
+    用户提的是具体时间（「晚上八点以后」），计划里却印着另一个时间，不解释
+    就像模型算错了。把原定时间与撞上的课写在同一行，这条改动才可核对。
+    只加一句括注，长度不到 20 字：计划本身已经很长。
+    """
+    name = _clash_course_name(courses, day, s, e)
+    body = text.rstrip()
+    tail = ""
+    while body and body[-1] in "。；，、;,. ":
+        tail = body[-1] + tail
+        body = body[:-1]
+    if not body:
+        return text
+    note = (f"（原定 {_hhmm(s)}，与《{name}》冲突）" if name
+            else f"（原定 {_hhmm(s)}，与已占用的时段冲突）")
+    return body + note + tail
+
+
+# 阶段的划分只按**天数**切，不让模型起名。
+#   让模型给阶段标题，它一定写「夯实期 / 冲刺期 / 查漏补缺」这类空话，
+#   对执行没有任何帮助；按天数切至少能保证每段长度是真的。
+_PHASE_LABELS = (
+    ("先把范围和最弱的一块补齐", "第一天过一遍范围，把不会的标出来"),
+    ("按天推进，每天只加一点量", "接着往下做，别开新题"),
+    ("收尾：错题和整块自测", "只重做错的，再按考试时间做一套"),
+)
+# 四五天用两段：切成三段的话，中间那段只剩一两天，抬头比内容还密。
+_PHASE_LABELS_SHORT = (
+    ("先把范围和最弱的一块补齐", "第一天过一遍范围，把不会的标出来"),
+    ("按天推进，最后一天整块自测", "前几天加量，最后一天按考试时间做一套"),
+)
+
+
+def add_phase_marks(plan: str, base: _date | None = None) -> str:
+    """给 4 天以上的计划插入「阶段」抬头（2~3 段，按天数切）。
+
+    为什么要有：一份七天的计划列成七个日期块，看不出"哪几天是铺垫、哪几天该收"。
+    阶段只标范围与节奏，不改任何一条任务 —— 删掉它，计划照样能执行。
+    少于 4 天不分段：两三天再切阶段，抬头会比内容还多。
+    """
+    text = str(plan or "")
+    if not text:
+        return text
+    lines = text.split("\n")
+    # 认「日期行」用 `_day_mark`，不用 `_PLAN_DAY`：后者含「第 N 天」，
+    #   而任务正文里写着「复习第 1 天」「第 3 天做套题」时会被算成新的一天
+    #   （3 天的计划会切成 3 段、跨度算到第 8 天）。
+    _base = base or _date.today()
+    marks = [i for i, ln in enumerate(lines)
+             if _day_mark(ln, _base, {})[0] is not None
+             or _DAY_HEAD_LOOSE.match(ln)]
+    n = len(marks)
+    if n < 4:
+        return text
+    if n >= 6:
+        cuts = [0, max(1, round(n / 3)), max(2, round(2 * n / 3)), n]
+        labels = _PHASE_LABELS
+    else:
+        cuts = [0, max(1, round(n / 2)), n]
+        labels = _PHASE_LABELS_SHORT
+    out: list = []
+    inserts: dict = {}
+    for seg in range(len(labels)):
+        pos = marks[cuts[seg]] if cuts[seg] < n else None
+        if pos is not None:
+            inserts[pos] = seg
+    for idx, ln in enumerate(lines):
+        seg = inserts.get(idx)
+        if seg is not None:
+            first = cuts[seg] + 1
+            last = min(cuts[seg + 1], n)
+            span = (f"第 {first} 天" if last <= first
+                    else f"第 {first}–{last} 天")
+            out.append(f"【阶段】{labels[seg][0]}（{span}）")
+        out.append(ln)
+    return "\n".join(out)
 
 
 def fix_class_conflicts(plan: str, courses: list, start: _date | None = None,
@@ -3146,7 +3242,7 @@ def fix_class_conflicts(plan: str, courses: list, start: _date | None = None,
             # 日期标题里的时段不是"一段学习"。
             #   「（周一）20:54-22:00的学习计划如下：」会被 `_SLOT_ANY`
             #   认成一段 66 分钟的任务、并计入 busy —— 于是紧跟着的
-            #   「20:54-21:54 复习高数」被判成冲突，被挪到当天最早的空档（14:45）。
+            #   「20:54-21:54 复习高数」被判成冲突，被挪到当天最早的空档。
             #   用户问的是晚上，计划里却是下午，而标题还写着 20:54-22:00。
             #   判据：时段前面只有日期 / 星期，没有任何动作词。
             _head = part[:m.start()]
@@ -3184,9 +3280,10 @@ def fix_class_conflicts(plan: str, courses: list, start: _date | None = None,
                 pieces.append(("keep", part))
             else:
                 moved += 1
-                pieces.append(("keep", part[:m.start()]
-                               + f"{_hhmm(win[0])}-{_hhmm(win[1])}"
-                               + part[m.end():]))
+                _shifted = (part[:m.start()]
+                            + f"{_hhmm(win[0])}-{_hhmm(win[1])}"
+                            + part[m.end():])
+                pieces.append(("keep", _annotate_shifted(_shifted, cur, s, e, courses)))
 
         merged: list = []
         for idx, (kind, txt) in enumerate(pieces):
@@ -3252,11 +3349,17 @@ def parse_plan_tasks(plan: str, base: _date | None = None, limit: int = 20) -> l
                 last_hit[wd] = d
         if cur is None:
             continue
+        # 挪过时间的段带着「（原定 10:05，与《操作系统》冲突）」。必须先摘掉再切，
+        #   否则 `split(":")` 会在括注里的时间上切开，标题变成「复习高数（原定 10」。
+        ln = re.sub(r"（原定[^）]*）", "", ln)
         for m in _SLOT_ANY.finditer(ln):
             tail = ln[m.end():].strip(" 　\t-—:：，,、。;；")
             title = re.split(r"[：:]", tail, maxsplit=1)[0].strip()
             # 模型爱加粗/加引号；待办标题里不该出现 `**` 和书名号外的装饰
             title = title.strip("*`「」“”\"' ").strip()
+            # 挪过时间的段带着「（原定 19:00，与《操作系统》冲突）」，那是排期解释，
+            #   不是任务内容 —— 待办标题里不该出现。
+            title = re.sub(r"（原定[^）]*）", "", title).strip()
             if not title or len(title) > 60:
                 continue
             if any(w in title for w in _NON_STUDY) or _NON_STUDY_SUBJECT.search(title):
@@ -4345,7 +4448,7 @@ _LIFE_POI = re.compile(
     r"图书馆|食堂|餐厅|宿舍|公寓|游泳馆|游泳池|操场|停车场|自习中心|7-?ELEVEn|校医院"
 )
 
-# 学生常问、但**地图上没有收录**的设施：老实说没有这个点，不要让人去搜。
+# 学生常问、但**地图上没有收录**的设施：直接说没有这个点，不要让人去搜。
 # （校内便利店只有 7-ELEVEn 一家。）
 _NO_POI = re.compile(r"开水房|开水间|医务室|卫生所|浴室|澡堂|打印店|文印|理发|"
                      r"快递|驿站|超市|健身房|健身馆|洗衣房|洗衣店")
@@ -5306,8 +5409,8 @@ async def ask_docs(goal: str, context: str = "") -> tuple[str, list]:
         return R.docs_no_write(search_q), \
             _trace(summary="候选片段与问句对不上")
 
-    # 这里不需要「强提示模型」的措辞要求（不许套别的流程 / 不许标出处 /
-    #    不许编窗口名）。这里已是硬拦截、不调模型，这些要求不再起作用；
+    # 这条路已是硬拦截、不调模型，所以不需要「强提示模型」的措辞要求
+    #    （不许套别的流程 / 不许标出处 / 不许编窗口名）——
     #    留着会让人误以为这条路仍靠提示词兜底。
     try:
         answer = (await glm_chat(
@@ -7094,7 +7197,7 @@ def _pace_note(days: int, goal: str = "") -> str:
         #   数据结构只占三天。用户点名了一门课，交回来的却是一份"全面复习"，
         #   等于没听懂目标。
         # 也不要写成「只围绕用户说的那件事」—— 那样模型会连科目名一起省掉，
-        #   整份计划变成「基础题练习」「专项突破练习」，看不出在学什么（试过一次）。
+        #   整份计划会变成「基础题练习」「专项突破练习」，看不出在学什么。
         #   两句话各管一头：一句管**范围**（别掺别的科目），一句管**颗粒度**（写清哪门课哪部分）。
         "  每天的主任务跟着节奏走。**整份计划只排用户点名的那门课（或那个考试）**，"
         "不要掺别的科目；只有他说的范围**没点名**（比如「期末复习」），才配一段别的科目。"

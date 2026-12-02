@@ -5,9 +5,9 @@
 它会给每个响应加上 `Last-Modified`，并支持 `If-Modified-Since`。这本身没错，
 但**它不会发 Cache-Control**，于是浏览器可以自行决定缓存多久。
 
-真实事故：用户换了新压缩包、旧文件也删干净了、黑窗口也关了，**页脚却仍然
-显示更早的构建号**（-c），后端的 /api/ping 也读不到 build 字段 ——
-看起来就像「包没换成功」。实际上新代码在跑，只是浏览器把旧的 login.html
+文件已更新、黑窗口也关了，**页脚却仍然可能显示更早的构建号**
+（如 2026-12-02-c），后端的 /api/ping 也读不到 build 字段 ——
+看起来就像文件没有更新成功。实际上新代码在跑，只是浏览器把 login.html
 和 js 缓存住了，根本没有去服务器拿。
 （端口 8000 那条路由走的是后端 FastAPI，后端已经加了 no-cache；
  但启动脚本默认打开的是 5500 端口的这个静态服务，它没有。）
@@ -44,8 +44,8 @@ NO_STORE_SUFFIX = (".html", ".htm", ".js", ".mjs", ".css", ".json")
 # 为什么：这个服务器是**把整个 frontend 目录暴露出去**的。
 # 而启动脚本是在 frontend 目录里跑这个脚本的，于是 serve_nocache.py 自己
 # 也在目录里 —— 浏览器直接访问 /serve_nocache.py 就能把源码下载走。
-# 现在里面没有密钥，但这个项目 .env / 配置类文件一旦将来挪进来就是事故，
-# 所以从「能服务什么」入手，而不是「碰巧没放敏感文件」。
+# 目前里面没有密钥，但 .env / 配置类文件一旦放进这个目录就会被下载，
+# 所以从「能服务什么」入手，而不是依赖「碰巧没放敏感文件」。
 FORBIDDEN_SUFFIX = (".py", ".pyc", ".pyo", ".env", ".ini", ".cfg", ".log", ".db", ".sqlite")
 FORBIDDEN_NAMES = {".env", ".env.local", "requirements.txt", "package.json"}
 
@@ -60,7 +60,7 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
         return name in FORBIDDEN_NAMES or raw.lower().endswith(FORBIDDEN_SUFFIX)
 
     def end_headers(self) -> None:
-        # 注意：路径带查询串（?v=xxx / ?t=123），要按「后缀」判断而不是整串
+        # 路径带查询串（?v=xxx / ?t=123），要按「后缀」判断而不是整串
         raw = self.path.split("?", 1)[0]
         if raw.lower().endswith(NO_STORE_SUFFIX):
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")

@@ -72,7 +72,7 @@ let hoverShownLabels = new Set();
 
 /* 地图底图样式按当前主题取：黑夜 → 高德深色底图，其余（白天/护眼）→ 默认。
  data-theme 是应用主题的唯一入口（common.js applyTheme），读它即可。
- 注意：护眼不动底图 —— 护眼是米绿低蓝光纸面，默认浅色底图反而协调。
+ 护眼不动底图 —— 护眼是米绿低蓝光纸面，默认浅色底图反而协调。
 */
 function mapStyleForTheme() {
   return document.documentElement.getAttribute("data-theme") === "dark"
@@ -107,13 +107,18 @@ async function initMap() {
     // 不给太大范围（16 太远）是因为点位都在校园内，拉远了看不出楼与楼的关系。
     map = new AMap.Map("map", {
       zoom: 17, center: CAMPUS_CENTER,
-      // 底图样式跟主题走（用户：黑夜的地图样式也做一下）——
+      // 底图样式跟主题走（黑夜要深色地图）——
       //   黑夜模式下浅色底图会刺眼，而且和整页的深墨蓝完全不搭。
       mapStyle: mapStyleForTheme(),
     });
     // 步行路径规划插件：路线由它画在地图上（蓝色实线 + 转向箭头）
     walking = new AMap.Walking({ map, hideMarkers: false });
     geocoder = new AMap.Geocoder({ city: CAMPUS.city });
+    // 首页「带我去」带过来的：地图和步行插件这会儿才建好，等首帧画完再算
+    if (pendingDirectGo) {
+      pendingDirectGo = false;
+      setTimeout(() => { startNav(); }, 260);
+    }
     maybeDrawGraphDebug();   // 路网校准图层（默认关闭，见函数注释）
     watchMapTheme();         // 主题中途切换（手动 / 跟随系统）时底图跟着换
 
@@ -242,7 +247,7 @@ async function initMap() {
     toast(`地图已加载，共 ${POIS.length} 个校园点位，点击标记可快速填入起终点`, "ok");
     // 指南针尽早挂上：站着不动时箭头靠它转向（iOS 权限等用户点按钮时再申请）。
     attachCompass();
-    // 进页面自动定位一次（需求：「自动吸附」）：不等用户点「定位到我」，
+    // 进页面自动定位一次（自动吸附）：不等用户点「定位到我」，
     //   直接把箭头落到最近的校园点位上。失败/拒绝都静默，绝不弹错。
     maybeAutoLocate();
   } catch (e) {
@@ -370,7 +375,7 @@ function toggleType(type) {
  * 规则（验收口径）：
  *   · **默认状态**：只有教学楼常驻显示标签，其它类型一律只有圆点，
  *     鼠标悬停时才把名字亮出来 —— 避免几十个标签糊成一片。
- *   · **筛选到只剩少数几类时**（需求：「如果单选的话这类的 POI 就开启显示」）：
+ *   · **筛选到只剩少数几类时**（单选即显示该类的 POI）：
  *     把当前选中类型的标签**全部亮出来**。理由很直接 ——
  *     屏幕上本来就被过滤掉一大半，点少了不挤，这时候直接看到名字比
  *     一个个去悬停方便得多。这也是用户点筛选的本来目的。
@@ -509,24 +514,11 @@ function setHardenedLabel(marker, html, dir) {
 
 /* 撤掉标签（并把引用清干净）。
 
- 这里出现过一个**静默失效**的主要问题，务必看清：
-
-   原本写的是 `marker.setLabel(null)` —— 这是高德文档里「移除标签」的写法，
-   看起来天经地义。**但它在本项目用的这版高德里是空操作**：
-   标签 DOM 一点没动，标签永远留在地图上。
-
-   证据（同一个 marker，数页面上 .amap-marker-label 的数量）：
-       设置前 10 个 -> setLabel({...}) 后 11 个 -> setLabel(null) 后 **还是 11 个**
-   而且这不是「只留下空壳」—— 文字、色块全都在，和没清一样。
-
-   后果：所有「悬停显示、移开就收」的功能**全是假的**。鼠标划过一个点，
-   它的名字就永久钉在地图上了。滚一圈地图，几十个标签糊成一片。
-   （用户看到的现象正是「悬停后就一直显示」，根因就是这一行。）
-
-   正确写法：把 content 设成空串。这会让高德真正把标签 DOM 撤掉：
-       设置前 10 -> setLabel({content:''}) 后 **10**
-   而不是移除 DOM 元素 —— 那样虽然看着干净了，marker 内部的 content
-   状态还在，下次再挂标签会错乱。
+ 用 `setLabel({ content: "" })`，不用 `setLabel(null)`：
+ 后者在本项目这版高德里是空操作 —— 标签 DOM 一点没动，会永远留在地图上，
+ 「悬停显示、移开就收」于是全部失效，鼠标划过一圈地图标签就糊成一片。
+ 也不移除 DOM 元素：那样看着干净了，marker 内部的 content 状态还在，
+ 下次再挂标签会错乱。
 
  @param {any} marker 高德 Marker
 */
@@ -608,7 +600,11 @@ function pickPOI(name) {
   }
 }
 
-/* ?to=<点位名>：planner 带课程所在的楼，食堂页带食堂名（两边共用同一入口） */
+/* ?to=<点位名>：planner 带课程所在的楼，食堂页带食堂名（两边共用同一入口）
+   ?go=1：首页「带我去」用 —— 填好终点后直接开始算路线，不用再点一次按钮。
+   （地图和步行插件还没就绪，所以先记个标记，等 walking 建好再算，见 initMap） */
+let pendingDirectGo = false;
+
 function handlePlannerTarget() {
   const q = new URLSearchParams(location.search);
   const to = q.get("to");
@@ -618,6 +614,18 @@ function handlePlannerTarget() {
   // 有楼名就直接用；只给了坐标（没楼名）就反查是哪个楼，查不到就不填。
   if (to) {
     document.getElementById("dest").value = to;
+    // 首页「今天」卡带的是用户在卡上选的出发地（默认图书馆）。
+    //   带上它就不用再定位一次：一键直达的路线和卡上写的步行时间才是一致的。
+    const from = q.get("from");
+    if (from) {
+      const o = document.getElementById("origin");
+      if (o && !o.value.trim()) o.value = from;
+    }
+    if (q.get("go") === "1") {
+      pendingDirectGo = true;
+      toast(`带你去「${to}」，正在算路线…`, "ok");
+      return;
+    }
     toast(`已带入终点「${to}」，点击「开始导航」`, "ok");
     return;
   }
@@ -833,8 +841,9 @@ function walkRoute(origin, dest, labels) {
  * 把高德返回的分步指引渲染到右侧面板，形成「怎么走」的文字说明。
  * @param {any} route 高德 route 对象（含 steps）
  * @param {{originLabel?:string, destLabel?:string}} labels
+ * @param {{silent?:boolean}} [opts] silent：只重画、不滚动（天气晚到时补一行用）
  */
-function renderSteps(route, labels) {
+function renderSteps(route, labels, opts) {
   const box = document.getElementById("route-steps");
   if (!box) return;
   const steps = (route && route.steps) || [];
@@ -849,6 +858,12 @@ function renderSteps(route, labels) {
     + `<b>${escapeHtml(from)}</b> → <b>${escapeHtml(to)}</b>`
     + `<span class="route-meta">全程 ${meters} 米 · 约 ${mins} 分钟</span></div>`;
 
+  // 天气晚到也要能补上这一行，所以把最后一次的路线记下来
+  lastRoute = route;
+  lastCampusRoute = null;
+  lastRouteKind = "amap";
+  lastRouteLabels = labels;
+
   const rows = steps.map((s, i) => {
     const d = Math.round(Number(s.distance) || 0);
     const road = s.road ? ` <span class="route-road">${escapeHtml(s.road)}</span>` : "";
@@ -856,8 +871,48 @@ function renderSteps(route, labels) {
       + `<em>${d} 米</em></span></li>`;
   }).join("");
 
-  box.innerHTML = head + `<ol class="route-list">${rows}</ol>`;
-  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  box.innerHTML = head + routeOriginNoteHtml(labels) + routeWeatherHtml()
+    + `<ol class="route-list">${rows}</ol>`;
+  if (!opts || !opts.silent) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+/* 路线卡里的天气提醒：只在真会影响走路的天气下出现（下雨/下雪/很热）。
+   晴天不写"注意防晒"这类凑数的话 —— 那行是提醒，不是播报。 */
+let lastRoute = null;          // 高德路线（renderSteps 用）
+let lastRouteKind = "";        // "amap" | "campus"
+let lastRouteLabels = null;
+let WX_NOW = null;
+
+function routeWeatherHtml() {
+  const live = WX_NOW;
+  if (!live) return "";
+  const v = typeof weatherVisual === "function" ? weatherVisual(live.weather) : null;
+  const temp = Number(live.temperature);
+  const wet = v && /rain|storm|snow/.test(v.name);
+  if (wet) {
+    const word = v.name === "storm" ? "有雷阵雨" : v.name === "snow" ? "可能下雪" : "有雨";
+    return `<p class="route-wx">${icon("umbrella", 15)}${word}，这段路记得带伞`
+      + `<span class="route-wx-t">${escapeHtml(live.weather || "")} ${escapeHtml(String(live.temperature))}℃</span></p>`;
+  }
+  if (temp >= 32) {
+    return `<p class="route-wx">${icon("sun", 15)}外面 ${escapeHtml(String(live.temperature))}℃，`
+      + `走这段记得补水<span class="route-wx-t">${escapeHtml(live.weather || "")}</span></p>`;
+  }
+  return "";
+}
+
+/* 路线抬头下面那行：起点不是脚下时必须**留在卡片上**。
+
+   toast 几秒就收走，卡片却一直写着「我的位置」—— 用户回头对照地图，
+   会以为那几百米是从自己站的地方量起的。所以校外、起点是估的这两种情况，
+   除了 toast 还要在摘要里写一行。
+   data-name 给语音用：它要照着说「从「X」附近出发」，不能再说「从现在的位置」。 */
+function routeOriginNoteHtml(labels) {
+  const text = (labels && labels.originWarn) || "";
+  if (!text) return "";
+  const name = (labels.originFar && labels.originFar.name) || "";
+  const attr = name ? ` data-name="${escapeHtml(name)}"` : "";
+  return `<p class="route-note"${attr}>${escapeHtml(text)}</p>`;
 }
 
 /* 实时行走导航的状态。
@@ -898,6 +953,60 @@ function manualFixUsable() {
   if (!manualFix) return null;
   if (Date.now() - manualFix.at > MANUAL_FIX_TTL) return null;
   return manualFix;
+}
+
+/* 「已经走出校园」的判据：离最近的楼超过 250 米。
+
+   不能拿 `inCampus()`（CAMPUS_BBOX）判 —— 那是路网节点的最小外接矩形
+   再往外放 220 米，校门外的隧道、周边街区都落在矩形里。人站在校外几百米，
+   框内依旧是 true，于是面板一直说「定位飘了」，还把「已离开校园」的话吞掉。
+
+   250 米是按校内实测定的：路网里最偏的路口离最近的楼 195 米，
+   再往外就没有「楼附近」这回事了。 */
+const OFF_PLACE_M = 250;
+/* 定位不能信的另一条线：精度差（±60 米以上），且离楼、离步道都超过这个距离。
+   校门外的路段常常贴着步道（离楼 300 米、离路 40 米），只看楼会漏掉，
+   只看步道又会把北边那段路误判成校内 —— 两个一起看才判得准。 */
+const LOST_M = 120;
+
+/** 能念出名字的点位：只取地图上真的画出来的那些。
+
+   院系（会计系 / 经济系…）、停车场在 PLACE_TYPES 里是 off，图上没有点。
+   用户听到一个在地图上找不到的名字，只会怀疑定位跑到别的地方去了。
+   凡是「离最近的 X 约 N 米」这类话，都从这里取。 */
+function speakPlaces() {
+  const all = typeof CAMPUS_PLACES !== "undefined" ? CAMPUS_PLACES : [];
+  return typeof walkSpeakPlaces === "function" ? walkSpeakPlaces(all) : all;
+}
+
+/** 这个点离校园有多远：{ place: 最近的楼/场馆, path: 最近的一段步道 }（米）。
+
+    这里用**全量**点位，不滤掉院系/停车场：判「在不在校内」问的是离任何校园
+    要素多远，院系也是校园里的房子。滤掉只会让边缘路段（离最近的可见楼 259 米、
+    但就在校内步道上）被误判成已离校。名字要不要念，是另一回事。 */
+function campusNearM(pos) {
+  let place = Infinity, path = Infinity;
+  const n = typeof walkNearestPlace === "function"
+    ? walkNearestPlace(pos, typeof CAMPUS_PLACES !== "undefined" ? CAMPUS_PLACES : []) : null;
+  if (n) place = n.dist;
+
+  const hasGraph = typeof CAMPUS_GRAPH !== "undefined"
+    && typeof edgePoints === "function" && typeof projectToSeg === "function";
+  if (hasGraph) {
+    (CAMPUS_GRAPH.edges || []).forEach((e) => {
+      const pts = edgePoints(e);
+      for (let i = 1; i < pts.length; i++) {
+        const d = projectToSeg(pos[0], pos[1], pts[i - 1], pts[i]).d;
+        if (d < path) path = d;
+      }
+    });
+  }
+  return { place, path };
+}
+
+/** 这个点是不是已经走出校园。 */
+function meOffCampus(pos) {
+  return campusNearM(pos).place > OFF_PLACE_M;
 }
 
 /* ---- 指南针----
@@ -1149,7 +1258,7 @@ function pickCoordNoRoute(lng, lat, acc) {
   //   用户看到的就是"我在校外"。所以只要离路网 > farM（默认 250 米）就吸附到最近的
   //   校园点位/路网节点，并把"吸附过"这件事带回去（面板会说按哪个点算的）。
   const snap = (typeof walkSnapToCampus === "function")
-    ? walkSnapToCampus(pos, acc, (typeof CAMPUS_PLACES !== "undefined" ? CAMPUS_PLACES : []),
+    ? walkSnapToCampus(pos, acc, speakPlaces(),
                        (typeof CAMPUS_GRAPH !== "undefined" ? CAMPUS_GRAPH.nodes : {}),
                        { outside: !inCampus(pos[0], pos[1]) })
     : null;
@@ -1207,21 +1316,22 @@ function hideWalkWarn() {
 /* 面板上那行「定位按哪个点算的」。
 
  吸附结果只在 toast 里闪一下就没了，所以固定写在面板上：吸附过就写
- 「按 X 显示（原点偏 N 米）」，在校园外但没吸附（精度好/太远）就直说
- 「定位在校园外」，两者都不占地方就不显示。
+ 「按 X 显示（原点偏 N 米）」，在校园外就直说「你在校园外」，
+ 两者都不占地方就不显示。
 
  两种不确定状态都要明说，不含糊：
+   - `meta.offCampus`：人已经在校外，别再拿「定位不准」搪塞 —— 位置可能很准，
+     只是校内的楼跟他没关系；
    - `meta.sure === false`：这次定位废了，连楼名都不敢报（离最近点位多少米）；
    - `meta.guessy`：圈里不止一栋楼，只能说「大概在附近」。
  吸附失败时若一个字都不说，用户只能以为"定位就是不准"。
 
  @param {Object|null} snap
  @param {number} acc
- @param {boolean} inCampusOk
  @param {{sure?:boolean, near?:Object, radius?:number, guessy?:boolean,
-          inCircle?:Object[], onRoute?:boolean}} [meta]
+          inCircle?:Object[], onRoute?:boolean, offCampus?:boolean}} [meta]
 */
-function setWalkSrc(snap, acc, inCampusOk, meta) {
+function setWalkSrc(snap, acc, meta) {
   const el = document.getElementById("walk-src");
   if (!el) return;
   const m = meta || {};
@@ -1243,14 +1353,19 @@ function setWalkSrc(snap, acc, inCampusOk, meta) {
     el.textContent = snap.dist >= 15
       ? `· 已贴到「${snap.name}」（偏 ${Math.round(snap.dist)} 米）`
       : `· 已贴到「${snap.name}」`;
+  } else if (m.offCampus) {
+    // 人已经在校外：位置可能是准的，只是校内的楼跟他没关系 ——
+    //   说「定位不准」会把人引去修权限，说「你在校园外」才是他要的信息。
+    const nr = m.near;
+    el.textContent = nr
+      ? `· 你在校园外：离最近的「${nr.name}」约 ${Math.round(nr.dist)} 米`
+      : "· 你在校园外（附近没有校园点位）";
   } else if (m.sure === false) {
     // 不报楼名。把"最近的点位有多远"写出来，用户才知道是定位飘了，不是系统坏了。
     const nr = m.near;
     el.textContent = nr
       ? `· 定位不准：离最近的点位「${nr.name}」约 ${Math.round(nr.dist)} 米，没贴到某栋楼`
       : "· 定位不准：这次没找到附近的校园点位";
-  } else if (Number(acc) >= 60 && !inCampusOk) {
-    el.textContent = "· 定位在校园外（未吸附）";
   } else if (m.onRoute) {
     // 地图匹配生效：箭头画在路线折线上，不是定位的原始点。说一句，免得用户
     // 拿箭头位置去对路边的楼（它在线上，不在楼边）。
@@ -1648,9 +1763,10 @@ function onWalkFix(p) {
   const _fix = meDisplayFix(fixPos, acc);
   const mePos = match ? pr.snapped : _fix.pos;
   paintMe(mePos, acc, walkState.heading);
-  setWalkSrc(_fix.snap, acc, inCampus(fixPos[0], fixPos[1]),
+  const _off = meOffCampus(fixPos);
+  setWalkSrc(_fix.snap, acc,
     { sure: _fix.sure, near: _fix.near, onRoute: match && !_fix.snap ? pr.offM : 0,
-      guessy: !!(match ? false : _fix.guessy), inCircle: _fix.inCircle });
+      guessy: !!(match ? false : _fix.guessy), inCircle: _fix.inCircle, offCampus: _off });
 
   if (!pr) return;
 
@@ -1665,9 +1781,9 @@ function onWalkFix(p) {
     walkOffTimer = null;
     walkState.offSince = null;
     hideWalkWarn();
-    setWalkState(inCampus(fixPos[0], fixPos[1])
-      ? `定位飘了（±${Math.round(acc)} 米），进度先按起点算`
-      : "看起来已离开校园，进度先不更新", "warn");
+    setWalkState(meOffCampus(fixPos)
+      ? "看起来已离开校园，进度先不更新"
+      : `定位飘了（±${Math.round(acc)} 米），进度先按起点算`, "warn");
     return;
   }
 
@@ -1866,28 +1982,31 @@ function probeAddress(pos) {
 */
 /** pos 附近（maxM 内）的楼名，没有就空串 —— 用来给点选的位置起名。 */
 function nameNearPlace(pos, maxM) {
-  const n = (typeof walkNearestPlace === "function") ? walkNearestPlace(pos, CAMPUS_PLACES) : null;
+  const n = (typeof walkNearestPlace === "function") ? walkNearestPlace(pos, speakPlaces()) : null;
   return (n && n.dist <= maxM) ? n.name : "";
 }
 
 
-/* 定位不准时的那一条提示。
+/* 定位飘了 / 人已在校外时的那一条提示。
 
  只有「点一下你在哪：」+ 一颗「自己点位置」——不列任何楼名：
    楼名要求用户先知道自己站在哪一栋，反而比直接点地图慢；
    点一下地图 = 精确坐标，不用二次换算。
 
- @param {{weak?:boolean, at?:[number,number]}} o
+ @param {{weak?:boolean, guessy?:boolean, far?:boolean, at?:[number,number]}} o
+   far = 人已经在校外（见 meOffCampus）。这时**哪怕定位本身
+   很准**也要把这条摆出来：校外的坐标在校内路网里没有意义，起点只能估。
 */
 function syncWherePick(o) {
   const box = document.getElementById("where-pick");
   const list = document.getElementById("where-pick-list");
   const t = document.getElementById("where-pick-t");
   if (!box || !list || !t) return;
-  // weak = 完全不敢报楼名；guessy = 猜了一栋但可能错（精度差/圈里好几栋）。
-  // 两种都只给一句提示：**让用户直接在地图上点自己所在的位置**，不再列一排楼名
+  // weak = 完全不敢报楼名；guessy = 猜了一栋但可能错（精度差/圈里好几栋）；
+  // far = 人在校外，箭头指的校内点位一定不是他站的地方。
+  // 三种都只给一句提示：**让用户直接在地图上点自己所在的位置**，不再列一排楼名
   //   （楼名要用户先知道自己站在哪栋，反而更慢；点地图一步到位）。
-  if (!(o && (o.weak || o.guessy))) return hideWherePick();
+  if (!(o && (o.weak || o.guessy || o.far))) return hideWherePick();
 
   // 整块只有一颗按钮：点它进入「自己点位置」模式，再点地图上任意处即定位。
   // 不列楼名 —— 用户不必先知道自己站在哪一栋，点地图一步到位。
@@ -1978,21 +2097,27 @@ function settleFix(lng, lat, acc, kind) {
           : 0));
   paintMe(fx.pos, acc, hdg);
   const guessy = !!fx0.snap && !!fx0.guessy;
-  setWalkSrc(fx.snap, acc, inCampus(fx.pos[0], fx.pos[1]), {
-    sure: fx0.sure, near: fx0.near, guessy, inCircle: fx0.inCircle,
+  const near = campusNearM(fx.pos);
+  const offCampus = near.place > OFF_PLACE_M;
+  /* 该不该问「你在哪」：指不出是哪栋楼，或者精度很差、离楼离步道都远。
+     两种情况下箭头画在哪儿都是猜的 —— 与其猜，不如让人点一下。 */
+  const lost = !fx0.sure
+    || (Number(acc) >= 60 && Math.min(near.place, near.path) > LOST_M);
+  setWalkSrc(fx.snap, acc, {
+    sure: fx0.sure, near: fx0.near, guessy, inCircle: fx0.inCircle, offCampus,
   });
   setWalkAcc(acc, kind);
   try { map.setZoomAndCenter(Math.max(map.getZoom() || 16, 17), fx.pos); }
   catch (_) { map.setCenter(fx.pos); }
 
-  /* ④ 「点一下你在哪」只在**定位落到校园范围之外**时才摆出来：
-     校内箭头已经指到楼、误差圈也画在图上，再压一条横在图上，
+  /* ④ 「点一下你在哪」在**指不出人在哪儿**时摆出来：
+     校内箭头已经贴到楼、误差圈也画在图上，再压一条横在图上，
      等于把下半张图盖住 —— 而人这会儿最想看的正是地图。
-     校外（校门口、周边街区，或定位飘出去）才需要人点一下校正。
+     判定见上面的 lost：指不出楼，或精度差且离楼离步道都远（含校门口那段路）。
      人自己点过位置就尊重人的选择：manualFix 有效期内不再弹。
 */
-  if (!inCampus(fx.pos[0], fx.pos[1]) && !manualFixUsable()) {
-    syncWherePick({ weak: !fx0.sure, guessy, at: adj.pos });
+  if (lost && !manualFixUsable()) {
+    syncWherePick({ weak: lost, guessy, far: offCampus, at: adj.pos });
   } else {
     hideWherePick();
   }
@@ -2106,7 +2231,7 @@ function applyManualFix(pos, name) {
 
   const hdg = walkState && Number.isFinite(walkState.heading) ? walkState.heading : 0;
   paintMe(pos, 0, hdg);
-  setWalkSrc({ name: name || "你点的位置", dist: 0, manual: true, picked: !!name }, NaN, true);
+  setWalkSrc({ name: name || "你点的位置", dist: 0, manual: true, picked: !!name }, NaN);
 
   if (walkState) {
     const pr = walkProgress(walkState.points, pos);
@@ -2131,6 +2256,19 @@ function applyManualFix(pos, name) {
   const nm = name || nameNearPlace(pos, 60);
   manualFix = { pos: [pos[0], pos[1]], name: nm || "", at: Date.now() };
   hideWherePick();
+  // 「等你在地图上点一下位置」到这儿就作废了；不导航时也不该留着这句话
+  if (!walkState) setWalkState("", "");
+
+  /* 终点已经填好、又还没在走路：点完位置就接着导航。
+     在校外被「先点一下你在哪」拦下来时尤其关键 —— 否则用户点完还得再按一次
+     「开始导航」，那一步在手机上很别扭。 */
+  const destEl = document.getElementById("dest");
+  const destStr = destEl ? String(destEl.value || "").trim() : "";
+  if (destStr && !walkState) {
+    startNav();
+    return;
+  }
+
   toast(nm ? `已按你点的位置显示（「${nm}」）` : "已按你点的位置显示", "ok");
   probeAddress(pos);
 }
@@ -2187,15 +2325,21 @@ function locateOnce(ms) {
       ? walkPickCoord(got.pos[0], got.pos[1], walkState.points, { lock: meCoordLock })
       : pickCoordAdjudge(got.pos[0], got.pos[1]);
     const r = resolveFix(adj.pos, got.acc);
+    // 指不出「你在哪栋楼」（最近的楼超过 ~180 米）= 起点只能估。
+    //   人走出校园必然落进这一类；反过来不成立（北边那段路离最近的楼 200 米，
+    //   但人就走在校园步道上），所以这里只说「估」，不说「在校外」。
+    //   这个判断就是 r.sure，不再另存一份（两者恒等，多一个字段迟早对不上）。
+    // 人已经在校外：**绝不吸附**。校外的坐标在校内路网里没有意义，
+    //   硬接一个起点等于替他搬家；这时该做的是让他点一下自己在哪。
+    const outside = meOffCampus(adj.pos);
 
     // resolveFix 返回的坐标在 **fx.pos** 里。写成 r.pos 会拿到 undefined，
     //   一路传到 planCampusRoute 才炸（被它的 try/catch 吞掉 → 回落高德）。
     let pos = r.fx.pos, source = r.source;
     let snapName = r.fx.snap ? r.fx.snap.name : "";
     let snapDist = r.fx.snap ? r.fx.snap.dist : 0;
-    if (source === "raw") {
-      // 连"用户在这栋楼"都不敢说 → 只能把点接进校内路网再算。
-      // 这不是"选楼"，只是找一个能出发的路口，所以文案不许出现楼名式的断言。
+    if (source === "raw" && !outside) {
+      // 校内但指不出是哪栋楼：只找一个能出发的路口，不是替人选楼。
       const pick = pickCoordNoRoute(got.pos[0], got.pos[1], got.acc);
       pos = pick.pos;
       source = "guess";
@@ -2204,12 +2348,12 @@ function locateOnce(ms) {
     }
 
     return {
-      ok: true, pos, acc: got.acc, converted: adj.converted,
+      ok: true, pos, acc: got.acc,
       source, sure: r.sure,
       // 起点不是"这一帧真实读到的位置"时，进度要从 0 起算（否则一进场就「已走 300 米」）
       snapped: source !== "place" || !!r.fx.snap,
       snapName, snapDist,
-      kind: got.kind, n: got.n,
+      outside,
     };
   });
 }
@@ -2257,6 +2401,8 @@ async function startNav() {
 
   let origin = null, originLabel = "";
   let originNote = "";        // 起点是怎么来的（贴到哪 / 估的），拼进路线 toast
+  let originWarn = "";        // 起点不是脚下时必须留在卡片上的那句（toast 会消失）
+  let originFar = null;       // 指不出楼时：{ name, dist }，起点接进了哪个点位
 
   if (originStr) {
     originSnapped = false;                 // 起点是用户自己填的：不是吸附来的
@@ -2287,6 +2433,16 @@ async function startNav() {
     const mf = manualFixUsable();
     const me = mf ? { ok: true, pos: mf.pos, manual: true, acc: 0 } : await locateOnce();
     if (me.ok) {
+      /* 人在校外：**不画路线、也不把人吸进校内的某个点位**。
+         校外的坐标接不进校内路网，硬接一个起点等于替他搬家 ——
+         正确的下一步是让他点一下自己站的地方，再按那个点算路。 */
+      if (me.outside && !mf) {
+        clearRoute();            // 旧线不能留着，否则屏幕上还画着一条「从校内出发」的路
+        syncWherePick({ weak: true, far: true, at: me.pos });
+        setWalkState("你不在校内，先点一下你在哪", "warn");
+        toast("你不在校内。先在图上点一下你在哪，我再按那条路带你走。", "info");
+        return;
+      }
       origin = me.pos;
       originLabel = mf
         ? (mf.name ? `你点的位置（${mf.name}附近）` : "你点的位置")
@@ -2299,11 +2455,21 @@ async function startNav() {
       //   所以拼进路线那条，一次说全：多远 + 起点是不是估的。
       if (mf) {
         originNote = "起点按你在图上点的位置算";
-      } else if (me.source === "guess") {
-        originNote = `定位不准，起点是按离你最近的路`
-          + `${me.snapName ? `（${me.snapName}附近）` : ""}估的`;
+      } else if (!me.sure && me.snapName) {
+        /* 指不出人在哪栋楼，起点只能接进最近的「X」：抬头不能写「我的位置」——
+           那会让人以为路线从他脚下开始，实际还得先走几百米到那个点位。
+           没接进任何点位时不改抬头：路线就是从真实位置起算的，说「估的」反而是假话。 */
+        originFar = { name: me.snapName, dist: Math.round(me.snapDist || 0) };
+        originLabel = `「${me.snapName}」附近`;
+        originNote = `起点是按「${me.snapName}」估的`
+          + (originFar.dist ? `（离你约 ${originFar.dist} 米）` : "");
+        originWarn = originNote;
       } else if (me.snapName) {
         originNote = `起点已贴到「${me.snapName}」`;
+      } else if (me.source === "guess") {
+        /* 没接进任何点位：起点就是实测的那个点，路线从它起算，
+           只是贴不到楼名。别让用户以为位置被挪过。 */
+        originNote = "定位没贴到楼，起点按你所在位置算";
       }
     } else {
       // 定位失败**不自动改用图书馆**。
@@ -2316,7 +2482,9 @@ async function startNav() {
   }
 
   clearRoute();
-  walkRoute(origin, dest, { originLabel, destLabel: destStr, originNote });
+  walkRoute(origin, dest, {
+    originLabel, destLabel: destStr, originNote, originWarn, originFar,
+  });
 }
 
 let campusPolylines = [];    // 校内自绘路线（实线主路 + 两端虚线接入段）
@@ -2377,7 +2545,7 @@ function drawCampusRoute(route, labels) {
  * 算出来的）。起点/终点本身就是地标时，首尾两行会自动省略，避免出现
  * 「从 正德楼 到达 正德楼」这种废话。
  */
-function renderCampusSteps(route, labels) {
+function renderCampusSteps(route, labels, opts) {
   const box = document.getElementById("route-steps");
   if (!box) return;
 
@@ -2414,10 +2582,15 @@ function renderCampusSteps(route, labels) {
     }
   }
 
-  box.innerHTML = head + `<ol class="route-list">${rows.join("")}</ol>`
+  // 天气晚到时也要能补这一行（和 renderSteps 一样记下最后一次路线）
+  lastRoute = null;
+  lastRouteKind = "campus";
+  lastRouteLabels = labels;
+  box.innerHTML = head + routeOriginNoteHtml(labels) + routeWeatherHtml()
+    + `<ol class="route-list">${rows.join("")}</ol>`
     + `<p style="margin:8px 0 0;font-size:12.5px;color:var(--ink-soft);">`
     + `已按校园内部步道规划，不会绕出校门；虚线是到楼门口的最后一段，具体走向看地图上的蓝线。</p>`;
-  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (!opts || !opts.silent) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 /**
@@ -2475,8 +2648,8 @@ async function loadWeather() {
     const got = await loadWeatherLive(CONFIG.CITY_ADCODE);
     const live = got.live || {};
     // 0℃ 是合法温度：weather.js 的 wxHasTemp 专门处理过
-    //   这件事（注释里写着"不能写 !live.temperature"），这里没跟着改 ——
-    //   于是 0 度时整条天气被当成"没取到"，小Y 还会念出「null 度」。
+    //   这件事（weather.js 的注释写着"不能写 !live.temperature"）；
+    //   否则 0 度时整条天气被当成"没取到"，小Y 还会念出「null 度」。
     const hasTemp = typeof wxHasTemp === "function"
       ? wxHasTemp(live)
       : !(live.temperature === null || live.temperature === undefined || live.temperature === "");
@@ -2487,6 +2660,13 @@ async function loadWeather() {
     const badge = `${live.city || ""} ${live.weather || ""} ${live.temperature}℃`
       .replace(/\s+/g, " ").trim();
     el.textContent = badge + (got.tip ? " · " + got.tip : "");
+    WX_NOW = live;
+    /* 路线可能比天气先算完：补画一次（不滚动，别把用户正在看的列表拽走） */
+    if (lastRouteKind === "amap" && lastRoute) {
+      renderSteps(lastRoute, lastRouteLabels, { silent: true });
+    } else if (lastRouteKind === "campus" && lastCampusRoute) {
+      renderCampusSteps(lastCampusRoute, lastRouteLabels, { silent: true });
+    }
     /* 标题图标**写死**成 data-icon="weather"（一朵云）时，
        「晴 22℃」旁边会挂着一朵云/伞，和首页「今天」卡的太阳对不上。
        这里跟首页同一套口径：weatherVisual(实况文案) 决定图标与颜色。
@@ -2525,7 +2705,7 @@ function renderPOIs() {
     if (!items.length) return "";
     // 点位名不能拼进 onclick：现在 campus.js 里没有引号，
     //   但这是"数据一改就中招"的写法，而且 name 连 HTML 都没转义。
-    //   改成 data-poi + 事件委托（wherePick 早就这么写了，照它来）。
+    //   所以用 data-poi + 事件委托（与 wherePick 同一写法）。
     const chips = items.map(p =>
       `<span class="poi" style="border-left:3px solid ${conf.color}" `
       + `role="button" tabindex="0" data-poi="${escapeHtml(p.name)}">`
@@ -2560,10 +2740,6 @@ function renderPOIs() {
     fire(el);
   });
 })();
-
-/*兼容旧调用（常用楼按钮用 usePOI 这个名字）
-*/
-function usePOI(name) { pickPOI(name); }
 
 /* ---------- 启动 ---------- */
 renderTopbar("map");

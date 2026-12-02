@@ -27,6 +27,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,17 +65,22 @@ def main() -> int:
 
     # ---------- 1. 只操作地图 ----------
     # 只看**字符串字面量**：文件头注释里就写着「不调 /planner/chat」，
-    # 直接搜 /planner 会把那句说明也算成调用（该问题出现过一次）。
+    # 直接搜 /planner 会把那句说明也算成调用。
     # 取朗读音频是唯一允许的外部请求：它返回 wav，不调模型、不产生对话内容。
     #   除此之外（问路、清单、报位置）全部在本地算完，一次请求都不发。
     _tts_fetch = js.count('fetch(base + "/tts/speak"')
     # 按词边界数：函数名叫 prefetch 时，字面上的 "fetch(" 也会命中，
     # 数出来是 2 —— 那是名字，不是请求。
     _fetch_calls = len(__import__("re").findall(r"(?<![\w.])fetch\(", js))
-    chk("不调模型：没有 '/planner' 字面量，唯一的 fetch 是取朗读音频",
-        not __import__("re").search(r"""["'`]/planner""", js)
-        and _fetch_calls == _tts_fetch == 1
-        and not __import__("re").search(r"(?<![\w.])api\(", js))
+    # 课表和待办的数据在 planner-core / todo 的模块作用域里（`let courses`），
+    # 面板读不到，只能读一次接口。所以这条从「一个请求都不发」收成**只读不写**：
+    # 允许的两条 GET 之外，出现任何路径、或带 method 的写调用都算越界。
+    _api_paths = set(__import__("re").findall(r"""api\(\s*["'`](/[^"'`?]+)""", js))
+    chk("只读：只调课表/待办两条 GET，没有 /planner/chat，也没有写请求",
+        not __import__("re").search(r"""["'`]/planner/chat""", js)
+        and not __import__("re").search(r"api\([^)]*method\s*:", js)
+        and _api_paths <= {"/planner/timetable", "/todo/list"}
+        and _fetch_calls == _tts_fetch == 1)
     for fn in ("startNav(", "clearRoute(", "locateMe(", "toggleType(", "setZoomAndCenter("):
         chk(f"白名单操作存在：{fn}", fn in js)
 
@@ -90,9 +96,9 @@ def main() -> int:
     # 语音助手要能按点选的位置导航：
     #   点完位置只画箭头时，语音里的「我的位置」仍走 GPS，导航起点也仍去定位，
     #   GPS 一失败就回「没能定位」——点选的意义就没了。
-    chk("★★ 语音的「我的/这里」先看手动点选的位置（manualFix）",
+    chk("语音的「我的/这里」先看手动点选的位置（manualFix）",
         "manualFixUsable()" in js and "typeof manualFixUsable" in js)
-    chk("★ 点过位置后不沿用上一轮起点（否则「去图书馆」从旧起点出发）",
+    chk("点过位置后不沿用上一轮起点（否则「去图书馆」从旧起点出发）",
         "!_mf" in js)
 
     # ---------- 4. 失败还原 ----------
@@ -109,7 +115,7 @@ def main() -> int:
     for token, why in (("摄氏度", "℃ 要念摄氏度"),
                        ('replace(/7-ELEVEn|7-11|711/gi, "七幺幺")', "7-ELEVEn 念「七幺幺」，不带后缀"),
                        ("chunkText", "长回答按句切段"),
-                       ("speakToken", "新朗读要能作废旧的排队"),
+                       ("speakToken", "新朗读要能作废上一次的排队"),
                        ("speechSynthesis.cancel", "要能中途停")):
         chk(f"朗读：{why}", token in js)
     chk("「小Y」念「小歪」（字母 Y 在中文里就是「歪」）",
@@ -131,6 +137,27 @@ def main() -> int:
     chk("括号插入语换逗号（有的引擎会念「左括号」）",
         '.replace(/[）)]/g, "，")' in js)
     chk("± 念「正负」", 'replace(/±/g, "正负")' in js)
+    # 时间段先换「X 点 Y 分」，再让冒号走「换逗号」那条 —— 顺序反了就成了「零九，五五」
+    chk("「09:55–10:40」念成「9 点 55 分 到 10 点 40 分」（冒号不能按字面蹦数字）",
+        "function clockWords(" in js
+        and 'return clockWords(h1, m1) + " 到 " + clockWords(h2, m2);' in js
+        and js.index("clockWords(h1, m1)") < js.index('.replace(/[：:]/g, "，")'))
+    chk("单个时间也换（「12:30 截止」不能念成「一二，三零」）",
+        '.replace(/(\\d{1,2}):(\\d{2})/g, function (m, h, mi) {' in js)
+    # 半路降级不能从头念：前半段人已经听过了
+    chk("服务端音色中途失败时，从当前这一片接着用本机音色念",
+        'const rest = pieces.slice(playIdx).join("");' in js
+        and "speakLocal(rest, token, chain);" in js)
+    chk("降级时把预取到一半的下一片一起作废（blob 没人播也没人回收）",
+        'if (pending) pending.then(function (o) { drop(o.url); }).catch(function () {});' in js)
+    chk("预取时就把 <audio> 建好并 preload（句间空档是从这儿省出来的）",
+        'a.preload = "auto";' in js and "return { a: a, url: url };" in js)
+    chk("「12-03 截止」念成「12 月 3 日」（「-」按字面会念成「杠」）",
+        '.replace(/(\\d{2})-(\\d{2})/g' in js and '" 月 " + Number(d) + " 日"' in js)
+    chk("「信息楼-402」中间的杠也断开（房号不念「杠」）",
+        '.replace(/([\\u4e00-\\u9fa5])-(?=\\d)/g, "$1 ")' in js)
+    chk("楼名重复时只说一遍（location 常自带楼名：信息楼 + 信息楼-402）",
+        "loc.indexOf(bd) === 0 ? loc" in js)
 
     # ---------- 6.5 语音输入的现实问题 ----------
     chk("语音识别的词间空格会被清掉（「从 图书馆 到」）",
@@ -208,19 +235,31 @@ def main() -> int:
     chk("识别允许停顿后接着说（continuous=true）", "rec.continuous = true" in js)
     chk("静下来自己收尾（continuous 下引擎不会自己停）",
         "armSettle" in js and "if (heard()) stopListen();" in js)
-    chk("★ 收尾分两档：有定稿 1.2 秒就走，只有临时结果才多等",
+    chk("收尾分两档：有定稿 1.2 秒就走，只有临时结果才多等",
         "const wait = finalText ? 1200 : 2000;" in js)
     chk("已经听到内容就不报「没听到声音」", "if (heard()) { stopListen(); return; }" in js)
-    chk("★ 只有临时结果也算听到（引擎不一定给 final）",
+    chk("只有临时结果也算听到（引擎不一定给 final）",
         "let interimText" in js and "const heard = function" in js
         and "const q = heard();" in js)
     chk("定稿与临时结果重叠时不重复（同一句的两种状态）",
         "a.indexOf(b) === 0" in js and "b.indexOf(a) === 0" in js)
-    chk("★ 关面板等于这句不要了（中止而不是收尾发送）",
+    chk("关面板等于这句不要了（中止而不是收尾发送）",
         "function abortListen" in js and "abortListen();" in js
         and "rec.abort()" in js)
     chk("话筒按下态告诉读屏（aria-pressed）",
         'aria-pressed="false"' in common and 'setAttribute("aria-pressed"' in js)
+    # 收成小窗后 .y-voice-tip 是 display:none，朗读却还在继续 —— 没有这个按钮，
+    #   人得先展开再停，边走边听时腾不出手。所以「小窗 + 在说」必须出现一个停。
+    chk("小窗朗读时有「停止朗读」按钮（状态条在小窗下是隐藏的）",
+        'id="y-stop-speak"' in common and "stopSpeakBtn" in js
+        and "stopSpeakBtn.addEventListener" in js)
+    chk("停止朗读按钮平时不占位（只有 is-min + is-speaking 才出现）",
+        re.search(r"\.y-stop-speak \{[^}]*display: none", css) is not None
+        and ".y-panel.is-min.is-speaking .y-stop-speak" in css)
+    # 「我的」页那个开关叫「连续对话」，地图页的提示叫「继续听」——
+    #   混着说的人不少（「关掉连续听」就是两种叫法的拼接），三种都得认。
+    chk("「关掉连续听 / 连续对话」「打开连续听」都认",
+        "(?:连着|连续)?听" in js and "连续(?:对话|收听|听)" in js)
     chk("没有语音识别时不教人点话筒（开场白改说「打字问」）",
         'let how = "打字问"' in js and "explainNoVoice()" in js)
     chk("提示类状态条不跳波形（只有在听 / 在说才跳）",
@@ -237,7 +276,7 @@ def main() -> int:
     chk("气泡里仍显示原话（只清判断用的副本）", 'push("me", mdLite(q))' in js)
 
     # ---------- 6.15 定位只写一份 ----------
-    chk("「我在哪」与「最近」共用 myPos（别让一处修好另一处还犯）",
+    chk("「我在哪」与「最近」共用 myPos（避免一处修好另一处仍出错）",
         "async function myPos" in js and js.count("await myPos()") >= 2)
 
     # ---------- 6.16 清路线要清干净 ----------
@@ -282,13 +321,19 @@ def main() -> int:
     chk("起终点相同时直接说不用走（不然画出 0 米的线）", "这段不用走" in js)
 
     # ---------- 6.20 天气 ----------
+    # 小Y 挂每一页，但 #weather-text 只有地图页有；首页的天气在 .today-wx 上。
+    #   只认那个 id 时，在首页问天气会答「没取到」，而屏幕右上角正显示着「多云 17℃」。
+    _rw = js.split("function rawWeather()", 1)[-1].split("function weatherInfo()", 1)[0]
+    chk("首页天气读 .today-wx（不只认地图页的 #weather-text）",
+        "today-wx" in _rw)
+    chk("  卡面还没画出来时读 5 分钟缓存兜底", "wxCacheGet" in _rw)
     chk("明天 / 后天读 3 天预报缓存，不拿今天冒充",
         "function forecastFor" in js and "wxCacheGet" in js)
     chk("预报读不到就说读不到", "预报我这会儿没拿到" in js)
     chk("预报按日期对，不按下标猜", "slice(0, 10) === key" in js)
     # 卡面拆不下来时返回 null，绝不带着 temp=null 往下拼「null 度」
     _wi = js.split("function weatherInfo()", 1)[-1].split("/** 明天", 1)[0]
-    chk("★ 拆不出温度 → 返回 null（不小Y 念「null 度」）",
+    chk("拆不出温度 → 返回 null（不小Y 念「null 度」）",
         "return null;" in _wi and "temp: null" not in _wi and "isFinite(temp)" in _wi)
     chk("  温度按「数字 + ℃」取，天气词缺一个也能读", "℃/" in _wi)
 
@@ -312,7 +357,7 @@ def main() -> int:
         js.index("mSide") < js.index("const mw = q.match"))
     chk("「带我去最近的食堂」直接画线（祈使句不是问句）",
         "fromHere: !centerName" in js)
-    chk("「全部显示」能恢复筛选（以前掉兜底）",
+    chk("「全部显示」能恢复筛选（不能掉兜底）",
         js.count('toggleType("__all__")') >= 2)
     chk("「反过来走」交换起终点", "doNavigate(lastNav.to, lastNav.from" in js)
     chk("从定位出发的路线反不了，要说清终点", "反过来得先知道终点" in js)
@@ -368,23 +413,23 @@ def main() -> int:
     chk("朗读先要后端 wav，拿不到才回落浏览器语音",
         "/tts/speak" in js and "serverVoice = false" in js
         and "function speakLocal(" in js and "function speakServer(" in js)
-    chk("★ 关掉朗读只影响声音，不掐断「接着说」（否则麦克风再也不亮）",
+    chk("关掉朗读只影响声音，不掐断「接着说」（否则麦克风再也不亮）",
         "let silent = !voiceOn;" in js
         and "if (silent || (!serverVoice && !canTTS) || !text) {\n      finishSpeak(token, chain);" in js)
-    chk("★ 后端语音连错两次才降级，一分钟后允许再试（冷启动超时不该毁掉整场）",
+    chk("后端语音连错两次才降级，一分钟后允许再试（冷启动超时不该毁掉整场）",
         "serverVoiceFails >= 2" in js and "SERVER_VOICE_COOL" in js
         and "function maybeRetryServerVoice(" in js)
     chk("切到后台停念、收麦（后台念是对空气说话，收麦是录环境音）",
         'document.addEventListener("visibilitychange"' in js
         and "abortListen();" in js)
-    chk("★ 念的时候点那段话也能停（人去点文字，不会去找状态条）",
+    chk("念的时候点那段话也能停（人去点文字，不会去找状态条）",
         'e.target.closest(".y-bubble")' in js)
-    chk("★ 识别中的文字不往读屏里灌（几十毫秒一版，会把半句话念成一串）",
+    chk("识别中的文字不往读屏里灌（几十毫秒一版，会把半句话念成一串）",
         'showTip("在听… " + heard(), true)' in js
         and 'tip.setAttribute("aria-live", quiet ? "off" : "polite")' in js)
     chk("后端一次只收 300 字：超长句按逗号再切一刀",
         "function splitLong(" in js and 'rest.length > 280' in js)
-    chk("★ 第一片只放一句（200 字要合成 0.6 秒，第一句只要 50 毫秒）",
+    chk("第一片只放一句（200 字要合成 0.6 秒，第一句只要 50 毫秒）",
         "function planPieces(" in js and "text.match(/^[\\s\\S]*?[。！？；]/)" in js)
     chk("播完/停止要释放 blob，否则长会话一直涨内存",
         "URL.revokeObjectURL" in js and "function releaseAudio(" in js
@@ -439,7 +484,7 @@ def main() -> int:
     chk("比较排在「附近」之前（否则被当成附近有什么）",
         js.index("const mCmp") < js.index("const near = await nearbyAnswer(q)"))
     chk("差 20 米内说差不多（定位误差比它大）", "df - dn < 20" in js)
-    chk("「X 远不远」报距离，不画线（以前被 ⑨ 当成喊地名）",
+    chk("「X 远不远」报距离，不画线（不能被 ⑨ 当成喊地名）",
         "const mFar" in js and "远不远|近不近|远吗|近吗" in js)
     chk("「从宿舍出发去东区餐厅」剥掉「出发」",
         "出发|动身|起身|走" in js)
@@ -484,7 +529,7 @@ def main() -> int:
     # ---------- 7. 开关键名两边一致 ----------
     chk("地图页读 yVoiceMode", '"yVoiceMode"' in js)
     chk("地图页读 yVoiceOn", '"yVoiceOn"' in js)
-    # 需求：「我的」里那个开关管的是**小Y 显不显示**（yFabOn），
+    # 「我的」里那个开关管的是**小Y 显不显示**（yFabOn），
     # 不是"把回答念出来"。朗读（yVoiceOn）只由地图页里的「别念了 / 念给我听」控制。
     chk("account.js 写的是说话方式 + 显示开关这两个键",
         'VOICE_MODE_KEY = "yVoiceMode"' in acc_js and 'FAB_KEY = "yFabOn"' in acc_js)
@@ -494,19 +539,19 @@ def main() -> int:
     chk("账号页不再管朗读（避免两个开关打架）",
         "yVoiceOn" not in acc_js and 'id="toggle-voice-read"' not in acc_html)
     # 叫法：用户定的是「小Y语音助手」，不是按位置起的名。
-    chk("★ 「我的」页那一行叫「小Y语音助手」",
+    chk("「我的」页那一行叫「小Y语音助手」",
         'id="y-fab-label">小Y语音助手<' in acc_html
         and "地图页的小Y助手</p>" not in acc_html)
     # 邮箱是找回凭据：改它要当前密码，不能只凭一枚 token
-    chk("★ 改邮箱的小窗里有「当前密码」一栏",
+    chk("改邮箱的小窗里有「当前密码」一栏",
         'pwField("acc-email-pwd"' in acc_js
         and 'querySelector("#acc-email-pwd")' in acc_js)
-    chk("★ 提交时把 password 一起发（后端要验）",
+    chk("提交时把 password 一起发（后端要验）",
         "password: pwd.value" in acc_js)
     # 单选就是答案：选完自动收，不用再点「完成」。
-    chk("★ 说话方式选完自动关（单选不需要第二个动作）",
+    chk("说话方式选完自动关（单选不需要第二个动作）",
         "window.setTimeout(d.close, 160)" in acc_js and 'label: "完成"' not in acc_js)
-    chk("★ 开关切换有读屏播报（只变颜色，读屏听不出结果）",
+    chk("开关切换有读屏播报（只变颜色，读屏听不出结果）",
         "小Y语音助手已隐藏" in acc_js and "announce(" in acc_js)
 
     # ---------- 8. 面板结构 ----------
@@ -514,23 +559,23 @@ def main() -> int:
     # 写在 nav.html 里就只有地图页能用。这里查注入源，不查具体某一页。
     for el in ("y-fab", "y-panel", "y-body", "y-form", "y-mic", "y-input", "y-voice-tip"):
         chk(f"common.js 注入 #{el}", f'id="{el}"' in common or f'"{el}"' in common)
-    chk("★ 每一页都挂（顶栏渲染时一起插，管理员页除外）",
+    chk("每一页都挂（顶栏渲染时一起插，管理员页除外）",
         "if (!showAdminNav) mountYAssistant();" in common)
-    chk("★ 重复调用不会插出第二个（幂等）",
+    chk("重复调用不会插出第二个（幂等）",
         'if (document.getElementById("y-panel")) { loadYChat(); return; }' in common)
     chk("y-chat.js 由公共脚本按同一版本号加载（bump_build 只改 HTML 里的标签）",
         "js/y-chat.js" in common and "COMMON_VER" in common)
 
     # ---------- 8.4 能力说明（问「能干什么」要说得具体） ----------
-    chk("★ 能力清单按「想干的事」分类，不是一句「我会四件事」",
+    chk("能力清单按「想干的事」分类，不是一句「我会四件事」",
         "① 带路" in js and "② 找地方" in js and "⑤ 天气和位置" in js)
-    chk("★ 每类都带一句真能照着说的例子",
+    chk("每类都带一句真能照着说的例子",
         "从图书馆到东区餐厅" in js and "最近的操场" in js and "还有多久到" in js)
-    chk("★ 结尾告诉他能要更细的（「详细点」）", "想听更细的就说「详细点」" in js)
+    chk("结尾告诉他能要更细的（「详细点」）", "想听更细的就说「详细点」" in js)
     chk("「详细点 / 还有呢」有单独一支", "还有呢" in js and "就这些" in js)
     chk("详细版摊开成六类以上，且带可点的胶囊",
         "细一点说，我能办这些" in js and "· 画路线" in js and "· 谈" not in js)
-    chk("★ 详细版说清「什么不归我管」（课表 / 成绩 / 心情）",
+    chk("详细版说清「什么不归我管」（课表 / 成绩 / 心情）",
         "课表、成绩、心情这些不归我管" in js)
 
     # ---------- 8.5 显示开关（「我的位置」那一排的滑块） ----------
@@ -545,20 +590,20 @@ def main() -> int:
         nav.index('id="y-fab-toggle"') > nav.index('id="auto-locate"'))
     chk("滑动样式：轨道与滑块都画在 label 上",
         ".y-switch label::before" in css and ".y-switch label::after" in css)
-    chk("★ input 没用 display:none（否则键盘和读屏都碰不到）",
+    chk("input 没用 display:none（否则键盘和读屏都碰不到）",
         ".y-switch input" in css and "display: none" not in css.split(".y-switch input")[1][:200])
-    chk("★ .y-fab-wrap[hidden] 显式 display:none（不然被 flex 盖掉，关了还在）",
+    chk(".y-fab-wrap[hidden] 显式 display:none（不然被 flex 盖掉，关了还在）",
         ".y-fab-wrap[hidden] { display: none; }" in css)
     chk("开关状态记本机", 'FAB_KEY = "yFabOn"' in js and "localStorage.setItem(FAB_KEY" in js)
-    chk("★ 关掉时把面板一起收起、招呼也收掉",
+    chk("关掉时把面板一起收起、招呼也收掉",
         "function applyFabVisible" in js and "hideHello()" in js
         and "if (!panel.hidden) closePanel()" in js)
     chk("刷新后的状态要读回来", "initFabVisible" in js and "getItem(FAB_KEY)" in js)
     chk("关掉后焦点留在开关上（closePanel 会把焦点给隐藏的球）",
         "fabToggle.focus({ preventScroll: true })" in js)
-    chk("★ 地图页只管看不看得见，不替「我的」写另外两个键",
+    chk("地图页只管看不看得见，不替「我的」写另外两个键",
         'setItem("yVoiceOn"' not in js and 'setItem("yVoiceMode"' not in js)
-    chk("★ 关掉/打开都当场说一句（球没了，页面上没别的入口）",
+    chk("关掉/打开都当场说一句（球没了，页面上没别的入口）",
         "function fabFeedback" in js and "旁边这个开关可以再打开" in js)
 
     # ---------- 9. 校外 / 校内 ----------
@@ -569,16 +614,16 @@ def main() -> int:
     chk("开关键和「我的」页是同一个（yAutoListen）",
         'AUTO_KEY = "yAutoListen"' in js and 'AUTO_LISTEN_KEY = "yAutoListen"' in acc_js
         and 'id="toggle-auto-listen-acc"' in acc_html)
-    chk("★ 只有用嘴问的那一轮才续（打字/点胶囊不亮麦克风）",
+    chk("只有用嘴问的那一轮才续（打字/点胶囊不亮麦克风）",
         "pendingVoiceAsk = true" in js
         and "const byVoice = pendingVoiceAsk;" in js
         and "speak(reply, { chain: byVoice })" in js)
-    chk("★ 续听前四个前提：开关、面板没收起、页面在前台、识别可用",
+    chk("续听前四个前提：开关、面板没收起、页面在前台、识别可用",
         "!chain || !autoListen || panel.hidden" in js
         and 'classList.contains("is-min")' in js
         and 'document.visibilityState !== "visible"' in js
         and 'mic.dataset.off === "1"' in js)
-    chk("★ 改用手打字/点胶囊时先把还开着的麦克风收掉",
+    chk("改用手打字/点胶囊时先把还开着的麦克风收掉",
         "if (listening) abortListen();" in js)
     chk("能口头开关续听（关掉后点话筒照样能用）",
         "setAuto(false)" in js and "setAuto(true)" in js
@@ -588,41 +633,41 @@ def main() -> int:
     # ---------- 11. 每一页都能用（页面技能） ----------
     # 小Y 从「地图页的悬浮助手」变成「每一页都能叫」：没有地图的页面，
     # 路线类问题转成「去地图问」的按钮，页内的事直接替用户按。
-    chk("★ 认得自己在哪一页（路径 → 页面键）",
+    chk("认得自己在哪一页（路径 → 页面键）",
         "function pageOf()" in js and 'nav: "map"' in js and 'todo: "todo"' in js)
-    chk("★ 没有地图的页面不假装在等地图加载",
+    chk("没有地图的页面不假装在等地图加载",
         "function hasMap()" in js and 'typeof map !== "undefined"' in js
         and '地图页还没加载完，等我一下再说一次。' in js)
-    chk("★ 路线类问题转成「去地图上问这句」，原话带过去",
+    chk("路线类问题转成「去地图上问这句」，原话带过去",
         "function mapElsewhere()" in js and 'href: "nav.html?q=" + encodeURIComponent(q)' in js)
     chk("地图页带参数可以直接问（nav.html?q=…）",
         'params.get("q")' in js and "function waitMap()" in js)
     chk("跳转胶囊是链接（不是再问一遍，会死循环）",
         'document.createElement(o.href ? "a" : "button")' in js)
-    chk("★ 每一页有自己的说明（问「这页能干什么」答这一页）",
+    chk("每一页有自己的说明（问「这页能干什么」答这一页）",
         "const PAGE_HELP" in js and "这一页是待办" in js and "这一页是失物招领" in js)
-    chk("★ 页内操作只调页面自己的入口，不自己拼请求",
+    chk("页内操作只调页面自己的入口，不自己拼请求",
         "function pageCall(name)" in js
         and 'pageCall("openNick")' in js and 'pageCall("setTab", "post")' in js
         and 'window.addTodo(t.title, t.due, "")' in js)
-    chk("★ 只有这一页真有这个函数才动手（找不到就老实说）",
+    chk("只有这一页真有这个函数才动手（找不到就直说）",
         'if (typeof fn !== "function") return false;' in js)
     chk("「加一条待办 明天交实验报告」能拆出标题与日期",
         "function parseTodoText(q)" in js and "大后天" in js and "due = shift(1)" in js)
-    chk("★ 换页只在没有地图的页面上做（地图页「去食堂」要画路线）",
+    chk("换页只在没有地图的页面上做（地图页「去食堂」要画路线）",
         "if (!hasMap()) {\n      const go = goPageAnswer(q);" in js)
-    chk("★ 页面技能排在「图上没这个地方」之前（否则「去待办」被当地名）",
+    chk("页面技能排在「图上没这个地方」之前（否则「去待办」被当地名）",
         js.index("const here0 = await pageSkill(q);") < js.index("const nm = notMappedAnswer(q);"))
     chk("兜底按当前页说话（不再一律「我只认路」）",
         "function fallbackText()" in js and 'PAGE_NAME[pageOf()]' in js)
-    chk("★ 右下角压住「发送」的页面把球抬起来（学业规划 / 情绪对话）",
+    chk("右下角压住「发送」的页面把球抬起来（学业规划 / 情绪对话）",
         ".y-fab-wrap.is-lifted" in css and ".plan-composer, .chat-input-row" in common)
 
     # ---- 每页的「事实性问题」与兜底口径 ----
-    # 原来所有页面的兜底句都念「指路、看天气、换页面」，在待办页问一句得到的
-    # 是地图页的能力清单 —— 等于答了另一页的问题。
+    # 兜底句按当前页读能力清单：一律念「指路、看天气、换页面」时，
+    # 在待办页问一句得到的是地图页的能力清单 —— 等于答了另一页的问题。
     _can = js.split("const PAGE_CAN = {", 1)[1].split("};", 1)[0]
-    chk("★ 兜底句改读按页的能力清单（PAGE_CAN 覆盖每一页）",
+    chk("兜底句改读按页的能力清单（PAGE_CAN 覆盖每一页）",
         "PAGE_CAN[pg]" in js
         and all(k in _can for k in ("home:", "plan:", "timetable:", "reminder:",
                                     "todo:", "mood:", "emotion:", "quiz:",
@@ -632,25 +677,126 @@ def main() -> int:
         "指路（会把你带去地图页）" not in js)
 
     # 情绪陪伴页说「我最近很累」不是问路，是在犹豫要不要开口
-    chk("★ 情绪页接住「累 / 难受」并把光标放进输入框",
+    chk("情绪页接住「累 / 难受」并把光标放进输入框",
         'document.getElementById("msg")' in js and "这一页就是聊这个的" in js)
 
-    # 食堂页说「食堂有什么好吃的」以前答「「食堂」这类点图上没有」
-    chk("★ 食堂页把「有什么 / 哪个窗口」当页内问题答（不再说食堂不在图上）",
-        "这页按窗口列着今天有什么" in js and "食堂|窗口|营业" in js)
+    # 食堂页说「食堂有什么好吃的」不是问路，是问当前页
+    chk("食堂页把「有什么 / 哪个窗口」当页内问题答（不再说食堂不在图上）",
+        "这一层今天有 " in js and "个食堂：" in js)
+    chk("食堂页不承诺营业时间（数据没采集，点开也没有）",
+        "营业时间我没采集" in js and "能看窗口位置和营业时间" not in js)
+    # ---- 学期进度 / 时间感知 / 只读问答 ----
+    chk("能答「这周是第几周 / 还剩几周」（从学期锚点算，不请求接口）",
+        "function termAnswer" in js and "weekNumberByDate(todayIso())" in js
+        and "还剩 " in js)
+    chk("「今天还有几节 / 下午有课 / 来得及」按当前时间算，不推去学业规划",
+        "还有几节|还剩几节" in js and "下午(有课|的课|有安排)" in js
+        and "来得及|赶得上" in js)
+    chk("「这学期几门课」与「这周几门课」分开答",
+        '(isTerm ? "这学期 " : "这周 ")' in js and "isTerm" in js)
+    chk("「去上课来得及吗」先过课表问答（不被地图拆成「去 + 上课」）",
+        js.count("const tt = await coursesAnswer(q);") >= 2)
+    _todo_acts = js.split("todo: [", 1)[1].split("emotion:", 1)[0]
+    chk("待办页能数逾期，且排在数总数之前",
+        "逾期|过期|超期" in _todo_acts
+        and _todo_acts.index("逾期") < _todo_acts.index("/几条|多少条/"))
+    chk("账号页「我叫什么 / 我邮箱是什么」只说明，不弹窗",
+        "acc-nick-value" in js and "acc-email-value" in js)
+    chk("「周几」整句锚定（别把「这周几门课」答成今天星期几）",
+        r"/^(今天|现在)?(是)?(星期几|周几)[？?。！!]*$/" in js)
+    # ---- 第三轮：日子追问 / 节次口径 / 待办数 / 换页 ----
+    chk("「下周三」要算到下周（前缀写成并列组时永远匹配不到下）",
+        "(下|这|本|上)?(?:个)?(?:周|星期|礼拜)" in js
+        and 'm[1] === "下"' in js and "m[1] === \"上\"" in js)
+    chk("「这周还有几节」算到今天之后到周日，不拿今天冒充整周",
+        "/(这|本)周/.test(q) && /(还有|还剩|剩下|剩几|几节)/.test(q)" in js
+        and "这周还有 " in js)
+    chk("「今天几点下课」答最后一节的结束时间",
+        "/几点(下课|放学|结束)|什么时候(下课|放学)|下课时间/" in js
+        and "最后一节到 " in js and "下课。" in js)
+    chk("「第一节课几点」答最早那一节的开始时间",
+        "/第一节|头一节|最早" in js and '第一节 " + first.start' in js)
+    chk("「今天几点下课」不许被「今天要做什么」抢走（闸门要有动作词）",
+        "const wants =" in js and "if (!wants) return null;" in js
+        and "if (!isWeek && !isToday && !askDay) return null;" in js)
+    chk("「明天有什么安排」按那一天答（几节课 + 那天到期的待办）",
+        "const askDay = isToday ? null : dayOfAsk(q);" in js
+        and '那天到期 " + due.length + " 条待办：' in js)
+    chk("「我几号放假」不许答成今天几号（几号也要整句）",
+        "(几号|几月几号|几月几日|什么日子)" in js
+        and r"/^(今天|现在)?(是)?(几号|几月几号|几月几日|什么日子)[？?。！!]*$/" in js)
+    chk("「下周有几节课」按下一整周算，带星期几的（下周三）不算",
+        "!/下周[一二三四五六日天1-7]/.test(q)" in js
+        and '下周 " + count + " 节' in js)
+    chk("待办能数条数、能说最早到期的是哪条",
+        "async function todoAnswer" in js and "最早到期的是「" in js
+        and "条待办没做" in js)
+    chk("「那明天呢」接上一轮的课表问题，只换日子",
+        "function followUpDay" in js and 'lastKind === "courses"' in js
+        and 'fu + "有课吗"' in js and '"这周还有几节课"' in js)
+    chk("「能打开待办页吗」也是换页（前缀不只认「去 / 打开」）",
+        "|能|可以|帮我|我想|我要)/.test(q)" in js)
+    chk("校历 / 作息 / 快递这类指到手册问答，不落「没听明白」",
+        "校历、作息和校园服务" in js and "|门禁|熄灯|热水|快递|驿站/," in js)
 
     # 待办页「今天有几条待办」
-    chk("★ 待办页能数当前列表几条、其中几条勾掉了",
+    chk("待办页能数当前列表几条、其中几条勾掉了",
         'querySelectorAll(".todo-item")' in js
         and 'querySelectorAll(".todo-item.is-done")' in js)
 
     # 失物页「有没有人捡到伞」是在打听，不是要发布
-    chk("★ 失物页先分清「问」和「发」：「有没有人捡到」不打开发布表单",
+    chk("失物页先分清「问」和「发」：「有没有人捡到」不打开发布表单",
         js.index("有没有|有人") < js.index("发布拾物的表单开了"))
 
     # 账号页「我换过密码吗」不该直接弹出改密码窗口
-    chk("★ 账号页「换过密码吗」只说明，不弹窗",
+    chk("账号页「换过密码吗」只说明，不弹窗",
         "密码只存加密后的" in js)
+
+    # ---- 第四轮：此刻在不在上课 / 某一门课在不在那天 / 早八 ----
+    chk("「现在有课吗」「还有多久下课」按此刻正在上的那一节算",
+        "function runningNow(" in js
+        and "现在正在上 " in js and "分钟下课" in js)
+    chk("上着课报剩余分钟，没上课就报下一节几点下（不拿今天最后一节冒充）",
+        '还有 " + (hmMin(running.end) - nowMin) + " 分钟下课（' in js
+        and "现在没在上课。下一节 " in js)
+    chk("「下节课几点下课」问的是结束时间（先让给下课那支，不进「来得及」）",
+        '&& !/(下课|放学|结束)/.test(q))' in js
+        and 'nx.end + " 下课。"' in js)
+    chk("「周三有高数吗」要先认出这门课才接（否则「今天有课吗」也当成问某门课）",
+        "function courseNamed(" in js and "function nameHit(" in js
+        and "if (asked && " in js)
+    chk("口语简称靠小表认（高数→高等数学），不按字面硬猜",
+        "const COURSE_ALIAS" in js and '["高数", "高等数学"]' in js)
+    chk("句中没「课」字也算课表问题，但只在带日子词时才去拉课表（「你在吗」不拉）",
+        "const COURSE_ASK_DAY" in js and "!TT_ASK.test(q) && !named" in js)
+    chk("「明天有英语课吗」答那天有没有这门课，没有就把那天的课报出来",
+        'label1 + "没有" + name' in js and 'label1 + "有"' in js)
+    chk("「有早八吗」按 8:30 前有没有第一节算（没说是哪天就是今天）",
+        "早八)/" in js and "没有早八，第一节 " in js)
+    chk("「这周几节课」与「这周还有几节」分开算（前者是整周总数）",
+        "const onlyLeft = /还有|还剩|剩下|剩几/.test(q);" in js
+        and '(onlyLeft ? "这周还有 " : "这周共 ")' in js)
+    chk("「这周哪天有课」按天分两堆报",
+        "这周有课的是 " in js and "每天都有课。" in js)
+    chk("「明天几点上课」不许拿今天下一节顶上（日子不同就不进「来得及」）",
+        "const aboutToday = !askDay0 ||" in js
+        and "|几点上课|什么时候上课/.test(q)) {" in js)
+    chk("食堂页「随便选一家」按当前档口真挑一家，不是只报「这页有什么」",
+        "function canteenPickAnswer(q)" in js
+        and "run: canteenPickAnswer" in js
+        and "canteenPickIdx % got.items.length" in js)
+    chk("「帮我随便选一家吃的」在非食堂页也接得住（按定位挑最近吃处）",
+        "const wantPick = /随便|你定|你选|帮我(选|挑)" in js
+        and js.count('"就这家：') >= 2)
+    chk("点名某个食堂时报它的档口数，不回「一共 5 个食堂」",
+        'const named = got.items.filter(function (x) { return q.indexOf(x.name) >= 0; })[0];' in js)
+    chk("「这周哪天空」按空档日答（不含「课」字也进课表问答）",
+        "const freeAsk = /(这|本|下)周/" in js
+        and "!TT_ASK.test(q) && !named && !freeAsk" in js)
+    chk("非地图页也有点位（spots 从 CAMPUS_PLACES 兜底，首页「今天吃什么」才答得出）",
+        'typeof CAMPUS_PLACES !== "undefined"' in js)
+    chk("转介带可点入口（「去学业规划」不只是嘴上说）",
+        "href: go.href" in js and "const go = GO_PAGES.filter" in js)
 
     print()
     print(f"{passed} 通过，{failed} 失败")

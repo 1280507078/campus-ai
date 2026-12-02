@@ -86,6 +86,35 @@ check(/js\/daily-quote\.js/.test(index) && index.indexOf("js/daily-quote.js") < 
 const todayCard = read("js/today-card.js");
 check(!/card\.hidden\s*=\s*false/.test(todayCard), "today-card.js 不碰面板的 hidden（显示哪个面归 today-deck.js 管）");
 
+/* ---------------- ②b 长内容折叠（今天几节课不该把首屏顶下去） ---------------- */
+console.log("\n--- ②b 课程列表折叠 ---");
+const foldHtml = deck.slice(deck.indexOf('id="today-body"'));
+check(/id="today-body"[^>]*class="fold-body"/.test(deck), "#today-body 带 fold-body（折叠样式挂在这上面）");
+check(
+  /class="fold-more" id="today-more"[^>]*aria-controls="today-body"/.test(foldHtml)
+  && /aria-expanded="false"/.test(foldHtml),
+  "折叠按钮带 aria-controls / aria-expanded（读屏要知道它控制谁）"
+);
+check(/<details class="today-rest"/.test(todayCard) === false, "课程列表不再用 <details> 藏起来（改成露几行 + 虚化）");
+
+const foldJs = read("js/deck-fold.js");
+check(/FOLD_SHOW\s*=\s*4/.test(foldJs), "折叠按条数判断：露 4 条（第 4 条只露一条缝）");
+check(/MutationObserver/.test(foldJs), "每分钟重绘后要重新判断（today-card.js 会重绘）");
+check(/querySelectorAll\(pair\.rows\)\.length/.test(foldJs), "长度按条数量，不按像素高度（窄屏行高会变）");
+
+const deckCss = read("css/style.css");
+check(
+  /\.fold-body\.is-folded \.today-item:nth-child\(n \+ 5\) \{ display: none; \}/.test(deckCss),
+  "收起时第 5 条起不显示"
+);
+check(
+  /\.fold-body\.is-folded \.today-item:nth-child\(4\) \{[^}]*filter: blur\(/.test(deckCss),
+  "第 4 条只露一条缝并虚化（和后台「最近慢请求」同一个手势）"
+);
+check(/body\.classList\.toggle\("is-folded"/.test(foldJs), "展开/收起只切一个 class");
+const foldPos = index.indexOf("js/deck-fold.js");
+check(foldPos > cardPos, "deck-fold.js 在 today-card.js 之后加载（先有容器再挂观察器）");
+
 /* ---------------- ③ 每日鸡汤：首屏按天固定，换一句接 AI ---------------- */
 console.log("\n--- ③ 每日鸡汤 ---");
 const q = read("js/daily-quote.js");
@@ -126,7 +155,7 @@ check(
 );
 check(/js\/mood-data\.js/.test(trend) && /js\/mood-calendar\.js/.test(trend), "两个新脚本都挂上了");
 const arch = read("js/emotion-archive.js");
-check(!/function trCal\(/.test(arch), "emotion-archive.js 里旧的「按分数涂格子」已移除");
+check(!/function trCal\(/.test(arch), "emotion-archive.js 里没有「按分数涂格子」");
 check(/loadMoods\(400\)/.test(arch), "档案页会拉 /emotion/moods（400 天一次取够）");
 
 /* ---------------- ⑥ 全站「返回主页」 ---------------- */
@@ -182,11 +211,10 @@ const used = allPages;
 check(used.length >= 15, `页面总数 ${used.length}（≥15，说明扫的是真目录）`);
 
 /* ---------------- ⑦ 手机端首屏：一整张轮播卡 ---------------- */
-// 用户 ：「手机端首屏我要轮播图的」。
-// 上一版为了露出石刻，把照片拆成卡片上方一条 152px 的窄图、文字挪到下面的紫底上 ——
-// 石刻是露全了，但切到第二三张时只剩一条窄照片，看着不像轮播卡，所以退回来。
-// 现在的做法：照片铺满整卡、文字压在**顶部**（地标都在图高 45% 以下，压不到），
-// 两张实景图各配一张 460 宽的手机裁图。
+// 手机端首屏是一整张轮播卡：照片铺满整卡、文字压在**顶部**
+// （地标都在图高 45% 以下，压不到），两张实景图各配一张 460 宽的手机裁图。
+// 不拆成「上方窄图 + 下方文字」：切到第二三张时只剩一条窄照片，
+// 看着不像轮播卡。
 console.log("\n--- ⑦ 手机端首屏 ---");
 const css = read("css/style.css");
 const i860 = css.indexOf("@media (max-width: 860px)");

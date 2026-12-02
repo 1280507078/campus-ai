@@ -4,7 +4,7 @@
  ## 两个板块
    公告板 / 发布，一次只显示一个；地址栏 #post 记住当前板块。
 
- ## 审核（第三轮）
+ ## 审核
    用户发的启事是「未审核」，**不会**出现在公告板；管理员审核通过后才是「已审核」。
    自己发过的（含未审核）都在发布页底部的「我的发布」里，带状态标记 ——
    没有这一块，用户会以为刚发的启事丢了。
@@ -440,8 +440,8 @@ function lfOpenPageInput() {
     // 输入框只处理一次：回车之后紧接着会触发 blur，别让它再跳一遍
     if (handled) return;
     handled = true;
-    // 空着 = 不改；0 或 999 是「想去头/尾」，夹住就好，不弹错误 ——
-    //   这里曾写成 `Number(v) || lfPage`，于是输 0 被当成「没填」停在原页。
+    // 空着 = 不改；0 或 999 是「想去头/尾」，夹住就好，不弹错误。
+    //   判空只认空串：`Number(v) || lfPage` 会把 0 当成「没填」停在原页。
     const raw = String(input.value || "").trim();
     const num = raw === "" ? lfPage : Math.round(Number(raw));
     const want = Math.min(Math.max(1, Number.isFinite(num) ? num : lfPage), pages);
@@ -682,7 +682,6 @@ let lfDlgFrom = null;
 /** @type {any} */
 let lfDlgRow = null;
 /** 打开时 body 的 overflow 原值（手机上是锁滚动，不是锁整页） */
-let lfDlgOverflow = "";
 
 /** 小窗里那条的类别。认领表单的说法全看它，取不到就当寻物帖。 */
 function lfKindOf(id) {
@@ -839,8 +838,7 @@ function openDetail(x) {
   body.innerHTML = lfDetailHtml(x);
   hydrateIcons();
   mask.hidden = false;
-  lfDlgOverflow = document.body.style.overflow;
-  document.body.style.overflow = "hidden";
+  lockPageScroll();
   const box = mask.querySelector(".lf-dlg");
   if (box instanceof HTMLElement) box.focus();
   announce(`打开了「${x.title || "启事"}」的详情`);
@@ -871,7 +869,7 @@ function closeDetail() {
   mask.hidden = true;
   lfDlgRow = null;
   lfEl("lf-dlg-body").innerHTML = "";      // 不留上一条的字，读屏也不会念到旧内容
-  document.body.style.overflow = lfDlgOverflow || "";
+  unlockPageScroll();
   const back = lfDlgFrom;
   lfDlgFrom = null;
   // 弹窗开着时列表可能已经重渲染（提交申请后会 loadList），那张卡片
@@ -2202,7 +2200,7 @@ lfEl("lf-form").addEventListener("submit", async (ev) => {
     if (editing) {
       const saved = await api(`/lostfound/${editing}`, { method: "PUT", body });
       // 内容变了会被退回待审核（联系方式的改动不算）：实话实说，
-      // 不然用户会以为帖子在公告板上，其实已经撤下来了。
+      // 否则用户会以为帖子还在公告板上，实际已经撤下来了。
       const msg = saved && saved.reviewStatus === "approved"
         ? "已保存。"
         : "已保存，改完的内容要重新审核一次。";

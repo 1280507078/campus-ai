@@ -109,7 +109,7 @@ function renderMoodCalendar() {
 
 /* 点格子 = **选中那一天**，不弹记录面板。
 
- 需求：点日期就直接跳到那一天（格子高亮、下面的心情记录跟着换到那天），
+ 点日期就直接跳到那一天（格子高亮、下面的心情记录跟着换到那天），
  记心情统一走底部那颗大按钮 —— 一点格子就弹面板时，想翻看前几天
  记过什么会被挡住，得先关掉才能看。
 */
@@ -187,7 +187,7 @@ function openMoodSheet(day) {
   if (del) del.hidden = !cur;
 
   sheet.hidden = false;
-  document.body.classList.add("sheet-open");
+  lockPageScroll();
   // 焦点给面板本身，不要给第一个表情：直接用键盘的人不会想「先按一次 Tab 跳过」
   const panel = sheet.querySelector(".mood-sheet-box");
   if (panel instanceof HTMLElement) panel.focus();
@@ -198,7 +198,7 @@ function closeMoodSheet() {
   if (!sheet) return;
   const wasOpen = !sheet.hidden;
   sheet.hidden = true;
-  document.body.classList.remove("sheet-open");
+  unlockPageScroll();
   mcalTarget = "";
   // 关闭要把焦点还给打开它的按钮：只 hidden 的话焦点
   //   掉回 <body>，键盘用户要从头 Tab 一整页才能回来。

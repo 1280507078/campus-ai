@@ -75,13 +75,13 @@ from services.study_agent import (                       # noqa: E402
 print("\n--- ① 解析真值：什么句子算「加一条安排」---")
 if True:
     r = parse_schedule_add("周六18-19点上钢琴课，排2周")
-    check("★ 周六18-19点上钢琴课，排2周 -> 认出来了", bool(r), str(r))
+    check("周六18-19点上钢琴课，排2周 -> 认出来了", bool(r), str(r))
     check("  星期 = 周六（5）", r and r["weekday"] == 5, str(r and r["weekday"]))
     check("  时间 = 18:00-19:00", r and (r["start"], r["end"]) == ("18:00", "19:00"),
           str(r and (r["start"], r["end"])))
-    check("★ 名称 = 钢琴课（不是「上钢琴课」「钢琴课 排」）",
+    check("名称 = 钢琴课（不是「上钢琴课」「钢琴课 排」）",
           r and r["name"] == "钢琴课", str(r and r["name"]))
-    check("★ 周数 = 2（「排2周」说的是重复几周，不是排两周计划）",
+    check("周数 = 2（「排2周」说的是重复几周，不是排两周计划）",
           r and r["weeks"] == 2, str(r and r["weeks"]))
 
     r = parse_schedule_add("下周三下午2点到4点开班会")
@@ -103,7 +103,7 @@ if True:
     #   ① 「每周二四」只吃掉了「周二」，剩下的「四」混进了名字（成了「四 晨跑」）；
     #   ② 「下周三」落到了**明天**（today 是周二，本周三就是明天）—— 「下」被扔了。
     r = parse_schedule_add("每周二四8-9点晨跑")
-    check("★「周二四」一次两天：weekdays=[1,3]，名字干净（不带那个「四」）",
+    check("「周二四」一次两天：weekdays=[1,3]，名字干净（不带那个「四」）",
           r and r.get("weekdays") == [1, 3] and r["name"] == "晨跑",
           str(r))
     check("  落到 10-20（周二）和 10-22（周四）",
@@ -111,16 +111,16 @@ if True:
           str(r and schedule_add_dates(r, _date(2026, 10, 20))))
 
     r = parse_schedule_add("下周三下午3-5点开组会")
-    check("★「下周三」= 10-28，不是明天（10-21）",
+    check("「下周三」= 10-28，不是明天（10-21）",
           r and schedule_add_dates(r, _date(2026, 10, 20)) == [_date(2026, 10, 28)],
           str(r and schedule_add_dates(r, _date(2026, 10, 20))))
     r = parse_schedule_add("这周五18-19点开会")
-    check("★「这周五」落在本周五 10-23",
+    check("「这周五」落在本周五 10-23",
           r and schedule_add_dates(r, _date(2026, 10, 20)) == [_date(2026, 10, 23)],
           str(r and schedule_add_dates(r, _date(2026, 10, 20))))
 
     r = parse_schedule_add("周六18-19点上排球课")
-    check("★「排球课」的「排」不能吃掉（名称是 3 个字，不是「球课」）",
+    check("「排球课」的「排」不能吃掉（名称是 3 个字，不是「球课」）",
           r and r["name"] == "排球课", str(r and r["name"]))
 
     r = parse_schedule_add("周六18-19点上钢琴课 连续三周")
@@ -129,13 +129,13 @@ if True:
 
 print("\n--- ② 反例：这些仍然是学习计划 / 该先问一句 ---")
 if True:
-    check("★「周六18-19点复习高数」有强学习动词 -> 不算加课",
+    check("「周六18-19点复习高数」有强学习动词 -> 不算加课",
           parse_schedule_add("周六18-19点复习高数") is None)
     check("「周六18-19点刷题」同上",
           parse_schedule_add("周六18-19点刷题") is None)
     check("「周六复习高数」没有钟点 -> 不算加课（那得排）",
           parse_schedule_add("周六复习高数") is None)
-    check("★「周六18-19点有课」说不清是什么课 -> 不算加课（该问一句）",
+    check("「周六18-19点有课」说不清是什么课 -> 不算加课（该问一句）",
           parse_schedule_add("周六18-19点有课") is None)
     check("「帮我排两周的高数复习」-> 不算加课",
           parse_schedule_add("帮我排两周的高数复习") is None)
@@ -146,17 +146,17 @@ if True:
 
 print("\n--- ③ 意图：add 必须排在动词表前面 ---")
 if True:
-    check("★「周六18-19点上钢琴课，排2周」-> add（不是 plan）",
+    check("「周六18-19点上钢琴课，排2周」-> add（不是 plan）",
           intent_of("周六18-19点上钢琴课，排2周") == "add",
           intent_of("周六18-19点上钢琴课，排2周"))
-    check("★ 而且 needs_plan 必须是 False（否则调用方还会排计划）",
+    check("而且 needs_plan 必须是 False（否则调用方还会排计划）",
           needs_plan("周六18-19点上钢琴课，排2周") is False)
     check("「周四有没有课」-> ask（不是 plan）",
           intent_of("周四有没有课") == "ask", intent_of("周四有没有课"))
-    check("★ 有上下文时也必须是 ask（⑤「短追问 + 日期」会抢，实测就栽在这）",
+    check("有上下文时也必须是 ask（⑤「短追问 + 日期」会抢，实测就栽在这）",
           intent_of("周四有没有课", has_history=True) == "ask",
           intent_of("周四有没有课", has_history=True))
-    check("★ 有上下文时「明天有没有空」也是 ask",
+    check("有上下文时「明天有没有空」也是 ask",
           intent_of("明天有没有空", has_history=True) == "ask",
           intent_of("明天有没有空", has_history=True))
     check("「明天的课是什么」-> ask",
@@ -181,7 +181,7 @@ if True:
 
     sat = _date(2026, 10, 24)          # 周六当天
     days = schedule_add_dates({"weekday": 5, "weeks": 1}, sat)
-    check("★ 今天正好是周六 -> 就从今天开始（不必等下周）",
+    check("今天正好是周六 -> 就从今天开始（不必等下周）",
           [d.isoformat() for d in days] == ["2026-10-24"],
           str([d.isoformat() for d in days]))
 
@@ -223,13 +223,13 @@ r = client.post("/api/planner/plan",
 check("接口 200（add 走本地分支，不需要模型）", r.status_code == 200, str(r.status_code))
 body = r.json() if r.status_code == 200 else {}
 plan = body.get("plan") or ""
-check("★ 回答里写明「已写进时间表」", "已写进时间表" in plan, plan[:80])
-check("★ 回答里有「钢琴课」和 18:00–19:00",
+check("回答里写明「已写进时间表」", "已写进时间表" in plan, plan[:80])
+check("回答里有「钢琴课」和 18:00–19:00",
       "钢琴课" in plan and "18:00" in plan and "19:00" in plan)
-check("★ 没有莫名其妙冒出别的科目（线代 / 高等数学 / 自习）",
+check("没有莫名其妙冒出别的科目（线代 / 高等数学 / 自习）",
       not any(w in plan for w in ("线性代数", "高等数学", "自习时间", "复习")),
       plan[:120])
-check("★ 没有输出一整天的时间表（08:00-10:00 这种）", "08:00-10:00" not in plan)
+check("没有输出一整天的时间表（08:00-10:00 这种）", "08:00-10:00" not in plan)
 
 tr = body.get("trace") or []
 check("调用记录里有 add_schedule（用户能看见它真的写了）",
@@ -237,15 +237,15 @@ check("调用记录里有 add_schedule（用户能看见它真的写了）",
 
 tl = client.get("/api/planner/timetable", headers=h).json().get("courses") or []
 mine = [c for c in tl if c.get("name") == "钢琴课"]
-check("★ 时间表里真的多了一条「钢琴课」", len(mine) == 1, str(len(mine)))
+check("时间表里真的多了一条「钢琴课」", len(mine) == 1, str(len(mine)))
 if mine:
     c = mine[0]
     check("  时间是 18:00-19:00", (c.get("start"), c.get("end")) == ("18:00", "19:00"),
           str((c.get("start"), c.get("end"))))
-    check("  ★ 只写**一条**，用 weeks 表达「哪几周上」"
+    check("  只写**一条**，用 weeks 表达「哪几周上」"
           "（逐日期写会变成 N 条，之后改一次其它几条不跟着变）",
           bool(str(c.get("weeks") or "").strip()), str(c.get("weeks")))
-    check("  ★ slot_order 是真实存在的节次（0 不在任何格子里，写了等于没写）",
+    check("  slot_order 是真实存在的节次（0 不在任何格子里，写了等于没写）",
           isinstance(c.get("slot_order"), int) and c["slot_order"] >= 1,
           str(c.get("slot_order")))
 
@@ -298,12 +298,12 @@ if True:
     r3 = client.post("/api/planner/plan",
                      json={"goal": f"{_names[_idx]}有没有课", "days": 7,
                            "courses": body_courses}, headers=h2)
-    check("★ 带 courses（含 weeks）时接口仍然 200", r3.status_code == 200,
+    check("带 courses（含 weeks）时接口仍然 200", r3.status_code == 200,
           str(r3.status_code))
     p3 = (r3.json() or {}).get("plan") or "" if r3.status_code == 200 else ""
-    check("★ 带课表时也直接答「没有课」，不排计划",
+    check("带课表时也直接答「没有课」，不排计划",
           "没有课" in p3, p3[:80])
-    check(f"★ 答的是被问的那一天（{_names[_idx]} {sorted(_thu_keys)[0]}），不是「今天」",
+    check(f"答的是被问的那一天（{_names[_idx]} {sorted(_thu_keys)[0]}），不是「今天」",
           any(k in p3 for k in _thu_keys) and "今天" not in p3, p3[:80])
 
     # 反过来：这条钢琴课在周六，问周六就该看得见 —— 证明 weeks 真的透传进去了
@@ -321,11 +321,11 @@ from routers.planner import _local_answer                # noqa: E402
 today = _date(2026, 10, 20)
 
 empty = _local_answer([], "周四有没有课", today)
-check("★ 空课表问「周四有没有课」-> 直接说没有课",
+check("空课表问「周四有没有课」-> 直接说没有课",
       "没有课" in empty and "10-22" in empty, empty[:80])
-check("★ 不许出现「未来 1 天安排」「大学生没有排课的一天」这类模板",
+check("不许出现「未来 1 天安排」「大学生没有排课的一天」这类模板",
       "未来 1 天" not in empty and "没有排课的一天" not in empty)
-check("★ 也不许冒出计划条目（上午段/下午段）",
+check("也不许冒出计划条目（上午段/下午段）",
       "上午段" not in empty and "下午段" not in empty)
 
 courses = [{"date": "2026-09-10", "type": "course", "start": "08:10", "end": "08:55",
@@ -338,7 +338,7 @@ ans = _local_answer(courses, "周四有没有课", today)
 check("有课时要列出具体几门、几点、在哪",
       "高等数学" in ans and "08:10" in ans and "博文楼" in ans, ans[:120])
 
-check("★「明天带伞吗」不能拿课表去答（那不是问课表）",
+check("「明天带伞吗」不能拿课表去答（那不是问课表）",
       "AI 服务没有响应" in _local_answer(courses, "明天带伞吗", today),
       _local_answer(courses, "明天带伞吗", today)[:60])
 
@@ -353,24 +353,24 @@ check("「明天有课吗」-> 本地接管",
 #    本地**归纳**成一句（没课的有：周三、周六、周日）才是完整回答 ——
 #    前提是回答里必须有那种归纳句，不能只是把每天列一遍（下面断言它）。
 _free = _local_ask_first(courses, "这周哪天空", today)
-check("★「这周哪天空」-> 本地接管，而且给的是**归纳**（哪几天没课）",
+check("「这周哪天空」-> 本地接管，而且给的是**归纳**（哪几天没课）",
       _free is not None and "没课的有" in _free[0], (_free[0][:40] if _free else ""))
-check("★「明天带伞吗」-> 不本地接管（跟课表无关）",
+check("「明天带伞吗」-> 不本地接管（跟课表无关）",
       _local_ask_first(courses, "明天带伞吗", today) is None)
-check("★「我有课吗」-> 不本地接管（没点名日期，别猜）",
+check("「我有课吗」-> 不本地接管（没点名日期，别猜）",
       _local_ask_first(courses, "我有课吗", today) is None)
 
-# 竞赛包「本周五有课吗」答得对，换成「查询本周五的课程」
-#    就变成排了一整天学习计划。原因是口径只认「有没有课 / 课表」，
+# 「本周五有课吗」答得对，「查询本周五的课程」却会变成排一整天学习计划。
+#    原因是口径只认「有没有课 / 课表」，
 #    「查询…课程」一个都不匹配 → 落到模型 → 模型按"排计划"办。
 # 只放**点了日期**的问法：「有哪些课」这种系统都有什么课没有日期
 #    本地那份是按天算的，答不了 —— 交给模型，别硬答。
 for s_ask in ("查询本周五的课程", "查一下周四的课表", "看看我明天有什么课",
               "周五有几节课", "看看周六的课"):
-    check(f"★「{s_ask}」-> 本地接管（换一种问法也要认）",
+    check(f"「{s_ask}」-> 本地接管（换一种问法也要认）",
           _local_ask_first(courses, s_ask, today) is not None)
 for s_plan in ("帮我排一下课程", "排一下周五的课", "安排一下这周的课程"):
-    check(f"★「{s_plan}」-> **不**本地接管（那是要排，不是要查）",
+    check(f"「{s_plan}」-> **不**本地接管（那是要排，不是要查）",
           _local_ask_first(courses, s_plan, today) is None)
 
 
@@ -391,20 +391,20 @@ def _ans(q):
     return got[0] if got else ""
 
 
-check("★「周四课上到几点」-> 直接给最后一节和下课时间",
+check("「周四课上到几点」-> 直接给最后一节和下课时间",
       "最后一节" in _ans("周四课上到几点") and "15:40" in _ans("周四课上到几点"),
       _ans("周四课上到几点"))
-check("★「周四第一节几点」-> 直接给第一节和开始时间",
+check("「周四第一节几点」-> 直接给第一节和开始时间",
       "第一节" in _ans("周四第一节几点") and "08:10" in _ans("周四第一节几点"),
       _ans("周四第一节几点"))
-check("★「周四在哪上课」-> 直接给教室",
+check("「周四在哪上课」-> 直接给教室",
       "博文楼-301" in _ans("周四在哪上课") and "商德楼-513" in _ans("周四在哪上课"),
       _ans("周四在哪上课"))
 check("  但「周四有课吗」仍然要列整天的课（问的不是细节）",
       "有 2 门" in _ans("周四有课吗"), _ans("周四有课吗"))
 
 # 分词陷阱：「查一下周四」里的「一下周」会被读成「下周」
-check("★「查一下周四的课表」= 本周四 10-22（不是下周四 10-29）",
+check("「查一下周四的课表」= 本周四 10-22（不是下周四 10-29）",
       "10-22" in _ans("查一下周四的课表"), _ans("查一下周四的课表"))
 check("  「查一下下周三」仍然是 10-28（真的说了下）",
       "10-28" in _ans("查一下下周三有没有课"), _ans("查一下下周三有没有课"))
@@ -428,46 +428,46 @@ def _a2(q):
     return got[0] if got else ""
 
 
-check("★「高数在哪上」-> 认出简称「高等数学」，给时间和教室",
+check("「高数在哪上」-> 认出简称「高等数学」，给时间和教室",
       "高等数学" in _a2("高数在哪上") and "博文楼-301" in _a2("高数在哪上"),
       _a2("高数在哪上"))
-check("★「计网在哪上课」-> 认出「计算机网络」",
+check("「计网在哪上课」-> 认出「计算机网络」",
       "计算机网络" in _a2("计网在哪上课") and "商德楼-513" in _a2("计网在哪上课"),
       _a2("计网在哪上课"))
-check("★「大学有几个楼」-> **不**误命中「大学英语」（没有问课迹象）",
+check("「大学有几个楼」-> **不**误命中「大学英语」（没有问课迹象）",
       _local_ask_first(_C2, "大学有几个楼", _T) is None)
 check("  「生物化学在哪上」课表里没有 -> 交给模型（别硬答成别的课）",
       _local_ask_first(_C2, "生物化学在哪上", _T) is None)
 
 print("\n--- ⑦.98 课名 + 具体日期；带历史的反馈/收尾 ---")
-check("★「周四高数在哪上」-> 只看**周四那天**的高数",
+check("「周四高数在哪上」-> 只看**周四那天**的高数",
       "高等数学" in _a2("周四高数在哪上") and "10-22" in _a2("周四高数在哪上"),
       _a2("周四高数在哪上"))
-check("★「明天有高数吗」-> 直接答明天有没有这门课",
+check("「明天有高数吗」-> 直接答明天有没有这门课",
       "没有「高等数学」" in _a2("明天有高数吗"), _a2("明天有高数吗"))
-check("★「下周三计网几点上」-> 只在下周三那天找，没有就说没有",
+check("「下周三计网几点上」-> 只在下周三那天找，没有就说没有",
       "没有「计算机网络」" in _a2("下周三计网几点上"), _a2("下周三计网几点上"))
 
 # 多轮上下文：「太满了 / 太多了」是**反馈**，要带历史才判 plan（减量重排）；
 # 「差不多了」是收尾，不该再排一份计划。
-check("★ 带历史：「这周太满了，少排点」判 plan（要减量重排）",
+check("带历史：「这周太满了，少排点」判 plan（要减量重排）",
       intent_of("这周太满了，少排点", True) == "plan", intent_of("这周太满了，少排点", True))
-check("★ 不带历史：同一句别硬排（没有可减的）",
+check("不带历史：同一句别硬排（没有可减的）",
       intent_of("这周太满了，少排点", False) != "plan")
-check("★ 带历史：「太多了」也判 plan", intent_of("太多了", True) == "plan")
-check("★ 收尾「差不多了」「够了」不许再排计划（让模型收场）",
+check("带历史：「太多了」也判 plan", intent_of("太多了", True) == "plan")
+check("收尾「差不多了」「够了」不许再排计划（让模型收场）",
       intent_of("差不多了", True) != "plan" and intent_of("够了", True) != "plan")
 
 print("\n--- ⑦.99 求方法/求讲解 -> 学习教练，不许排时间表 ---")
 # 改之前这几句全被判成 plan，问的是"怎么学"，收到一张时间表。
 for _q in ("高数怎么复习", "我记不住单词怎么办", "线代怎么学才能过", "这个题我不会",
            "什么是洛必达法则", "教我一下矩阵的秩", "这个公式看不懂"):
-    check(f"★「{_q}」-> explain", intent_of(_q, False) == "explain", intent_of(_q, False))
+    check(f"「{_q}」-> explain", intent_of(_q, False) == "explain", intent_of(_q, False))
 # 说了"排"的仍然是 plan —— 不要把排计划抢成讲解
 for _q in ("帮我排个复习计划", "安排一下怎么学英语", "复习高数", "帮我排 7 天"):
     check(f"「{_q}」-> 仍是 plan", intent_of(_q, False) == "plan", intent_of(_q, False))
-check("★ 教练提示词明确禁止排表", "不要输出时间表" in COACH_PROMPT)
-check("★ 兜底讲解不空、且给的是方法不是时间表",
+check("教练提示词明确禁止排表", "不要输出时间表" in COACH_PROMPT)
+check("兜底讲解不空、且给的是方法不是时间表",
       "今天第一步" in local_coach("高数怎么复习")
       and "08:00" not in local_coach("高数怎么复习"))
 check("  _is_explain 不会把「明天有课吗」当成讲解", not _is_explain("明天有课吗"))
@@ -477,24 +477,24 @@ if True:
     src = (BACKEND / "routers" / "planner.py").read_text(encoding="utf-8")
     i_add = src.find('intent_of(goal, bool(ctx_line)) == "add"')
     i_agent = src.find("plan, trace = await run_study_agent(")
-    check("★ add 分支必须在调模型**之前**（否则模型已经排完一天了）",
+    check("add 分支必须在调模型**之前**（否则模型已经排完一天了）",
           0 <= i_add < i_agent, f"add@{i_add} agent@{i_agent}")
 
     i_fail = src.find("if not plan:")
     # 从兜底段**往后**找：`intent_of(...) == "ask"` 现在有两处，
     #   第一处是本地优先（在调模型之前），用它比会得出"顺序反了"的假警报。
     i_ask = src.find('intent_of(goal, bool(ctx_line)) == "ask"', i_fail)
-    check("★ AI 不可用的兜底里，ask 必须排在「无条件排计划」之前",
+    check("AI 不可用的兜底里，ask 必须排在「无条件排计划」之前",
           0 <= i_fail < i_ask, f"not plan@{i_fail} ask@{i_ask}")
 
     i_first = src.find("_local_ask_first(courses, goal, ddate.today())")
-    check("★ 本地优先答必须排在调模型之前（AI 在线时也不许它自由发挥）",
+    check("本地优先答必须排在调模型之前（AI 在线时也不许它自由发挥）",
           0 <= i_first < i_agent, f"local_first@{i_first} agent@{i_agent}")
 
     sa = (BACKEND / "services" / "study_agent.py").read_text(encoding="utf-8")
     i_sa = sa.find("if parse_schedule_add(s):")
     i_verb = sa.find("if any(h in s for h in _PLAN_VERBS):")
-    check("★ intent_of 里 add 判定必须排在 _PLAN_VERBS 之前",
+    check("intent_of 里 add 判定必须排在 _PLAN_VERBS 之前",
           0 <= i_sa < i_verb, f"add@{i_sa} verbs@{i_verb}")
 
 

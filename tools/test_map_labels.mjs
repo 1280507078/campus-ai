@@ -10,15 +10,15 @@
                  为防「选两类 = 十几个标签」又糊掉，加了数量闸
                  LABEL_AUTO_MAX = 14：选中点总数超过就退回悬停显示。
 
- 类型筛选的交互语义（第 7 轮改过，问题：「无法取消全选模式」）：
+ 类型筛选的交互语义：
    · 每个类型按钮都是**独立开/关**（标准多选），不是"单选/全选"两态开关
    · 点某类：没选中 -> 加入；已选中 -> 取消（**只取消这一个**）
    · 全部取消 = 回到全选（兜底，防地图一片空白）
    · 点「全部」= 清空筛选回全选
-   旧逻辑在单选态再点同一类会**整个弹回全选 45 个**，
-      用户想"取消这一个"却得到"全部恢复"，所以觉得取消不了。
+   单选态再点同一类必须只取消这一类，不能**整个弹回全选 45 个** ——
+      用户想"取消这一个"却得到"全部恢复"，就会觉得取消不了。
 
- 额外覆盖一个真实发生过的现象：
+ 额外覆盖另一种真实边界：
    在地图上按住拖动 / 滚轮缩放时，指针会从标记上「跳过」，
    mouseout 被吞掉，悬停标签会永久留在地图上。代码用
    movestart / zoomstart / mouseout 三个时机兜底清理。
@@ -87,7 +87,7 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
   // 不挂 window），所以这里用 getAllOverlays 遍历 marker 的 position，
   // 再对照 POIS 的坐标找出非教学楼的那些。
   const target = await page.evaluate(() => {
-    // 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
+    // 不能用 window.map —— `let map` 不挂在 window 上。
     // 高德会把地图实例挂到容器元素上：document.getElementById('map').amap
     const m = document.getElementById('map') && document.getElementById('map').amap;
     if (!m || !m.getAllOverlays) return null;
@@ -128,7 +128,7 @@ console.log('\n--- 2. 悬停显示 / 移开消失 ---');
     // 上做命中判定后合成的，指针**一步跳到点上**时它经常不发 mouseover ——
     // 表现为「悬停不出名字」。用探针单独验过：先移到 (x-60,y-60) 再 8 小步进点，
     // 标签稳定出现（10 -> 11 个），且之后微动鼠标也不会被清理逻辑收走。
-    // 所以这是**测试手法**的问题，不是页面功能坏了；不要把它改成"断言放宽"。
+    // 所以这是**测试手法**的问题，不是页面功能坏了；不能靠"断言放宽"绕过。
     await page.mouse.move(target.x - 60, target.y - 60, { steps: 6 });
     await page.waitForTimeout(300);
     await page.mouse.move(target.x, target.y, { steps: 8 });
@@ -215,7 +215,7 @@ async function chipState() {
 }
 
 /* ---------- 3b. 多选语义：能"取消某一个"而不是弹回全选 ---------- */
-console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」） ---');
+console.log('\n--- 3b. 多选语义（全选可取消） ---');
 {
   await clickChip(/^全部/);
   const n0 = (await chipState()).visible;
@@ -224,7 +224,7 @@ console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」
   await clickChip(/宿舍/);
   const a = await chipState();
 
-  // 再点 B -> A+B（旧逻辑这一步没问题，但一起守住）
+  // 再点 B -> A+B（这一步本身正确，一起守住）
   await clickChip(/食堂/);
   const b = await chipState();
   b.on.length === 2
@@ -235,8 +235,8 @@ console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」
     ? ok(`两类叠加后可见数增加（${a.visible} -> ${b.visible}）`)
     : bad(`两类叠加后可见数没增加（${a.visible} -> ${b.visible}）`);
 
-  /* 关键：把 A 取消掉，应该**只剩 B**，而不是弹回全选。
-     这正是输入里说的「无法取消全选模式」。 */
+  /* 关键：把 A 取消掉，应该**只剩 B**，而不是弹回全选
+     ——「无法取消全选模式」就是这么来的。 */
   await clickChip(/宿舍/);
   const c = await chipState();
   console.log(`    取消「宿舍」后:`, JSON.stringify(c));
@@ -261,7 +261,7 @@ console.log('\n--- 3b. 多选语义（用户反馈「无法取消全选模式」
 console.log('\n--- 4. 拖地图 / 缩放后不残留 ---');
 {
   const target = await page.evaluate(() => {
-    // 不能用 window.map —— `let map` 不挂在 window 上（已undefined）。
+    // 不能用 window.map —— `let map` 不挂在 window 上。
     // 高德会把地图实例挂到容器元素上：document.getElementById('map').amap
     const m = document.getElementById('map') && document.getElementById('map').amap;
     if (!m || !m.getAllOverlays) return null;
@@ -320,7 +320,7 @@ console.log('\n--- 5. 静态资源缓存版本 ---');
   const vs = [...html.matchAll(/\?v=([0-9a-z]+)/g)].map(m => m[1]);
   const uniq = [...new Set(vs)];
   console.log(`    nav.html 里的版本号: ${JSON.stringify(uniq)}`);
-  if (uniq.length === 1 && uniq[0] !== '20260921t') ok(`版本号已更新为 ${uniq[0]}（不再是旧的 20260921t）`);
+  if (uniq.length === 1 && uniq[0] !== '20260921t') ok(`版本号已更新为 ${uniq[0]}（不是 20260921t）`);
   else bad(`版本号异常: ${JSON.stringify(uniq)}`);
 }
 

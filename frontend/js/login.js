@@ -441,7 +441,7 @@ window.isMobileDevice = isMobileDevice;
 
 /* 二维码里放什么地址。
 
- 语义（**这是本项目扫码登录的核心，改之前务必读懂**）：
+ 语义（扫码登录的核心，改动前先读完）：
    二维码指向的是**登录页自己**（login.html?t=票据），不是哪个确认页。
    手机用微信/QQ「扫一扫」扫到这个码 → 手机上直接打开登录页 →
    用户在那里**注册或登录** → 手机自己拿到 token，进入移动版。
@@ -494,7 +494,7 @@ async function scanHostPrefix() {
     const port = location.port || (d && d.port ? String(d.port) : "");
     _scanHostCache = ip ? `http://${ip}${port ? ":" + port : ""}` : "";
   } catch (_) {
-    _scanHostCache = "";   // 后端没起来/老版本没有这个接口：退回当前地址
+    _scanHostCache = "";   // 后端没起来或没有这个接口：退回当前地址
   }
   return _scanHostCache;
 }
@@ -543,7 +543,7 @@ async function newTicket() {
       // 二维码里的主机得换成局域网 IP，否则手机连的是它自己。
       const prefix = await scanHostPrefix();
       qrBox.innerHTML = qrSvg(scanUrl(currentTicket, prefix), { size: 176, margin: 2, ecc: "M" });
-      // 换不到局域网 IP（没网卡 / 旧后端）：二维码是 127.0.0.1，手机扫了打不开，
+      // 换不到局域网 IP（没网卡 / 后端未提供该字段）：二维码是 127.0.0.1，手机扫了打不开，
       // 与其让用户对着一个「扫了没反应」的码发呆，不如直接把原因和办法说清楚。
       if (!prefix && isLoopbackHost(location.hostname) && !isMobileDevice()) {
         const hint = document.getElementById("scan-hint");
@@ -859,29 +859,24 @@ try {
 
 /* 在页脚显示**后端自报**的构建标记。
 
- 为什么值得单独做这一块：
-   这个项目交付方式是「发压缩包、用户解压覆盖」。只说一句「重新解压再用」，
-   用户**没有任何办法确认自己换成功了** ——
-   新旧版本的界面长得一模一样，于是会出现「换过了、还是不行」的来回拉扯。
+ 交付方式是「发压缩包、解压覆盖」，仅看界面无法区分不同构建：
+   两版长得一模一样，用户没有别的办法确认当前跑的是哪一份代码。
 
    后端的 /api/ping 会自报 build 与 features，登录页把它显示出来：
-   用户打开页面就能看到「后端构建 …」，一眼确认是不是新版。
-   万一还是旧版，页面上会明确写「旧版」并提示要重启后端。
+   用户打开页面就能看到「后端构建 …」，直接与包内构建号对照。
+   若这个字段缺失，页面上会提示服务端版本落后，需要更新并重启。
 
-   为什么还要把「前端自己的构建号」一起显示出来：
-   真实事故 —— 用户换包后、旧文件也删了、旧窗口也关了，页脚却仍显示
-   更早的构建号，看起来就像「包没换成功」。
-   实际上新代码在跑，只是**浏览器把旧的 login.html 缓存住了**，
-   根本没去服务器拿新页面。只显示后端版本时，这种情况完全看不出来
-   （因为后端版本是实时请求来的，是对的；错的是这个页面本身）。
-   把前端自己的号也摆出来，两边一比就能立刻区分「后端旧」还是「页面旧」。
+   同时显示「前端自己的构建号」：
+   页面本身也可能被浏览器缓存，页脚显示的号会比实际文件更早。
+   只显示后端版本时看不出这一点（后端是实时请求的，值是对的；
+   错的是这个页面本身）。两边各摆一个号，一比就能区分是后端还是页面不对。
 */
 async function showBackendBuild() {
   const el = document.getElementById("backend-build");
   if (!el) return;
 
-  // 前端自己的构建号：写死在这个页面里，页面被缓存 -> 这个号就是旧的。
-  // 所以它是「这个页面有多旧」的证据。
+  // 前端自己的构建号：写死在这个页面里，页面被缓存时这个号不会变。
+  // 所以它能反映这个页面本身的构建时间。
   const feBuild = (() => {
     const t = document.querySelector(".build-tag");
     if (!t) return "";
@@ -898,27 +893,27 @@ async function showBackendBuild() {
     const info = (typeof getApiInfo === "function") ? getApiInfo() : null;
     const build = info && info.build;
 
-    // 情况一：前后端构建号不一致 —— 最可能的原因就是「这个页面是缓存里的旧页面」。
+    // 情况一：前后端构建号不一致 —— 最可能的原因就是「这个页面来自缓存」。
     // 这条判定比后面所有情况都更该优先说，因为它是最容易被误判的一种。
     if (build && feBuild && build !== feBuild) {
       el.hidden = false;
       el.className = "backend-build is-old";
       el.textContent =
         `页面版本对不上：这个页面是 ${feBuild}，后端是 ${build}。` +
-        `请按 Ctrl+F5（强刷）重新加载本页；若仍如此，说明浏览器缓存了旧页面。`;
+        `请按 Ctrl+F5（强刷）重新加载本页；若仍如此，说明浏览器缓存了这个页面。`;
       return;
     }
 
     if (!build) {
-      // 老后端没有 build 字段 —— 说明跑的是旧代码，这本身就是最有用的信息
+      // 没有 build 字段 —— 说明后端未提供版本信息，这本身就是最有用的诊断
       el.hidden = false;
       el.className = "backend-build is-old";
-      el.textContent = "服务端还是旧版，请更新后重新启动";
+      el.textContent = "服务端版本落后，请更新后重新启动";
       return;
     }
     /* 版本一致 = 没有需要诊断的东西。这一行常驻页脚时，和上面的
-       构建标记凑成两行小字，登录页显得很啰嗦；所以只在「旧版 / 对不上」
-       这两种需要人动手的情况下才出现。
+       构建标记凑成两行小字，登录页显得很啰嗦；所以只在版本落后、
+       构建号对不上这两种需要人处理的情况下才出现。
 */
     el.hidden = true;
     el.textContent = "";

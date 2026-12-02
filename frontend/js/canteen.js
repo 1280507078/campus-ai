@@ -209,7 +209,7 @@ function stallCard(s) {
   // 卡片上只有「门店名 + 主营品类」两行字。
   // 不显示价位（数据里也不采集，canteens.json 没有 price 键）、不显示营业时间
   //    （没逐档口采集，全填「待采集」会变成一排黄色警告盖住正事）。
-  //    这两个字段后端仍然返回，真要加回来就在此处补一行，别去改数据结构。
+  //    这两个字段后端仍然返回；要显示就在此处补一行，不改数据结构。
   const meta = [];
   if (s.signature) meta.push(String(s.signature));
 

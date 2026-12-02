@@ -6,11 +6,11 @@
     可以直接用命令行喂文件调试，不用起服务。
 
 支持的后端（**按可用性自动降级，缺哪个都不影响这个功能**）：
-    .xls -> xlrd （老版 BIFF，教务系统导出的基本都是这种）
-    .xlsx -> openpyxl （新版 OOXML）
+    .xls -> xlrd （BIFF 格式，教务系统导出的基本都是这种）
+    .xlsx -> openpyxl （OOXML 格式）
     pandas -> 可选。装了就用它选引擎、拿 DataFrame；没装就直接调上面两个库。
 
-> **为什么刻意做成「不依赖 pandas」**：
+> **不依赖 pandas 的原因**：
 > 若第一行 `import pandas as pd`，而 requirements.txt 只写了它的两个引擎
 > xlrd / openpyxl、启动脚本的依赖探测同样没含 pandas —— 三处互相掩护，
 > 用户机器上就永远装不上 pandas，一导入表格就 ModuleNotFoundError，
@@ -165,11 +165,10 @@ def looks_like_period(value) -> bool:
 class _Iat:
     """替身：让 `grid.iat[r, c]` 这种**下标语法**能跑。
 
-    这里出现过一次问题：pandas 的 `.iat` 是个支持 `[]` 的**属性**
-    （`df.iat[r, c]`），不是方法（不是 `df.iat(r, c)`）。
-    我一开始写成了方法，结果下游几十处 `df.iat[r, c]` 全部报
+    pandas 的 `.iat` 是支持 `[]` 的**属性**（`df.iat[r, c]`），不是方法
+    （不是 `df.iat(r, c)`）。下游有几十处下标写法，所以这里实现
+    `__getitem__` 接住 (r, c) 元组 —— 只提供方法会让它们全部报
     `TypeError: 'method' object is not subscriptable`。
-    所以这里必须实现 `__getitem__`，把 (r, c) 元组接住。
     """
 
     __slots__ = ("_rows",)
@@ -316,7 +315,7 @@ def _read_with_xlrd(data: bytes) -> "_Book":
 
 
 def _read_with_openpyxl(data: bytes) -> "_Book":
-    """用 openpyxl 读新版 .xlsx / .xlsm。"""
+    """用 openpyxl 读 .xlsx / .xlsm。"""
     try:
         import openpyxl
     except ImportError as exc:
@@ -575,7 +574,7 @@ def _extract_grid(df, warnings: list[str]) -> dict:
 
     # 3) 判断「节次列的数字是大节还是小节」—— 决定一节课要占 1 格还是 2 格。
     #
-    # 背景（真实出现过一次）：
+    # 背景：
     #   阳光学院教务导出的表格里，**一节课的格子是上下合并的**，节次列写
     #   `1,2,3,...,12`，但课程只出现在奇数行：
     #

@@ -175,7 +175,7 @@ el("fb-refresh").addEventListener("click", async () => {
 });
 
 /* ---------- 实时 ----------
- 需求：「反馈的刷新改的跟数据一样，要立即刷新」。
+ 反馈刷新与数据页同一节奏：立即刷新。
    所以这里跟 admin.js（数据页）用同一套：绿灯 + 最后刷新时间 + 每 10 秒自动拉，
    页面切到后台时暂停（省流量，回来也不会挤大量过期请求）。
 */
@@ -200,7 +200,7 @@ async function tick() {
   // 有人正在写回复时不要整表重绘：
   //   renderFeedback() 是 `box.innerHTML = ...`，会把展开的回复框、光标、
   //   已经打了一半的字一起冲掉 —— 10 秒一次，一条稍长的反馈根本写不完。
-  //   admin-lostfound.js 的 alDeleting 早就在轮询前跳过，这里漏了同一道保护。
+  //   admin-lostfound.js 的 alDeleting 在轮询前跳过，这里也要同一道保护。
   //   只在「焦点真的在回复框里」时跳过，避免焦点停在按钮上导致永不刷新。
   const ae = document.activeElement;
   const typing = !!(ae && ae.tagName === "TEXTAREA" && ae.closest("#ad-feedback"));

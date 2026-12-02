@@ -20,12 +20,12 @@
   4. 换邮箱时旧码作废（否则旧地址还留着能改密码的钥匙）；
   5. 邮箱唯一：不能把别人的邮箱抢过来；
   6. 注销账号时验证码行跟着删（邮箱是个人信息，不能留孤儿）；
-  7. **没配 SMTP 就是 503**：删掉了「演示模式」（把验证码回给
-     页面），所以这里不再有第三条路 —— 这条断言反过来钉"演示模式不许回来"。
+  7. **没配 SMTP 就是 503**：不存在把验证码回给页面的「演示模式」，
+     这条断言确认第三条路已关闭。
 
 全程用临时库，不联网、不发真邮件、不碰 backend/campus_ai.db。
-验证码靠**替换 `mailer.send_code`** 拿到：测试里绝不能真的连 SMTP，
-   也不该依赖任何"把码回给接口"的开关 —— 那正是这一轮删掉的东西。
+验证码靠**替换 `mailer.send_code`** 拿到：测试里不能真的连 SMTP，
+   也不依赖任何"把码回给接口"的开关。
 """
 import os
 import sys
@@ -119,11 +119,11 @@ with TestClient(app) as client:
     #   不验密码时，「改密码要旧密码」可以绕过 —— 绑自己的邮箱再走找回流程即可。
     r = client.post("/api/auth/email", headers=auth(tok),
                     json={"email": "  Alice@Example.COM "})
-    check("★ 不带密码 → 400（不能只凭 token 换邮箱）", r.status_code == 400,
+    check("不带密码 → 400（不能只凭 token 换邮箱）", r.status_code == 400,
           str(r.status_code))
     r = client.post("/api/auth/email", headers=auth(tok),
                     json={"email": "  Alice@Example.COM ", "password": "wrong-pass"})
-    check("★ 密码错 → 400", r.status_code == 400 and "密码" in r.json().get("detail", ""),
+    check("密码错 → 400", r.status_code == 400 and "密码" in r.json().get("detail", ""),
           r.json().get("detail", ""))
 
     r = client.post("/api/auth/email", headers=auth(tok),
@@ -152,7 +152,7 @@ with TestClient(app) as client:
     code1 = last_code()
     # 关键断言：验证码**不许**出现在 HTTP 响应里。原为演示模式特意回传的
     #   现在唯一的去处是用户自己的邮箱 —— 这条把"演示模式回来"钉死在这里。
-    check("★ 接口响应里没有验证码（只有邮箱拿得到）",
+    check("接口响应里没有验证码（只有邮箱拿得到）",
           "demo_code" not in body and "demo" not in body, str(body))
     check("发信被调用，码是 6 位", len(code1) == 6, code1)
 
@@ -248,7 +248,7 @@ with TestClient(app) as client:
         check("503", r.status_code == 503, str(r.status_code))
         check("文案说清是「没配发信邮箱」", "发信邮箱" in detail, detail)
         check("给出去路（扫码登录 / 填 SMTP）", "扫码" in detail and "SMTP" in detail, detail)
-        check("★ 响应里依然没有验证码（不会因为是错误就漏出来）",
+        check("响应里依然没有验证码（不会因为是错误就漏出来）",
               "demo_code" not in r.text, r.text[:80])
     finally:
         mailer_mod.smtp_configured = _old_ok
@@ -279,7 +279,7 @@ with open(os.path.join(ROOT, "backend", ".env.example"), encoding="utf-8") as f:
 # 演示模式整个删掉，示例里不该再留这个**配置项**。
 #   注释里提一句"它已经删除"是有用的历史说明，所以这里查的是带等号的赋值，
 #   不是字符串本身 —— 判据要盯住"会不会被读成配置"，而不是"有没有提过"。
-check("示例里已经没有这个配置项（演示模式已删除）",
+check("示例里没有这个配置项（不提供演示模式）",
       "EMAIL_CODE_DEBUG=" not in example)
 check("示例里写清「两种状态」（真发 / 503），不留第三条路",
       "只有两种状态" in example and "503" in example)
@@ -297,7 +297,7 @@ with open(os.path.join(ROOT, "frontend", "login.html"), encoding="utf-8") as f:
     login_html = f.read()
 check("登录页「忘记密码」是链接到 forgot.html",
       'href="forgot.html"' in login_html and 'id="link-forgot"' in login_html)
-check("登录页不再有卡内找回面板（pane-reset 已删除）", "pane-reset" not in login_html)
+check("登录页没有卡内找回面板（pane-reset 不存在）", "pane-reset" not in login_html)
 
 with open(os.path.join(ROOT, "frontend", "js", "login.js"), encoding="utf-8") as f:
     login_js = f.read()
@@ -329,7 +329,7 @@ _spec = importlib.util.spec_from_file_location(
 setup_mail = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(setup_mail)
 
-check("★ 163 / 126 / QQ / Gmail 的主机端口都认得",
+check("163 / 126 / QQ / Gmail 的主机端口都认得",
       setup_mail.guess_host("a@163.com") == ("smtp.163.com", 465)
       and setup_mail.guess_host("a@126.com") == ("smtp.126.com", 465)
       and setup_mail.guess_host("a@qq.com") == ("smtp.qq.com", 465)
@@ -338,11 +338,11 @@ check("认不出的域名不乱猜主机（交回默认端口，由主流程提�
       setup_mail.guess_host("a@some-university.edu.cn")[0] == "")
 _src = "GLM_API_KEY=keep-me\nSMTP_HOST=\nSMTP_FROM_NAME=小Y同学\n"
 _out = setup_mail.upsert_env(_src, {"SMTP_HOST": "smtp.163.com", "SMTP_PASS": "x" * 16})
-check("★ 改 .env 时保留其他 Key（只动 SMTP_ 那几行）",
+check("改 .env 时保留其他 Key（只动 SMTP_ 那几行）",
       "GLM_API_KEY=keep-me" in _out and "SMTP_FROM_NAME=小Y同学" in _out)
 check("已有的 SMTP_ 行就地替换，不重复追加",
       _out.count("SMTP_HOST=") == 1 and "SMTP_HOST=smtp.163.com" in _out)
-check("原来没有的键追加到末尾", "SMTP_PASS=" + "x" * 16 in _out)
+check("缺失的键追加到末尾", "SMTP_PASS=" + "x" * 16 in _out)
 
 print("\n" + "=" * 62)
 print(f"  结论: {_passed} 通过 / {_failed} 失败")

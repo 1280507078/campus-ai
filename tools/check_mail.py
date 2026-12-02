@@ -66,7 +66,7 @@ def show() -> None:
     print("  1. 登录 mail.163.com → 设置 → 「POP3/SMTP/IMAP」")
     print("  2. 开启「SMTP 服务」→ 新增「授权密码」（会要手机短信验证）")
     print("  3. 把那串授权密码填进 backend/.env 的 SMTP_PASS")
-    print("     ★ 不是网页登录密码 —— 填错时登录会报 535 / authentication failed")
+    print("     不是网页登录密码 —— 填错时登录会报 535 / authentication failed")
     print("  4. SMTP_HOST=smtp.163.com  SMTP_PORT=465  SMTP_USER=你的完整邮箱")
     print()
     print("填完再跑：python tools/check_mail.py 你的邮箱@example.com")

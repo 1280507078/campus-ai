@@ -37,41 +37,41 @@ function check(title, cond, detail = "") {
 const byName = (n) => PLACES.find(p => p.name === n);
 const namesOf = (t) => PLACES.filter(p => p.type === t).map(p => p.name);
 
-console.log("\n--- ① 本轮用户指定的改动（改回去就红）---");
-check("★ 新增「操场」且归入「其他」类",
+console.log("\n--- ① 点位口径（不符就红）---");
+check("新增「操场」且归入「其他」类",
   byName("操场") && byName("操场").type === "other",
   byName("操场") ? `type=${byName("操场").type} ${byName("操场").lng},${byName("操场").lat}` : "不存在");
-check("★ 新增「东区宿舍」且归入「宿舍」类",
+check("新增「东区宿舍」且归入「宿舍」类",
   byName("东区宿舍") && byName("东区宿舍").type === "dorm",
   byName("东区宿舍") ? `${byName("东区宿舍").lng},${byName("东区宿舍").lat}` : "不存在");
-check("★ 「五期餐厅」归入「餐饮」类且坐标未被改动（用户给的点）",
+check("「五期餐厅」归入「餐饮」类且坐标未被改动（给定点位）",
   byName("五期餐厅") && byName("五期餐厅").type === "food"
   && byName("五期餐厅").lng === 119.452159 && byName("五期餐厅").lat === 26.004726,
   byName("五期餐厅") ? `${byName("五期餐厅").lng},${byName("五期餐厅").lat}` : "不存在");
-check("★ 旧名「五期食堂」已不存在（2026-10-15 要求统一成「XX餐厅」口径）",
-  !byName("五期食堂"), byName("五期食堂") ? "旧名还在！" : "已改名");
-check("★ 新增「五期宿舍」且归入「宿舍」类（用户给的坐标）",
+check("「五期食堂」这个名字不存在（统一成「XX餐厅」口径）",
+  !byName("五期食堂"), byName("五期食堂") ? "名称仍然存在" : "已改名");
+check("新增「五期宿舍」且归入「宿舍」类（坐标与点位一致）",
   byName("五期宿舍") && byName("五期宿舍").type === "dorm"
   && byName("五期宿舍").lng === 119.45204 && byName("五期宿舍").lat === 26.005447,
   byName("五期宿舍") ? `${byName("五期宿舍").lng},${byName("五期宿舍").lat}` : "不存在");
-check("★ 原「西区」已改名为「西区宿舍」（旧名不该再存在）", !byName("西区"));
-check("★ 「西区宿舍」坐标已换成用户给的点",
+check("只有「西区宿舍」，没有「西区」（名称统一）", !byName("西区"));
+check("「西区宿舍」坐标采用给定点位",
   byName("西区宿舍") && byName("西区宿舍").lng === 119.446697 && byName("西区宿舍").lat === 26.005108,
   byName("西区宿舍") ? `${byName("西区宿舍").lng},${byName("西区宿舍").lat}` : "不存在");
-check("★ 「六期」已改名为「六期宿舍」（旧名不该再存在）", !byName("六期") && byName("六期宿舍"));
+check("只有「六期宿舍」，没有「六期」（名称统一）", !byName("六期") && byName("六期宿舍"));
 check("「六期餐厅」**没有**被误改（food 类要跟宿舍类区分开）",
   byName("六期餐厅") && byName("六期餐厅").type === "food");
 
 console.log("\n--- ② 食堂餐饮：只留 5 个 ---");
 const FOOD_KEEP = ["东区餐厅", "西区餐厅", "六期餐厅", "创四小镇", "五期餐厅"];
 const food = namesOf("food");
-check("★ 食堂餐饮恰好是这 5 个（多一个少一个都算错）",
+check("食堂餐饮恰好是这 5 个（多一个少一个都算错）",
   food.length === FOOD_KEEP.length && FOOD_KEEP.every(n => food.includes(n)),
   JSON.stringify(food));
 for (const n of ["陈家生煎", "1点点", "益禾堂", "0090汉堡工厂"]) {
-  check(`★ 已删除「${n}」（整条不在点位表里，不只是换个类）`, !byName(n));
+  check(`已删除「${n}」（整条不在点位表里，不只是换个类）`, !byName(n));
 }
-check("★ 7-ELEVEn 挪到「其他」类（是便利店不是食堂）",
+check("7-ELEVEn 挪到「其他」类（是便利店不是食堂）",
   byName("7-ELEVEn") && byName("7-ELEVEn").type === "other",
   byName("7-ELEVEn") ? `type=${byName("7-ELEVEn").type}` : "不存在");
 
@@ -95,7 +95,7 @@ const BOX = { lngMin: 119.44, lngMax: 119.455, latMin: 25.998, latMax: 26.011 };
 const bad = PLACES.filter(p =>
   !Number.isFinite(p.lng) || !Number.isFinite(p.lat) ||
   p.lng < BOX.lngMin || p.lng > BOX.lngMax || p.lat < BOX.latMin || p.lat > BOX.latMax);
-check("★ 所有点位坐标都在校园包围盒内（抓「少写一位小数」这类手抖）",
+check("所有点位坐标都在校园包围盒内（抓「少写一位小数」这类手抖）",
   bad.length === 0,
   bad.map(p => `${p.name}(${p.lng},${p.lat})`).join(" ") || "全部正常");
 
@@ -114,7 +114,7 @@ const lmBlock = GRAPH.slice(GRAPH.indexOf("const CAMPUS_LANDMARKS = ["),
 for (const n of ["西区宿舍", "东区餐厅", "图书馆", "游泳馆"]) {
   const inGraph = new RegExp(`name:\\s*"${n}",\\s*lng:\\s*([\\d.]+),\\s*lat:\\s*([\\d.]+)`).exec(lmBlock);
   const inPlaces = byName(n) || PLACES.find(p => p.name === n);
-  check(`★ 地标「${n}」的坐标与点位表一致`,
+  check(`地标「${n}」的坐标与点位表一致`,
     !!inGraph && !!inPlaces &&
     Number(inGraph[1]) === inPlaces.lng && Number(inGraph[2]) === inPlaces.lat,
     inGraph ? `地标 ${inGraph[1]},${inGraph[2]} vs 点位 ${inPlaces ? inPlaces.lng + "," + inPlaces.lat : "?"}` : "地标表里没有");

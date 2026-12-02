@@ -56,7 +56,7 @@ const authPy = read('backend/routers/auth.py');
 check('后端鉴权读自定义头 x-campus-token', /x-campus-token/i.test(authPy));
 check('后端仍然兼容标准 Authorization: Bearer（本机 / 第三方客户端别被砍掉）',
   /authorization/i.test(authPy) && /bearer/i.test(authPy));
-check('★ 后端**不再**用 Header(None) 直接取 authorization（那正是被网关污染的入口）',
+check('后端**不再**用 Header(None) 直接取 authorization（那正是被网关污染的入口）',
   !/authorization:\s*str\s*=\s*Header\(/.test(authPy) && !/Header\(None\).*authorization/.test(authPy));
 
 const commonJs = read('frontend/js/common.js');
@@ -65,37 +65,37 @@ check('前端仍然同时带 Authorization（两个头都发，哪条通都能�
   /headers\["Authorization"\]\s*=\s*"Bearer "/.test(commonJs));
 
 const dbPy = read('backend/database.py');
-check('★ 换包时不再无条件删库（把 db_file.unlink() 限制在显式开关里）',
+check('包标识变化时不无条件删库（db_file.unlink() 只在显式开关下执行）',
   !/if old and old != cur:[\s\S]{0,200}?unlink\(\)/.test(dbPy));
-check('换包检测提供 CAMPUS_RESET_DB 显式开关', /CAMPUS_RESET_DB/.test(dbPy));
-check('换包检测会另存备份（不静默丢数据）', /campus_ai\.db\.bak-/.test(dbPy) && /copy2?\(/.test(dbPy));
+check('包标识检测提供 CAMPUS_RESET_DB 显式开关', /CAMPUS_RESET_DB/.test(dbPy));
+check('包标识变化时另存备份（不静默丢数据）', /campus_ai\.db\.bak-/.test(dbPy) && /copy2?\(/.test(dbPy));
 
 const loginJs = read('frontend/js/login.js');
 
 /* 剥掉注释再看界面文案。
 
- 为什么不能直接对整份源码正则「不许出现微信 / 相机」：源码注释里出现这些词是
- **故意的**（那是写给维护者的演化说明与背景记录，比如"原为六个图标，需求
- 只剩浏览器"）。整份源码一起断言，会把注释里的正常说明也判成违规，逼着人把有用的
- 说明删掉 —— 那是测试在制造坏结果。这里只对**真正的界面字符串**负责。
+ 为什么不能直接对整份源码正则「不许出现微信 / 相机」：源码注释里会出现这些词
+ （解释「为什么只说浏览器」时要点名微信扫码打不开）。整份源码一起断言，
+ 会把注释里的正常说明也判成违规 —— 那是测试在制造坏结果。
+ 这里只对**真正的界面字符串**负责。
 
- 同理，断言也不能只挑「公网形态」—— build r 起本机 / 公网已经统一成
- 一套话术了，还按两套去断言，就会把正确的实现判成失败（本条守卫上一版正是如此）。
+ 同理，断言也不能只挑「公网形态」—— 本机与公网已经统一成一套话术，
+ 还按两套去断言，就会把正确的实现判成失败。
 */
 const loginJsUi = loginJs
   .replace(/\/\*[\s\S]*?\*\//g, '')    // 块注释
   .replace(/^[ \t]*\/\/.*$/gm, '');    // 行注释
 
-check('★ 扫码提示语统一为「请用手机浏览器扫码打开」（本机 / 公网同一套）',
+check('扫码提示语统一为「请用手机浏览器扫码打开」（本机 / 公网同一套）',
   /用手机浏览器扫码打开/.test(loginJsUi));
-check('★ 界面文案里不出现「微信 / 相机」（只说浏览器，不解释谁不行）',
+check('界面文案里不出现「微信 / 相机」（只说浏览器，不解释谁不行）',
   !/微信|相机/.test(loginJsUi));
-check('★ 底部扫码 App 只剩「浏览器」一个，且不再按部署形态分叉',
+check('底部扫码 App 只剩「浏览器」一个，且不再按部署形态分叉',
   !/SCAN_APPS_LOCAL|SCAN_APPS_PUBLIC/.test(loginJs) &&
   /const SCAN_APPS = \[\s*\{\s*name:\s*"浏览器"/.test(loginJs));
 
 const loginHtml = read('frontend/login.html');
-check('★ 登录页 HTML 里也不出现「微信 / 相机」（静态兜底文案同样要干净）',
+check('登录页 HTML 里也不出现「微信 / 相机」（静态兜底文案同样要干净）',
   !/微信|相机/.test(loginHtml));
 
 /* ============================================================
@@ -143,7 +143,7 @@ if (!alive) {
   /* 本文件的核心断言：精确复现 token 过期后前端死循环的场景 ——
 */
   const d = await me({ 'X-Campus-Token': token, Authorization: 'Bearer GATEWAY-INJECTED-GARBAGE' });
-  check('★ 坏 Authorization + 好 X-Campus-Token 仍然认证通过（线上死循环的复现与防线）',
+  check('坏 Authorization + 好 X-Campus-Token 仍然认证通过（线上死循环的复现与防线）',
     d.status === 200 && d.username === uname, `HTTP ${d.status} ${d.detail}`);
 
   const e = await me({ Authorization: 'Bearer GATEWAY-INJECTED-GARBAGE' });

@@ -105,6 +105,7 @@ def _out(t: Todo, cmap: dict[int, Course], slots: dict[int, str] | None = None) 
         "title": t.title,
         "note": t.note or "",
         "due_date": t.due_date or "",
+        "tag": t.tag or "",
         "done": bool(t.done),
         "done_at": _iso_z(t.done_at),
         "source": t.source or "user",
@@ -165,7 +166,7 @@ def create_todo(payload: TodoIn, user: User = Depends(get_current_user),
     """新建待办。source 一律记 "user"（谁建的必须是真的）。"""
     t = Todo(user_id=user.id, title=payload.title.strip(),
              note=(payload.note or "").strip(), due_date=payload.due_date or "",
-             source="user")
+             tag=payload.tag or "", source="user")
     db.add(t)
     db.commit()
     db.refresh(t)
@@ -187,6 +188,8 @@ def patch_todo(todo_id: int, payload: TodoPatchIn,
         t.note = payload.note.strip()
     if payload.due_date is not None:
         t.due_date = payload.due_date
+    if payload.tag is not None:
+        t.tag = payload.tag
     if payload.done is not None:
         t.done = bool(payload.done)
         t.done_at = datetime.utcnow() if payload.done else None
@@ -319,7 +322,7 @@ def place_todo(todo_id: int, payload: TodoPlaceIn,
 
 
 # ===========================================================================
-#  建议时段（别人家的待办做不到的那一下）
+#  建议时段（其他待办工具没有的能力）
 # ===========================================================================
 
 def _minutes(hhmm: str) -> int:

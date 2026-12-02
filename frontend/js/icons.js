@@ -228,8 +228,8 @@ function logoMark(size = 28) {
         <stop offset="1" stop-color="#4f46e5"/>
       </linearGradient>
       <!-- 顶部高光：必须淡出。
-           原先是一条 0~20 的半透明白色方块，放大到应用图标尺寸时
-           会在方块下沿留下一条硬边，看着像两层拼错了。 -->
+           0~20 的半透明白色方块在应用图标尺寸下会在下沿留下一条硬边，
+           看着像两层拼错了。 -->
       <linearGradient id="${hid}" x1="0" y1="0" x2="0" y2="26"
         gradientUnits="userSpaceOnUse">
         <stop offset="0" stop-color="#fff" stop-opacity=".16"/>

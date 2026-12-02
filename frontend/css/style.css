@@ -18,34 +18,20 @@
      课表页的表头 `sticky top` 也用它 —— 顶栏自己也是 `sticky top: 0`，
      表头必须落在它**下沿**，否则会被顶栏盖住（看着像"完全没固定"）。
 
-     这个值**不是常数**，必须跟着顶栏的真实高度走。
-     写死 64px 只对**不换行**的宽屏成立
-     （实测 1440×900 和 820×900 的顶栏都是 63.09px，四舍五入 64，正好）。
-     但窄屏顶栏会 `flex-wrap: wrap` 换行（见下方 `@media (max-width: 640px)`），
-     换行之后高度就**翻倍甚至三倍**了。验证值：
-         视口 1440 / 820 -> 63.09px 1 行 （logo + 导航同排）
-         视口 431~640 -> 89.44px 2 行 （logo 一行，导航整体折到下一行）
-         视口 <=430 -> 126.88px 3 行 （导航自己又折了一行）
-     于是手机端表头 `sticky top: 64px` 就顶到顶栏**内部**去了，
-     正好压住「周一 9/21」那行 —— 用户看到的就是"被导航栏挡住"。
+     这个值**不是常数**：宽屏顶栏一行约 63px，431~640px 折成两行（约 89px），
+     430px 以下三行（约 127px）。表头若一律写 64px，手机上是顶到顶栏
+     内部、正好压住「周一 9/21」那行，看上去就是被导航栏挡住。
 
-     修法：下面按断点覆盖它，三个值都是**验证出来的**，不是拍的：
-        >=641px -> 68px （1 行，验证 63.09，取 68 给 5px 余量）
-        431~640 -> 92px （2 行，验证 89.44，取 92 给 2.5px 余量）
-        <=430 -> 130px （3 行，验证 126.88，取 130 给 3px 余量）
-     这里刻意**留余量而不是正好贴着**：万一以后某台机器字体渲染略高、
-        或者顶栏多了一个字，多出来的几 px 也不至于让表头又钻到顶栏底下。
-        留白也不会难看 —— 顶栏本身是半透明白底，表头就在它下沿一点。
-     改动顶栏的内边距 / 字号 / 导航项数量之后，**这三个数要重新量**。
-        量法见 tools/test_timetable_freeze.mjs（它会把验证值和这个变量对账
-        对不上就报失败，防止以后无声跑偏）。
+     所以按断点覆盖，三个值都留了余量（68 / 92 / 130），
+     免得某台机器字体渲染略高、或顶栏多一个字就让表头又钻下去。
+     改顶栏的内边距 / 字号 / 导航项数量之后，这三个数要重新量；
+     tools/test_timetable_freeze.mjs 会把实测值与这里对账。
 */
   --topbar-h: 68px;
 
   /* 主色 */
   --brand: #0891b2;
   --brand-2: #2563eb;
-  --brand-3: #8fd6ea;
   --brand-soft: #ecfbfe;
   /* 实心填充（按钮 / 胶囊 / 进度条 / 自己的聊天气泡）用这一组，不是 --brand。
      --brand 还要当描边与图标色用，黑夜下不能压暗；而一铺满按钮，
@@ -1005,13 +991,11 @@ p.acc-row-label { margin: 0; }
   .dlg-input { font-size: 16px; }
 }
 
-/* ---------- 心情日历（情绪档案页，改版） ----------
-   一格一天 = 一张油画棒表情球（img/mood/*.webp，12 种，同一批出图）。
+/* ---------- 心情日历（情绪档案页） ----------
+   一格一天 = 一张油画棒表情球（img/mood/ 下 12 种 webp，同一批出图）。
    *没记录的日子不涂色**：涂灰会被看成「这天心情一般」，实际是「这天没记」。
    表情图统一裁成同一直径（gtest/build_mood_icons.py），所以这里只给宽高，不用再调。
-   这一节 被「我的」页改版误删过一次（改版脚本按"账号设置页→主页"
-      整段替换，把夹在中间的它一起带走了）。它和账号页没有任何关系，
-      下次再动那一段，不再用"到主页为止"的区间。
+   这一段与账号页无关，改动账号页时不要用「到主页为止」的区间去整段替换。
 */
 .mcal-card { margin-bottom: 20px; }
 /* 日历卡比普通卡再松一点：月份标题上面只有一行空白，
@@ -1136,7 +1120,8 @@ p.acc-row-label { margin: 0; }
 .mood-opt:focus-visible { outline: none; box-shadow: var(--ring); }
 .mood-sheet-err { min-height: 17px; margin: 8px 0 0; font-size: 12.5px; color: var(--danger-text); }
 .mood-sheet-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-body.sheet-open { overflow: hidden; }
+/* 锁滚动不在这里做：`overflow: hidden` 会让滚动条消失、内容横向跳 15px。
+   打开弹窗时由 common.js 的 `lockPageScroll()` 统一处理（补 padding-right）。 */
 
 /* ============================================================
    小窗（dialog）—— 改昵称 / 改密码 / 选说话方式 / 注销确认
@@ -1720,12 +1705,11 @@ html.img-ready .hero-slide--library {
 
 @media (min-width: 900px) {
   /* 卡片宽度决定「控件有多长」：表单里的输入框和按钮都是 width:100%，
-     所以右栏有多宽，控件就有多长。原 860 → 右栏 490 → 输入框 456
-     一格里只写「用户名」，横向拉成一根长条（验证 456×48，9.5:1）
-     比常见登录表单（320~360）长出一大截。现在整卡收到 720：
-     720 − 68（卡片内边距）− 264（二维码栏）− 28（栏间距）= 360。
-     不再靠给 input 单独设 max-width 来收 —— 那样右边会空出一条
-       和「右栏不要空」的排版矛盾（页签居中就是为了填这块）。
+     所以右栏有多宽，控件就有多长。整卡收在 720：
+     720 − 68（卡片内边距）− 264（二维码栏）− 28（栏间距）= 360，
+     落在常见登录表单（320~360）的区间里。
+     不给 input 单独设 max-width：那样右边会空出一条，
+     与「右栏不要空」的排版目标矛盾（页签居中就是为了填这块）。
 */
   .auth-wrap { max-width: 720px; }
   .auth-card { padding: 30px 34px 22px; }
@@ -1763,7 +1747,7 @@ html.img-ready .hero-slide--library {
 .auth-footer { text-align: center; margin: 20px 0 0; font-size: 13px; color: var(--ink-soft); }
 .auth-footer a { color: var(--ink-soft); font-size: 13px; transition: color .18s var(--ease); }
 .auth-footer a:hover { color: var(--brand-text); }
-/* 构建标识：方便确认"我跑的到底是哪一版"，排查"改了没生效"这类问题。
+/* 构建标识：用于确认当前运行的是哪一版，排查"改了没生效"这类问题。
    页脚只有它一行。
      不做成紫色药丸 —— 单独一颗药丸看着像按钮。用一行淡字。
 */
@@ -1781,7 +1765,7 @@ html.img-ready .hero-slide--library {
   text-align: center; margin: 6px 0 0;
   font-size: 11.5px; color: var(--ink-soft); letter-spacing: .01em;
 }
-/* 后端版本过旧：用暖色明确提示，意味着需要换新包 */
+/* 后端版本落后：用暖色提示需要更新并重启后端 */
 .backend-build.is-old {
   display: inline-block; width: 100%;
   color: var(--warn-ink); font-weight: 600;
@@ -2023,7 +2007,7 @@ html.img-ready .hero-slide--library {
   height: 64px; width: auto;               /* 列宽由 colgroup 决定 */
   overflow: hidden;
 }
-/* 节次列要放下「南/北」两套时间，比之前宽一些；7 个星期列仍等宽平分 */
+/* 节次列要放下「南/北」两套时间；7 个星期列仍等宽平分 */
 .timetable col.col-slot { width: 116px; }
 .timetable col.col-day { width: auto; }
 .timetable th {
@@ -2350,7 +2334,7 @@ html.img-ready .hero-slide--library {
 
 /* 节次列：同时显示南区 / 北区时间，当前生效的一套**放大**加粗。
    整列内容（节次名 + 南/北时间）统一水平居中、垂直居中于单元格。
-   注意：这里不再用 !important —— 单元格的 padding 由 .timetable th,td 统一给，
+   这里不用 !important：单元格的 padding 由 .timetable th,td 统一给，
    移动端覆盖放在文件末尾的媒体查询里，靠「后来者优先」生效即可。
    （带 !important 会把末尾媒体查询的覆盖反杀，见文件末尾那段说明。
 */
@@ -2438,11 +2422,6 @@ html.img-ready .hero-slide--library {
   .detail-actions .btn-detail-nav { flex: 1 1 100%; }
 }
 
-/* 详情列表 */
-.kv { display: grid; grid-template-columns: 76px 1fr; gap: 10px 14px; font-size: 14px; }
-.kv .k { color: var(--ink-soft); }
-.kv .v { font-weight: 500; }
-
 /* ============================================================
    计划 / 对话
    ============================================================ */
@@ -2502,6 +2481,18 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 /* 测评引导收成一行小字之后的位置：页签行下面留 12，卡片前面留 16 */
 .chat-quiz-hint { margin: -8px 0 16px; font-size: 12.5px; line-height: 1.6; }
 .chat-quiz-hint a { color: var(--brand-text); font-weight: 600; text-decoration: underline; }
+
+/* ---- 情绪 × 待办的提示 ----
+   它不是警告，别用琥珀/红：底色用品牌最浅的一档，读起来像页面的一句旁白。 */
+.mood-nudge {
+  margin: 0 0 14px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--brand-soft);
+}
+.mood-nudge[hidden] { display: none; }
+.mn-title { margin: 0 0 6px; font-size: 14.5px; font-weight: 700; color: var(--ink); }
+.mn-text { margin: 0; font-size: 13px; line-height: 1.7; color: var(--ink-soft); }
+.mn-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 /* ---- 对话定位盒 + 「回到最新」 ----
    用户往上翻旧消息时，新回复到了屏幕上不会有任何动静。这个按钮是唯一提示：
@@ -2792,6 +2783,15 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 }
 .plan-rest { color: var(--ink-faint); padding: 2px 0 2px 94px; }
 .plan-note { color: var(--ink-soft); padding: 2px 0; }
+/* 阶段抬头：只标节奏（哪几天铺垫、哪几天收），不改任务。
+   比日期标题弱一档 —— 它是分隔，不是内容，抢了日期标题的字重会看着像又多了一天。 */
+.plan-phase {
+  margin: 12px 0 8px; padding: 4px 0 4px 10px;
+  border-left: 3px solid var(--brand);
+  font-size: 13px; font-weight: 600; color: var(--ink-soft);
+  letter-spacing: .2px;
+}
+.plan-phase:first-child { margin-top: 0; }
 @media (max-width: 520px) {
   /* 手机上一行放不下「14:00-16:00 + 任务」时，让任务自己换行，
      而不是把时间列挤到只剩几个像素（那时数字会竖着排）。 */
@@ -2821,10 +2821,9 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 .msg.ai .bubble { background: var(--bubble-ai); color: var(--ink); border-bottom-left-radius: 5px; }
 
 /* ---- 快捷提问胶囊（学业规划页，输入框上方一排）----
-   需求：「显示一些快捷命令在输入框上」。
-   不是「生成设置」表单回来了：那版是四个参数控件 + 一个生成按钮，已按用户
-     要求删掉（见 plan.html 与 .plan-chat-box 的注释）。这里每个胶囊只是一句
-     *完整的话**，点一下等于自己打完再发出去，没有任何可填项。
+   快捷命令显示在输入框上方，不是「生成设置」表单：
+     这里每个胶囊只是一句**完整的话**，点一下等于自己打完再发出去，
+     没有任何可填项（见 plan.html 与 .plan-chat-box 的注释）。
    窄屏**横向滚动、不换行**（`white-space: nowrap` + `overflow-x: auto`）：
       允许换行的话，几个胶囊能折成三行，把输入框一直往下顶，一屏只剩胶囊。
       滚动条故意藏起来（移动端那根灰杠很难看）；拖拽、滚轮、键盘都能滚。
@@ -2905,7 +2904,7 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
 .chip-sm { padding: 4px 11px; font-size: 12.5px; }
 
 /* ---- 「正在写」等待气泡（情绪陪伴页）----
-   需求：等回复时**不要省略号**、要给出大概还要多久、措辞要有温度。
+   等回复时**不出现省略号**，给出大概还要多久，措辞要有温度。
    正文那句"人话"由 emotion-chat.js 随机挑，这里只负责观感：
    下面一行小字是还在缩短的秒数，用极轻的呼吸动画表示"它真的在写"，
    而不是一个静止的占位块。
@@ -3048,16 +3047,11 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
 
 /* 天气提示内的实况徽标 + 建议文字（nav.js loadWeather 动态填充）
    ------------------------------------------------------------------
-   改版说明（验证问题：「移动端城市和天气只有白色字体没这样的椭圆」）：
-   原徽标是个**渐变底 + 圆角 999px 的椭圆胶囊**（--wx 天气色），上面压白字。
-   问题：天气卡片本身就是浅蓝底（#e0f2fe→#ecfeff），椭圆一旦因为
-   天气色取不到 / color-mix() 不支持而退化成浅色，白字就糊在浅底上，
-   手机小屏上基本看不见。
-
-   现在的做法：**去掉椭圆底色**，只留一行加粗文字，
-   颜色跟天气走（-—wx，晴=暖橙 / 雨=蓝 / 雪=青 / 雷=紫），落在浅色卡片上
-   对比度足够，也不会再出现「白字看不见」。
-   万一 --wx 取不到（后端没配 Key），退回一条深色，保证始终可读。
+   徽标不垫椭圆底色，只留一行加粗文字。天气卡本身是浅蓝底
+   （#e0f2fe→#ecfeff），椭圆一旦因天气色取不到或 color-mix() 不支持
+   退化成浅色，压在它上面的白字就糊在浅底上，手机小屏基本看不见。
+   文字颜色跟天气走（--wx，晴=暖橙 / 雨=蓝 / 雪=青 / 雷=紫），
+   落在浅色卡片上对比度足够；--wx 取不到（后端没配 Key）时退回深色。
 */
 #weather-text { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .poi-list { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
@@ -3127,6 +3121,24 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
 }
 .route-head b { color: var(--brand-text); }
 .route-meta { margin-left: auto; font-size: 12.5px; color: var(--ink-soft); font-weight: 600; }
+/* 路线卡里那行天气：和「全程 … 米」同一块，但因为会影响要不要带伞，单独成行 */
+.route-wx {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 6px 0 0; font-size: 13px; color: var(--warn-ink, var(--ink-soft));
+}
+.route-wx svg { flex: none; }
+.route-wx-t { color: var(--ink-faint); font-size: 12px; }
+
+/* 路线卡里那行「起点不是脚下」（人在校外 / 起点是估的）。
+   单独占一行、用琥珀底色：它不是错误，但会改变「这几百米从哪儿量起」，
+   和天气行一样属于走路前必须看见的一句。 */
+.route-note {
+  margin: 8px 0 0; padding: 6px 10px;
+  font-size: 12.5px; line-height: 1.55;
+  color: var(--warn-ink); background: var(--warn-bg);
+  border: 1px solid var(--warn-line); border-radius: 8px;
+}
+
 .route-list { list-style: none; margin: 0; padding: 2px 0 0; }
 .route-list li {
   display: flex; gap: 10px; align-items: flex-start;
@@ -3215,7 +3227,7 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
 /* ============================================================
    测评问卷页
    ============================================================ */
-/* 注意：题干用的是 <label class="quiz-label">，会同时命中 .field label
+/* 题干用的是 <label class="quiz-label">，会同时命中 .field label
    （display:block / margin-bottom:7px）。这里用 .field .quiz-label 提高特异性，
    确保 flex 布局和间距真正生效，题号与文字之间才不会贴在一起。 */
 .field .quiz-label {
@@ -3671,7 +3683,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
      一眼就能看出「退出旁边那个就是账号设置」。
 
      顺序不能反：auto 必须加在**靠前**的那个元素（.user）上。
-     加在 #logout 上就是老写法，只会把退出一个人推走。
+     加在 #logout 上只会把退出一个人推走。
      未登录时没有 .user（显示的是「登录」链接），此时让「登录」靠右。
 */
   .topbar nav a.user,
@@ -3803,8 +3815,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   cursor: pointer;
   pointer-events: none;   /* ← 别挡住下面的标记 */
 }
-/* 但标签在悬停时鼠标要能变成手型？不需要 —— 悬停由标记自己处理，
-   标记本来就有 cursor:pointer。标签透明后手型照常出现。 */
+/* 标签不需要自己的手型光标：悬停由标记处理，标记本来就有
+   cursor:pointer；标签透明后手型照常出现。 */
 
 /* ------------------------------------------------------------------
    抹平高德标签容器自带的「白底 + 灰边」
@@ -4103,8 +4115,6 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 /* ============================================================
    移动端课表「瘦身」（**必须放在文件最后**）
    ============================================================
-   用户诉求：「移动端的课表显示小一点」。
-
    桌面端的 720px 最小宽度 + 64px 行高，在手机上一屏只能看到两三行，
    滚动成本很高。这里整体压一档：
      · 最小宽度 720 → 600，横向滚的幅度小了
@@ -4112,8 +4122,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
      · 节次列 116 → 62，把宝贵的横向空间让给 7 个星期列
      · 卡片、字号、间距同步收一档，避免「格子小了内容溢出来」
 
-   这段**不能**放在 .timetable / .slot-col 那堆基础规则的前面。
-   注意点：放到课表基础样式旁边（文件中部）会**一条都不生效** ——
+   这段**不能**放在 .timetable / .slot-col 那堆基础规则的前面：
    `.slot-col { padding: 6px 8px !important }` 这类基础规则写在它**后面**，
    选择器权重相同、又都带 !important，按「后来者优先」，
    基础规则会盖掉媒体查询里的覆盖。
@@ -4125,13 +4134,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
    ============================================================
 */
 @media (max-width: 640px) {
-  /* 最小宽度 720 → 700：缩得动，但别缩到「课名放不下」。
-     一开始想压到 600，验证反而更糟 —— 8 列总共就这点宽度
-     压太小之后每列只剩 ~68px，课名全被截断成省略号，反而更难用。
-     现在只微收 20px，真正的「显小」交给下面的行高和字号来做。
+  /* 最小宽度只从 720 收到 700：8 列总共就这点宽度，
+     压到 600 时每列只剩 ~68px，课名全被截断成省略号，比不缩更难用。
+     真正的「显小」交给下面的行高和字号来做。
 */
   .tt-wrap .timetable { min-width: 700px; }
-  /* 注意：.tt-wrap 的 overflow / max-height / 表头 top 不在这里给 ——
+  /* .tt-wrap 的 overflow / max-height / 表头 top 不在这里给 ——
      它们在文件中部 `@media (max-width: 799.98px)` 那段统一处理，
      因为「PC 用 clip、手机用 auto」是个成对的分支，分开写容易改坏一边。 */
 
@@ -4143,7 +4151,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 */
   .timetable col.col-slot { width: 78px; }
   /* 行高：单元格的 height 只是「最小高度」，内容更高时仍会撑开。
-     验证 46px 是「内容刚好放得下」的甜点值（压到 42 反而被内容撑到 53）。
+     46px 是「一行课名刚好放得下」的值；压到 42 会被内容撑回 53。
 */
   .timetable th, .timetable td { height: 46px; }
   .timetable th { height: 34px; font-size: 11.5px; line-height: 1.2; }
@@ -4164,7 +4172,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
   .slot-times span { gap: 2px; line-height: 1.15; }
   .slot-times .on { font-size: 10px; }
   .slot-times .muted { font-size: 8px; }
-  /* 整点行（06:00 / 12:00 这类）**绝不能换行** ——
+  /* 整点行（06:00 / 12:00 这类）**不换行** ——
      手机上一换行就变成「12:00 / 12:00- / 13:00」三行，格子立刻被撑高。
      这里锁 nowrap 并把字号缩到一行放得下。 */
   .slot-col .slot-time-plain { font-size: 9px; line-height: 1.15; white-space: nowrap; }
@@ -4206,7 +4214,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
         360 332 338.08 -6.08 3 行（本身就溢出）
         390 362 338.08 +23.92 2 行
 
-   **天真的做法会把 390px 撑成 3 行**：直接加「图标 + 我的」胶囊是 43px，
+   **直接加会把 390px 撑成 3 行**：「图标 + 我的」胶囊是 43px，
    需要 381.08 > 362，最主流的机型反而多出一行、`--topbar-h` 又得重算。
    所以必须同时回收宽度：
 
@@ -4222,8 +4230,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 
    **连带影响（必须一起改，漏了就出 bug）**：
    ① 360px 从 3 行变 2 行后，`@media (max-width: 361px)` 那条 `--topbar-h`
-      原本给 130px（为 3 行留的），必须下调到 2 行档，否则课表表头会被
-      推到下方一大段空白里 —— 上一轮出现过一模一样的问题。
+      必须是 2 行档；仍给 130px（3 行）会把课表表头推到下方一大段空白里。
    ② 加了「我的」胶囊后顶栏验证由 89.44 → **92.27px**
       `--topbar-h` 得给到 96（92 差 0.27px，测试会判失败、实际运行表头被切边）。
    tools/test_timetable_freeze.mjs 只断言 "变量 >= 实测高度"，
@@ -4248,30 +4255,14 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 
 /* 窄机（<= 381px）：只剩一个圆形首字母头像，30px；导航项同步缩一档
    ------------------------------------------------------------------
-   断点 380（不是 361）是**逐像素扫出来的**，别凭感觉改。
-   按"361px 以下才用头像"写时，362~381px 这一段
-   「我的」胶囊(65px) 需要 353.08px、而 nav 只有 334~353px，
-   *整整 20px 的宽度被漏掉了** —— 375px（iPhone SE / 8，很常见）
-   顶栏因此折成 3 行、从 92px 涨到 127.7px，课表表头又会被顶偏。
-   扫 320~700 的真实变化点：
-       320~346px 头像态 需 318.08 vs nav 292~318 ❌ 3 行（老问题）
-       347~361px 头像态 需 318.08 vs nav 319~333 ✅ 2 行
-       362~380px 「我的」需 353.08 vs nav 334~352 ❌ 3 行（新增入口带来的）
-       381px 「我的」需 353.08 vs nav 353 ❌ 差 0.08（刀刃上）
-       382~640px 「我的」需 353.08 vs nav 354~612 ✅ 2 行
-   把头像态的**上界提到 381** 一次覆盖两个坏段。
-   为什么是 381 而不是 380：380 那版验证 381px 仍差 0.08px 折成 3 行 ——
-   断点开闭区间和浏览器取整只差一个像素，卡在刀刃上。
-   取 381 把这一像素并进窄机档，382px 起才用「我的」。
+   断点取 381 是宽度算出来的：「我的」胶囊 65px 加五个导航项，
+   382px 起才排得进两行；361~381 这一段胶囊放不下，顶栏会折成三行
+   （92px 涨到 127.7px），课表表头跟着偏移。取 381（而不是 360）
+   是为了把 381px 那一个像素也并进窄机档 —— 该处仅差 0.08px。
 
-   光切头像还不够：320px 时头像态仍需 318.08，而 nav 只有 292
-   （差 26.08px）。导航项数和 gap 都已到底，只能动**字号**。
-   验证（320px）：
-       13px / pad 7 需 318.08 ❌ 差 26
-       12.5px / 6 需 300.08 ❌ 差 8
-       12px / 5 需 282.08 ✅ 余 9.92 <- 选它，字号仍可读
-       11.5px / 4 需 264 ✅ 余 28
-   12px 是"放得下 + 还能看清"的平衡点，再小就不礼貌了。
+   只切头像还不够：320px 时头像态仍需 318.08px，nav 只有 292。
+   导航项数和 gap 都已到底，只能动字号：12px / gap 5 需要 282.08
+   （余 9.92），这是「放得下 + 还能看清」的平衡点。
    ------------------------------------------------------------------
 */
 @media (max-width: 381px) {
@@ -4373,6 +4364,16 @@ hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
 }
 .vs-btn:hover { color: var(--ink); }
 .vs-btn.is-on { background: var(--card); color: var(--brand-text); }
+/* 「我的」里的那一组：控件落在卡片内，槽色和卡片太接近就看不出是分段控件，
+   所以换成更深的槽 + 有描边的白块。窄屏只收内边距，别把「卡片」挤出卡片外。 */
+.acc-row .view-switch { flex: 0 0 auto; background: var(--card-3); }
+.acc-row .vs-btn.is-on {
+  background: var(--card); color: var(--brand-text);
+  box-shadow: 0 1px 2px rgb(15 23 42 / .14), inset 0 0 0 1px var(--line);
+}
+@media (max-width: 420px) {
+  .acc-row .vs-btn { padding: 5px 11px; }
+}
 
 /* ---- 版式 B：大卡 + 卡片墙 ---- */
 .canteen-wall { display: grid; gap: 12px; }
@@ -4568,7 +4569,7 @@ table.sr-only { left: -9999px; }
 */
 .deck { margin-bottom: 20px; border-top: 4px solid var(--planner); }
 /* 游客态由 index.html:showUser 设 hidden；.card 是 flex，必须显式关掉，
-   否则 [hidden] 会被 display:flex 盖过去（全站出现过一次同类问题）。
+   否则 [hidden] 会被 display:flex 盖过去。
 */
 .deck[hidden] { display: none; }
 .deck-head {
@@ -4595,6 +4596,40 @@ table.sr-only { left: -9999px; }
    统一到 168 —— 刚好放得下一句「一行半 + 作者 + 换一句」和两行空态说明。
 */
 .deck-pane { min-height: 132px; }
+
+/* ---- 长内容折叠（js/deck-fold.js） ----
+   「今天的安排」是最容易长的一块：今天八节课时整张卡能到 500px 以上，
+   把首屏的三张功能卡整个顶下去。这里照后台「最近慢请求」的做法收口：
+   露前三条 + 第四条只露一条缝并虚化，末尾压一层渐隐，下面给「显示完整 / 收起」。
+
+   为什么按**条数**而不是按高度收：课名和楼名长短不一，同一条在窄屏上还会折成两行，
+   同一屏上三条的高度能差一倍 —— 按高度会出现「三门课也被收起来」或者
+   「六门课还全露着」，同一个数在两种屏上不是一回事。
+   为什么不套内层滚动区：手机上内层滚动和外层页面滚动会抢手势，卡里滚半天页面不动。 */
+.fold-body { position: relative; }
+.fold-body.is-folded .today-item:nth-child(n + 5) { display: none; }
+/* 第四条只露一条缝：一眼看出「下面还有」，又不占掉一整行 */
+.fold-body.is-folded .today-item:nth-child(4) {
+  max-height: 19px; overflow: hidden;
+  opacity: .55; filter: blur(1.2px);
+  pointer-events: none;
+}
+.fold-body.is-folded::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 24px;
+  background: linear-gradient(to bottom, transparent, var(--card) 90%);
+  pointer-events: none;
+}
+.fold-more {
+  /* 竖排：文字在上、v 形箭头在下 */
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  margin: 6px auto 0; padding: 4px 12px;
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--brand-text); background: none; border: 0; cursor: pointer;
+}
+.fold-chev { transition: transform .25s var(--ease); }
+.fold-more[aria-expanded="true"] .fold-chev { transform: rotate(180deg); }
+.fold-more:hover { text-decoration: underline; }
+.fold-more:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
 
 /* 待办面 */
 .deck-todo-list { list-style: none; margin: 0; padding: 0; }
@@ -4696,6 +4731,14 @@ table.sr-only { left: -9999px; }
   background: var(--brand-chip-bg); color: var(--brand-chip-ink);
 }
 .tn-body { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+/* 窄屏上把「下一节」这个标签提到正文上方。
+   占左侧一列（标签 60px + 间距 14px）时，320 宽下正文只剩约 90px，
+   一句「点『带我去』，按实时定位算路线」被断成三行 —— 手机上看这张卡
+   第一眼全是折行。 */
+@media (max-width: 560px) {
+  .today-next { display: block; }
+  .tn-tag { display: inline-flex; margin-bottom: 8px; }
+}
 .tn-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .tn-title b { font-size: 16px; }
 .tn-time { font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
@@ -4703,28 +4746,113 @@ table.sr-only { left: -9999px; }
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--ink-soft);
 }
+/* 出门建议：和饭点那行同一套排法 —— 整句折行，图标内联。
+   拆成 flex 项时，加粗的「建议 18:51 前出门」会独占一行、从左边顶格开始。 */
 .tn-leave {
-  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
-  margin: 0; font-size: 13.5px; color: var(--ink-soft);
+  margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft);
 }
+/* 带图标的出门建议（「从图书馆走 4 分钟…」）同样悬挂：第二行对齐到文字起点 */
+.tn-leave.has-ico { padding-left: 21px; text-indent: -21px; }
+.tn-leave svg { vertical-align: -3px; margin-right: 5px; }
 .tn-leave b { color: var(--ink); }
 .tn-leave.is-urgent { color: var(--warn-ink); }
 .tn-leave.is-urgent b { color: var(--warn-ink); }
 .tn-leave.is-muted { font-size: 12.5px; color: var(--ink-faint); }
 .tn-go {
-  align-self: flex-start; font-size: 13.5px; font-weight: 600;
+  align-self: flex-start; font-size: 13.5px; font-weight: 500;
   /* 小字用 --brand-text 不用 --brand：--brand 是 #0891b2，白底只有 3.68:1，
      13px 正文不达标（axe 会直接报）。
 */
   color: var(--brand-text); text-decoration: none;
 }
 .tn-go:hover { text-decoration: underline; }
+/* 这张卡只有一个主操作：实心按钮，文字里带**目的地**。
+   实心是为了和卡里其它文字链接拉开层次 —— 描边胶囊与上方「下一节」标签
+   样式接近，看不出是按钮；只写「带我去」又分不清去教室还是去食堂。
+   底色用 --brand-fill-deep（#0e7490，白字 5.2:1）而不是 --brand：
+   13.5px 的字在 #0891b2 上只有 3.68:1，不到 AA。 */
+.tn-go-primary {
+  display: inline-flex; align-items: center; gap: 6px;
+  align-self: flex-start; max-width: 100%;
+  padding: 9px 16px; border-radius: 999px;
+  background: var(--brand-fill-deep); color: #fff;
+  text-decoration: none; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgba(14, 116, 144, .26);
+}
+.tn-go-primary:hover { text-decoration: none; filter: brightness(1.06); }
+/* 饭点那行：和出门建议同一层级，不抢「带我去」的视线。
+   排成一整句，不用 flex 拆项：拆成弹性项后只会在项边界断行，
+   窄屏上「上课前去 创四小镇 / 最近，走 2 分钟 / 去食堂 →」会碎成三行。 */
+.tn-meal {
+  margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft);
+  /* 悬挂缩进：折到第二行时和「图标右边那个字」对齐，不会退回最左边 */
+  padding-left: 21px; text-indent: -21px;
+}
+.tn-meal svg { vertical-align: -3px; margin-right: 5px; }
+.tn-meal b { color: var(--ink); }
+.tn-meal .tn-go { margin-left: 10px; white-space: nowrap; }
+
+/* 课表底部：说明在左，清空按钮在右（手机上换行到下面，不挤压正文） */
+.tt-foot {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 14px; flex-wrap: wrap; margin-top: 10px;
+}
+.tt-foot p { margin: 0; max-width: 68ch; }
+.tt-foot-actions { flex: none; gap: 8px; }
+.tt-danger { color: var(--danger-text); }
+.tt-danger:hover { border-color: var(--danger); background: var(--danger-bg); }
+.tt-undo {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 10px 0 0; font-size: 13px; color: var(--ink-soft);
+}
+.tt-undo[hidden] { display: none; }
+
+/* ---- 待办的类型标签 ----
+   选中用主色浅底 + 深字（不是实心填充：一屏五个实心块会抢标题的视线）。
+   徽章只在标过类型时出现，没标就不占位置。 */
+.todo-tag-row {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 10px;
+}
+.todo-tag-label { font-size: 12.5px; color: var(--ink-soft); margin-right: 2px; }
+.tag-chip, .filter-chip {
+  font: inherit; font-size: 12.5px; line-height: 1;
+  padding: 6px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-2); background: var(--card);
+  color: var(--ink-soft); transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+.tag-chip:hover, .filter-chip:hover { border-color: var(--brand-line-3); color: var(--ink); }
+.tag-chip.is-on, .filter-chip.is-on {
+  background: var(--brand-chip-bg); border-color: var(--brand-line-2); color: var(--brand-text);
+  font-weight: 600;
+}
+.todo-filter {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+.todo-filter[hidden] { display: none; }
+.todo-tag {
+  display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 600; vertical-align: 2px;
+  background: var(--brand-chip-bg); color: var(--brand-text);
+}
+.todo-item.is-done .todo-tag { opacity: .6; }
+
+/* 空时间表的引导卡：和下面的表格拉开一档，否则两块白卡贴着像同一张 */
+.tt-empty { margin: 0 0 18px; }
+.tt-empty-title { margin: 0 0 6px; font-size: 16px; }
+.tt-empty-lead { margin: 0 0 14px; max-width: 62ch; }
+.tt-empty-actions { gap: 10px; }
+.tt-empty-note { margin: 12px 0 0; font-size: 12.5px; }
 
 /* 今天的安排 */
 .today-rest { margin-top: 14px; }
-.today-rest summary {
-  cursor: pointer; font-size: 13.5px; font-weight: 600;
-  color: var(--ink-soft); padding: 4px 0;
+/* 列表照常铺开，太长由 deck-fold.js 收口，所以这行只是一句小标题，
+   不做成可点的。 */
+.today-rest-h {
+  margin: 0; padding: 4px 0;
+  font-size: 13.5px; font-weight: 600; color: var(--ink-soft);
 }
 .today-rest ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .today-item {
@@ -4799,6 +4927,34 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
   opacity: .8;
 }
 .todo-hint { font-size: 12.5px; margin: 0 0 14px; }
+
+/* ---- 本周回顾 ------------------------------------------------------------
+   一周一次的「这周做了什么」，不是每天的压力条：
+   没有红字、没有倒计时，主色只用在今天那根柱子上。 */
+.todo-recap { margin: 0 0 14px; }
+.recap-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.recap-head h2 { margin: 0; font-size: 16px; }
+.recap-line { margin: 8px 0 12px; font-size: 14px; }
+.recap-stats { display: flex; gap: 22px; margin: 0 0 14px; padding: 0; list-style: none; flex-wrap: wrap; }
+.recap-stats li { display: flex; flex-direction: column; gap: 2px; }
+.rc-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--brand-text); }
+.rc-key { font-size: 12px; color: var(--ink-faint); }
+/* 七根柱子：只在有课的那几天有高度，周内空缺如实显示 —— 不补齐、不平均。
+   柱子在一条基线上（`.rc-track` 的下边框），星期几排在基线下面：
+   之前把星期标签放在同一个 flex 列里，柱子的 100% 连标签高度一起算，
+   没课的那天也会画出一整块浅色方块。 */
+.recap-bars { display: flex; align-items: flex-end; gap: 10px; height: 96px; margin: 0 0 10px; }
+.rc-bar { flex: 1 1 0; display: flex; flex-direction: column; justify-content: flex-end;
+  height: 100%; gap: 6px; }
+.rc-track { flex: 1 1 auto; display: flex; align-items: flex-end;
+  border-bottom: 1px solid var(--line); }
+/* 柱子限宽：卡片宽、只有七根柱时，铺满会变成七条色带，看不出是一周的量 */
+.rc-bar .rc-fill { width: min(100%, 44px); min-height: 2px; border-radius: 3px 3px 0 0;
+  background: var(--brand-soft); }
+.rc-bar.is-today .rc-fill { background: var(--brand-fill); }
+.rc-day { font-size: 11.5px; color: var(--ink-faint); text-align: center; }
+.rc-bar.is-today .rc-day { color: var(--brand-text); font-weight: 600; }
+.recap-foot { font-size: 12.5px; margin: 0; }
 
 /* 新建表单的第二行：说明是可选的，所以比第一行矮一档，也不抢「添加」的视线 */
 .todo-add .todo-note-in { flex: 1 1 100%; height: 40px; font-size: 13.5px; }
@@ -4949,7 +5105,7 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
   display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 4px 0 0;
 }
 
-/* 手机上：三颗行内按钮并排会把标题挤成两三个字一行（用户报过）。
+/* 手机上：三颗行内按钮并排会把标题挤成两三个字一行。
    把操作挪到下一行、与正文左对齐，标题就占满整行 —— 只是换行，不删功能。 */
 @media (max-width: 640px) {
   .todo-item { flex-wrap: wrap; }
@@ -4959,12 +5115,15 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 }
 
 /* 今日卡片里的待办那一行（有未完成待办时才出现） */
+/* 待办那一行也排成整句：拆成 flex 项时，窄屏上「去安排 →」会单独掉到下一行、
+   还从最左边顶格开始，看着像另一段。 */
 .today-todo {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  margin: 14px 0 0; font-size: 13.5px; color: var(--ink-soft);
+  margin: 14px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft);
+  padding-left: 21px; text-indent: -21px;
 }
-.today-todo svg { flex: none; }
+.today-todo svg { vertical-align: -3px; margin-right: 6px; }
 .today-todo b { color: var(--ink); font-size: 15px; }
+.today-todo .tn-go { margin-left: 6px; white-space: nowrap; }
 
 /* ---------- 意见反馈 / 管理后台----------
    颜色一律走令牌：三套主题靠「令牌覆盖」生效，这里写死任何一个色值，
@@ -5036,6 +5195,10 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
    收一点左右内边距，不要让最后一个单独换行
 */
 .tr-filters .btn.sm { padding-left: 10px; padding-right: 10px; }
+/* 「测评明细」是紧跟在「我的测评记录」下面的第二张卡。.card 自己不带外边距，
+   相邻两张会贴到只剩两条 1px 边框，看着像一张卡被拦腰划了一道；这里补上和
+   「记录」上方一致的 24，一眼能看出是两件事：上面看趋势，下面看每次的分数。 */
+#tr-list-card { margin-top: 24px; }
 .ad-reply-box { margin-top: 10px; }
 .ad-reply-box textarea {
   width: 100%; box-sizing: border-box; resize: vertical;
@@ -5281,12 +5444,6 @@ body.walk-picking #map { cursor: crosshair; }
               border-color .15s var(--ease);
 }
 .where-chip:hover { border-color: var(--brand); color: var(--brand-text); }
-/* 宿舍排最前也最显眼：学生天天从宿舍出发，命中率最高 */
-.where-chip.is-dorm {
-  border-color: var(--brand); color: var(--brand-text);
-  background: var(--card); font-weight: 600;
-}
-
 /* ===========================================================================
    导航页手机版
    ===========================================================================
@@ -5310,7 +5467,7 @@ body.walk-picking #map { cursor: crosshair; }
     padding: 7px 11px; font-size: 12.5px; border-radius: 9px;
   }
   .map-actions .auto-locate { font-size: 12px; gap: 4px; }
-  /* 只缩原生勾（这里的两个都已经换成 .y-switch，规则留着给以后可能的原生勾） */
+  /* 原生勾的尺寸（页面上目前用 .y-switch，规则保留以兼容原生勾） */
   .map-actions .auto-locate:not(.y-switch) input { width: 13px; height: 13px; }
 
   /* ③ 类型筛选：不换行（换行会堆成一长块），改成横滑 */
@@ -5331,7 +5488,7 @@ body.walk-picking #map { cursor: crosshair; }
 /* ===========================================================================
    管理员「数据大屏」
    ---------------------------------------------------------------------------
-   需求：管理页只放「数据」和「反馈」，数据做成 ECharts 大屏。
+   管理页只放「数据」和「反馈」，数据做成 ECharts 大屏。
 
    写样式时守两条既有规矩：
      · **只用令牌**，不写死颜色 —— 三套主题靠令牌覆盖，写死的颜色在黑夜/护眼
@@ -5418,9 +5575,8 @@ body.walk-picking #map { cursor: crosshair; }
 }
 @media (max-width: 900px) { .adm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* 单列必须写 minmax(0, 1fr)：裸 1fr 的最小宽是 min-content，
-   而卡片里是 ECharts canvas —— 从桌面缩小窗口时它保留上一档的像素宽
-   （验证 700→560 时画布仍是 642px），单列就被顶成 668px、整页横向滚。
-   直接在小屏打开反而看不出这个问题，只有缩窗口才复现。
+   而卡片里是 ECharts canvas —— 从桌面缩小窗口时它保留上一档的像素宽，
+   单列会被顶宽、整页横向滚。直接在小屏打开看不出，只有缩窗口才复现。
 */
 @media (max-width: 620px) { .adm-grid { grid-template-columns: minmax(0, 1fr); } }
 .adm-card {
@@ -5428,15 +5584,11 @@ body.walk-picking #map { cursor: crosshair; }
   border: 1px solid var(--line); border-radius: 14px; background: var(--card);
 }
 .adm-span2 { grid-column: span 2; }
-/* 整行用（当前没卡片用，留着给以后的长表格）：3 列全占 */
-.adm-span3 { grid-column: span 3; }
 @media (max-width: 900px) {
   .adm-span2 { grid-column: span 2; }   /* 2 列时正好整行 */
-  .adm-span3 { grid-column: span 2; }
 }
 @media (max-width: 620px) {
   .adm-span2 { grid-column: span 1; }
-  .adm-span3 { grid-column: span 1; }
 }
 .adm-cap { font-size: 12.5px; color: var(--ink-soft); margin-bottom: 2px; }
 .adm-chart { width: 100%; height: 214px; }
@@ -5724,11 +5876,10 @@ html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0e7490; }
 }
 /* ---------- ④ 功能卡：编号水印 ---------- */
 /* 编号水印用 **DOM 里的 .fnum**，不能用 :after：
-   `.feature:after` 早就被「悬停插画的白色渐变遮罩」占着了（见上面
-   「悬停渐变主题图」那一节，0 层遮罩 + 1 层内容）。系统一开始图省事
-   把编号写进 :after，结果把遮罩的 inset/background 一起覆盖掉，
-   编号还被遮罩的 opacity:0 压得一个数都看不见。
-   加一个空 span 最省事，也不影响卡片的语义和键盘操作。
+   `.feature:after` 已经被「悬停插画的白色渐变遮罩」占着（见上面
+   「悬停渐变主题图」那一节，0 层遮罩 + 1 层内容）。写进 :after 会把
+   遮罩的 inset/background 一起覆盖掉，编号还会被遮罩的 opacity:0 压没。
+   空 span 不影响卡片的语义和键盘操作。
 */
 .fnum {
   position: absolute; right: 12px; bottom: -6px; z-index: 2;
@@ -5784,9 +5935,8 @@ html[data-theme="eye"] .brand-y .y-stop3 { stop-color: #0e7490; }
 .deck-tab:active { transform: scale(.96); }
 
 /* ---------- ⑧ 顶栏滚动浮起 ---------- */
-/* 只改 box-shadow，**绝不改 padding / border / 字号**：
-   --topbar-h 是按实际高度验证的，动一点课表表头就会钻到顶栏底下
-   （tools/test_timetable_freeze.mjs 会直接报错）。
+/* 只改 box-shadow：动 padding / border / 字号 会让课表表头钻到顶栏底下
+   （--topbar-h 是按实际高度验证的，tools/test_timetable_freeze.mjs 会直接报错）。
 */
 .topbar {
   transition: box-shadow .3s var(--ease-out), background .3s var(--ease-out);
@@ -5827,7 +5977,7 @@ html[data-theme="eye"] .hero::before {
 }
 
 /* ---------- ⑪ 手机端：装饰让位给内容 ---------- */
-/* 手机首屏是一张 300px 的卡片，文字块原本压到 ~110px 就是为了不盖住
+/* 手机首屏是一张 300px 的卡片，文字块压到 ~110px 是为了不盖住
    校门石刻（从 45% 处开始）。再加一行英文刊头会正好压线，
    所以这一行**只在桌面出现**；圆点缩小一点，不要在角上抢戏。
 */
@@ -5840,11 +5990,10 @@ html[data-theme="eye"] .hero::before {
 }
 
 /* ============================================================
-   · 首次引导（guide）补课
+   · 首次引导（guide）
    ------------------------------------------------------------
-   引导本身是 做的，视觉上还停留在上一代：有描边、方角阴影、
-   按钮是旧的品牌渐变、没有任何入场动效。这一轮把它拉到和全站同一套语言，
-   并且修了两个真问题：
+   视觉与全站同一套语言：品牌渐变按钮、统一入场动效，
+   不用描边与方角阴影。其中两处几何需要特别处理：
 
      ① `.guide-count` 是 11.5px 小字，用 --brand 压在
         --brand-soft 上只有 3.99:1 —— 引导一弹出来就不达标。
@@ -5854,7 +6003,7 @@ html[data-theme="eye"] .hero::before {
    ============================================================
 */
 
-/* ---------- 气泡：去边框 + 三层柔影 + 弹入 ---------- */
+/* ---------- 气泡：无边框 + 三层柔影 + 弹入 ---------- */
 .guide-pop {
   border-color: transparent;
   border-radius: 22px;
@@ -5942,9 +6091,9 @@ html[data-theme="dark"] .guide-spot {
    `.fb-state` 的 --warn / --ok 更糟（黄字压浅黄底约 1.9:1、绿字压浅绿底约 2.2:1）。
    这几个都是 12px 小字，WCAG AA 要求 4.5:1，直接不达标。
 
-   为什么原没发现：`feedback.html` 的列表是**真实数据渲染的**
-      库里一条反馈都没有的时候，这些元素压根不存在，axe 扫过去是"干净"的。
-      库里有 8 条反馈时才第一次暴露 —— 所以这条规则是数据依赖的，别删。
+   这些元素只在**有反馈数据时**才渲染：库里一条反馈都没有的时候它们
+   压根不存在，axe 扫过去是"干净"的。所以不能因为「扫出来没问题」
+   就删掉下面这几条规则 —— 它们是数据依赖的。
    ============================================================
 */
 .fb-kind, .fb-reply-head { color: var(--brand-text); }
@@ -6090,11 +6239,9 @@ html[data-theme="dark"] .guide-spot {
 /* ============================================================
    · 心情日历「温馨」装饰
    ------------------------------------------------------------
-   试过三版，把出现过的两条错路记在这里，免得下次再来一遍：
-     · 给「记过的格子」垫米黄方块 → 整月变成一串不齐的色块，和格线打架；
-     · 给整卡铺淡粉渐变 / 给「今天」铺淡粉圆底 → 白卡像被染脏，空格子
-       驮着一块色，看着像「这儿少了一张脸」。
-   结论：**白卡就该是白的，温暖只加在小面积上**。
+   白卡保持白色，温暖只加在小面积上：给格子垫色块会让整月变成一串
+   不齐的色块、与格线打架；给整卡铺淡粉渐变则像白卡被染脏，
+   空格子驮着一块色，看着像「这儿少了一张脸」。
 
    当前实现只做四件小事：
      ① 日历放宽到 620、表情放大到 52（脸大 = 松软，这是最有效的一步）；
@@ -6141,12 +6288,10 @@ html[data-theme="dark"] .guide-spot {
   .mcal-cell img { width: 44px; height: 44px; }
 }
 
-/* 今天：淡粉底 + 品牌色日期，外面一圈柔光。不再用空心描边 ——
-   空格子加个空框，看起来像「还没填的输入框」，反而更冷。 */
 /* 今天：**只标数字，不给格子铺底**。
-   铺过淡粉方块、也试过淡粉圆底，两种都像一个贴歪的便签 ——
-   空格子本来就没有内容，给它一块色只会显得「这里少了一张脸」。
-   所以只在日期下面加一条 8px 的品牌色短横，像日历上用笔划过的一记。 */
+   空格子本来就没有内容，垫一块色只会显得「这里少了一张脸」；
+   加空框又像「还没填的输入框」。只在日期下面加一条 8px 的品牌色
+   短横，像日历上用笔划过的一记。 */
 .mcal-cell.is-today {
   border-color: transparent;
   background: transparent;
@@ -6385,18 +6530,15 @@ html.theme-vt::view-transition-new(root) {
 @keyframes theme-vt-in { from { opacity: 0; } }
 
 /* ============================================================
-   · 短页面不再出现「上下两种底色」的接缝
+   · 短页面不出现「上下两种底色」的接缝
    ------------------------------------------------------------
-   现象：管理端反馈页在 1080×540 的窗口里，内容区以下换成另一种颜色，
-   一条横线把页面劈成两半，像被分割开。
+   底色的分界来自 **body 没有撑满视口**：body 高度等于内容高度，
+   它的背景只铺到内容末尾，下面露出 html 的默认底色。
+   内容越少、窗口越高，接缝越明显。
 
-   原因不是某个卡片，是 **body 没有撑满视口**：body 高度 = 内容高度
-   （验证 461 < 540），它的背景只铺到 461，剩下 79px 露出 html 的默认
-   白底。内容越少、窗口越高，接缝越明显。
-
-   顺带修一个真 bug：深色 / 护眼主题用 `background:` 简写重写 body，
-   把浅色主题那句 `background-attachment: fixed` 一起重置成了 scroll
-   —— 这两个主题下背景光斑会跟着页面滚，和白天不一致。
+   深色 / 护眼主题若用 `background:` 简写重写 body，会把浅色主题那句
+   `background-attachment: fixed` 一并重置成 scroll，背景光斑就会
+   跟着页面滚 —— 简写之后各自补回 attachment。
 
    不要把 min-height 写成 height：长页面会被截成视口高，底部内容丢。
    ============================================================
@@ -6594,7 +6736,8 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 
 /* ---------- 注销结果页：逐条打勾 ----------
    每行 = 标记 + 名称 + 真实条数；服务端报告回来之前是「…」，回来后逐条变 ✓。
-   旧的 li:before 勾已经去掉（它会把每一行都先画上勾，等于在说假话）。 */
+   勾画在 .acc-done-mark 里，不用 li::before —— 后者会先给每行都画上勾，
+   报告还没回来就等于在说假话。 */
 .acc-done-list li { display: flex; align-items: baseline; gap: 8px; line-height: 1.85; }
 .acc-done-list li::before { content: none; }
 .acc-done-mark { flex: 0 0 14px; width: 14px; text-align: center; font-weight: 700; color: var(--ok-ink); }
@@ -6607,7 +6750,6 @@ html[data-theme="eye"] body { background-attachment: fixed; }
   animation: acc-spin .8s linear infinite;
 }
 .acc-done-list li.is-done .acc-done-num { color: var(--ink-soft); }
-@keyframes acc-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
 /* 清理中：图标换成转圈 */
 .acc-done.is-busy .acc-done-ico { background: var(--brand-soft); color: var(--brand-text); }
@@ -6641,13 +6783,6 @@ html[data-theme="eye"] body { background-attachment: fixed; }
 */
 html.no-today-deck #today-deck { display: none; }
 
-.switch-row {
-  display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 16px; margin-top: 6px;
-}
-.switch-copy { min-width: 0; }
-.switch-label { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--ink); }
-
 /* 滑动开关：轨道 + 圆点，原生 checkbox 透明铺在上面负责可点击与键盘操作。
    这样 :focus-visible / 空格键 / 读屏（role="switch"）都是浏览器自带的，不用自己补。 */
 .switch { position: relative; display: inline-flex; flex: 0 0 auto; cursor: pointer; }
@@ -6676,9 +6811,6 @@ html.no-today-deck #today-deck { display: none; }
 .switch input:focus-visible + .switch-track {
   outline: 2px solid var(--brand-text); outline-offset: 2px;
 }
-.switch-hint { margin: 10px 0 0; font-size: 13px; color: var(--ink-soft); }
-.switch-hint[hidden] { display: none; }
-
 @media (prefers-reduced-motion: reduce) {
   .switch-track, .switch-thumb { transition: none; }
 }
@@ -6705,8 +6837,8 @@ html.no-today-deck #today-deck { display: none; }
 .mnote-lead {
   margin: 6px 0 16px; font-size: 13px; line-height: 1.6; color: var(--ink-soft);
 }
-/* 日期只读：一行字，不是控件 —— 换日期只能点上面的日历。
-   （用户明确要求：日期不可选，直接读取日历当前选中的那天。） */
+/* 日期只读：一行字，不是控件 —— 换日期只能点上面的日历，
+   写的那天就是日历当前选中的那天。 */
 .mnote-form { display: block; }
 .mnote-daybar {
   display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
@@ -7037,6 +7169,19 @@ html[data-theme="eye"] {
 }
 .y-badge[hidden] { display: none; }
 
+/* 小窗里正在念的时候给一个「停」。
+   收起之后 .y-voice-tip 是 display:none（见下面那条），朗读却还在继续 ——
+   没有这个按钮，人只能先展开再点状态条，边走边听时腾不出这个手。
+   默认不占位：只有「小窗 + 正在说」两个条件同时成立才出现。 */
+.y-stop-speak {
+  display: none; width: 30px; height: 30px; flex: 0 0 30px; padding: 0;
+  border: 0; border-radius: 9px; background: var(--brand-soft);
+  color: var(--brand-text); place-items: center; cursor: pointer;
+}
+.y-panel.is-min.is-speaking .y-stop-speak { display: grid; }
+.y-stop-speak:hover { background: var(--brand-chip-bg); }
+.y-stop-speak:focus-visible { outline: none; box-shadow: var(--ring); }
+
 /* 收起态：只留标题栏。对话没被销毁 —— 展开还是刚才那几条 */
 .y-panel.is-min { max-height: none; }
 .y-panel.is-min .y-body,
@@ -7244,8 +7389,8 @@ a.y-q { display: inline-block; text-decoration: none; }
       换一句…），放大之后整站看起来"又长又胖"，抢内容的位置。
    只有两处是**不可见热区**，比视觉尺寸大：课表「＋」的透明方盒、轮播圆点的
       24×24 盒子 —— 看着和 ag 一样，可点区满足 WCAG 2.5.8 的 24px 下限。
-   以后嫌难点，先分清是"观感"需求还是"可点"需求：只是点不准就用透明热区解决，
-      不要动视觉尺寸。
+   嫌难点时先分清是"观感"问题还是"可点"问题：只是点不准就用透明热区解决，
+      不动视觉尺寸。
    ============================================================
 */
 .back-home {
@@ -7733,8 +7878,8 @@ a.y-q { display: inline-block; text-decoration: none; }
 }
 @media (min-width: 1440px) {
   .mcal-grid { --mcal-face: 56px; }
-  /* 56 的脸 + 日期 21 + 间距与内边距 6 约 86；给到 88 才有上下各 1~2px 的余量，
-     写 84 时脸是贴着格子下沿的（验证 779 / 780）。
+  /* 56 的脸 + 日期 21 + 间距与内边距 6 约 86；给到 88 才有上下各 1~2px
+     的余量。写 84 时脸会贴着格子下沿。
 */
   .mcal-cell { height: 88px; }
 }
@@ -7793,18 +7938,14 @@ a.y-q { display: inline-block; text-decoration: none; }
    （指标用公共 .stats，入口用 .features）；后台入口卡不放实景图。
    ============================================================
 */
-.stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.stats-4 + .features { margin-top: 24px; }
 .stats-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .stats-6 + .features { margin-top: 24px; }
 @media (max-width: 860px) {
-  .stats-4,
   .stats-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* 390 也走两列：指标卡竖着排会把三张入口卡推到一屏之外。
    真正窄到 360 以下（老机型）才塌成一列。 */
 @media (max-width: 360px) {
-  .stats-4,
   .stats-6 { grid-template-columns: minmax(0, 1fr); }
 }
 /* 没有实景图就别留那层遮罩：hover 时一块白渐变浮上来，看着像没加载完 */
@@ -7852,7 +7993,7 @@ a.y-q { display: inline-block; text-decoration: none; }
 }
 .ah-badge[hidden] { display: none; }
 
-/* 入口卡从 div 换成 <a>：链接默认带下划线、颜色和行内盒，这里改回卡片样 */
+/* 入口卡是 <a>：链接默认带下划线、颜色和行内盒，这里还原成卡片样 */
 a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
 
 /* 三张入口卡**同一个色**：品牌靛蓝。
@@ -7863,22 +8004,6 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
    `border-top: 4px solid var(--brand)` 里的颜色盖掉 —— 只留 4px 透明条。
 */
 .feature.admin { border-top-color: var(--brand); }
-
-/* 数字卡下面那行小字：把「这个数是什么」写清楚（用户：「这是什么都没写清楚」） */
-.stats-4 .s-sub {
-  margin-top: 3px; font-size: 11.5px; line-height: 1.4;
-  color: var(--ink-faint);
-}
-/* 窄屏（两列时每张只剩 163px）用上图下字：横排时图标吃掉 56px，
-   「近 7 天新增用户 / 平均每天 9.7 人」都被挤成两行，四张卡高矮不一。 */
-@media (max-width: 420px) {
-  .stats-4 .stat { flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; }
-  .stats-4 .s-ico { width: 34px; height: 34px; border-radius: 10px; }
-  .stats-4 .s-num { font-size: 22px; }
-}
-
-/* ---------- ③ 数字：四张卡一行时数字才是主角 ---------- */
-.stats-4 .s-num { font-size: 26px; }
 
 /* ---------- ④ 近 7 天趋势 ---------- */
 .ah-trend { margin-top: 24px; padding: 20px 22px 16px; }
@@ -7920,17 +8045,9 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
   background: linear-gradient(to bottom, transparent, var(--card) 90%);
   pointer-events: none;
 }
-.ah-slow-more {
-  /* 竖排：文字在上、v 形箭头在下（用户 要的样式） */
-  display: flex; flex-direction: column; align-items: center; gap: 1px;
-  margin: 8px auto 0; padding: 4px 12px;
-  font: inherit; font-size: 12.5px; font-weight: 600;
-  color: var(--brand-text); background: none; border: 0; cursor: pointer;
-}
-.ah-slow-chev { transition: transform .25s var(--ease); }
-.ah-slow-more[aria-expanded="true"] .ah-slow-chev { transform: rotate(180deg); }
-.ah-slow-more:hover { text-decoration: underline; }
-.ah-slow-more:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
+/* 按钮本体和首页「今天」卡的折叠按钮是同一个控件（.fold-more，见「长内容折叠」），
+   这里只补它在这张卡里的上边距 —— 两处文案、箭头、hover 保持一致。 */
+.ah-slow-more { margin-top: 8px; }
 .ah-slow-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ah-slow-path b { margin-right: 6px; font-weight: 500; color: var(--ink-faint); }
 .ah-slow-ms { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
@@ -7998,11 +8115,10 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
 }
 
 /* ---------- 失物招领 · 交接提示 ----------
-   一开始写成琥珀色「防骗提示」，用户回了一句「这是大学不是社会」——
-     转账 / 验证码 / 付款码那套是社会上的防电诈话术，放在校园公告板上
-     既不像学生写的，也把同学关系说成了互相提防。
-   现在换成中性色（--card-2 底 + --line 线），语气是「顺手提一句」，
-   不是「当心被骗」。仍然不做可关掉的横幅。
+   中性色（--card-2 底 + --line 线），语气是「顺手提一句」。
+   转账 / 验证码 / 付款码那套防电诈话术放在校园公告板上既不像学生写的，
+   也把同学关系说成了互相提防，所以这里不使用琥珀色警报样式，
+   也不做成可关掉的横幅。
 */
 .lf-safety {
   display: flex; align-items: flex-start; gap: 9px;

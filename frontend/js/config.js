@@ -10,7 +10,7 @@
  *   这样手机访问时不会再去连 localhost（那是手机自己，必然失败）。
  *   若页面是以 file:// 直接双击打开的（没有 hostname），兜底 localhost:8000。
  *
- *   另有 window.__API_PORT__ 作为预留钩子（当前无人注入，详见 resolveApiBase）。
+ *   另有 window.__API_PORT__ 作为预留钩子（当前无人注入，详见 baseFromPage）。
  */
 
 /**
@@ -21,8 +21,15 @@
  * @property {string} CITY_ADCODE 学校所在城市 adcode（福州；高德天气用）
  */
 
-/** 推导后端地址：跟随当前访问的主机名，端口默认 8000。 */
-function resolveApiBase() {
+/** 推导后端地址：跟随当前访问的主机名，端口默认 8000。
+ *
+ *  名字**不能**叫 resolveApiBase()：common.js 里那个同名的 async 函数会
+ *  盖掉这个全局，两边行为还不一样（这个只读地址、那个要探测端口）。
+ *  同名时改错文件不会有任何报错，只是「改了没生效」—— 分开叫，各管一段：
+ *  这里的 baseFromPage() 只在 config.js 解析期算一次 CONFIG.API_BASE，
+ *  运行时的探测与缓存归 common.js 的 resolveApiBase()。
+ */
+function baseFromPage() {
   // 0) 【同源】当前页面所在的源就是后端时，直接用它 —— 连协议和端口一起跟。
   //
   //    为什么必须排在最前面：一律拼
@@ -59,7 +66,7 @@ function resolveApiBase() {
     const host = window.location.hostname;
     if (host) {
       // __API_PORT__ 是一个**预留钩子**：目前全项目没有任何地方注入它。
-      // 保留是因为将来若由「启动脚本生成一个 _env.js 注入真实端口」就会用到，
+      // 保留给「启动脚本生成 _env.js 注入真实端口」的方案，
       // 那时前端能零探测直接命中。在此之前它恒为 undefined，走下面的 8000。
       // @ts-ignore
       const port = (window.__API_PORT__ || 8000);
@@ -74,7 +81,7 @@ function resolveApiBase() {
 
 /** @type {AppConfig} */
 const CONFIG = {
-  API_BASE: resolveApiBase(),
+  API_BASE: baseFromPage(),
 
   // ---- 高德地图（前端 JS API）----
   // 申请：https://console.amap.com/dev/key/app → 新建 Key → 选「Web端(JS API)」

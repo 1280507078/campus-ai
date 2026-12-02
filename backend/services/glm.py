@@ -351,7 +351,7 @@ async def _embed_remote(texts: list, timeout: float) -> list:
         "Content-Type": "application/json",
     }
 
-    # 配了 EMBED_MODEL 就只试这一家（换过服务商时别再拿智谱的模型名去撞）；
+    # 配了 EMBED_MODEL 就只试这一家（换了服务商还拿智谱的模型名去撞必然失败）；
     # 没配则保持老行为：embedding-3（2048 维）失败再退 embedding-2（1024 维）。
     # 维度必须与 config.EMBED_DIM、Qdrant 集合一致，否则写入整批跳过。
     models = (settings.EMBED_MODEL,) if settings.EMBED_MODEL else ("embedding-3", "embedding-2")

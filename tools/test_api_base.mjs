@@ -75,7 +75,7 @@ console.log('='.repeat(62));
   check('双端口：config.js 推出局域网 IP', runConfig(href).API_BASE === 'http://192.168.1.5:8000/api',
     runConfig(href).API_BASE);
   // 这是本测试存在的最大理由：手机场景下绝不能出现 127.0.0.1
-  check('★ 手机场景候选里【绝不能】出现 127.0.0.1 / localhost',
+  check('手机场景候选里【绝不能】出现 127.0.0.1 / localhost',
     !c.some(x => HAS_LOOPBACK.test(x)),
     c.some(x => HAS_LOOPBACK.test(x)) ? c.filter(x => HAS_LOOPBACK.test(x)).join(', ') : '');
   check('手机场景候选里全是局域网 IP', c.every(x => x.includes('192.168.1.5')), c[0]);
@@ -114,16 +114,16 @@ console.log('='.repeat(62));
 // ---- 6) config.js 不再依赖不存在的注入变量 --------------------------------
 {
   const src = fs.readFileSync(path.join(ROOT, 'frontend/js/config.js'), 'utf8');
-  // 注释里可以提到，但**代码里不能真的去读** __API_BASE__（那是个死钩子，已删）
+  // 注释里可以提到，但**代码里不能真的去读** __API_BASE__（那是废弃钩子）
   const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  check('config.js 代码里不再读取 __API_BASE__（死钩子已清）',
+  check('config.js 代码里不读取 __API_BASE__（不提供该钩子）',
     !codeOnly.includes('__API_BASE__'));
 }
 
 // ---- 7) 前端自带静态服务器必须禁缓存（防「页面被缓存住」）------------------
 //
-// 真实事故：用户换了新包、旧文件删干净、旧窗口也关了，登录页却仍显示更早的
-// 构建号 —— 因为浏览器把旧的 login.html 缓存了，根本没去服务器拿新页面。
+// 文件已更新、旧窗口也关了，登录页仍可能显示更早的
+// 构建号 —— 因为浏览器缓存了 login.html，根本没去服务器拿新页面。
 // 端口 8000（后端托管）已经发 no-cache，但启动脚本默认打开的是 5500，
 // 那个服务原为 `python -m http.server`，它**不发任何 Cache-Control**。
 // 这一节把这个洞钉死：脚本必须存在，且必须对 .html/.js/.css 发 no-store。
@@ -188,13 +188,13 @@ console.log('='.repeat(62));
 {
   const HOST = 'campus-ai-demo.workbuddy.link';
   const base = runConfig(`https://${HOST}/app/login.html`).API_BASE;
-  check('★ https 页面：API 地址必须同源 https（不能是 http，否则被当混合内容拦掉）',
+  check('https 页面：API 地址必须同源 https（不能是 http，否则被当混合内容拦掉）',
     base === `https://${HOST}/api`, base);
-  check('★ https 页面：地址里不带 8000 端口（公网走反代的 443）',
+  check('https 页面：地址里不带 8000 端口（公网走反代的 443）',
     !/:8000\b/.test(base), base);
 
   const rootBase = runConfig(`https://${HOST}/`).API_BASE;
-  check('★ https 域名根（分享出去的链接点开就是它）也走同源',
+  check('https 域名根（分享出去的链接点开就是它）也走同源',
     rootBase === `https://${HOST}/api`, rootBase);
 
   // 反向守卫：别为了 https 把「前端单跑 5500」的老开发习惯改坏
@@ -222,8 +222,8 @@ console.log('='.repeat(62));
      一旦漏掉 weeks，导入的课全变成「每周都上」——
      在界面上看起来就是「按周显示完全没生效」，而且**一条错误信息都没有**。
 
-     这个 bug 真的发生过一次（importTextFile 漏了 weeks）。
-     靠人工 review 显然靠不住，所以这里做机械检查：
+     漏 weeks 不会被任何检查发现，靠人工 review 显然靠不住，
+     所以这里做机械检查：
      把函数体抠出来，逐个确认里面出现了 `weeks:` 赋值。
 
      检查方式刻意用「抠函数体 + 找 weeks:」而不是跑起来测 ——
@@ -287,7 +287,7 @@ console.log('='.repeat(62));
   MUST_HAVE_WEEKS.forEach(fn => {
     const body = funcBody(fn);
     if (body == null) {
-      check(`${fn}() 存在（源码守卫）`, false, '—— 找不到这个函数，是不是改名了？');
+      check(`${fn}() 存在（源码守卫）`, false, '—— 找不到这个函数，可能已改名');
       return;
     }
     check(`${fn}() 新建课程对象时带 weeks（防「按周显示」静默失效）`,

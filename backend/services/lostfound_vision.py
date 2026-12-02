@@ -236,8 +236,8 @@ def _clean(obj: dict) -> dict:
     # 描述里把标题又抄一遍没有意义（「一把黑伞 / 一把黑伞，伞面是黑的」）
     if detail and title and (detail.startswith(title) or detail == title):
         detail = detail[len(title):].lstrip("，,。;；:： ")
-    # kind 不进接口（schema 里没有，Pydantic 会丢掉），但留着给测试与将来的
-    # 「同类启事」用 —— 标题可能只写书名（「大学物理(上)」），类别才是可比的。
+    # kind 不进接口（schema 里没有，Pydantic 会丢掉），但保留给测试与
+    # 「同类启事」使用 —— 标题可能只写书名（「大学物理(上)」），类别才是可比的。
     return {"ok": True, "title": title, "detail": detail, "kind": kind}
 
 

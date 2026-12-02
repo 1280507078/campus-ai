@@ -40,7 +40,7 @@ const LOCAL_KEY = "timetable_local";
  *
  * 为什么必须有它：拆页之后同一个 core 被三个页面共用，而**不是每个页面都有
  * 全部元素**（reminder.html 没有 #tt-body，plan.html 没有 #review-mask）。
- * 老代码写的是裸 `document.getElementById("x").addEventListener(...)`，
+ * 裸写 `document.getElementById("x").addEventListener(...)` 时，
  * 只要缺一个元素，脚本在那一行就**中断**：后面的函数全部没被定义，
  * 页面渲染不出来 —— 用户看到白屏，控制台只有一句
  * 「Cannot read properties of null」，完全看不出是缺元素导致的。
@@ -387,7 +387,7 @@ async function loadTimetable(silent, opts) {
       ...c,
       _id: c.id ? String(c.id) : (crypto.randomUUID ? crypto.randomUUID() : String(Math.random())),
       type: c.type || "course",
-      // 显式补 weeks：后端版本过旧 / 离线 localStorage 的旧数据可能没这个字段，
+      // 显式补 weeks：后端未返回该字段、或本地缓存缺这个字段时，
       // 补成空串 = 「每周都上」，与「读不到就当每周都上」的兜底一致。
       weeks: c.weeks || "",
       _uncertain: [],        // 从库里读回来的都已确认过，不存在存疑标记
@@ -396,7 +396,7 @@ async function loadTimetable(silent, opts) {
     refreshAllViews();
     if (!silent) toast("已从账号读取你的时间表", "ok");
   } catch (e) {
-    if (keepLocal) throw e;      // 调用方自己决定怎么说，别悄悄替换成旧数据
+    if (keepLocal) throw e;      // 调用方自己决定怎么说，别悄悄替换成缓存数据
     courses = JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]");
     markClean();
     refreshAllViews();
@@ -407,7 +407,7 @@ async function loadTimetable(silent, opts) {
 /**
  * 数据变化后刷新「当前页面上存在的」那些视图。
  *
- * 老代码是两行裸调用 `renderGrid(); renderReminders();`。拆页后必然出问题：
+ * 两行裸调用 `renderGrid(); renderReminders();` 在拆页后会出问题：
  * 提醒页没有 renderGrid、课表页的 renderReminders 又在另一个文件里，
  * 裸调用会 ReferenceError —— 而且是在 await 之后的回调里抛，
  * 表现为「数据读到了但页面永远不刷新」，极难排查。
@@ -416,8 +416,8 @@ async function loadTimetable(silent, opts) {
 function refreshAllViews() {
   callIfDefined("renderGrid");
   callIfDefined("renderReminders");
-  // 页面 改成对话框后，原为 renderPlanHint（"AI 能看到几门课"那句提示）
-  // 现在同一个位置的提示叫 updatePlanTip。**这里必须跟着改名** ——
+  // 提示由 updatePlanTip 负责（"AI 能看到几门课"那句）。
+  // **这里必须用这个名字** ——
   // callIfDefined 找不到函数是静默跳过的，写错了不会报错，只是那句提示永远不刷新。
   callIfDefined("updatePlanTip");
 }

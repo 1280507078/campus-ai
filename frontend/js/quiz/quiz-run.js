@@ -412,7 +412,7 @@ async function submit() {
     const result = quizScore(SCALE_ID, answers);
     saveQuizResult(result);
 
-    // 后端记一笔（失败不影响看结果）。只传 scale + answers，分数由后端自己算，
+    // 后端存一条记录（失败不影响看结果）。只传 scale + answers，分数由后端自己算，
     // 不接受前端传上来的分数 —— 否则趋势可以被人为伪造。
     try {
       await api("/emotion/assess", {

@@ -4,16 +4,14 @@
  *
  * ## 为什么要有这个文件
  *
- * 这一批问题全是**视觉对齐**，共同点是「页面照样能用，只有肉眼能看出别扭」：
+ * 覆盖六类**视觉对齐**，共同点是「页面照样能用，只有肉眼能看出别扭」：
  *
- *   ① 待办表单的输入框/日期框是浏览器原生外观（2px 灰槽边、直角、13px 字号），
- *      旁边「添加」按钮又是另一样，还比它们矮 4px；
- *   ② 建议胶囊是「白底 + 1px 描边」，和竞赛包（浅品牌底、无描边、更紧凑）不一致；
- *   ③ `.btn.ghost` 在文件后半段有一份**重复定义**，带 `margin-top: 9px`，
- *      把它覆盖成「比实心按钮低 9px、高 2px」—— 测评结果页、管理员刷新按钮都错位；
- *   ④ 首页「今天」三个面 min-height 各写一个数（156 / 140 / 168），切页签整卡抽动；
- *   ⑤ 导航「起点留空」时定位失败会**悄悄**改成图书馆，与「留空 = 我的位置」矛盾；
- *   ⑥ 心情日历点格子会直接弹面板，想翻看前几天记录得先关掉。
+ *   ① 待办表单的输入框/日期框必须与「添加」按钮同高、同风格；
+ *   ② 建议胶囊必须与竞赛包一致（浅品牌底、无描边、更紧凑）；
+ *   ③ `.btn.ghost` 只保留一处定义，且不带 `margin-top` 偏移；
+ *   ④ 首页「今天」三个面 min-height 必须统一，切页签不抽动；
+ *   ⑤ 导航「起点留空」即「我的位置」，定位失败不自动改图书馆；
+ *   ⑥ 心情日历点格子只切日期，不弹面板。
  *
  * 断言都写成「某条 CSS/JS 里必须/不得出现什么」，因为这类回归不会抛异常。
  */
@@ -88,10 +86,11 @@ console.log("\n--- ⑤ 导航：起点留空只走定位，失败不偷偷换起
 const navJs = read("js/nav.js").replace(/\r\n/g, "\n");
 const navHtml = read("nav.html");
 const startNav = navJs.slice(navJs.indexOf("async function startNav"));
-const elseBranch = startNav.slice(startNav.indexOf("// 起点留空"), startNav.indexOf("clearRoute();"));
+const elseBranch = startNav.slice(startNav.indexOf("// 起点留空"),
+  startNav.indexOf("walkRoute(origin, dest"));
 check(/locateOnce\(\)/.test(elseBranch), "起点留空时会取一次定位");
 check(!/originEl\.value\s*=\s*fb\.name/.test(elseBranch),
-  "定位失败时**不**把默认出发点写进输入框（旧版就是这样让人以为定位成功）");
+  "定位失败时**不**把默认出发点写进输入框（写进去会让人以为定位成功）");
 check(/showOriginFallback\(/.test(elseBranch), "失败时改为显示「改用图书馆出发」的入口");
 check(/id="origin-fallback"/.test(navHtml) && /useDefaultOrigin\(\)/.test(navHtml),
   "页面里有那一行，且按钮走 useDefaultOrigin（由人点，不自动）");
@@ -112,7 +111,7 @@ check(/aria-pressed=/.test(mcal), "格子带 aria-pressed（读屏能知道选�
 console.log("\n--- ⑦ 管理员状态行：胶囊与刷新按钮同高 ---");
 /* ------------------------------------------------------------------ */
 check(/\.adm-head-actions \.adm-live,\s*\n?\.adm-head-actions \.btn\s*\{[^}]*height:\s*32px/.test(css),
-  "两者固定 32px（原本 32.6 / 28，中线对齐但边缘错开）");
+  "两者固定 32px（32.6 / 28 时中线对齐但边缘错开）");
 
 /* ------------------------------------------------------------------ */
 console.log("\n--- ⑧ 对话页气泡：首屏固定 5 条，其余按调用记录动态生成 ---");
@@ -127,7 +126,7 @@ check(JSON.stringify(chipLabels) === JSON.stringify([
   "你有什么功能", "我记了哪些事", "随机推荐一家档口", "明天天气怎么样", "什么时候放寒假",
 ]), "首屏就是这 5 条，顺序固定", chipLabels.join(" / "));
 check(!/这周哪天空|帮我排 3 天|记一下周四交作业/.test(planHtml),
-  "旧的 3 条已从首屏撤掉（它们改由追问气泡按上下文出现）");
+  "3 条不占首屏（改由追问气泡按上下文出现）");
 check(chipAsks.length === 5, "每颗都有 data-ask（发出去的是完整句子）", String(chipAsks.length));
 check(chipAsks.includes("你有什么功能？"), "能力那颗的整句能被 small_talk 整句匹配");
 check(chipAsks.includes("食堂随便推荐一家档口吧。"), "档口那颗带「食堂」+「推荐一家」，才落 canteen 快路");
@@ -156,7 +155,7 @@ check(/\.at-snip-text[\s\S]{0,160}white-space:\s*pre-wrap/.test(css),
 
 // 三态：ok=false 红、hit=false 灰、其余绿
 check(/hit === false/.test(planJs) && /"○"/.test(planJs),
-  "★ 检索没命中画成灰点（查过、没有 ≠ 查到了）");
+  "检索没命中画成灰点（查过、没有 ≠ 查到了）");
 check(/\.at-step-miss \.at-ico/.test(css), "灰点有对应样式（不然和绿勾没区别）");
 check(/flex-wrap:\s*wrap/.test(css), "依据块独占一行（不挤在摘要右边）");
 
@@ -182,13 +181,13 @@ for (const tool of ["search_campus_docs", "list_todos", "create_todo"]) {
 console.log("\n--- ⑪ 输入区：输入框与发送按钮必须同高 ---");
 /* ------------------------------------------------------------------ */
 // 两个对话输入区受同一个约束：`.btn` 默认 10px 内边距（总高 41），
-// 输入框却是 11px（43）；换成 16px 字号后输入框长到 46，按钮还停在 41 ——
+// 输入框是 11px（43）；字号 16px 时输入框长到 46，按钮仍停在 41 ——
 // 并排时右边那颗矮 2~5px，正是「这按钮看着没对齐」的来源。
 const chatHtml = read("emotion-chat.html");
 check(/--composer-line:\s*21px/.test(css) && /--composer-line:\s*24px/.test(css),
   "学业规划输入区用 --composer-line 统一定义行盒（桌面 21 / 窄屏 24）");
 check(/#btn-plan-send\s*\{[^}]*line-height:\s*var\(--composer-line\)/.test(css),
-  "★ 发送按钮的行盒与输入框同源（否则矮 2~5px）");
+  "发送按钮的行盒与输入框同源（否则矮 2~5px）");
 check(/#btn-send\s*\{[^}]*padding:\s*11px 16px[^}]*line-height:\s*19px/.test(css),
   "情绪对话发送按钮 11px 内边距 + 19px 行盒（与输入框同一公式）");
 check(!/id="msg"[^>]*style="[^"]*padding:/.test(chatHtml),

@@ -87,7 +87,7 @@ async def main() -> int:
     e1 = await amap.amap_weather("350100")
     e2 = await amap.amap_weather("350100")
     check("失败返回空 dict", e1 == {} and e2 == {})
-    check("★ 失败不进缓存（第二次仍会重试）", calls["n"] == 2, f"调用 {calls['n']} 次")
+    check("失败不进缓存（第二次仍会重试）", calls["n"] == 2, f"调用 {calls['n']} 次")
 
     print("\n== 4. TTL 过期后重取 ==")
     amap.clear_weather_cache()
@@ -98,7 +98,7 @@ async def main() -> int:
     check("首次请求", calls["n"] == 1, f"调用 {calls['n']} 次")
     time.sleep(0.25)
     await amap.amap_weather("350100")
-    check("★ 过期后重新请求", calls["n"] == 2, f"调用 {calls['n']} 次")
+    check("过期后重新请求", calls["n"] == 2, f"调用 {calls['n']} 次")
     amap.WEATHER_TTL = 600.0
 
     print("\n== 5. 未配置 Key 时不请求 ==")

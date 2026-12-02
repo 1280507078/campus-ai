@@ -3,20 +3,17 @@
 为什么要做成项目里的正式工具，而不是一次性脚本
 --------------------------------------------
 这份清单是**用户排查问题时的第一手资料**：它列了每个文件的大小、本包的构建号、
-以及「改了代码没生效时该看哪里」。它必须随每次打包更新，否则会误导用户
-（清单说构建 g、实际包是 h）。临时脚本 + 手工清单容易漏，所以做成正式工具，
-清单按文件系统实际内容生成。
+以及「改了代码没生效时该看哪里」。清单必须与包内实际内容一致，否则会误导用户
+（清单写的构建号与包不符）。因此做成正式工具，按文件系统实际内容生成。
 
 用法：
     python tools/gen_structure.py # 按文件系统实际内容重建清单
 
-编码选择（出现过问题，别改回去）：
-  最初用 UTF-8 + BOM（`utf-8-sig`）写这个文件，理由是「记事本需要 BOM」。
-  但 tools/check_encoding.py 会**正确**地把它判为错误：
-      .txt 这类会被 cmd / pip 等按系统 ANSI 编码（cp936）读取的文件里，
-      UTF-8 的 BOM 字节 EF BB BF 不是合法的 GBK 序列，
-      在中文 Windows 上会显示成开头的乱码方块。
-  本项目里中文字符全部在 GBK 范围内（已校验），所以直接写 **GBK + 无 BOM**：
+编码：**GBK + 无 BOM**。
+  不用 UTF-8 + BOM：.txt 这类会被 cmd / pip 等按系统 ANSI 编码（cp936）读取的
+  文件里，UTF-8 的 BOM 字节 EF BB BF 不是合法的 GBK 序列，在中文 Windows 上
+  会显示成开头的乱码方块。tools/check_encoding.py 会把它判为错误。
+  本项目里中文字符全部在 GBK 范围内（已校验），所以直接写 GBK：
   记事本、type、findstr 都能正常读，也和项目其它 .txt 保持一致。
 
 换行必须是 CRLF（记事本否则会显示成一大坨）。
@@ -37,7 +34,7 @@ EXCLUDE_DIRS = {
     # 也不应被打进交付包。要和 gtest/pack_zip.py 保持一致。
     "certs",
     # 数据「输出」目录（services/data_export.py 写的 JSON）：里面是**真实用户数据**
-    # （账号名、课表、情绪对话原文、向量统计）。打进交付包就是隐私事故。
+    # （账号名、课表、情绪对话原文、向量统计）。打进交付包会泄露隐私。
     # 必须和 gtest/pack_zip.py 的 EXCLUDE_DIRS 保持一致。
     "data_export",
     # 评测报告（tools/eval_agent.py 写的 agent_eval_*.json）：本机跑出来的
@@ -51,8 +48,8 @@ EXCLUDE_DIRS = {
 }
 EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
 # .package_marker 也不打包：它由 database.py 在每次启动时用源码 mtime
-#    **自动生成**，用来检测「换了新包」并清库。把一个本机生成的指纹打进包里，
-#    反而可能让新机器首次启动就误判「换过包」而清掉用户数据。
+#    **自动生成**，用来检测包标识是否变化并清库。把这个本机生成的指纹打进包里，
+#    反而可能让新机器首次启动就误判标识变化而清掉用户数据。
 #
 # backend/.env **要**打包。
 #    README 一直承诺「压缩包里 backend/.env 已经填好全部 Key、
@@ -67,8 +64,8 @@ EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
 #    包里的数据靠**首次启动播种**（seed.seed_demo_content），库本身不带。
 #
 # 这张表必须和 gtest/pack_zip.py 的 EXCLUDE_REL **逐项相同**：
-#    清单与包一旦分叉，用户就会看到「清单里有、包里没有」。历史上出过两次，
-#    都是"只在一边加规则"造成的。docs 那两条是 审计补上的。
+#    清单与包一旦分叉，用户就会看到「清单里有、包里没有」；
+#    只在一边加规则必然造成分叉。docs 那两条属于审计补充。
 EXCLUDE_REL = {
     "backend/.package_marker",
     "backend/campus_ai.db",
@@ -79,9 +76,9 @@ EXCLUDE_REL = {
     # 不属于「这个包里有什么」—— 列进去会让用户对照清单时找不到它。
     "backend/data/.docs_fingerprint",
 }
-# 还要按**前缀**排除：「换包」不删库，而是把旧库另存成
-#    backend/campus_ai.db.bak-<旧标识>。名字带后缀，上面那个精确匹配逮不住 ——
-#    而那是**用户数据**（账号 / 课表 / 情绪记录），绝不能进包、也不该列进清单。
+# 还要按**前缀**排除：包标识变化时不删库，而是把既有库另存成
+#    backend/campus_ai.db.bak-<原标识>。名字带后缀，上面那个精确匹配逮不住 ——
+#    而那是**用户数据**（账号 / 课表 / 情绪记录），不会进包、也不列进清单。
 #    包里**不带库**：干净解压 → 启动时建库并播种演示数据（seed.seed_demo_content）。
 #      所以这里原样保留，别为了让包"有数据"而放行。
 #    `.env.bak-mail-*` 是 tools/setup_mail.py 改配置前留的备份 —— **同样含授权码**。
@@ -112,7 +109,7 @@ def collect() -> list[tuple[str, int]]:
         if p.relative_to(ROOT).as_posix().startswith("backend/") and p.suffix == ".db":
             continue
         # 任何 .zip 都不进清单 —— 和 gtest/pack_zip.py 一致。交付包本身也是
-        #    .zip，若有人把上一版包留在项目目录里，清单会把它当成「包内文件」列
+        #    .zip，若项目目录里留着打好的包，清单会把它当成「包内文件」列
         #    出来，用户对照清单自然找不到它。清单必须如实描述**打包的那一批**。
         if p.suffix == ".zip":
             continue
@@ -175,10 +172,10 @@ def main() -> int:
 
     L.append("-" * 56)
     L.append("")
-    L.append("换了新包之后，先确认「跑的是新包」（重要）：")
+    L.append("覆盖安装后，先确认运行的是本清单对应的这一份：")
     L.append("  1) 启动时看横幅里的 Package build，应当等于本清单第 5 行的构建号。")
-    L.append("     若不是（或弹出向上找目录的警告），说明启动脚本用的是旧文件夹：")
-    L.append("     关掉所有窗口 -> 把旧文件夹整个删掉 -> 重新解压到全新的路径。")
+    L.append("     若不是（或弹出向上找目录的警告），说明启动脚本指向了另一个目录：")
+    L.append("     关掉所有窗口 -> 删除该目录 -> 重新解压到全新的路径。")
     L.append("  2) 登录页页脚显示「后端构建 …」，应与上面的构建号一致。")
     L.append("  3) 浏览器打开 http://127.0.0.1:8000/api/ping 也能看到同一个号。")
     L.append("")
@@ -199,8 +196,8 @@ def main() -> int:
     L.append("  backend/main.py                       FastAPI 入口（读 PORT，可公网部署）")
     L.append("  backend/requirements.txt              后端依赖（pandas 已标为可选）")
     L.append("  backend/services/timetable_excel.py   Excel 解析（自带无 pandas 降级路径）")
-    L.append("  backend/services/study_agent.py       ★ 学业规划 Agent：8 个真实工具的 schema + 实现 + 调用循环")
-    L.append("  backend/services/data_export.py       ★ 数据输出：删数据前把库/向量库数据打印并落 JSON（换包=全部，注销=个人）")
+    L.append("  backend/services/study_agent.py       学业规划 Agent：8 个真实工具的 schema + 实现 + 调用循环")
+    L.append("  backend/services/data_export.py       数据输出：删数据前把库/向量库数据打印并落 JSON（包更新=全部，注销=个人）")
     L.append("  start-windows.bat                     启动脚本（含向上找目录的告警 + 手机连通性排查）")
     L.append("  tools/bump_build.py                   一处改构建号，全项目同步")
     L.append("  tools/sync_launcher.py                两份启动脚本整文件同步（要么一致要么报错）")
@@ -208,18 +205,18 @@ def main() -> int:
     L.append("  frontend/js/campus-graph.js           校园路网（折线几何 + Dijkstra + 文字指引）")
     L.append("  frontend/js/nav.js                    导航交互（吸附、文字指引、起点兜底）")
     L.append("  tools/test_campus_graph.mjs           校园路网回归（81 项；核心=折线几何不许丢）")
-    L.append("  tools/qa_campus_graph.py              ★ 贴路硬指标（把路网投到底图路像素上量距离）")
+    L.append("  tools/qa_campus_graph.py              贴路硬指标（把路网投到底图路像素上量距离）")
     L.append("  tools/refdata/campus_shot.png         上面那个脚本用的标定底图（高德干净底图）")
     L.append("  tools/test_scan_login_contract.py     扫码登录 + 起点兜底契约（27 项，含删定位负向守卫）")
     L.append("  tools/test_auth_token.mjs             鉴权 token 契约 + 扫码文案口径（21 项，含网关改写 Authorization 的复现）")
     L.append("  tools/test_timetable_freeze.mjs       课表冻结 + 按周显示回归")
     L.append("  tools/test_xls_import.mjs             Excel 导入回归（第8节测缺 pandas 降级）")
     L.append("  tools/test_campus_places.mjs          校园点位数据契约（27 项，纯 Node 秒级，无需浏览器）")
-    L.append("  tools/test_plan_chat.mjs             ★ 学业规划对话框契约（55 项：旧表单不许回来 + 天数从话里认 + 发送必须带课表）")
-    L.append("  tools/test_term_timetable.mjs        ★ 「时间表」术语契约（51 项：三页文案统一 + 旧词不许回来 + 内部名不许改）")
-    L.append("  frontend/js/planner-plan.js          ★ 学业规划对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）")
+    L.append("  tools/test_plan_chat.mjs              学业规划对话框契约（55 项：表单口径 + 天数识别 + 发送必须带课表）")
+    L.append("  tools/test_term_timetable.mjs         「时间表」术语契约（51 项：三页文案统一 + 术语口径 + 内部名不变）")
+    L.append("  frontend/js/planner-plan.js           学业规划对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）")
     L.append("  tools/test_study_agent.py             学业规划 Agent 契约（36 项：锚点日期 + 逐天星期清单 + 多轮 context + 防幻觉兜底）")
-    L.append("  tools/test_data_export.py            数据输出契约（22 项：换包/注销两条路径 + 输出必须先于删除的顺序守卫）")
+    L.append("  tools/test_data_export.py            数据输出契约（22 项：包更新/注销两条路径 + 输出必须先于删除的顺序守卫）")
     L.append("")
 
     # GBK + 无 BOM（原因见文件顶部说明），换行 CRLF

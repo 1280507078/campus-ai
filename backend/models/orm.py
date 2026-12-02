@@ -19,7 +19,7 @@ class User(Base):
     is_admin = Column(Boolean, default=False, nullable=False, server_default="0")
     # 向量记忆的隔离键：注册时生成一次随机串，此后不变。
     # 不用 users.id 当隔离键 —— id 没有 AUTOINCREMENT，注销后会被下一个注册
-    #   的人复用；一旦云端删除失败，新账号就会检索到前一个人的隐私（出过事故）。
+    #   的人复用；一旦云端删除失败，新账号就会检索到前一个人的隐私。
     #   随机 scope 不复用，删除失败最多留一份「查不到」的孤儿数据，不会串号。
     # 空串 = 老库刚补列还没回填，启动时由 database._backfill_memory_scope() 补。
     memory_scope = Column(String(64), default="", server_default="")
@@ -64,7 +64,7 @@ class EmailCode(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
                      index=True, nullable=False)
     email = Column(String(128), index=True, default="") # 发送时用的地址（留档）
-    purpose = Column(String(16), default="reset") # reset（将来可扩 register）
+    purpose = Column(String(16), default="reset") # reset（可扩展 register）
     code_hash = Column(String(64), nullable=False)
     salt = Column(String(32), nullable=False)
     expires_at = Column(DateTime, nullable=False)
@@ -120,7 +120,7 @@ class Course(Base):
     # 上课周次（**原始中文串**，如 "2-3,6-8周(全部) 19周(全部)"）。
     #
     # 为什么存原始串而不是解析后的数组：
-    #   1. 空串天然等于「每周都上」—— 手动添加的课、历史数据都不用回填；
+    #   1. 空串天然等于「每周都上」—— 手动添加的课、已有数据都不用回填；
     #   2. 解析规则（各校写法五花八门）以后大概率还要改，存原始串才能改；
     #      存成数组就把「教务原文」永久丢了，解析错了无从追溯。
     #   3. 解析只在前端渲染时做一次（纯正则，几十分之一毫秒），不构成性能问题。
@@ -129,7 +129,7 @@ class Course(Base):
     # 经纬度保留（导航用），但表单不再让用户手填，由教学楼自动查表赋值
     lng = Column(String(24), default="")
     lat = Column(String(24), default="")
-    day = Column(Integer, nullable=True) # 旧字段，仅兼容历史数据，新代码不再写
+    day = Column(Integer, nullable=True) # 兼容字段：只为已有数据保留，写入路径不赋值
     created_at = Column(DateTime, default=datetime.utcnow)
 
     owner = relationship("User", back_populates="courses")
@@ -287,10 +287,14 @@ class Todo(Base):
     # 那会和情绪陪伴的定位直接打架（一边说「没做完也别太怪自己」，
     # 一边把没做完的事标红）。见 tools/test_todo.mjs 的反向守卫。
     due_date = Column(String(10), default="") # ""，空 = 没有截止
+    # 类型标签（作业 / 考试 / 社团 / 生活 / 学习），空 = 不分类。
+    # 只用来「找」——按类筛一下、扫一眼知道这堆事都是什么；
+    # 不用来统计，也不按类型排名（同 due_date 那条注释的道理）。
+    tag = Column(String(8), default="")
     done = Column(Boolean, default=False, nullable=False)
     done_at = Column(DateTime, nullable=True)
     # 这条是谁建的："user"（手填）/"agent"（AI 从一句话里抽出来的）。
-    # 留着它的用处：答辩时能说清「其中 N 条是 Agent 自动建的」，
+    # 保留它是为了区分「用户自己记的」与「Agent 自动建的」，
     # 也能事后核对 Agent 抽错的比例 —— 没有这个字段就只能靠感觉。
     source = Column(String(8), default="user")
     # 已经「放进时间表」时，指向那条 activity 的 id（空 = 还没安排时间）。
@@ -308,7 +312,7 @@ class PlanChat(Base):
       ChatSession 是**情绪陪伴**的会话（按会话分组、与向量记忆配套），
       这里存的是伴学页一屏聊天记录的**快照**，结构完全不同。
       混用会让「清空情绪对话」和「清空伴学对话」互相影响 ——
-      而这两件事必须能分开清（需求：情绪和伴学是两个东西，不许混）。
+      而这两件事必须能分开清（情绪与伴学是两套记忆，不能混）。
 
     为什么是"一人一条、整体覆盖"，不按消息逐条存：
       对话是**有序的**。逐条存就要处理乱序到达、重复写入、中间删除，
@@ -386,7 +390,7 @@ class LostItem(Base):
     # 审核。
     #   pending = 未审核，只有发布者和管理员看得到
     #   approved = 已审核，出现在公告板
-    # 老库补列时 server_default 用 approved：本轮之前发的启事都是直接公开的，
+    # 老库补列时 server_default 用 approved：既有启事都是直接公开的，
     # 不能因为加审核就把它们从公告板上抹掉。
     review_status = Column(String(10), default="pending", nullable=False,
                            server_default="approved", index=True)
@@ -415,11 +419,8 @@ class LostClaim(Base):
 
     ## 为什么必须有这张表
 
-    用户问：「失物招领只能本人和管理员看到联系方式，丢失的人
-    该怎么联系捡到的人？」—— 这是个真实的**断点**：`to_out` 把 contact
-    置空之后，浏览者看到「仅本人可见」就没有下一步了。
-    `lostfound.py` 的注释里写的「管理员牵线」其实没有实现，
-    `place` 也只是丢失地点，不是保管点，拾获人不会守在那儿。
+    `to_out` 把 contact 置空之后，浏览者看到「仅本人可见」就没有下一步；
+    `place` 只是丢失地点，不是保管点，拾获人也不会守在那儿。
 
     这张表补的就是那一步：申请人把自己的联系方式**单向**交出去，
     发布者确认之后，才把自己的联系方式放回来。

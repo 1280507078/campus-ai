@@ -1,0 +1,514 @@
+Campus AI Assistant —— 包内结构
+========================================================
+
+共 434 个文件，合计 79,402,872 字节
+本包构建号：2026-12-02-l
+
+说明：本包零依赖即用，不需要 Node.js / npm / 构建。
+      双击 start-windows.bat 即可（首次会自动装 Python 依赖）。
+
+本版要点：
+  · 学业规划：Agent 走 8 个真实工具，流式进度 + 本地规则兜底。
+  · 情绪陪伴与测评：长期记忆、五种量表、心情日历。
+  · 校园地图：自建路网、步行导航、食堂档口。
+  · 失物招领：发布 / 审核 / 认领，图片识别辅助填表。
+  · 校内文档检索：47 篇语料，字面 + 向量双通道。
+
+--------------------------------------------------------
+
+【.github/】 （1 个）
+    .github/workflows/ci.yml                                 9,196 字节
+
+【backend/】 （110 个）
+    backend/.env                                             4,558 字节
+    backend/.env.example                                     7,592 字节
+    backend/build.txt                                           14 字节
+    backend/config.py                                       12,406 字节
+    backend/data/campus_docs/1.学分认定、置换与奖励成绩流程指南.md           2,555 字节
+    backend/data/campus_docs/10.旁听与免听手续办理流程.md               1,702 字节
+    backend/data/campus_docs/11.学生多媒体教室申请办理流程.md             1,150 字节
+    backend/data/campus_docs/12.辅修报名流程.md                    1,360 字节
+    backend/data/campus_docs/13.转专业申请流程.md                   1,695 字节
+    backend/data/campus_docs/2.休学手续办理流程.md                   1,148 字节
+    backend/data/campus_docs/3.退学手续办理流程.md                     990 字节
+    backend/data/campus_docs/4.复学手续办理流程.md                   1,172 字节
+    backend/data/campus_docs/5.出国留学用在读及成绩均分证明办理流程.md         1,068 字节
+    backend/data/campus_docs/6.毕业、学位证明书办理流程.md               1,059 字节
+    backend/data/campus_docs/7.学生（含离校待考）重修报名流程.md            1,160 字节
+    backend/data/campus_docs/8.学生缓考办理流程.md                   1,456 字节
+    backend/data/campus_docs/9.学生查卷申请办理流程.md                   972 字节
+    backend/data/campus_docs/【全体阳光学子】新教务系统操作指南.md            2,636 字节
+    backend/data/campus_docs/全国大学英语四六级考试报名.md                3,603 字节
+    backend/data/campus_docs/后勤工作职责.md                       2,296 字节
+    backend/data/campus_docs/图书馆专座管理办法.md                    3,497 字节
+    backend/data/campus_docs/图书馆借阅流程.md                      7,535 字节
+    backend/data/campus_docs/图书馆场地借用管理办法.md                  2,331 字节
+    backend/data/campus_docs/图书馆常见问题答疑.md                    8,832 字节
+    backend/data/campus_docs/图书馆开放时间.md                      1,673 字节
+    backend/data/campus_docs/图书馆数字资源使用指南.md                  5,911 字节
+    backend/data/campus_docs/图书馆空间使用管理办法.md                  8,042 字节
+    backend/data/campus_docs/图书馆自助借还.md                      2,414 字节
+    backend/data/campus_docs/图书馆读者须知.md                      5,944 字节
+    backend/data/campus_docs/图书馆馆藏分布.md                      3,475 字节
+    backend/data/campus_docs/大学生医保参保与待遇.md                   2,653 字节
+    backend/data/campus_docs/奖助学金与评优.md                      2,401 字节
+    backend/data/campus_docs/学生证补办流程.md                      1,814 字节
+    backend/data/campus_docs/家庭经济困难认定与勤工助学.md                2,953 字节
+    backend/data/campus_docs/心理咨询预约.md                       1,648 字节
+    backend/data/campus_docs/快递收寄指南.md                       2,470 字节
+    backend/data/campus_docs/新教务系统-学籍异动.md                   1,854 字节
+    backend/data/campus_docs/新教务系统-微专业报名.md                  1,293 字节
+    backend/data/campus_docs/新教务系统-教室借用.md                   1,698 字节
+    backend/data/campus_docs/新教务系统-旁听免听申请.md                 1,907 字节
+    backend/data/campus_docs/新教务系统-课程表查看.md                  1,795 字节
+    backend/data/campus_docs/新教务系统-辅修报名.md                   1,391 字节
+    backend/data/campus_docs/新教务系统-重修申请.md                   1,723 字节
+    backend/data/campus_docs/校园一卡通线上充值指南.md                  1,450 字节
+    backend/data/campus_docs/校园报修系统使用指南.md                   1,645 字节
+    backend/data/campus_docs/校园服务电话与校医院.md                   3,051 字节
+    backend/data/campus_docs/校园网准入系统密码找回方法.md                2,133 字节
+    backend/data/campus_docs/阳光学院2026-2027学年上课作息时间.md        2,192 字节
+    backend/data/campus_docs/阳光学院2026-2027学年校历.md            5,175 字节
+    backend/data/campus_docs/阳光学院图书馆管理办法.md                  5,967 字节
+    backend/data/campus_docs/食堂与档口一览.md                      4,717 字节
+    backend/data/campus_graph.json                          33,053 字节
+    backend/data/canteens.json                              16,328 字节
+    backend/database.py                                     34,190 字节
+    backend/errors.py                                        8,922 字节
+    backend/eval/agent_cases.json                           16,817 字节
+    backend/eval/agent_cases_holdout.json                    4,402 字节
+    backend/eval/docs_cases.json                            47,726 字节
+    backend/eval/docs_cases_holdout.json                     8,483 字节
+    backend/main.py                                         26,327 字节
+    backend/models/orm.py                                   28,615 字节
+    backend/models/schemas.py                               40,916 字节
+    backend/requirements.txt                                 3,499 字节
+    backend/routers/admin.py                                19,403 字节
+    backend/routers/auth.py                                 36,953 字节
+    backend/routers/canteen.py                               3,716 字节
+    backend/routers/emotion.py                              86,479 字节
+    backend/routers/feedback.py                              7,173 字节
+    backend/routers/lostfound.py                            46,953 字节
+    backend/routers/map_weather.py                           5,740 字节
+    backend/routers/planner.py                             426,401 字节
+    backend/routers/speech.py                                2,341 字节
+    backend/routers/todo.py                                 19,931 字节
+    backend/schema.sql                                       7,790 字节
+    backend/seed.py                                         27,019 字节
+    backend/services/amap.py                                 8,171 字节
+    backend/services/bm25_docs.py                           14,816 字节
+    backend/services/campus_route.py                        25,907 字节
+    backend/services/data_export.py                         22,300 字节
+    backend/services/dialog_state.py                         4,222 字节
+    backend/services/docs_fallback.py                       14,239 字节
+    backend/services/docs_lexicon.py                        11,872 字节
+    backend/services/email_code.py                           4,395 字节
+    backend/services/emotion_guard.py                       16,831 字节
+    backend/services/glm.py                                 25,037 字节
+    backend/services/guard.py                                5,032 字节
+    backend/services/llm_json.py                             6,616 字节
+    backend/services/lostfound_images.py                     7,078 字节
+    backend/services/lostfound_match.py                     15,692 字节
+    backend/services/lostfound_search.py                     9,476 字节
+    backend/services/lostfound_vision.py                    16,456 字节
+    backend/services/mailer.py                               5,373 字节
+    backend/services/metrics.py                             11,839 字节
+    backend/services/plan_constraints.py                     3,093 字节
+    backend/services/plan_review.py                         61,119 字节
+    backend/services/qdrant.py                              46,704 字节
+    backend/services/rag_docs.py                            17,121 字节
+    backend/services/rate_limit.py                           4,418 字节
+    backend/services/refusal_gate.py                         4,438 字节
+    backend/services/refusals.py                            26,355 字节
+    backend/services/rerank_docs.py                          3,507 字节
+    backend/services/scan_login.py                           7,610 字节
+    backend/services/study_agent.py                        469,657 字节
+    backend/services/timetable_excel.py                     41,512 字节
+    backend/services/trace.py                                1,719 字节
+    backend/services/tts.py                                  6,990 字节
+    backend/services/user_purge.py                           7,096 字节
+    backend/services/vision.py                              27,981 字节
+    backend/tts_voice/zh_CN-huayan-medium.onnx           63,201,294 字节
+    backend/tts_voice/zh_CN-huayan-medium.onnx.json          4,822 字节
+
+【docs/】 （11 个）
+    docs/img/arch.png                                      238,578 字节
+    docs/img/flow.png                                       84,435 字节
+    docs/img/shot-admin.jpg                                197,115 字节
+    docs/img/shot-agent.jpg                                270,942 字节
+    docs/img/shot-guide.jpg                                103,097 字节
+    docs/img/shot-home.jpg                                 157,925 字节
+    docs/img/shot-lostfound.jpg                            134,274 字节
+    docs/img/shot-mood.jpg                                 156,515 字节
+    docs/img/shot-nav.jpg                                  352,434 字节
+    docs/img/shot-timetable.jpg                            224,166 字节
+    docs/技术文档.pdf                                        3,258,675 字节
+
+【frontend/】 （184 个）
+    frontend/account.html                                   14,883 字节
+    frontend/admin-data.html                                 6,615 字节
+    frontend/admin-feedback.html                             3,657 字节
+    frontend/admin-home.html                                10,876 字节
+    frontend/admin-lostfound.html                            5,489 字节
+    frontend/admin.html                                      2,093 字节
+    frontend/canteen.html                                    3,605 字节
+    frontend/css/style.css                                 406,330 字节
+    frontend/emotion-chat.html                               5,065 字节
+    frontend/emotion-quiz-run.html                           4,194 字节
+    frontend/emotion-quiz.html                               5,262 字节
+    frontend/emotion-result.html                             4,139 字节
+    frontend/emotion-trend.html                              7,410 字节
+    frontend/favicon.ico                                    26,930 字节
+    frontend/favicon.png                                     3,153 字节
+    frontend/feedback.html                                   3,771 字节
+    frontend/forgot.html                                     4,527 字节
+    frontend/img/campus-hill-art-dark.webp                  32,688 字节
+    frontend/img/campus-hill-art.webp                      116,020 字节
+    frontend/img/feature-emotion.webp                       25,034 字节
+    frontend/img/feature-map.webp                           21,124 字节
+    frontend/img/feature-planner.webp                       37,138 字节
+    frontend/img/hero-gate-m.jpg                            64,799 字节
+    frontend/img/hero-gate.jpg                             128,723 字节
+    frontend/img/hero-library-m.jpg                         27,652 字节
+    frontend/img/hero-library.jpg                          133,822 字节
+    frontend/img/icon-192.png                                7,782 字节
+    frontend/img/icon-512.png                               24,138 字节
+    frontend/img/mood/angry.webp                            47,140 字节
+    frontend/img/mood/anxious.webp                          15,576 字节
+    frontend/img/mood/bored.webp                            26,784 字节
+    frontend/img/mood/calm.webp                             17,062 字节
+    frontend/img/mood/confused.webp                         26,880 字节
+    frontend/img/mood/excited.webp                          42,532 字节
+    frontend/img/mood/grateful.webp                         40,108 字节
+    frontend/img/mood/happy.webp                            44,890 字节
+    frontend/img/mood/meh.webp                              21,214 字节
+    frontend/img/mood/sad.webp                              26,554 字节
+    frontend/img/mood/shy.webp                              43,668 字节
+    frontend/img/mood/tired.webp                            42,094 字节
+    frontend/img/stalls/chuangsi-1-01.webp                  17,516 字节
+    frontend/img/stalls/chuangsi-1-02.webp                  31,776 字节
+    frontend/img/stalls/chuangsi-1-03.webp                  20,266 字节
+    frontend/img/stalls/chuangsi-1-04.webp                  21,156 字节
+    frontend/img/stalls/chuangsi-1-05.webp                  19,028 字节
+    frontend/img/stalls/chuangsi-1-06.webp                  16,340 字节
+    frontend/img/stalls/chuangsi-1-07.webp                  24,848 字节
+    frontend/img/stalls/chuangsi-1-08.webp                  35,592 字节
+    frontend/img/stalls/chuangsi-1-09.webp                  43,176 字节
+    frontend/img/stalls/chuangsi-1-10.webp                  23,552 字节
+    frontend/img/stalls/chuangsi-1-11.webp                  35,512 字节
+    frontend/img/stalls/chuangsi-1-12.webp                  34,998 字节
+    frontend/img/stalls/chuangsi-1-13.webp                  39,126 字节
+    frontend/img/stalls/chuangsi-1-14.webp                  35,100 字节
+    frontend/img/stalls/chuangsi-1-15.webp                  36,526 字节
+    frontend/img/stalls/chuangsi-1-16.webp                  36,562 字节
+    frontend/img/stalls/chuangsi-1-17.webp                  30,252 字节
+    frontend/img/stalls/chuangsi-1-18.webp                  48,404 字节
+    frontend/img/stalls/dongqu-2-01.webp                    15,608 字节
+    frontend/img/stalls/dongqu-2-02.webp                    20,618 字节
+    frontend/img/stalls/dongqu-2-03.webp                    17,476 字节
+    frontend/img/stalls/dongqu-3-01.webp                    26,542 字节
+    frontend/img/stalls/dongqu-3-02.webp                    17,920 字节
+    frontend/img/stalls/dongqu-3-03.webp                    14,810 字节
+    frontend/img/stalls/dongqu-4-01.webp                    23,252 字节
+    frontend/img/stalls/dongqu-4-02.webp                    20,400 字节
+    frontend/img/stalls/dongqu-4-03.webp                    24,380 字节
+    frontend/img/stalls/dongqu-4-04.webp                    26,092 字节
+    frontend/img/stalls/dongqu-4-05.webp                    27,718 字节
+    frontend/img/stalls/dongqu-4-06.webp                    23,946 字节
+    frontend/img/stalls/dongqu-4-07.webp                    32,372 字节
+    frontend/img/stalls/dongqu-4-08.webp                    48,982 字节
+    frontend/img/stalls/dongqu-5-01.webp                    16,680 字节
+    frontend/img/stalls/dongqu-5-02.webp                    24,506 字节
+    frontend/img/stalls/dongqu-5-03.webp                    25,036 字节
+    frontend/img/stalls/dongqu-5-04.webp                    18,202 字节
+    frontend/img/stalls/dongqu-5-05.webp                    34,862 字节
+    frontend/img/stalls/dongqu-5-06.webp                    32,566 字节
+    frontend/img/stalls/dongqu-6-01.webp                    16,136 字节
+    frontend/img/stalls/dongqu-6-02.webp                    17,734 字节
+    frontend/img/stalls/dongqu-6-03.webp                    18,126 字节
+    frontend/img/stalls/dongqu-6-04.webp                    15,708 字节
+    frontend/img/stalls/dongqu-6-05.webp                    13,258 字节
+    frontend/img/stalls/dongqu-6-06.webp                    19,772 字节
+    frontend/img/stalls/dongqu-6-07.webp                    13,506 字节
+    frontend/img/stalls/dongqu-6-08.webp                    14,196 字节
+    frontend/img/stalls/dongqu-6-09.webp                    15,014 字节
+    frontend/img/stalls/dongqu-6-10.webp                    18,364 字节
+    frontend/img/stalls/dongqu-6-11.webp                    12,788 字节
+    frontend/img/stalls/dongqu-7-01.webp                    31,036 字节
+    frontend/img/stalls/dongqu-7-02.webp                    27,560 字节
+    frontend/img/stalls/dongqu-7-03.webp                    29,306 字节
+    frontend/img/stalls/dongqu-7-04.webp                    22,576 字节
+    frontend/img/stalls/dongqu-7-05.webp                    25,378 字节
+    frontend/img/stalls/dongqu-7-06.webp                    25,572 字节
+    frontend/img/stalls/liuqi-1-01.webp                     23,112 字节
+    frontend/img/stalls/liuqi-1-02.webp                     19,136 字节
+    frontend/img/stalls/liuqi-1-03.webp                     23,330 字节
+    frontend/img/stalls/liuqi-1-04.webp                     20,244 字节
+    frontend/img/stalls/liuqi-1-05.webp                     20,592 字节
+    frontend/img/stalls/liuqi-1-06.webp                     18,600 字节
+    frontend/img/stalls/liuqi-1-07.webp                     23,346 字节
+    frontend/img/stalls/wuqi-1-01.webp                      21,110 字节
+    frontend/img/stalls/wuqi-1-02.webp                      21,460 字节
+    frontend/img/stalls/wuqi-1-03.webp                      24,586 字节
+    frontend/img/stalls/wuqi-1-04.webp                      19,530 字节
+    frontend/img/stalls/wuqi-1-05.webp                      23,858 字节
+    frontend/img/stalls/wuqi-1-06.webp                      36,522 字节
+    frontend/img/stalls/xiqu-1-01.webp                       7,086 字节
+    frontend/img/stalls/xiqu-1-02.webp                      11,474 字节
+    frontend/img/stalls/xiqu-1-03.webp                      10,074 字节
+    frontend/img/stalls/xiqu-1-04.webp                      16,994 字节
+    frontend/img/stalls/xiqu-1-05.webp                       9,764 字节
+    frontend/index.html                                     21,094 字节
+    frontend/js/account.js                                  52,867 字节
+    frontend/js/admin-data.js                               25,197 字节
+    frontend/js/admin-feedback.js                            9,375 字节
+    frontend/js/admin-home.js                               15,593 字节
+    frontend/js/admin-lostfound.js                          18,069 字节
+    frontend/js/campus-graph.js                             48,658 字节
+    frontend/js/campus.js                                   23,758 字节
+    frontend/js/canteen.js                                  21,681 字节
+    frontend/js/common.js                                  137,703 字节
+    frontend/js/config.js                                    6,374 字节
+    frontend/js/daily-quote.js                               5,038 字节
+    frontend/js/deck-fold.js                                 3,378 字节
+    frontend/js/emotion-archive.js                           1,053 字节
+    frontend/js/emotion-chart.js                             6,909 字节
+    frontend/js/emotion-chat.js                             42,476 字节
+    frontend/js/emotion-result.js                           21,452 字节
+    frontend/js/feedback.js                                  8,010 字节
+    frontend/js/forgot.js                                    6,712 字节
+    frontend/js/icons.js                                    17,386 字节
+    frontend/js/login.js                                    44,511 字节
+    frontend/js/lostfound.js                                97,100 字节
+    frontend/js/mood-calendar.js                            14,813 字节
+    frontend/js/mood-data.js                                 2,514 字节
+    frontend/js/mood-notes.js                               14,064 字节
+    frontend/js/mood-nudge.js                                3,773 字节
+    frontend/js/nav.js                                     129,951 字节
+    frontend/js/planner-core.js                             27,948 字节
+    frontend/js/planner-plan.js                             86,205 字节
+    frontend/js/planner-reminder.js                         11,098 字节
+    frontend/js/planner-timetable.js                        83,916 字节
+    frontend/js/qrcode.js                                   23,219 字节
+    frontend/js/quiz/quiz-center.js                          2,653 字节
+    frontend/js/quiz/quiz-engine.js                          3,934 字节
+    frontend/js/quiz/quiz-history.js                        10,672 字节
+    frontend/js/quiz/quiz-run.js                            18,458 字节
+    frontend/js/quiz/scale-big5.js                           7,346 字节
+    frontend/js/quiz/scale-disc.js                           6,000 字节
+    frontend/js/quiz/scale-mbti.js                          17,558 字节
+    frontend/js/quiz/scale-phq.js                            9,061 字节
+    frontend/js/quiz/scale-scl90.js                         16,188 字节
+    frontend/js/quiz/scales.js                               4,606 字节
+    frontend/js/scan-confirm.js                              4,716 字节
+    frontend/js/theme-morph.js                               4,371 字节
+    frontend/js/today-card.js                               22,263 字节
+    frontend/js/today-deck.js                                5,888 字节
+    frontend/js/todo.js                                     47,566 字节
+    frontend/js/types.js                                     3,260 字节
+    frontend/js/vendor/echarts.min.js                    1,030,896 字节
+    frontend/js/walk-filter.js                               7,295 字节
+    frontend/js/walk-nav.js                                 49,907 字节
+    frontend/js/weather.js                                  10,649 字节
+    frontend/js/y-chat.js                                  239,510 字节
+    frontend/jsconfig.json                                     336 字节
+    frontend/login.html                                     11,106 字节
+    frontend/lostfound.html                                 16,475 字节
+    frontend/manifest.json                                     699 字节
+    frontend/nav.html                                       12,422 字节
+    frontend/plan.html                                       8,249 字节
+    frontend/planner.html                                    7,761 字节
+    frontend/reminder.html                                   3,372 字节
+    frontend/scan-confirm.html                               3,257 字节
+    frontend/serve_nocache.py                                5,288 字节
+    frontend/sw.js                                           4,611 字节
+    frontend/todo.html                                       6,651 字节
+    frontend/vendor/morphicons/dom.js                       13,870 字节
+    frontend/vendor/morphicons/LICENSE                       1,066 字节
+    frontend/vendor/morphicons/normalize-CYnN3Npw.js        13,517 字节
+    frontend/vendor/morphicons/region-BjECuWZR.js            2,777 字节
+    frontend/vendor/morphicons/resample-CXlaZ5ZQ.js         16,008 字节
+    frontend/vendor/morphicons/spring-B_P92nf6.js            2,700 字节
+
+【tools/】 （114 个）
+    tools/_chrome_path.mjs                                   1,731 字节
+    tools/_week_helpers.mjs                                  2,416 字节
+    tools/audit_a11y.mjs                                    13,341 字节
+    tools/behavior_test.js                                   4,812 字节
+    tools/build_docs_eval.py                                 6,653 字节
+    tools/bump_build.py                                      6,844 字节
+    tools/check_bat.py                                      13,788 字节
+    tools/check_encoding.py                                  5,584 字节
+    tools/check_mail.py                                      6,332 字节
+    tools/crop_png.py                                        4,554 字节
+    tools/eval_agent.py                                     13,162 字节
+    tools/eval_docs.py                                       8,324 字节
+    tools/eval_docs_holdout.py                               6,523 字节
+    tools/eval_plan.py                                      12,028 字节
+    tools/fix_course_times.py                                5,580 字节
+    tools/gen_campus_data.py                                 8,072 字节
+    tools/gen_canteen_docs.py                                5,913 字节
+    tools/gen_structure.py                                  14,244 字节
+    tools/get_tts_model.py                                   2,854 字节
+    tools/lookup_buildings.py                               10,592 字节
+    tools/make_hero.py                                       2,363 字节
+    tools/make_icons.mjs                                     8,845 字节
+    tools/qa_campus_graph.png                              489,018 字节
+    tools/qa_campus_graph.py                                 8,585 字节
+    tools/refdata/campus_shot.json                             274 字节
+    tools/refdata/campus_shot.png                          565,707 字节
+    tools/run_all_tests.py                                  14,923 字节
+    tools/seed_test_accounts.py                             16,722 字节
+    tools/setup_mail.py                                      6,163 字节
+    tools/shrink_png.py                                      6,898 字节
+    tools/sync_launcher.py                                   4,298 字节
+    tools/test_a11y_keys.mjs                                10,355 字节
+    tools/test_account_purge_fuzz.py                        12,568 字节
+    tools/test_admin_api.py                                 31,270 字节
+    tools/test_amap_cache.py                                 4,331 字节
+    tools/test_answer_scope.py                              95,956 字节
+    tools/test_api_base.mjs                                 14,111 字节
+    tools/test_auth_token.mjs                                9,095 字节
+    tools/test_backend_race.py                               9,591 字节
+    tools/test_campus_graph.mjs                             16,224 字节
+    tools/test_campus_places.mjs                             7,969 字节
+    tools/test_campus_route.py                              15,511 字节
+    tools/test_canteen.mjs                                  18,530 字节
+    tools/test_canteen_api.py                               12,245 字节
+    tools/test_canteen_docs.py                               3,558 字节
+    tools/test_canteen_reply.py                             23,068 字节
+    tools/test_capability_list.py                            8,082 字节
+    tools/test_chip_answers.py                               6,424 字节
+    tools/test_corpus_quality.py                             9,011 字节
+    tools/test_course_on_date.mjs                           12,015 字节
+    tools/test_data_export.py                               10,766 字节
+    tools/test_db_dialect.py                                 8,113 字节
+    tools/test_delete_scope.mjs                              7,285 字节
+    tools/test_deleted_account_ux.py                        14,605 字节
+    tools/test_dialog_state.py                               2,965 字节
+    tools/test_docs_fallback.py                              6,225 字节
+    tools/test_docs_hybrid.py                               10,271 字节
+    tools/test_docs_lexicon.py                               8,133 字节
+    tools/test_embed_cache.py                                4,275 字节
+    tools/test_emotion_chat.py                              70,705 字节
+    tools/test_feedback_withdraw.py                          9,015 字节
+    tools/test_forgot_password.py                           18,350 字节
+    tools/test_guide_seen.py                                 9,908 字节
+    tools/test_hardening.py                                 43,620 字节
+    tools/test_home_cards.mjs                               17,807 字节
+    tools/test_injection_guard.py                            4,699 字节
+    tools/test_lan_ip.py                                    13,756 字节
+    tools/test_launcher_url.py                               6,892 字节
+    tools/test_lost_found.py                                73,147 字节
+    tools/test_map_labels.mjs                               17,481 字节
+    tools/test_memory_scope.py                               9,943 字节
+    tools/test_metrics_admin.py                              8,950 字节
+    tools/test_mobile_login.mjs                              5,308 字节
+    tools/test_mood_calendar.mjs                             9,090 字节
+    tools/test_mood_notes.py                                14,180 字节
+    tools/test_offline_queue.mjs                             5,616 字节
+    tools/test_password_hash.py                              5,978 字节
+    tools/test_plan_chat.mjs                                53,892 字节
+    tools/test_plan_chat_api.py                             18,818 字节
+    tools/test_plan_constraints.py                           3,953 字节
+    tools/test_plan_eval.py                                  3,209 字节
+    tools/test_plan_quality.py                             122,129 字节
+    tools/test_quiz_bank.mjs                                13,494 字节
+    tools/test_quiz_history.mjs                              6,941 字节
+    tools/test_rag_docs.py                                  29,922 字节
+    tools/test_rate_limit.py                                 7,015 字节
+    tools/test_refusal_copy.py                               7,500 字节
+    tools/test_refusal_holdout.py                            3,518 字节
+    tools/test_refusals.py                                  13,396 字节
+    tools/test_scan_flow.mjs                                12,644 字节
+    tools/test_scan_login_contract.py                       19,370 字节
+    tools/test_schedule_add.py                              28,370 字节
+    tools/test_seed_accounts.py                             10,201 字节
+    tools/test_sheet_parse.py                                6,970 字节
+    tools/test_site_smoke.mjs                                4,225 字节
+    tools/test_stream_skeleton.mjs                           2,599 字节
+    tools/test_study_agent.py                               83,434 字节
+    tools/test_term_timetable.mjs                           15,037 字节
+    tools/test_theme_guide.mjs                              34,779 字节
+    tools/test_time_words.py                                14,715 字节
+    tools/test_timetable_freeze.mjs                         55,158 字节
+    tools/test_today_card.mjs                               18,107 字节
+    tools/test_todo.mjs                                     22,079 字节
+    tools/test_todo_api.py                                  27,749 字节
+    tools/test_ui_alignment.mjs                             14,512 字节
+    tools/test_walk_filter.mjs                               2,673 字节
+    tools/test_walk_nav.mjs                                 55,593 字节
+    tools/test_weather_answer.py                            10,697 字节
+    tools/test_weather_cache.mjs                             7,368 字节
+    tools/test_xls_import.mjs                               38,233 字节
+    tools/test_y_chat_contract.py                           52,830 字节
+    tools/test_y_chat_e2e.mjs                               30,891 字节
+    tools/test_y_voice_ops.mjs                              24,339 字节
+    tools/verify.js                                          4,207 字节
+
+【启动工具/】 （4 个）
+    启动工具/check-lan.bat                                       6,273 字节
+    启动工具/check.bat                                           3,382 字节
+    启动工具/start.bat                                          25,153 字节
+    启动工具/说明.txt                                              2,030 字节
+
+【根目录】
+    .dockerignore                                            1,275 字节
+    .gitattributes                                           1,000 字节
+    .gitignore                                               1,686 字节
+    check-lan.bat                                            6,273 字节
+    check-windows.bat                                        3,382 字节
+    Dockerfile                                               1,934 字节
+    jsconfig.json                                              398 字节
+    LICENSE                                                  1,412 字节
+    README.md                                               24,497 字节
+    start-windows.bat                                       25,153 字节
+
+--------------------------------------------------------
+
+覆盖安装后，先确认运行的是本清单对应的这一份：
+  1) 启动时看横幅里的 Package build，应当等于本清单第 5 行的构建号。
+     若不是（或弹出向上找目录的警告），说明启动脚本指向了另一个目录：
+     关掉所有窗口 -> 删除该目录 -> 重新解压到全新的路径。
+  2) 登录页页脚显示「后端构建 …」，应与上面的构建号一致。
+  3) 浏览器打开 http://127.0.0.1:8000/api/ping 也能看到同一个号。
+
+放到服务器 / 云平台上跑（可选）：
+  服务读 PORT 环境变量（顺序 CAMPUS_API_PORT -> PORT -> API_PORT），
+  并监听 0.0.0.0，所以云平台直接 python backend/main.py 就能起；
+  只有**一个**端口，前端由后端在 /app 下一起托管，不需要另外起静态服务。
+  页面走 https 时前端会自动同源调用 /api（不会拼出 http:// 触发混合内容拦截）。
+
+装完先确认依赖齐全：
+  双击 check-windows.bat，看第 5 项 Backend dependencies
+  显示 ALL OK 就没问题；显示 MISSING 就重新双击 start-windows.bat
+
+导入课表只需要 xlrd + openpyxl，不需要 pandas。
+
+关键文件：
+  backend/build.txt                     构建号唯一来源（接口/横幅都读它）
+  backend/main.py                       FastAPI 入口（读 PORT，可公网部署）
+  backend/requirements.txt              后端依赖（pandas 已标为可选）
+  backend/services/timetable_excel.py   Excel 解析（自带无 pandas 降级路径）
+  backend/services/study_agent.py       学业规划 Agent：8 个真实工具的 schema + 实现 + 调用循环
+  backend/services/data_export.py       数据输出：删数据前把库/向量库数据打印并落 JSON（包更新=全部，注销=个人）
+  start-windows.bat                     启动脚本（含向上找目录的告警 + 手机连通性排查）
+  tools/bump_build.py                   一处改构建号，全项目同步
+  tools/sync_launcher.py                两份启动脚本整文件同步（要么一致要么报错）
+  tools/check_bat.py                    启动脚本自检（含依赖清单一致性）
+  frontend/js/campus-graph.js           校园路网（折线几何 + Dijkstra + 文字指引）
+  frontend/js/nav.js                    导航交互（吸附、文字指引、起点兜底）
+  tools/test_campus_graph.mjs           校园路网回归（81 项；核心=折线几何不许丢）
+  tools/qa_campus_graph.py              贴路硬指标（把路网投到底图路像素上量距离）
+  tools/refdata/campus_shot.png         上面那个脚本用的标定底图（高德干净底图）
+  tools/test_scan_login_contract.py     扫码登录 + 起点兜底契约（27 项，含删定位负向守卫）
+  tools/test_auth_token.mjs             鉴权 token 契约 + 扫码文案口径（21 项，含网关改写 Authorization 的复现）
+  tools/test_timetable_freeze.mjs       课表冻结 + 按周显示回归
+  tools/test_xls_import.mjs             Excel 导入回归（第8节测缺 pandas 降级）
+  tools/test_campus_places.mjs          校园点位数据契约（27 项，纯 Node 秒级，无需浏览器）
+  tools/test_plan_chat.mjs              学业规划对话框契约（55 项：表单口径 + 天数识别 + 发送必须带课表）
+  tools/test_term_timetable.mjs         「时间表」术语契约（51 项：三页文案统一 + 术语口径 + 内部名不变）
+  frontend/js/planner-plan.js           学业规划对话框逻辑（发消息 / 天数识别 / 等待提示 / 调用记录渲染）
+  tools/test_study_agent.py             学业规划 Agent 契约（36 项：锚点日期 + 逐天星期清单 + 多轮 context + 防幻觉兜底）
+  tools/test_data_export.py            数据输出契约（22 项：包更新/注销两条路径 + 输出必须先于删除的顺序守卫）
+

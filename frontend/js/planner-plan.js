@@ -13,7 +13,7 @@
      · 说目标就是打字，不再是"填输入框"；
      · **天数从话里认**（「排 3 天」「排 5 天」都认；超过 7 天按 MAX_PLAN_DAYS 截断，
        没说就沿用上一轮，默认 7 天）
-       —— 下拉框已撤掉，见 detectDays()；
+       —— 见 detectDays()；
      · Agent 的工具调用记录**挂在它自己那条回答里**，而不是飘在页面别处 ——
        "谁答的就贴在谁下面"，这一句比任何说明都直白；
      · 支持多轮：前面说过的话会一起发上去，所以「改成 5 天」「再细一点」接得上。
@@ -237,7 +237,7 @@ const chipOf = (s) => ({ label: s.replace(/[。？]$/, ""), ask: s });
  每一类给 4 条候选、只显示 2 条（`pickChips`），并按**这一条回答**轮换起点
    （`rotateChips`）：同一个功能连着问两次也能看到不同的下一步，
    而不是永远那两条。轮换用内容算种子，同一句话每次打开还是同一对 ——
-   随机挑会让演示时对不上稿，也让测试没法断言。
+   随机挑会让结果不可复现，也让测试没法断言。
 
  @param {{content?:string, trace?:Array}} m
  @returns {Array<{label:string, ask:string}>} 4 条候选（渲染前还会剔掉刚问过的那句）
@@ -470,14 +470,17 @@ function isPlanDayLine(line) {
   // 先剥行首的列表符号。AI 不可用时的本地兜底计划写成「· 第 6 天」，
   //   不剥的话整份兜底计划一个日期行都认不出来，只能当纯文本躺着。
   const s = String(line || "").replace(/^[\s>*#·•\-–—]+/, "").trim();
-  if (!s || s.length > 48) return false;
-  // 年份或「N 月」必须**在行首**：否则「截止 交表」也会被当成一天的开头，
-  //   把整份计划切碎。长度上限（48）只是第一道粗筛。
-  if (/^(?:\*\*)?\s*\d{4}\s*[-/.年]\s*\d{1,2}/.test(s)) return true;
-  if (/^(?:\*\*)?\s*\d{1,2}\s*月\s*\d{1,2}\s*日/.test(s)) return true;
-  if (/^(?:\*\*)?\s*\d{1,2}\/\d{1,2}(?!\d)/.test(s)) return true;
-  if (/^(?:\*\*)?\s*第\s*\d+\s*天/.test(s)) return true;
-  if (/^(?:\*\*)?\s*(?:周|星期|礼拜)[一二三四五六日天]\s*[：:]?\s*(?:\*\*)?$/.test(s)) return true;
+  if (!s) return false;
+  // 只看行首这一段。日期行后面常常直接跟着一条任务
+  //   （「2026-12-04（周五）晚上19:00-21:00：高数，搭建框架…」），
+  //   整行能有七八十个字；用整行长度卡会把这一天判成正文，它的任务挂到上一天下面。
+  // 年份或「N 月」仍必须**在行首**：否则「截止 交表」也会被当成一天的开头。
+  const head = s.slice(0, 28);
+  if (/^(?:\*\*)?\s*\d{4}\s*[-/.年]\s*\d{1,2}/.test(head)) return true;
+  if (/^(?:\*\*)?\s*\d{1,2}\s*月\s*\d{1,2}\s*日/.test(head)) return true;
+  if (/^(?:\*\*)?\s*\d{1,2}\/\d{1,2}(?!\d)/.test(head)) return true;
+  if (/^(?:\*\*)?\s*第\s*\d+\s*天/.test(head)) return true;
+  if (/^[（(]?\s*(?:周|星期|礼拜)[一二三四五六日天]\s*[）)]?\s*(?:[：:]|\*\*|$)/.test(head)) return true;
   return false;
 }
 
@@ -489,16 +492,53 @@ function dayTitleOf(line) {
   const s = String(line || "").replace(/^[\s>*#·•\-–—]+/, "").trim().replace(/\*\*/g, "");
   const m = s.match(/^(.+?[）)])\s*[：:]?/);
   if (m && m[1].length <= 30) return m[1];
-  return s.replace(/[：:]\s*.*$/, "");
+  // 没有括号的那一天：标题只到**钟点之前**。钟点自己带冒号，从第一个冒号
+  //   切会把「12/04 19:00-21:00 高数」切成标题「12/04 19」+ 正文
+  //   「00-21:00 高数」，时间列只剩半天。
+  const noClock = s.replace(/\s*\d{1,2}[:：]\d{2}.*$/, "");
+  if (noClock !== s) return noClock.trim();
+  return s.replace(/[：:]\s*.*$/, "").trim();
 }
 
 /*日期行后面若还跟着一条任务（「：09:00-11:00 复习」），单独取出来。
 */
 function afterDayTitle(line) {
   const s = String(line || "").trim();
-  const m = s.match(/[：:]\s*(.+)$/);
-  if (!m) return "";
-  const rest = m[1].trim();
+  const clean = (t) => String(t || "").replace(/^[*`\s]+/, "").trim();
+  /* 「时段 + 任务」，中间**有没有冒号都认**。模型两种都写：
+       「2026-12-04（周五）晚上 19:00-21:00：高数」
+       「12/04 19:00-21:00 高数，搭建框架」
+     只认带冒号那种时，后一种整行只剩标题，那一节任务被整段吞掉。
+     时段先整段认出来，才能避开 18:45 里那个冒号（否则时间列印「45-20:45」）。 */
+  const slot = s.match(
+    /(\d{1,2}[:：]\d{2})\s*[-–—~至到]\s*(\d{1,2}[:：]\d{2})\s*[：:]?\s*(.*)$/);
+  const clock = (t) => String(t || "").replace("：", ":");
+  if (slot) {
+    const what = clean(slot[3]);
+    return clock(slot[1]) + "-" + clock(slot[2]) + (what ? " " + what : "");
+  }
+  /* 只有**单个钟点**的也认：「12/04 19:00 小组讨论」。
+     整段丢掉时，标题按第一个冒号切成「12/04 19」，正文从「00 小组讨论」
+     开始又不含时间，被当成不是任务，两处都没留住它。 */
+  const one = s.match(/(\d{1,2}[:：]\d{2})\s+(\S.*)$/);
+  if (one) {
+    const what = clean(one[2]);
+    /* 交给 planLineHtml 时要带一个列表符：它那条「单个钟点」的分支要求行首有
+       「- / · / 1.」，光秃秃的「19:00 小组讨论」会被当成一句普通说明，
+       时间就进不了左列（整张作息表看着像流水账）。 */
+    if (what) return "- " + clock(one[1]) + " " + what;
+  }
+  // 冒号切分要**避开钟点里的那个**：「12/04 19:00-21:00」没有任务时，
+  //   第一个冒号是 19:00 的，切出来的「00-21:00」会被当成任务。
+  //   不用正则后行断言 `(?<!\d)`：老 Safari 会在**解析期**就抛错，
+  //   整个 planner-plan.js 都不会执行（页面看着像死了），为这一行不值得。
+  let cut = -1;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if ((ch === "：" || ch === ":") && !/\d/.test(s.charAt(i - 1))) { cut = i; break; }
+  }
+  if (cut < 0) return "";
+  const rest = clean(s.slice(cut + 1));
   return /\d{1,2}:\d{2}/.test(rest) ? rest : "";
 }
 
@@ -573,7 +613,7 @@ const TOOL_LABELS = {
    这也是这条链路唯一可验证的部分：检索 → 片段 → 回答，能对上。
 
  折叠而不是直接铺开：片段动辄一百多字，铺开会把回答挤到屏幕外，
- 而绝大多数时候用户只想看答案。默认收起、点开看原文，是按需取证的顺序。
+ 而绝大多数时候用户只想看答案。默认收起、点开看原文，是按需核对的顺序。
 
  @param {Array<{source?:string,section?:string,text?:string}>|undefined} list
  @returns {string} HTML，空数组时是空串（这一步没有依据就不显示）
@@ -599,7 +639,7 @@ function snippetsHtml(list) {
  * 渲染 **Agent 的工具调用记录**（一条回答一份，贴在回答上方）。
  *
  * 这一块是「学业规划」和普通「AI 问答」最直观的区别：用户能看见它不是凭空生成，
- * 而是**先查了课表、又算了空档，才动笔**。对答辩/演示来说，这一屏比计划本身更有说服力
+ * 而是**先查了课表、又算了空档，才动笔**。这一屏比计划本身更能说明过程
  * —— 它把「function calling / tool use」这件本来藏在后端的事摊开了。
  *
  * @param {Array<{tool:string,args?:object,ok?:boolean,hit?:boolean,summary?:string,snippets?:Array}>|null} trace
@@ -721,6 +761,16 @@ function planTextHtml(text) {
     // 【执行建议】这类尾注属于**整份计划**，不是最后一天的任务。
     //   之前它们全被塞进最后一个 plan-day 块里（复查兜底计划时发现：
     //   5 条建议挂在最后一天下面，看起来像那天排了 5 件事）。
+    // 【阶段】是**整份计划**的节奏抬头（4 天以上才有），不是某一天的任务：
+    //   先收掉当前那天，再单独渲染一条抬头，下一行日期会重新开块。
+    if (/^【阶段】/.test(line)) {
+      if (open) { out.push("</div>"); open = false; }
+      out.push('<div class="plan-phase">'
+        + bold(line.replace(/^【阶段】\s*/, "")) + "</div>");
+      lastIso = "";
+      tail = false;
+      continue;
+    }
     if (/^【[^】]+】/.test(line)) {
       if (open) { out.push("</div>"); open = false; }
       tail = true;
@@ -746,7 +796,10 @@ function planLineHtml(line) {
   // 前缀要**单独捕获**：「已有安排：10:05-10:50 计算机网络」是**课**，不是任务。
   //   前缀一旦被整段吃掉，这一行和「08:00-10:00 过一遍范围」长得一模一样 ——
   //   用户扫下来会以为十点那格是自习，可那是上课。
-  const m = s.match(/^(?:[-·*•]|\d+[.、)])\s*(?:([^\d:：]{0,6})\s*[：:]?\s*)?(\d{1,2}:\d{2}\s*[-–—~至到]\s*\d{1,2}:\d{2})\s*(.*)$/);
+  // 列表符是**可选**的：模型也常写成「19:00-21:00 英语，专项突破」这种光秃秃的一行，
+  //   或者日期行后面直接跟「19:00-21:00 高数」。要求必须有 `- ` 时，这些行进不了
+  //   左列，整份计划看着像没有时间轴的流水账。
+  const m = s.match(/^(?:[-·*•]|\d+[.、)])?\s*(?:([^\d:：]{0,6})\s*[：:]?\s*)?(\d{1,2}:\d{2}\s*[-–—~至到]\s*\d{1,2}:\d{2})\s*(.*)$/);
   if (m) {
     const tag = (m[1] || "").trim();
     const what = m[3].replace(/^[：:，,、\s]+/, "");
@@ -950,7 +1003,7 @@ function renderPlanChat() {
 
    三条硬规矩：
      ① **不调模型**。全部用已有接口 + 本地算术，打开就出来，0 等待 0 成本；
-        也因此演示时不用担心"AI 今天抽风"。
+        也因此不用担心"AI 今天抽风"。
      ② **算不出来就少说一句**（全站同一条原则）：课表空着不说"今天没课"，
         要说"时间表还是空的"；天气拿不到就整句不提；没有待办就不提待办。
      ③ 只在**没有历史对话**时重绘。用户聊到一半，不该因为简报晚到而把页面重排、
@@ -1063,7 +1116,7 @@ async function syncPlanChatFromServer() {
 
 /**
  * 页脚那句提示：说清「AI 这次能看到几门课」，并提醒**天数可以直接说**。
- * 天数输入框撤掉之后，这句是用户唯一能知道"还能改天数"的地方。
+ * 天数只能从话里说，这句是用户唯一能知道"还能改天数"的地方。
  */
 function updatePlanTip() {
   const tip = onEl("plan-tip");
@@ -1443,7 +1496,7 @@ async function sendPlan() {
   // 发送期间禁止重复点击，避免连点产生多轮请求
   const originalHtml = btn.innerHTML;
   btn.disabled = true;
-  // 问流程却写「正在排」，等于告诉用户"我以为用户要排计划"
+  // 问流程却写「正在排」，等于把「正在排」当成默认意图
   btn.textContent = askKind === "plan" ? "正在排" : "正在查";   // 不带省略号
   setChipsBusy(true);                      // 胶囊跟着按钮一起置灰（同一个理由）
 
@@ -1546,7 +1599,7 @@ async function sendPlan() {
   } catch (e) { /* announce 不可用时不影响主流程 */ }
 
   // 刚往时间表里写了一条，就把本地那份课表读回来。
-  //   不读的话页面内存里的 `courses` 还是旧的：
+  //   不读的话页面内存里的 `courses` 还是上一次的：
   //     ① 页脚那句还是「当前时间表为空也没关系」—— 跟刚写进去的那条自相矛盾；
   //     ② 下一句问「周六有没有课」，上送的是**旧课表**，可能漏掉这条新安排。
   //   `loadTimetable(true)` 静默读，不弹 toast（用户刚看过"已写进时间表"那一句）。
@@ -1589,6 +1642,17 @@ function clearPlanChat() {
 
   // 先画一次：即使后面读课表失败，用户至少能看到开场白和一个可用的输入框
   renderPlanChat();
+
+  /* 别处带一句话过来（情绪页的「把计划改轻」）：只预填，**不自动发**。
+     自动发等于替用户把请求说死了，他再改就得先撤销一轮。 */
+  const pre = new URLSearchParams(location.search).get("q");
+  if (pre) {
+    const input = /** @type {HTMLTextAreaElement|null} */ (document.getElementById("plan-msg"));
+    if (input) {
+      input.value = pre.slice(0, 200);
+      autoGrowPlanInput(input);
+    }
+  }
 
   // bootPlanner 里会先注入顶栏、再读课表；读完课表后那句提示才知道"能看到几门课"
   // 云端对话和课表**并行**读：串行的话（先等云端再读课表）顶栏会晚一拍才出现。

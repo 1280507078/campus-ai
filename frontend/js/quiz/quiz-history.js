@@ -80,6 +80,7 @@ function histBody(points, maxScore) {
     <p class="muted" style="margin:10px 0 0;">${escapeHtml(lines)}</p>
     <p class="muted" style="margin:6px 0 0;font-size:12.5px;">
       横轴按测评先后排列；虚线 ${cutMid} 分、${cutHigh} 分是量表的「中等 / 偏高」参考线，不是诊断线。
+      这条线只是你自己填过的分数，用来看变化，<b>不做预测</b>。
     </p>
     `;
 }

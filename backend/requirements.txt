@@ -14,7 +14,8 @@ fastapi
 uvicorn[standard]
 
 # ---- Database (required) ----
-# 2.1 移除了 Query.get()，代码里已改用 Session.get；钉住主版本避免装到未来版本
+# SQLAlchemy 2.1 removed Query.get(); the code uses Session.get instead.
+# Pin the major version so a future release cannot break the queries.
 sqlalchemy>=2.0,<2.1
 # SQLite works out of the box, no extra driver needed.
 # For MySQL, uncomment the line below:
@@ -34,20 +35,17 @@ httpx
 # services/timetable_excel.py reads timetable spreadsheets exported by the
 # school system. These three are what the feature actually needs:
 #
-#   xlrd     -> legacy .xls  (OLE2 / BIFF, what the school exports)
+#   xlrd     -> .xls         (OLE2 / BIFF, what the school exports)
 #   openpyxl -> modern .xlsx
 #   pandas   -> OPTIONAL convenience only. When present it is used to open
 #               the workbook; when absent the code reads the file directly
 #               with xlrd / openpyxl and produces identical results.
 #
-# WHY pandas is optional (a real incident, do not "tidy" this away):
-#   pandas was once missing from this file while the code imported it
-#   unconditionally, and the launcher's readiness probe did not check it
-#   either -- so machines lacking pandas were judged "all dependencies
-#   present", the installer was skipped, and the user hit
-#   "ModuleNotFoundError: No module named 'pandas'" on every import
-#   attempt. Reinstalling never helped. The fix was to stop depending on
-#   pandas at all rather than merely listing it here.
+# Why pandas is optional:
+#   The parser reads workbooks directly with xlrd / openpyxl, so pandas is
+#   only a convenience when present. A hard dependency would have the
+#   launcher install it everywhere and fail the readiness probe on machines
+#   where it cannot be built, while the code never needs it.
 #   tools/test_xls_import.mjs section 8 locks this in: it runs the parser
 #   with pandas blocked and asserts byte-identical output.
 xlrd
@@ -69,8 +67,11 @@ qdrant-client
 # (backend/services/tts.py, endpoint /api/tts/speak).
 # The 63MB voice model ships in backend/tts_voice/, so this one package is
 # all that is missing to make the read-aloud sound like a person instead of
-# a 2010-era SAPI voice. If it cannot be installed, nothing breaks: the
-# frontend falls back to the browser's speechSynthesis.
+# a 2010-era SAPI voice.
+# Deliberately NOT in the launcher's readiness probe: when it cannot be
+# installed the frontend falls back to the browser's speechSynthesis, so a
+# failed install must not send users into a reinstall loop.
+# optional: piper-tts
 piper-tts
 
 # ---- NOT listed on purpose ----

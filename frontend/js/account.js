@@ -196,20 +196,15 @@ function closeDialog() {
 }
 
 /* 打开小窗时锁住背后的页面。
- 必须补 padding-right：滚动条一消失，页面会横向撑开 15px，
-    背后内容跟着跳一下 —— 那一下很廉价。
+ 交给 common.js 的计数锁：它会把滚动条占的宽度补成 padding-right，
+   否则滚动条一消失页面横向撑开 15px、背后内容跟着跳一下。
+ 用具名函数而不是直接改 `overflow`，还为了和「详情小窗上面再开一层确认框」
+   这种嵌套对上账 —— 谁先关都在计数里。
  @param {boolean} on
 */
 function lockScroll(on) {
-  const body = document.body;
-  if (on) {
-    const gap = window.innerWidth - document.documentElement.clientWidth;
-    body.style.paddingRight = gap > 0 ? gap + "px" : "";
-    body.style.overflow = "hidden";
-  } else {
-    body.style.overflow = "";
-    body.style.paddingRight = "";
-  }
+  if (on) lockPageScroll();
+  else unlockPageScroll();
 }
 
 /* Esc 关、Tab 圈在窗内 */
@@ -664,7 +659,7 @@ el("row-voice").addEventListener("click", openVoice);
      不是"念不念出来"—— 念不念由地图页里说「别念了 / 念给我听」控制。
    名字统一叫「小Y语音助手」，不再写
      「地图页的小Y助手」—— 用户在外面认的是这个叫法。
-   键 yFabOn 和地图页「我的位置」那一排的滑块是**同一个**：
+   键 yFabOn 和地图页顶部那个同款滑块是**同一个**：
      两处都能改，改完刷新地图页就生效（那边在 initFabVisible 里读）。
    键名改了要同步 y-chat.js。
    ============================================================
@@ -765,10 +760,75 @@ function bindTodaySwitch() {
   });
 }
 
+/* ---- 食堂档口的版式（列表 / 卡片）----------------------------------------
+   键和食堂页右上角那个分段控件**是同一个**（canteenView）：
+   在这里改完，进食堂页就是新样子；在食堂页改完，回到这里也显示对。
+   食堂页每次加载都会读一次，所以这边只管写、不用通知它。 */
+const CANTEEN_VIEW_KEY = "canteenView";
+
+function readCanteenView() {
+  try { return localStorage.getItem(CANTEEN_VIEW_KEY) === "wall" ? "wall" : "row"; }
+  catch { return "row"; }
+}
+
+function paintCanteenViewSwitch() {
+  const box = el("canteen-view-switch");
+  if (!box) return;
+  const cur = readCanteenView();
+  box.querySelectorAll("[data-view]").forEach((b) => {
+    const on = b.getAttribute("data-view") === cur;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+function bindCanteenViewSwitch() {
+  const box = el("canteen-view-switch");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const btn = /** @type {HTMLElement|null} */ (e.target instanceof Element
+      ? e.target.closest("[data-view]") : null);
+    if (!btn) return;
+    const v = btn.getAttribute("data-view") === "wall" ? "wall" : "row";
+    try { localStorage.setItem(CANTEEN_VIEW_KEY, v); } catch { /* 隐私模式：这次生效 */ }
+    paintCanteenViewSwitch();
+    announce(v === "wall" ? "食堂档口改为卡片版式" : "食堂档口改为列表版式");
+  });
+  paintCanteenViewSwitch();
+}
+
+/* ---- 待办页的「本周回顾」开关 ---------------------------------------------
+   默认开。关掉只影响待办页的回顾卡与那颗按钮，不影响待办本身，
+   也不清任何数据 —— 下周想看了再打开，数字还是按库算的。 */
+const RECAP_KEY = "todoRecapOn";
+
+function isRecapOff() {
+  try { return localStorage.getItem(RECAP_KEY) === "0"; } catch { return false; }
+}
+
+function paintRecapSwitch() {
+  const box = /** @type {HTMLInputElement|null} */ (el("toggle-recap"));
+  if (!box) return;
+  box.checked = !isRecapOff();
+  const hint = el("recap-hint");
+  if (hint) hint.hidden = box.checked;
+}
+
+function bindRecapSwitch() {
+  const box = /** @type {HTMLInputElement|null} */ (el("toggle-recap"));
+  if (!box) return;
+  box.addEventListener("change", () => {
+    const on = box.checked;
+    try { localStorage.setItem(RECAP_KEY, on ? "1" : "0"); } catch { /* 隐私模式：这次生效 */ }
+    const hint = el("recap-hint");
+    if (hint) hint.hidden = on;
+    announce(on ? "待办周回顾已开启" : "待办周回顾已关闭，待办页不再出现回顾卡");
+  });
+}
+
 /* ============================================================
    注销账号（两步确认，然后交给结果页）
    ============================================================ */
-
 function openDelete() {
   const name = (me && (me.nickname || me.username)) || "当前账号";
 
@@ -789,7 +849,7 @@ function openDelete() {
   /** 第一步：校验密码非空；通过后**不立刻删**，而是换成第二次确认。 */
   function next() {
     if (!pwd.value) { d.error("请输入密码", "del-pwd"); pwd.focus(); return; }
-    // 需求：注销前再提示一遍，确定才注销；不用「输入用户名」这种麻烦方案。
+    // 注销前再提示一遍，确定才注销；不用「输入用户名」这种麻烦方案。
     confirmFinal(pwd.value);
   }
 }
@@ -883,6 +943,9 @@ async function init() {
   bindFabSwitch();
   bindAutoListenSwitch();
   bindTodaySwitch();
+  bindRecapSwitch();
+  paintRecapSwitch();
+  bindCanteenViewSwitch();
   try {
     const fresh = await api("/auth/me");
     me = fresh;

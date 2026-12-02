@@ -124,7 +124,7 @@ from services import rag_docs as R                     # noqa: E402
 _lost = [q for d in R.load_docs() for q in R.doc_questions(d["text"])
          if not local_doc_hits(q)]
 _total = sum(len(R.doc_questions(d["text"])) for d in R.load_docs())
-check("★ 每条「常问」都能被兜底接住（一条都不能落空）",
+check("每条「常问」都能被兜底接住（一条都不能落空）",
       not _lost, f"{len(_lost)}/{_total} 条落空：" + "、".join(_lost[:4]))
 
 print("\n" + "=" * 56)

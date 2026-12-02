@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>待办 · 学业规划 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
+  <link rel="icon" href="favicon.ico?v=20261202l" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261202l" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261202l" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261201b" />
+  <link rel="stylesheet" href="css/style.css?v=20261202l" />
 </head>
 <body>
   <main id="main" class="container">
@@ -31,7 +31,10 @@
         <h1><span class="h-ico" data-icon="check" data-icon-size="22"></span>待办</h1>
         <p class="muted">没定好时间的事放这儿。点一下「放进时间表」，就变成课表里的一条，不用两边各填一遍。</p>
       </div>
+      <button class="btn ghost sm" type="button" id="btn-recap"
+              onclick="toggleRecap()" aria-controls="todo-recap" aria-expanded="false">本周回顾</button>
     </div>
+
 
     <div class="subnav-row">
       <a class="subnav-pill" href="planner.html">时间表</a>
@@ -39,6 +42,21 @@
       <a class="subnav-pill" href="reminder.html">日程提醒</a>
       <a class="subnav-pill" href="plan.html">学业规划</a>
     </div>
+
+    <!-- 一周一次的回看：周日 18:00 后到周一自动展开，其余时间收着。
+         不标红、不算连续天数、不给拖延排名 —— 它只回答「这周做了什么」。
+         放在子页签下面：它属于「待办」这一页的内容，不是全站级的东西。 -->
+    <section class="card todo-recap" id="todo-recap" hidden aria-labelledby="recap-title">
+      <div class="recap-head">
+        <h2 id="recap-title">本周回顾</h2>
+        <button class="btn ghost sm" type="button" onclick="toggleRecap(false)"
+                aria-label="收起本周回顾">收起</button>
+      </div>
+      <p class="recap-line" id="recap-line"></p>
+      <ul class="recap-stats" id="recap-stats"></ul>
+      <div class="recap-bars" id="recap-bars" role="img" aria-label="本周每天课时"></div>
+      <p class="recap-foot muted" id="recap-foot"></p>
+    </section>
 
     <div class="card">
       <form class="todo-add" id="todo-form" autocomplete="off">
@@ -51,6 +69,21 @@
         <label class="sr-only" for="tf-note">补充说明（可不填）</label>
         <input id="tf-note" class="todo-note-in" type="text" maxlength="500"
                placeholder="补充一句（可选）：第几章、找谁签字、要带什么" />
+        <!-- 类型只用来「找」：按类筛一下、扫一眼知道这堆事是什么。
+             不参与排序，也不做「哪类拖得最久」这种统计。 -->
+        <div class="todo-tag-row" id="tf-tag-row" role="group" aria-label="类型（可不选）">
+          <span class="todo-tag-label">类型</span>
+          <button type="button" class="tag-chip" data-tag="作业" aria-pressed="false"
+                  onclick="pickTag(this, '作业')">作业</button>
+          <button type="button" class="tag-chip" data-tag="考试" aria-pressed="false"
+                  onclick="pickTag(this, '考试')">考试</button>
+          <button type="button" class="tag-chip" data-tag="社团" aria-pressed="false"
+                  onclick="pickTag(this, '社团')">社团</button>
+          <button type="button" class="tag-chip" data-tag="生活" aria-pressed="false"
+                  onclick="pickTag(this, '生活')">生活</button>
+          <button type="button" class="tag-chip" data-tag="学习" aria-pressed="false"
+                  onclick="pickTag(this, '学习')">学习</button>
+        </div>
       </form>
       <p class="todo-hint muted">
         截止日期可以不填。这里只记「有件事没做」—— 不催你、不倒计时，也不会因为你没做完而标红。
@@ -62,6 +95,8 @@
         <button class="btn ghost sm" type="button" id="btn-pick"
                 onclick="togglePicking()" aria-pressed="false">批量</button>
       </div>
+      <!-- 按类型筛：有过标签才出现（一条都没标过时，这排按钮只会占地方） -->
+      <div class="todo-filter" id="todo-filter" hidden role="group" aria-label="按类型筛选"></div>
       <div class="todo-batch" id="todo-batch" hidden></div>
 
       <div id="todo-list">
@@ -78,11 +113,11 @@
     <button class="btn sm" type="button" onclick="undoLast()">撤销</button>
   </div>
 
-  <script src="js/config.js?v=20261201b"></script>
-  <script src="js/icons.js?v=20261201b"></script>
-  <script src="js/common.js?v=20261201b"></script>
+  <script src="js/config.js?v=20261202l"></script>
+  <script src="js/icons.js?v=20261202l"></script>
+  <script src="js/common.js?v=20261202l"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
-  <script src="js/todo.js?v=20261201b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261202l"></script>
+  <script src="js/todo.js?v=20261202l"></script>
 </body>
 </html>

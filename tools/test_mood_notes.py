@@ -214,7 +214,7 @@ def main() -> int:
           'classList.toggle("is-picked"' in cal and ".mcal-cell.is-picked" in css)
     # 表情槽与图片必须读同一个变量：≥1440 时只放大图片、槽还停在 44，
     #   脸就从格子里挂出去一截。
-    check("★ 表情尺寸只有一处来源（槽与图片都读 --mcal-face）",
+    check("表情尺寸只有一处来源（槽与图片都读 --mcal-face）",
           "--mcal-face" in css
           and ".mcal-face" in css and "var(--mcal-face)" in css
           and re.search(r"\.mcal-cell img\s*\{[^}]*var\(--mcal-face\)", css) is not None)

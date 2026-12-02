@@ -11,7 +11,7 @@
   2. **按用户隔离**：所有向量都带 payload.memory_scope（注册时生成的随机串），
      检索时强制按它过滤，保证 A 同学的情绪记录绝不会被 B 同学检索到。
      **不要退回按 users.id 隔离**：id 没有 AUTOINCREMENT，注销后会被新用户
-     复用；一旦云端删除失败，新用户就会检索到前一个人的隐私（线上出过事故）。
+     复用；一旦云端删除失败，新用户就会检索到前一个人的隐私。
      随机 scope 由数据库持久化，注销后不会再次出现，天然免疫 id 复用。
      注销账号时**必须**调 `delete_user_memory()`：scope 不重复只能保证
      「不串号」，删不掉的数据仍然留在库里，属于没有履行的删除承诺。
@@ -43,7 +43,8 @@ _dim_state: dict = {}
 # 只记「探测过、确认存在」的集合名，不涉及维度。
 # 为什么不直接用 `_dim_state`：它的值是向量维度，注销/注册路径并不知道维度，
 #   往里面塞一个占位值会让 `_ensure_collection` 的判断失去意义。
-#   这里只回答一个问题：「这个集合还在吗」—— 每次探测都是一个跨洲往返，值得记住。
+#   这里只回答一个问题：「这个集合还在吗」。每次探测都是一个跨洲往返，
+#   所以结论要缓存。
 _alive: set = set()
 
 
@@ -173,7 +174,7 @@ def clear_all_memory() -> dict:
         —— 未配置 Qdrant 时返回 {"ok": False, "skipped": True}，不抛异常。
 
     **只清 `emotion_memory`，不碰 `campus_docs`**。
-    校园文档是「公共知识库」，不是任何人的隐私数据；清库/换包时把它删掉，
+    校园文档是「公共知识库」，不是任何人的隐私数据；清库/包更新时把它删掉，
     学业规划立刻无法回答任何办事流程问题，而且下次启动不会自动重建（需要重新导入）。
     要重置文档库请显式调用 `clear_docs()`。
     """
@@ -298,8 +299,8 @@ async def search_memory(user_id: int, query: str, top_k: int = 3,
     """按语义检索该用户的历史记忆。
 
     **fail-closed**：没有 `scope` 就返回空，绝不退回按 `user_id` 查。
-       `users.id` 会被复用（没有 AUTOINCREMENT），按 id 检索正是
-       「新账号继承旧记忆」那条事故路径；宁可这次没有记忆，也不能串号。
+       `users.id` 会被复用（没有 AUTOINCREMENT），按 id 检索会让新账号
+       继承上一个账号的记忆；宁可这次没有记忆，也不能串号。
 
     `role="user"` 时只取**用户自己说过的话**。情绪对话必须这么用：
       连 AI 的回话一起检索，「记忆」里会混进 AI 自己的安慰句，
@@ -383,7 +384,7 @@ def _is_missing_collection(e: Exception) -> bool:
     """这个异常是不是「集合不存在」。
 
     Qdrant 对不存在的集合返回 404，`qdrant_client` 抛 `UnexpectedResponse`
-    并把状态码挂在 `status_code` 上；老版本只把 404 写进消息里，所以两条都认。
+    并把状态码挂在 `status_code` 上；有些版本只把 404 写进消息里，所以两条都认。
     """
     if getattr(e, "status_code", None) == 404:
         return True
@@ -405,10 +406,10 @@ def delete_user_memory_sync(user_id: int, retries: int = 2, scope: str = "") -> 
 
     两把过滤器（`memory_scope` + `user_id`）用 `should` 合成**一个**条件：
       · memory_scope 是当前隔离键，正常账号的向量都在它名下；
-      · user_id 兜底早期（还没有 scope 字段时）写入的老向量。
+      · user_id 兜底没有 scope 字段的旧向量。
       只删一把会留下另一把的残留，但**不代表要发两次请求** —— `should` 就是并集。
-      一个往返 0.84 秒（跨洲，实测），注册按钮上原本等着 5 个：
-        get_collection + 2×delete + 2×count ≈ 4~5 秒。合成后是 2 个 ≈ 1.9 秒。
+      一个往返 0.84 秒（跨洲，实测）。合成前是 5 个：
+        get_collection + 2×delete + 2×count ≈ 4~5 秒；合成后 2 个 ≈ 1.9 秒。
       分开 count 再相加还有个数错了的问题：同一条向量 payload 里 scope 和
         user_id 都匹配，两遍都数到它 —— 「还剩 6 条」其实只有 3 条，
         而残留判定永远不通过，会白重试满 3 轮（那是 15 秒）。并集 count 才是真数。

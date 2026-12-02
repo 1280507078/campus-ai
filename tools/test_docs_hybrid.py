@@ -67,21 +67,21 @@ def main() -> int:
         check(f"「{q}」→《{want}》", got == want, got or "无命中")
 
     print("\n--- ② b 排序要落在**正文写着答案**的那一块 ---")
-    # 实测：问「寒假放到几号」，三块校历的篇头都带
+    # 问「寒假放到几号」时，三块校历的篇头都带
     #   「1/21 起放寒假」（篇头附在每一块上），纯 BM25 只能按长度决胜，
     #   于是《节假日》（元旦 ）排第一，模型答成
     #   「寒假从 开始」—— 差 20 天，还带着出处。
     #   判据不是"命中哪篇"，而是"第一块的正文里有没有这句话"。
     _h = bm25_docs.search("寒假放到几号", top_k=2)
-    check("★ 第一块正文里写着「寒假」",
+    check("第一块正文里写着「寒假」",
           bool(_h) and "寒假" in _h[0]["text"],
           (_h[0]["text"][:60].replace("\n", " ") if _h else "无命中"))
-    check("★ 第一块不是《节假日》那张表（元旦 ≠ 寒假）",
+    check("第一块不是《节假日》那张表（元旦 ≠ 寒假）",
           bool(_h) and "元旦" not in _h[0]["text"],
           (_h[0]["text"][:40].replace("\n", " ") if _h else ""))
     # 同一篇文档里换一节，答案也不能串
     _h2 = bm25_docs.search("图书馆几点开门", top_k=3)
-    check("★ 图书馆类问题 top3 里有《图书馆开放时间》",
+    check("图书馆类问题 top3 里有《图书馆开放时间》",
           any("图书馆开放时间" in x["source"] for x in _h2),
           str([x["source"] for x in _h2]))
 
@@ -166,7 +166,7 @@ def main() -> int:
         _mix = _run(Q.search_docs("寒假放到几号", top_k=4, dim=8))
         # 字面通道同一篇最多给 2 块，所以 1（向量）+ 2（同篇两块）= 3 条是正常的
         check("空位被补上了（≥2 条）", len(_mix) >= 2, str(len(_mix)))
-        check("★ 第一条仍是向量给的（字面不插队）",
+        check("第一条仍是向量给的（字面不插队）",
               bool(_mix) and _mix[0].get("mode") == "vector",
               str(_mix[0].get("mode")) if _mix else "")
         check("补位条目标成 hybrid",
@@ -198,7 +198,7 @@ def main() -> int:
         glm_mod.glm_embed = _no_vec
         _run(Q.search_docs("宿舍报修找谁", top_k=4, dim=8))
         _run(Q.search_docs("宿舍报修找谁", top_k=4, dim=8))
-        check("★ 降级结果不进缓存（否则一次 429 会粘十分钟）",
+        check("降级结果不进缓存（否则一次 429 会粘十分钟）",
               Q.docs_cache_stats()["miss"] - _miss0 >= 2,
               str(Q.docs_cache_stats()["miss"] - _miss0))
         Q.reset_docs_cache()

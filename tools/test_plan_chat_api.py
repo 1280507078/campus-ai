@@ -7,14 +7,14 @@
 
 **1. 一人一条，整体覆盖，不做逐条增删。**
    这个接口的语义是「把这一屏对话存成这样子」（PUT，不是 POST 追加）。
-   钉它是为了防止有一天有人改成 append —— 那样用户连点两次发送、
+   钉它是为了防止改成 append —— 那样用户连点两次发送、
    或者手机和电脑同时开着，就会长出两份交错的对话。
 
 **2. 存进来的是**别人写的东西**，必须洗干净再入库。**
    前端的 localStorage 是可以被随手改的（F12 一行代码），
    所以 role 只能是 user/assistant、content 必须是字符串、单条有字数上限、
    trace 只留「工具名 / 成败 / 是否命中 / 一句摘要」。
-   这条尤其重要：trace 里原本带着工具**原始参数和返回值**，
+   这条尤其重要：trace 里若带着工具**原始参数和返回值**，
      那些东西可能含课表位置、待办内容，不该被当成日志塞进另一张表。
 
 **3. 12 条上限两端必须一致。**
@@ -76,11 +76,11 @@ from models.orm import PlanChat                          # noqa: E402
 cols = {c.name: c for c in PlanChat.__table__.columns}
 check("plan_chats 表存在", PlanChat.__tablename__ == "plan_chats", PlanChat.__tablename__)
 check("有 user_id（按用户隔离）", "user_id" in cols)
-check("★ user_id 是 unique（一人一条，PUT 才不会长出第二条）",
+check("user_id 是 unique（一人一条，PUT 才不会长出第二条）",
       bool(cols["user_id"].unique))
 check("messages 是文本（存 JSON 字符串）", "messages" in cols)
 check("有 updated_at（换设备时能看出这份对话是什么时候的）", "updated_at" in cols)
-check("★ 没有 message 明细表（对话是整体覆盖，不拆行）",
+check("没有 message 明细表（对话是整体覆盖，不拆行）",
       "plan_chat_messages" not in set(PlanChat.metadata.tables.keys()))
 
 # ===========================================================================
@@ -133,7 +133,7 @@ with TestClient(app) as client:
     r = client.put("/api/planner/chat", json={"messages": msgs}, headers=A)
     check("写对话 -> 200", r.status_code == 200, str(r.status_code))
     back = client.get("/api/planner/chat", headers=A).json()["messages"]
-    check("★ 读回来和写进去一致（顺序也不许乱）",
+    check("读回来和写进去一致（顺序也不许乱）",
           [m["content"] for m in back] == [m["content"] for m in msgs],
           str([m["role"] for m in back]))
     check("role 保住了", [m["role"] for m in back] == ["user", "assistant"])
@@ -145,7 +145,7 @@ with TestClient(app) as client:
                    json={"messages": [{"role": "user", "content": "换成只排两天"}]},
                    headers=A)
     back = client.get("/api/planner/chat", headers=A).json()["messages"]
-    check("★★ 再写一次是**覆盖**，不是追加（连点两次不会长出两份）",
+    check("再写一次是**覆盖**，不是追加（连点两次不会长出两份）",
           len(back) == 1 and back[0]["content"] == "换成只排两天", str(len(back)))
 
     from database import get_session_factory              # noqa: E402
@@ -155,9 +155,9 @@ with TestClient(app) as client:
         n_all = db.query(PlanChat).count()
     finally:
         db.close()
-    check("★ 写了三次，这个人库里仍然只有一条（PUT 是覆盖，不会长成三条）",
+    check("写了三次，这个人库里仍然只有一条（PUT 是覆盖，不会长成三条）",
           n_rows == 1, f"{n_rows} 条")
-    check("★ 没写过的人一条都没有（不给他凭空建空行）", n_all == 1, f"库里共 {n_all} 条")
+    check("没写过的人一条都没有（不给他凭空建空行）", n_all == 1, f"库里共 {n_all} 条")
 
     # ---- 洗数据 ----
     dirty = [
@@ -172,10 +172,10 @@ with TestClient(app) as client:
     ]
     r = client.put("/api/planner/chat", json={"messages": dirty}, headers=A)
     back = r.json()["messages"]
-    check("★ 非法 role（system / tool）被丢", [m["role"] for m in back] == ["user"],
+    check("非法 role（system / tool）被丢", [m["role"] for m in back] == ["user"],
           str([m.get("role") for m in back]))
-    check("★ 空正文 / 非字符串正文被丢", len(back) == 1, str(back))
-    check("★ 多余字段（id / ts）不入库，只留 role/content",
+    check("空正文 / 非字符串正文被丢", len(back) == 1, str(back))
+    check("多余字段（id / ts）不入库，只留 role/content",
           set(back[0].keys()) == {"role", "content"}, str(sorted(back[0].keys())))
 
     # ---- 超长截断 ----
@@ -183,7 +183,7 @@ with TestClient(app) as client:
                    json={"messages": [{"role": "user", "content": "长" * 9000}]},
                    headers=A)
     n = len(r.json()["messages"][0]["content"])
-    check("★ 单条正文被截到 MAX_CHAT_CHARS（别把 SQLite 当对象存储）",
+    check("单条正文被截到 MAX_CHAT_CHARS（别把 SQLite 当对象存储）",
           n == planner_mod.MAX_CHAT_CHARS, f"入库存了 {n} 字")
 
     # ---- trace 清洗 ----
@@ -196,15 +196,15 @@ with TestClient(app) as client:
                    json={"messages": [{"role": "assistant", "content": "排好了",
                                        "trace": fat_trace}]}, headers=A)
     tr = r.json()["messages"][0]["trace"]
-    check("★ trace 最多留 10 条", len(tr) == 10, str(len(tr)))
-    check("★ trace 只留 tool/ok/hit/summary 四样（原始参数和返回值不入库）",
+    check("trace 最多留 10 条", len(tr) == 10, str(len(tr)))
+    check("trace 只留 tool/ok/hit/summary 四样（原始参数和返回值不入库）",
           all(set(x.keys()) == {"tool", "ok", "hit", "summary"} for x in tr),
           str(sorted(tr[0].keys())))
     check("hit 默认 true（没传 hit 的老对话不会被画成「没查到」）",
           all(x["hit"] is True for x in tr))
-    check("★ trace 的 summary 截到 200 字",
+    check("trace 的 summary 截到 200 字",
           all(len(x["summary"]) <= 200 for x in tr), str(len(tr[0]["summary"])))
-    check("★ trace 里的原始参数 / 返回值被剥掉（可能含课表位置、待办内容）",
+    check("trace 里的原始参数 / 返回值被剥掉（可能含课表位置、待办内容）",
           all("args" not in x and "result" not in x for x in tr))
 
     # ---- hit=false / failed 要活过落库 ----
@@ -218,9 +218,9 @@ with TestClient(app) as client:
                     "summary": "手册里没有相关条目"}]},
     ]}, headers=A)
     back = r.json()["messages"][-1]
-    check("★ hit=false 落库后仍是 false（重载不会把「没查到」画成绿勾）",
+    check("hit=false 落库后仍是 false（重载不会把「没查到」画成绿勾）",
           back["trace"][0]["hit"] is False, str(back["trace"][0]))
-    check("★ failed 落库后仍在（重载后还能看到「没答上来」）",
+    check("failed 落库后仍在（重载后还能看到「没答上来」）",
           back.get("failed") is True, str(back.get("failed")))
     check("retry 原话不重复入库（上一句 user 就是它，省一份冗余）",
           "retry" not in back, str(sorted(back.keys())))
@@ -230,15 +230,15 @@ with TestClient(app) as client:
             for i in range(20)]
     r = client.put("/api/planner/chat", json={"messages": many}, headers=A)
     back = r.json()["messages"]
-    check("★ 最多留 MAX_CHAT_MESSAGES 条", len(back) == planner_mod.MAX_CHAT_MESSAGES,
+    check("最多留 MAX_CHAT_MESSAGES 条", len(back) == planner_mod.MAX_CHAT_MESSAGES,
           f"{len(back)} / 上限 {planner_mod.MAX_CHAT_MESSAGES}")
-    check("★★ 截掉的是**开头**的，留下的是最近的（否则换设备只看到最早那几句）",
+    check("截掉的是**开头**的，留下的是最近的（否则换设备只看到最早那几句）",
           back[-1]["content"] == "第19句" and back[0]["content"] == "第8句",
           f"{back[0]['content']} … {back[-1]['content']}")
 
     # ---- 两个账号互不干扰 ----
     back_b = client.get("/api/planner/chat", headers=B).json()["messages"]
-    check("★★ 读别人的对话读不到（A 写了 12 条，B 还是空的）", back_b == [], str(len(back_b)))
+    check("读别人的对话读不到（A 写了 12 条，B 还是空的）", back_b == [], str(len(back_b)))
     client.put("/api/planner/chat", json={"messages": [{"role": "user", "content": "B 的话"}]},
                headers=B)
     back_a = client.get("/api/planner/chat", headers=A).json()["messages"]
@@ -247,7 +247,7 @@ with TestClient(app) as client:
     # ---- 清空 ----
     r = client.put("/api/planner/chat", json={"messages": []}, headers=A)
     back = client.get("/api/planner/chat", headers=A).json()["messages"]
-    check("★★ 写空列表 = 真清空（「清空对话」靠这条，否则下次进页面又被拉回来）",
+    check("写空列表 = 真清空（「清空对话」靠这条，否则下次进页面又被拉回来）",
           r.status_code == 200 and back == [], str(back))
     db = get_session_factory()()
     try:
@@ -266,7 +266,7 @@ with TestClient(app) as client:
     finally:
         db.close()
     r = client.get("/api/planner/chat", headers=A)
-    check("★ 库里的 JSON 坏了也不 500（按空对话处理）",
+    check("库里的 JSON 坏了也不 500（按空对话处理）",
           r.status_code == 200 and r.json()["messages"] == [],
           f"{r.status_code} {str(r.json())[:40]}")
 
@@ -287,12 +287,12 @@ with TestClient(app) as client:
         all_n = db.query(PlanChat).count()
     finally:
         db.close()
-    check("★★ 注销后这个人的伴学对话一条不剩（漏了就是隐私事故）",
+    check("注销后这个人的伴学对话一条不剩（漏了会泄露隐私）",
           before > 0 and after_n == 0, f"注销前 {before} 条 -> 注销后 {after_n} 条")
     check("别人的伴学对话没被误删", all_n > 0, f"库里还剩 {all_n} 条")
 
 # ===========================================================================
-print("\n--- ③ 数据导出要带上伴学对话（换包 / 注销前先输出）---")
+print("\n--- ③ 数据导出要带上伴学对话（重装 / 注销前先输出）---")
 from services import data_export                          # noqa: E402
 from database import get_session_factory as _gsf          # noqa: E402
 from models.orm import User as _User                      # noqa: E402
@@ -308,22 +308,22 @@ try:
     sdb.commit()
     snap = data_export.collect(user_id=u.id)
     sq = snap.get("sqlite", {})
-    check("★ 个人导出里统计到 plan_chats", sq.get("plan_chats") == 1, str(sq.get("plan_chats")))
+    check("个人导出里统计到 plan_chats", sq.get("plan_chats") == 1, str(sq.get("plan_chats")))
     detail = sq.get("plan_chat_detail") or []
-    check("★ 个人导出里带着对话明细（注销就没了，必须留全）",
+    check("个人导出里带着对话明细（注销就没了，必须留全）",
           len(detail) == 1 and detail[0]["message_count"] == 1, str(detail)[:80])
     check("明细里能看到那句话",
           detail and detail[0]["messages"][0]["content"] == "导出的这句话")
 
     allsnap = data_export.collect()
-    check("★ 全量导出也统计到 plan_chats",
+    check("全量导出也统计到 plan_chats",
           (allsnap.get("sqlite") or {}).get("plan_chats", 0) >= 1,
           str((allsnap.get("sqlite") or {}).get("plan_chats")))
 finally:
     sdb.close()
 
 src = (BACKEND / "services" / "data_export.py").read_text(encoding="utf-8")
-check("★ 导出的打印清单里有「伴学对话」这一行（用户看得懂的中文）",
+check("导出的打印清单里有「伴学对话」这一行（用户看得懂的中文）",
       '"伴学对话"' in src)
 
 # ===========================================================================
@@ -337,7 +337,7 @@ for line in js.splitlines():
 check("前端有 PLAN_CHAT_KEEP", m is not None, str(m))
 if m:
     front_n = int(m.split("=")[1].strip().rstrip(";"))
-    check("★★ 前端 PLAN_CHAT_KEEP == 后端 MAX_CHAT_MESSAGES（对不上会「刚聊的两句换设备没了」）",
+    check("前端 PLAN_CHAT_KEEP == 后端 MAX_CHAT_MESSAGES（对不上会「刚聊的两句换设备没了」）",
           front_n == planner_mod.MAX_CHAT_MESSAGES,
           f"前端 {front_n} / 后端 {planner_mod.MAX_CHAT_MESSAGES}")
 
@@ -345,13 +345,13 @@ if m:
 print("\n--- ⑤ 前端接线（静态）---")
 check("initPlanPage 里读了云端对话（syncPlanChatFromServer 被调用）",
       "syncPlanChatFromServer()" in js)
-check("★ 云端对话与课表并行读（串行会让顶栏晚一拍）",
+check("云端对话与课表并行读（串行会让顶栏晚一拍）",
       "Promise.all([" in js and "syncPlanChatFromServer()," in js)
-check("★★ clearPlanChat 里也清了云端（只清本地的话「清空」是假的）",
+check("clearPlanChat 里也清了云端（只清本地的话「清空」是假的）",
       "savePlanChat();" in js.split("function clearPlanChat()")[1].split("\n}")[0])
-check("★ 同步失败不弹 toast（他本来只是在聊天）",
+check("同步失败不弹 toast（他本来只是在聊天）",
       "对话同步到云端失败" in js)
-check("★ 云端有数据时简报不覆盖它（loadPlanBriefing 只在没对话时画）",
+check("云端有数据时简报不覆盖它（loadPlanBriefing 只在没对话时画）",
       "if (!planMessages.length) renderPlanChat();" in js)
 check("本地 localStorage 仍然是兜底（离线也能聊）",
       "localStorage.setItem(PLAN_CHAT_KEY" in js)

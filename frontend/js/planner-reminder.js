@@ -50,7 +50,7 @@ function renderReminders() {
 
 /** 一个「今天/明天」区块的 HTML。 */
 function dayBlockHtml(iso, title, nowMin) {
-  // 同 coursesOnDate 口径（按星期 + 周次），别改回按具体日期比。
+  // 同 coursesOnDate 口径（按星期 + 周次），不按具体日期比。
   const list = coursesOnDate(courses, iso);
 
   if (!list.length) {
@@ -124,7 +124,7 @@ function addDays(d, n) {
 /**
  * 每分钟检查一次「下一节课是不是 10 分钟内开始」，是就发一条系统通知。
  *
- * 注意：只有**用户手动点了按钮**才会启动这个轮询。
+ * 只有**用户手动点了按钮**才会启动这个轮询。
  * 不自动申请权限 —— 一进页面就弹权限框很容易被拒，拒了就再也开不了，
  * 不如让用户自己想开时再点。
  */
@@ -249,7 +249,7 @@ function checkUpcoming() {
   });
 }
 
-/** 切回本页时立刻刷新一次（避免停留在页面上半天看到的还是旧数据）。 */
+/** 切回本页时立刻刷新一次（避免停留在页面上半天看到的还是上一次的数据）。 */
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) callIfDefined("renderReminders");
 });

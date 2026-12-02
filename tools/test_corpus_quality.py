@@ -71,7 +71,7 @@ no_url = [d["name"] for d in DOCS
 check("非生成型语料都能回到学校官网核对", not no_url, "、".join(no_url))
 
 no_sum = [d["name"] for d in DOCS if not R.doc_summary(d["text"])]
-check("★ 每篇都有「一句话」（检索的锚点，也是回答的结论）", not no_sum, "、".join(no_sum))
+check("每篇都有「一句话」（检索的锚点，也是回答的结论）", not no_sum, "、".join(no_sum))
 
 long_sum = [(d["name"], len(R.doc_summary(d["text"]))) for d in DOCS
             if len(R.doc_summary(d["text"])) > 70]
@@ -81,7 +81,7 @@ check("「一句话」不超过 70 字（再长就不是一句话了）", not lo
 # --- 「常问」：学生开口的样子，检索就靠它把短问句拉回对的篇目 ---
 QS = [(d["name"], R.doc_questions(d["text"])) for d in DOCS]
 few = [(n, len(q)) for n, q in QS if len(q) < 3]
-check("★ 每篇至少 3 条「常问」问法", not few, "；".join(f"{n}({k})" for n, k in few))
+check("每篇至少 3 条「常问」问法", not few, "；".join(f"{n}({k})" for n, k in few))
 
 bad_len = [(n, q) for n, qs in QS for q in qs if not (4 <= len(q) <= 24)]
 check("问法都是 4~24 字的短问句（太长像公文，太短没有信息）", not bad_len,
@@ -117,7 +117,7 @@ for d in DOCS:
             run = 0
     if best >= 9:
         bad_flat.append(f"{d['name']}(连续 {best} 行)")
-check("★ 没有被压平的表格（连续短行 < 9 行）", not bad_flat, "、".join(bad_flat))
+check("没有被压平的表格（连续短行 < 9 行）", not bad_flat, "、".join(bad_flat))
 
 # 表格本身要能读：同一张表里每行的列数一致
 bad_table = []
@@ -201,7 +201,7 @@ for c in chunks:
         continue
     if len(lines) < 2 or not re.match(r"^\|[\s:|-]+\|$", lines[1].strip()):
         bad_tbl_chunk.append(f"{c['source']}·{c['section']}（首行 {lines[0][:16]}）")
-check("★ 表格块都以「列名行 + 分隔行」开头（续块补了表头）",
+check("表格块都以「列名行 + 分隔行」开头（续块补了表头）",
       not bad_tbl_chunk, "、".join(bad_tbl_chunk))
 
 print()

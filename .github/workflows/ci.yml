@@ -69,7 +69,7 @@ jobs:
       # 收集，跑到末尾的 sys.exit() 直接 INTERNALERROR。用按文件跑的方式。
       - name: 跑契约测试
         run: |
-          # ★ 四个脚本全部跑完再判负，并把每个脚本的输出写进 step summary：
+          # 四个脚本全部跑完再判负，并把每个脚本的输出写进 step summary：
           #   用 set -e 会在第一个失败处停止，页面上只剩一句 "Process completed with
           #   exit code 1"，无法判断是哪个脚本、哪一条断言失败。
           #   现在：① 四个脚本都跑完；② 每个的输出尾部写进 $GITHUB_STEP_SUMMARY，

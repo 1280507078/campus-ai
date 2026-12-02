@@ -100,7 +100,7 @@ def main() -> int:
     db.commit()
     seed_admin(db)
     db.refresh(admin)
-    check("★ 重启不会把管理员密码重置回默认值",
+    check("重启不会把管理员密码重置回默认值",
           verify_pwd(admin.hashed_password, "changed-by-admin"))
     admin.hashed_password = hash_pwd("zrc666")
     db.commit()
@@ -174,12 +174,12 @@ def main() -> int:
         s = stats(db=db)
     finally:
         _sa_event.remove(_bind, "before_cursor_execute", _count_sql)
-    check("★ 统计走聚合查询（≤25 条 SQL；拆分写法是 47 条）",
+    check("统计走聚合查询（≤25 条 SQL；拆分写法是 47 条）",
           _q["n"] <= 25, f"{_q['n']} 条")
     check("统计返回六组 + daily",
           all(k in s for k in ("users", "courses", "plans", "emotion", "todos", "feedback", "daily")),
           str(list(s.keys()))[:60])
-    check("★ 注册用户数不含管理员（只有 normal_u1）", s["users"]["total"] == 1, str(s["users"]["total"]))
+    check("注册用户数不含管理员（只有 normal_u1）", s["users"]["total"] == 1, str(s["users"]["total"]))
     check("反馈总数正确", s["feedback"]["total"] == 2, str(s["feedback"]["total"]))
     check("待回复数正确", s["feedback"]["pending"] == 2, str(s["feedback"]["pending"]))
     check("近 7 天有 7 个点", len(s["daily"]) == 7, str(len(s["daily"])))
@@ -225,7 +225,7 @@ def main() -> int:
     check("回复超过 500 字被拒（400）", err is not None and err.status_code == 400)
 
     print("== 6.5 看板只认用户数据：管理员自己点出来的不算 ==")
-    # 需求：「数据不要识别管理员，识别的是用户的数据」。
+    # 统计数据只认普通用户，不含管理员自己的操作。
     # 只排「注册用户 / 活跃 / 有课表」时，其余（课程条数、伴学对话、待办、反馈
     # 每日走势）会带着管理员自己的操作数据 —— 那些数字不可信。
     from models.orm import Todo, Course, PlanChat
@@ -239,23 +239,23 @@ def main() -> int:
     submit(FeedbackIn(content="管理员自己提的一条反馈"), user=admin, db=db)
 
     after = stats(db=db)
-    check("★ 课程条数不含管理员的课",
+    check("课程条数不含管理员的课",
           after["courses"]["total"] == base["courses"]["total"],
           f'{base["courses"]["total"]} -> {after["courses"]["total"]}')
-    check("★ 伴学对话不含管理员自己那一条",
+    check("伴学对话不含管理员自己那一条",
           after["plans"]["chats"] == base["plans"]["chats"]
           and after["plans"]["users"] == base["plans"]["users"],
           f'{base["plans"]["chats"]} -> {after["plans"]["chats"]}')
-    check("★ 待办不含管理员建的",
+    check("待办不含管理员建的",
           after["todos"]["total"] == base["todos"]["total"],
           f'{base["todos"]["total"]} -> {after["todos"]["total"]}')
-    check("★ 反馈列表不含管理员自己提的那条",
+    check("反馈列表不含管理员自己提的那条",
           after["feedback"]["total"] == base["feedback"]["total"],
           f'{base["feedback"]["total"]} -> {after["feedback"]["total"]}')
-    check("★ 管理员的操作不算「有人在用」（活跃数不变）",
+    check("管理员的操作不算「有人在用」（活跃数不变）",
           after["users"]["active7d"] == base["users"]["active7d"],
           f'{base["users"]["active7d"]} -> {after["users"]["active7d"]}')
-    check("★ 每日走势也不含管理员的记录",
+    check("每日走势也不含管理员的记录",
           [d["plans"] for d in after["daily"]] == [d["plans"] for d in base["daily"]]
           and [d["assessments"] for d in after["daily"]] == [d["assessments"] for d in base["daily"]],
           "plans/assessments 走势应与插入前一致")
@@ -263,69 +263,68 @@ def main() -> int:
     print("== 6.6 数据页：只有大屏，反馈是**另一个页面** ==")
     admin_html = read(FRONTEND / "admin-data.html")
     admin_js2 = read(FRONTEND / "js" / "admin-data.js")
-    check("★ 数据页只有「数据」这一块（反馈已经搬走）",
+    check("数据页只有「数据」这一块（反馈已经搬走）",
           'id="ad-data"' in admin_html and 'id="ad-fb"' not in admin_html)
     check("  反馈逻辑也确实从 admin.js 里摘掉了（不留两份实现）",
           "loadFeedback" not in admin_js2 and "fbItemHtml" not in admin_js2)
     common_js = read(FRONTEND / "js" / "common.js")
     nav_admin = common_js.split("const NAV_ADMIN = `", 1)[-1].split("`;", 1)[0]
-    check("★ 管理员顶栏两个入口指向**两个页面**",
+    check("管理员顶栏两个入口指向**两个页面**",
           'href="admin-data.html"' in nav_admin and 'href="admin-feedback.html"' in nav_admin)
-    check("★ 管理员顶栏只有「数据」「反馈」，没有用户那四项",
+    check("管理员顶栏只有「数据」「反馈」，没有用户那四项",
           not any(x in nav_admin for x in ("index.html", "planner.html",
                                            "emotion-chat.html", "nav.html")),
           nav_admin.replace("\n", " ").strip()[:70])
     # 管理页名单必须和磁盘上的 admin*.html **完全一致**。
-    #数据页 admin.html -> admin-data.html 改名后，识别用的是
-    #   逐个枚举的正则，没跟上 —— 数据页被当成用户页：顶栏换成用户那四项、
-    #   「← 返回主页」指向用户欢迎页（线上截图才发现）。名单只维护一处，
+    # 数据页若不在名单里，会被当成用户页：顶栏换成用户那四项、
+    #   「← 返回主页」指向用户欢迎页。名单只维护一处，
     #   这条断言负责在「新增/改名管理页」时立刻变红。
     _admin_block = common_js.split("const ADMIN_PAGES = [", 1)[-1].split("];", 1)[0]
     _declared = set(re.findall(r'"(admin[\w-]*\.html)"', _admin_block))
     _on_disk = {p.name for p in FRONTEND.glob("admin*.html")}
-    check("★ 管理页名单与磁盘上的 admin*.html 完全一致（新增/改名只改一处）",
+    check("管理页名单与磁盘上的 admin*.html 完全一致（新增/改名只改一处）",
           _declared == _on_disk,
           f"名单 {sorted(_declared)} vs 磁盘 {sorted(_on_disk)}")
-    check("★ 数据页算管理页（漏了它，顶栏和「返回主页」都会变成用户的）",
+    check("数据页算管理页（漏了它，顶栏和「返回主页」都会变成用户的）",
           "admin-data.html" in _declared and "isAdminPagePath" in common_js)
-    check("★ ECharts 走本地文件（演示机没外网也要能开，不许外链 CDN）",
+    check("ECharts 走本地文件（演示机没外网也要能开，不许外链 CDN）",
           "js/vendor/echarts.min.js" in admin_html
           and not re.search(r'<script[^>]+src="https?://', admin_html))
     _vendor = FRONTEND / "js" / "vendor" / "echarts.min.js"
     check("  真库在包里（> 500KB，不是占位文件）",
           _vendor.exists() and _vendor.stat().st_size > 500_000,
           f"{_vendor.stat().st_size if _vendor.exists() else 0} 字节")
-    check("★ 五张图都在（走势 / 反馈类型 / 用户构成 / 待办完成率 / 情绪）",
+    check("五张图都在（走势 / 反馈类型 / 用户构成 / 待办完成率 / 情绪）",
           all(f'id="ch-{k}"' in admin_html for k in
               ("daily", "fbkind", "users", "todo", "emotion")))
-    check("★ 实时：定时拉 /admin/stats，不是只在打开时拉一次",
+    check("实时：定时拉 /admin/stats，不是只在打开时拉一次",
           "REFRESH_MS" in admin_js2 and "setInterval" in admin_js2)
-    check("★ 切主题要重画（图表的颜色是 Canvas 快照，不会自己跟着 CSS 变量变）",
+    check("切主题要重画（图表的颜色是 Canvas 快照，不会自己跟着 CSS 变量变）",
           "data-theme" in admin_js2 and "MutationObserver" in admin_js2
           and "prefers-color-scheme" in admin_js2 and '"storage"' in admin_js2)
 
     # 数据页叫 admin-data.html，与其它管理页（admin-home / admin-feedback /
     #   admin-lostfound）同一套命名。
-    #   旧链接（书签、发出去的地址）必须还能用：
+    #   既有链接（书签、已分享的地址）必须还能用：
     #   留一个跳板，且**带上 location.search** —— 线上分享链接是 ?sharecode=…，
     #   丢掉它会被网关挡成 403，跳板就等于没有。
     _stub = read(FRONTEND / "admin.html")
-    check("★ 老地址 admin.html 留了跳板（旧链接不撞 404）",
+    check("admin.html 留了跳板（既有链接不撞 404）",
           "admin-data.html" in _stub and "location.replace" in _stub)
-    check("★ 跳板保留查询串（?sharecode=… 丢了会被网关挡成 403）",
+    check("跳板保留查询串（?sharecode=… 丢了会被网关挡成 403）",
           "location.search" in _stub)
 
     print("== 6.7 管理员登录后落在「数据 + 反馈」，不看用户的欢迎页 ==")
-    # 需求：欢迎页 / 今日怎么过 / 三张功能卡「是给用户看的」，
+    # 欢迎页 / 今日怎么过 / 三张功能卡是给用户看的，
     # 管理员要的是数据 + 反馈。所以登录落地页和首页都要按 is_admin 分流。
     idx_html = read(FRONTEND / "index.html")
     # 管理员有了自己的主页 admin-home.html（「账号管理」同轮删除）
-    check("★ 首页认出管理员就送去 admin-home.html",
+    check("首页认出管理员就送去 admin-home.html",
           "adminHome" in idx_html and 'location.replace("admin-home.html")' in idx_html)
-    check("★ 留了 ?view=user 的口子（否则管理员在用户页点「主页」会被弹回来，死胡同）",
+    check("留了 ?view=user 的口子（否则管理员在用户页点「主页」会被弹回来，死胡同）",
           "view=user" in idx_html)
     login_js = read(FRONTEND / "js" / "login.js")
-    check("★ 登录成功后管理员直接进自己的主页（不再先闪一下用户首页）",
+    check("登录成功后管理员直接进自己的主页（不再先闪一下用户首页）",
           'u.is_admin ? "admin-home.html" : "index.html"' in login_js)
     # 个人页那张"管理后台"卡做**视角切换**，
     # 管理页标题条只留一个刷新（"看用户界面"在个人页那张卡上）。
@@ -338,34 +337,34 @@ def main() -> int:
     # 引导那一行**默认可见**（HTML 上不许带 hidden）；反馈那一行由 JS 按身份收起。
     _gi = acc_html.find('id="btn-replay-guide"')
     _guide_row = acc_html[max(0, _gi - 90):_gi + 40]
-    check("★ 管理员个人页：只收起「意见反馈」，保留「新手引导」入口",
+    check("管理员个人页：只收起「意见反馈」，保留「新手引导」入口",
           _gi > 0 and "hidden" not in _guide_row
           and 'id="card-feedback"' in acc_html
           and 'el("card-feedback")' in acc_js
           and "fbCard.hidden = isAdmin" in acc_js)
-    check("★ 后台入口改成「切换视图」：管理视角 -> 进入用户视图，用户视角 -> 进入管理员视图",
+    check("后台入口改成「切换视图」：管理视角 -> 进入用户视图，用户视角 -> 进入管理员视图",
           'id="card-view"' in acc_html and "进入用户视图" in acc_js
           and "进入管理员视图" in acc_js and 'index.html?view=user' in acc_js)
     check("  当前视角由 common.js 按路径记下来（account.html 两边同一地址，URL 看不出）",
           'setItem("adminView"' in read(FRONTEND / "js" / "common.js"))
     # 只看标题条那一段：页面里还有「没有访问权限」兜底块的按钮，别一起数进去
     _head = admin_html.split('class="adm-head-actions"', 1)[-1].split("</header>", 1)[0]
-    check("★ 数据页标题条只留一个刷新按钮",
+    check("数据页标题条只留一个刷新按钮",
           _head.count("class=\"btn ghost sm\"") == 1 and 'id="ad-refresh"' in _head,
           str(_head.count("class=\"btn ghost sm\"")))
     _head2 = read(FRONTEND / "admin-feedback.html").split(
         'class="adm-head-actions"', 1)[-1].split("</header>", 1)[0]
-    check("★ 反馈页标题条也只留一个刷新按钮",
+    check("反馈页标题条也只留一个刷新按钮",
           _head2.count("class=\"btn ghost sm\"") == 1 and 'id="fb-refresh"' in _head2,
           str(_head2.count("class=\"btn ghost sm\"")))
-    # 需求：「反馈的刷新改的跟数据一样，要立即刷新」
+    # 反馈刷新与数据页同一节奏：立即刷新
     fb_html = read(FRONTEND / "admin-feedback.html")
     fb_js = read(FRONTEND / "js" / "admin-feedback.js")
-    check("★ 反馈页按钮文案是「立即刷新」（跟数据页一致）",
+    check("反馈页按钮文案是「立即刷新」（跟数据页一致）",
           "立即刷新" in _head2)
-    check("★ 反馈页也有实时灯（绿灯 + 最后刷新时间）",
+    check("反馈页也有实时灯（绿灯 + 最后刷新时间）",
           'id="adm-live"' in fb_html and "adm-live-text" in fb_js)
-    check("★ 反馈页每 10 秒自己拉一次，页面在后台时暂停",
+    check("反馈页每 10 秒自己拉一次，页面在后台时暂停",
           "REFRESH_MS = 10000" in fb_js and "setInterval" in fb_js
           and "visibilityState" in fb_js)
 
@@ -375,7 +374,7 @@ def main() -> int:
     # 「给谁提意见」的表单 —— 不是管理员要的东西。
     fb_admin_html = read(FRONTEND / "admin-feedback.html")
     fb_admin_js = read(FRONTEND / "js" / "admin-feedback.js")
-    check("★ 独立页 admin-feedback.html 存在，且有自己的筛选与列表",
+    check("独立页 admin-feedback.html 存在，且有自己的筛选与列表",
           'id="ad-filters"' in fb_admin_html and 'id="ad-feedback"' in fb_admin_html
           and 'data-only=""' in fb_admin_html)
     check("  它挂了顶栏「反馈」高亮", 'renderTopbar("feedback")' in fb_admin_js)
@@ -384,7 +383,7 @@ def main() -> int:
     check("  回复仍然走 PATCH /admin/feedback/{id}",
           '"/admin/feedback/" + id' in fb_admin_js)
     fb_js = read(FRONTEND / "js" / "feedback.js")
-    check("★ 管理员误入用户提交页会被送去 admin-feedback.html",
+    check("管理员误入用户提交页会被送去 admin-feedback.html",
           "u.is_admin" in fb_js and "admin-feedback.html" in fb_js)
 
     print("== 6.9 管理员主页（2026-11-18 优化轮）==")
@@ -393,32 +392,32 @@ def main() -> int:
     css_txt = read(FRONTEND / "css" / "style.css")
     check("  抬头有时段问候与日期（#ah-greet / #ah-date）",
           'id="ah-greet"' in ah_html and 'id="ah-date"' in ah_html and "星期" in ah_js)
-    check("★ 三张入口卡是 <a href>，不是 div + onclick（右键新开 / 读屏链接列表都靠它）",
+    check("三张入口卡是 <a href>，不是 div + onclick（右键新开 / 读屏链接列表都靠它）",
           ah_html.count('<a class="card feature admin') == 3
           and 'onclick="location.href' not in ah_html)
     # 三张卡**只用一个色**，不分 .todo / .map 各上一色（三色并排像来自三个系统）：
     # `.card` 把 border-color 设成了 transparent，单靠 `.feature` 的默认色会被
     # 盖掉，所以基础色必须自己显式写一遍。
-    check("★ 三张入口卡统一品牌色（不再一卡一色）",
+    check("三张入口卡统一品牌色（不再一卡一色）",
           ".feature.admin { border-top-color: var(--brand); }" in css_txt
           and ".feature.admin.todo" not in css_txt
           and ".feature.admin.map" not in css_txt)
-    check("★ 六张运行指标卡各写清口径（每张都有副标题）",
+    check("六张运行指标卡各写清口径（每张都有副标题）",
           "运行质量" in ah_html
           and ah_html.count('class="s-sub"') == 6
           and "ah-req-sub" in ah_js and "ah-qc-sub" in ah_js)
-    check("★ 待办为 0 时不挂角标（挂个 0 只会让人以为有事）",
+    check("待办为 0 时不挂角标（挂个 0 只会让人以为有事）",
           'id="ah-badge-fb"' in ah_html and 'id="ah-badge-lf"' in ah_html
           and "el.hidden = true" in ah_js)
-    # 卡片叫「数据看板 / 用户反馈」（与顶栏、页面 h1 同名）；描述里不许出现「答辩」——
-    # 这是给学生日常用的，不是给评委看的展板（用户截图圈出了这句话）。
-    check("★ 两张卡叫「数据看板」「用户反馈」，文案不再提答辩",
+    # 卡片叫「数据看板 / 用户反馈」（与顶栏、页面 h1 同名）；描述里不出现「答辩」：
+    # 这是给学生日常用的管理页。
+    check("两张卡叫「数据看板」「用户反馈」，文案不提答辩",
           "<h2>数据看板</h2>" in ah_html and "<h2>用户反馈</h2>" in ah_html
           and "答辩" not in ah_html)
     check("  顶栏同步改名（数据看板 / 用户反馈），不是卡片一套、导航另一套",
           ">数据看板</a>" in read(FRONTEND / "js" / "common.js")
           and ">用户反馈</a>" in read(FRONTEND / "js" / "common.js"))
-    check("★ 近 24 小时三条趋势吃 /admin/runtime 的 series",
+    check("近 24 小时三条趋势吃 /admin/runtime 的 series",
           'id="ah-trend"' in ah_html and ah_html.count('class="ah-spark"') == 3
           and "rt?.series" in ah_js and "/admin/runtime" in ah_js)
 
@@ -426,7 +425,7 @@ def main() -> int:
     main_py = read(BACKEND / "main.py")
     check("main.py 注册了 /api/feedback", 'prefix="/api/feedback"' in main_py)
     check("main.py 注册了 /api/admin", 'prefix="/api/admin"' in main_py)
-    check("ping 的 features 里能区分新旧包（feedback / admin-stats）",
+    check("ping 的 features 能区分构建能力（feedback / admin-stats）",
           '"feedback"' in main_py and '"admin-stats"' in main_py)
 
     admin_py = read(BACKEND / "routers" / "admin.py")
@@ -482,12 +481,12 @@ def main() -> int:
     #    所以两种写法要分开列，不能共用一个 \.html 后缀。
     _user_nav = re.findall(
         r'<a href="(?:\$\{homeHref\}"|(?:index|planner|emotion-trend|nav)\.html")', nav_block)
-    check("★ 用户顶栏仍然只有 4 个入口（没加第 5 个）", len(_user_nav) == 4, str(len(_user_nav)))
+    check("用户顶栏仍然只有 4 个入口（没加第 5 个）", len(_user_nav) == 4, str(len(_user_nav)))
 
-    # ---- ：大屏要跟上这一轮的新功能 ----
-    # 三个真问题：① 心情日历上线了但看板上一个字没有；② 情绪均值把 SCL-90
+    # ---- 大屏要覆盖的功能 ----
+    # 三个要点：① 心情日历在看板上要有数据；② 情绪均值不能把 SCL-90
     # 和趣味测评当成 0 分混进分母（做一次 90 题就能把均值拉低一半）；
-    # ③ 图注写死「满分 12」，精简版满分是 27。
+    # ③ 图注不能写死「满分 12」，精简版满分是 27。
     stats_src = (BACKEND / "routers" / "admin.py").read_text(encoding="utf-8")
     check("统计里算了心情记录（moods 组）", '"moods"' in stats_src and "Mood" in stats_src)
     check("情绪均值只收有 depression 的记录（SCL-90 不再当 0 分）",

@@ -61,7 +61,7 @@ check("大写/小写 TEXT 都认",
 print("\n② 空库判断不再按方言早退")
 check("函数名已改为方言无关的 _is_fresh_db",
       hasattr(D, "_is_fresh_db"), "")
-check("旧名仍可用（兼容脚本）", hasattr(D, "_is_fresh_sqlite"), "")
+check("别名仍可用（兼容脚本）", hasattr(D, "_is_fresh_sqlite"), "")
 src = Path(D.__file__).read_text(encoding="utf-8")
 fn = src.split("def _is_fresh_db", 1)[1].split("def _backfill", 1)[0]
 check("实现里没有「不是 sqlite 就返回 False」", "startswith(\"sqlite\")" not in fn)

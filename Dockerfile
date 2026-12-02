@@ -9,8 +9,8 @@
 #   前端是**原生多页面**（HTML + CSS + JS，零构建、零依赖），不需要 vite/webpack，
 #   也不需要 Node 运行时。所以镜像里只有 Python 一层，体积小、构建快、出错面也小。
 #
-# ⚠️ Key 一律走环境变量，**不要把 backend/.env 打进镜像**（`.dockerignore` 已排除）。
-#    镜像层是可被 `docker history` 翻出来的，密钥进了层就等于泄露。
+# Key 一律走环境变量，**不要把 backend/.env 打进镜像**（`.dockerignore` 已排除）。
+#    镜像层可以被 `docker history` 翻出来，密钥进了层就等于泄露。
 
 FROM python:3.13-slim
 
@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend ./backend
 COPY frontend ./frontend
 
-# 以非 root 运行。容器里跑 root 是老习惯，一旦有文件写入漏洞代价太大。
+# 以非 root 运行：容器里跑 root 时，一次文件写入漏洞的代价太大。
 RUN useradd --create-home --uid 10001 campus \
  && chown -R campus:campus /app
 USER campus

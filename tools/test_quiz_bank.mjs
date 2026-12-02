@@ -54,7 +54,7 @@ const M = vm.runInContext(`({
 console.log("\n--- ① 量表清单 ---");
 check(M.scales.length === 5, `共 5 个量表（实际 ${M.scales.length}）`);
 check(M.visible.length === 5, `测评中心显示 5 个（实际 ${M.visible.length}）`);
-check(M.scales.every((s) => !s.retired), "没有遗留的 retired 量表（旧版 8 题已整体删除）");
+check(M.scales.every((s) => !s.retired), "没有遗留的 retired 量表（8 题版已移除）");
 check(M.groups.length === 2 && M.groups[0].key === "regular" && M.groups[1].key === "fun",
   "两组：常规 / 趣味");
 const ids = M.scales.map((s) => s.id);

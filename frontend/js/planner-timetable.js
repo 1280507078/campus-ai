@@ -32,6 +32,9 @@ function renderHead() {
 
 function renderGrid() {
   renderHead();
+  // 空课表才把两条路（导入 / 示例）摆出来；有一门课就收起来
+  const emptyEl = document.getElementById("tt-empty");
+  if (emptyEl) emptyEl.hidden = courses.length > 0;
   const dates = weekDates();
   const body = onEl("tt-body");
   body.innerHTML = "";
@@ -357,7 +360,7 @@ function openDetail(id) {
   // 教学楼是自由文本（可手输、Excel 导入原样落库），**不能**拼进 onclick 字符串：
   //   `escapeHtml` 会把 ' 转成 &#39;，可 HTML 解析器先解码属性、再交给 JS 解析，
   //   &#39; 又变回单引号，直接闭合字符串 —— 一句 `x');alert(1);//` 就能执行。
-  //   所以改成 data-nav（纯数据属性）+ `this.dataset.nav`（不经过 JS 源码解析）。
+  //   所以用 data-nav（纯数据属性）+ `this.dataset.nav`（不经过 JS 源码解析）。
   onEl("modal-body").innerHTML = `
     <div class="field"><label>${isActivity ? "活动名称" : "课程名称"}</label>
       <div class="plan-box">${escapeHtml(c.name)}</div></div>
@@ -772,8 +775,8 @@ function goNav(building) {
      · 表格 → .xls/.xlsx 交给后端 pandas 解析（前端零依赖，装不了 SheetJS）
      · 文本 → 本地直接解析（不花 AI 额度，格式固定也不需要理解能力）
 
-   课表截图识别**已下线**：视觉模型逐格读表错得比对的还多，用户修错的
-     时间比自己排一遍更长。文件选择器不再收图片，选图片会被明确挡回。
+   课表截图识别**不提供**：视觉模型逐格读表错得比对的还多，用户修错的
+     时间比自己排一遍更长。文件选择器只收表格与文本，选图片会被明确挡回。
 
    表格这条路也让用户过一眼：数据本身是准的，但「哪格是哪门课」依赖系统的
    解析假设，所以走核对流程，让用户扫一眼再落库。
@@ -786,10 +789,10 @@ function handleImport(e) {
   e.target.value = "";                       // 允许连续选同一个文件
   if (!file) return;
 
-  // 截图识别已下线（产品决定：读表错得多，改错比手排更久）。选到图片时明确挡回，
+  // 截图识别不可用（产品决定：读表错得多，改错比手排更久）。选到图片时明确挡回，
   // 不能静默什么都不做 —— 用户会以为按钮坏了。
   if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name)) {
-    toast("截图识别已下线：请在教务系统导出 Excel 时间表（.xls/.xlsx），或用 JSON / CSV 导入", "error");
+    toast("不支持图片导入：请在教务系统导出 Excel 时间表（.xls/.xlsx），或用 JSON / CSV 导入", "error");
     return;
   }
   // Excel 是二进制，走 readAsText 必然乱码，必须送后端解析。
@@ -977,7 +980,7 @@ function importTextFile(file) {
     const imported = rows.filter(r => r && r.name && (r.date || r.day)).map(r => {
       const building = r.building || "";
       const b = findBuilding(building);
-      // 支持按 date 直接导入；也兼容旧的「星期几」写法，映射到当前浏览周的对应天
+      // 支持按 date 直接导入；也兼容「星期几」写法，映射到当前浏览周的对应天
       const date = r.date ? String(r.date) : (dates[Math.max(0, Math.min(6, Number(r.day) - 1))] || dates[0]);
       return {
         _id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()),
@@ -992,7 +995,7 @@ function importTextFile(file) {
         building,
         lng: b ? b.lng : null,
         lat: b ? b.lat : null,
-        // weeks 必须跟着走！
+        // weeks 必须跟着走。
         //    这就是「白名单式拷贝」的经典问题：上面这份对象是**新造的**，
         //    少写一个字段就无声丢掉一个 —— JSON/CSV 里带了周次，
         //    导入后却全变成「每周都上」，而且**一点报错都没有**。
@@ -1078,7 +1081,7 @@ function openReview(list, warnings, raw) {
       </table>
     </div>
     <p class="muted" style="margin:10px 0 0;font-size:12px;">
-      课名/教师原本印在一串里（如 <code>数据库原理与应用-邱烨@知行楼B</code>）时，已自动拆成
+      课名/教师印在一串里（如 <code>数据库原理与应用-邱烨@知行楼B</code>）时，已自动拆成
       <b>课程名 · 教师 · 教学楼 · 教室</b> 四栏。
       <b>教师是选填</b>，空着也能导入；教学楼可从下拉里选，选不出来直接手输（这类楼不参与导航）。
       课名太长看不全，<b>点一下那一格</b>即可展开全文。
@@ -1475,7 +1478,7 @@ function confirmImport() {
       same.building = c.building || "";
       same.location = c.location || "";
       // 同一次导入里，同一格同一门课可能出现**两行周次不同**（单双周、分段上）。
-      //    第一行直接覆盖周次（用户改过的周次要能盖掉旧的）；
+      //    第一行直接覆盖周次（用户改过的周次要能盖掉原有值）；
       //    第二行起改成**并集**，否则后一行会把前一行刚写进去的周次冲掉 ——
       //    表现是「导进去只剩一半周次」，而且完全不报错。
       same.weeks = touched.has(same)
@@ -1510,7 +1513,7 @@ function confirmImport() {
       teacher: c.teacher || "",
       building: c.building || "",
       location: c.location || "",
-      // weeks 必须在这份白名单里！
+      // weeks 必须在这份白名单里。
       //    这里只挑「该存的业务字段」，漏一个就静默丢掉一个 ——
       //    漏了 weeks 的话导入的课全变成「每周都上」，
       //    「按周显示」看起来像完全没生效，而且完全不报错。
@@ -1527,7 +1530,7 @@ function confirmImport() {
     added++;
   });
 
-  // ④ 顺便合并**历史遗留的完全重复**（同星期、同节次、同课名、同周次、同地点）。
+  // ④ 顺便合并**完全重复的记录**（同星期、同节次、同课名、同周次、同地点）。
   //    用户之前导过几遍留下的叠影，重导一次就能收干净，不用手动一条条删。
   //    周次不同的（同一格上半学期 / 下半学期两门课）**不算**重复，保留。
   let merged = 0;
@@ -1600,6 +1603,128 @@ function nearestSlot(startStr) {
 globalThis.__plannerPageInit = function () {
   try { shiftWeek(currentWeekOffset()); } catch (e) { console.error("[planner] 周次条初始化失败：", e); }
 };
+
+/* ---------- 清空课程 ----------
+
+   「清空本周」清的是**当前正在看的那一周**（weekOffset），不是今天所在的周 ——
+   用户翻到第 9 周点清空，意思是"这一周不要了"，不是"今天这周"。
+
+   判定不能按 `c.date` 落在 7 天内：每周重复的课 date 只是个锚点
+   （比如开学第 1 周的周二），翻到第 9 周照样显示，但 date 不在这一周里。
+   所以用 courseOnDate(c, 某天) 一天一天问 —— 它和格子渲染是同一口径。
+*/
+let ttUndoRows = null;
+
+async function clearWeekCourses() {
+  const days = weekDates();
+  const hit = (c) => days.some((d) => courseOnDate(c, d));
+  const gone = courses.filter(hit);
+  if (!gone.length) { toast("这一周本来就没有课", "ok"); return; }
+  if (!window.confirm(`清空这一周的 ${gone.length} 门课？会立刻存到账号。`
+    + "清空后可以点页面下方的「撤回」。")) return;
+  ttUndoRows = gone;
+  courses = courses.filter((c) => !hit(c));
+  renderGrid();
+  const ok = await saveTimetable({ quiet: true });
+  paintClearUndo(`已清空本周 ${gone.length} 门课`, ok);
+}
+
+async function clearAllCourses() {
+  if (!courses.length) { toast("课表本来就是空的", "ok"); return; }
+  const n = courses.length;
+  if (!window.confirm(`清空全部 ${n} 门课？会立刻存到账号。`
+    + "清空后可以点页面下方的「撤回」。")) return;
+  ttUndoRows = courses.slice();
+  courses = [];
+  renderGrid();
+  const ok = await saveTimetable({ quiet: true });
+  paintClearUndo(`已清空全部 ${n} 门课`, ok);
+}
+
+/** 清空后的撤回入口；保存失败时说明"只改了本机"，别让人以为已经存好 */
+function paintClearUndo(msg, saved) {
+  const box = document.getElementById("tt-undo");
+  if (!box) return;
+  if (!ttUndoRows || !ttUndoRows.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<span>${escapeHtml(msg)}${saved ? "" : "（只改了本机，没写进账号）"}</span>`
+    + `<button class="btn ghost sm" type="button" onclick="undoClearCourses()">撤回</button>`;
+}
+
+async function undoClearCourses() {
+  if (!ttUndoRows || !ttUndoRows.length) return;
+  const back = ttUndoRows;
+  ttUndoRows = null;
+  courses = courses.concat(back);
+  renderGrid();
+  const box = document.getElementById("tt-undo");
+  if (box) box.hidden = true;
+  const ok = await saveTimetable({ quiet: true });
+  toast(ok ? `已撤回，${back.length} 门课回来了` : "撤回只改到本机 —— 联网后再点一次「保存」",
+    ok ? "ok" : "error");
+}
+
+/* ---------- 空课表：放一份示例 ----------
+
+   空状态只写「还没有数据」等于让用户自己想办法。这里给一条能立刻看到效果的路：
+   5 门课、每周都上（weeks 留空），放进来的东西和手排的一模一样 ——
+   点卡片能改、能删，也能拿去试「下一节课 / 空档 / 导航」。
+*/
+const SAMPLE_COURSES = [
+  { wd: 0, slot: 3, start: "08:10", end: "09:45", name: "高等数学A",
+    building: "博文楼", location: "博文楼-301" },
+  { wd: 1, slot: 5, start: "10:05", end: "11:40", name: "大学英语",
+    building: "商德楼", location: "商德楼-205" },
+  { wd: 2, slot: 9, start: "14:00", end: "15:35", name: "数据结构",
+    building: "博文楼", location: "博文楼-408" },
+  { wd: 3, slot: 3, start: "08:10", end: "09:45", name: "计算机网络",
+    building: "知行楼", location: "知行楼-302" },
+  { wd: 4, slot: 11, start: "15:55", end: "17:30", name: "大学物理",
+    building: "正德楼", location: "正德楼-101" },
+];
+
+/** 某一周的 7 个日期；off = 0 是开学第 1 周。 */
+function weekDatesAt(off) {
+  const mon = semesterStart();
+  mon.setDate(mon.getDate() + off * 7);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(mon);
+    d.setDate(mon.getDate() + i);
+    return isoOf(d);
+  });
+}
+
+async function insertSampleTimetable() {
+  if (courses.length && !window.confirm("已经有课了，还要再追加 5 门示例课吗？")) return;
+  /* 示例课放进**今天所在的这一周**，不是当前浏览的 weekOffset ——
+     weekOffset=0 是开学第 1 周，学期过半时插完还要往右翻十几周才看得见，
+     等于点完什么都没发生。插完把视图也切过去，一眼就能看到 5 门课。 */
+  const off = currentWeekOffset();
+  const days = weekDatesAt(off);
+  const rows = SAMPLE_COURSES.map((s, i) => ({
+    _id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + i),
+    date: days[s.wd],
+    type: "course",
+    slot_order: s.slot,
+    start: s.start,
+    end: s.end,
+    name: s.name,
+    teacher: "",
+    location: s.location || "",
+    building: s.building || "",
+    weeks: "",                    // 每周都上，翻到哪一周都在
+    _uncertain: [],
+  }));
+  courses = courses.concat(rows);
+  renderGrid();
+  const ok = await saveTimetable({ quiet: true });
+  if (ok) {
+    shiftWeek(off);
+    toast("已放入 5 门示例课，就在这一周。点卡片能改，不要就删掉。", "ok");
+  } else {
+    toast("示例课只存到了本机，没写进账号 —— 联网后再点一次「保存」", "error");
+  }
+}
 
 (async function initTimetablePage() {
   // extraViews 里的 renderGrid 是课表页独有的视图刷新

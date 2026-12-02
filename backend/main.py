@@ -180,14 +180,6 @@ async def lifespan(app: FastAPI):
     from config import settings
     from database import init_db
 
-    # 启动时顺便清理过期的审计导出（注销/换包前的 JSON 含用户原文）。
-    try:
-        from services import data_export
-        data_export.purge_expired()
-    except Exception as e:                       # noqa: BLE001
-        print(f"[提示] 清理过期导出文件失败（不影响启动）：{type(e).__name__}: {e}",
-              file=sys.stderr)
-
     try:
         init_db()
     except Exception as e:
@@ -206,6 +198,15 @@ async def lifespan(app: FastAPI):
             print("  想快速跑起来，删掉 backend/.env 改用默认 SQLite 即可。", file=sys.stderr)
         print("=" * 62 + "\n", file=sys.stderr)
         raise
+
+    # 清理过期的审计导出（注销/包更新前的 JSON 含用户原文）。
+    # 放在 init_db 之后：老库第一次启动要靠它补列，先清理会撞上「no such column」。
+    try:
+        from services import data_export
+        data_export.purge_expired()
+    except Exception as e:                       # noqa: BLE001
+        print(f"[提示] 清理过期导出文件失败（不影响启动）：{type(e).__name__}: {e}",
+              file=sys.stderr)
 
     db_desc = settings.resolved_database_url().split("://")[0]
     port = _api_port()
@@ -334,7 +335,7 @@ app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 # 构建号的意义是判断实际运行的哪份代码，自身必须一致。
 #
 # 为什么不用 .package_marker：那个文件是**另一个用途**，由 database.py 在每次
-#    启动时用「核心源码最新 mtime」**自动覆写**，用来检测「换了新包」并清库。
+#    启动时用「核心源码最新 mtime」**自动覆写**，用来检测包标识变化并清库。
 #    它必须保持机器生成，人工往里写版本号会在下次启动就被冲掉（易错点：
 #    手写的 "-h" 启动后被覆写成时间戳 "1790492747"）。
 #    所以展示用的版本号另放一个文件：build.txt，只由打包脚本写。
@@ -380,7 +381,7 @@ def ping():
     静态文件服务器没有 /api/ping，仍能区分前后端。
 
     除了探测存活，这里还**自报功能版本**（features）。
-    新旧代码从外部**看不出区别**：仅凭界面无法判断后端是否支持
+    不同构建的代码从外部**看不出区别**：仅凭界面无法判断后端是否支持
     「宽容节次」「周次」这些特性。
     请求一次 /api/ping 即可看到后端实际支持的能力，不需要靠猜。
     """
@@ -490,7 +491,7 @@ if FRONTEND_DIR.is_dir():
     # 给静态文件加 no-cache，而不是让它缓存。
     #
     # 为什么：改完前端（campus.js / planner.js / style.css…）后，浏览器常常
-    # 还拿着旧的 js/css 跑，表现就是「代码实际改了、页面上却没变化」——
+    # 还拿着缓存里的 js/css 跑，表现就是「代码实际改了、页面上却没变化」——
     # 排查半天最后发现只是缓存。这个项目前端资源都带 ?v= 版本号，本来可以
     # 靠版本号破缓存，但**用户手动打开、或直接用 file:// 打开时版本号可能没走对**，
     # 于是又回到缓存问题。
@@ -498,7 +499,7 @@ if FRONTEND_DIR.is_dir():
     # 开发/演示场景下（本项目就是这个场景）「每次都拿最新的」远比
     # 「省那几 KB 流量」重要，所以统一 no-cache：
     # 浏览器仍会缓存，但每次都会带 If-None-Match 回来问一句，
-    # 文件没变就 304（省流量），变了就立刻拿新的（不会跑旧代码）。
+    # 文件没变就 304（省流量），变了就立刻拿新的（不会用到缓存代码）。
     @app.middleware("http")
     async def _no_cache_static(request, call_next):
         resp = await call_next(request)

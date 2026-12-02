@@ -1,6 +1,6 @@
 /* 扫码登录端到端验证（双浏览器 context）
  *
- * 验证的语义（用户此处纠偏后的正确形态）：
+ * 验证的语义（当前约定的正确形态）：
  *   ① 电脑端打开 login.html -> 切到「扫码登录」-> 后端出票 -> 渲染二维码
  *   ② 二维码内容必须是 login.html?t=票据（**登录页自己**，不是确认页）
  *   ③ 「手机」用全新 context 打开二维码里的 URL（模拟微信/QQ 扫到）
@@ -96,9 +96,9 @@ check('电脑端提示是「让手机扫」', pcHint.includes('请用手机'), p
  这里守**本机这一侧**（公网那一侧由 gtest/e2e_scan_public.mjs 守），两边都不能丢。
 */
 const pcNote = await pc.evaluate(() => (document.getElementById('scan-note') || {}).textContent.replace(/\s+/g, ' ').trim());
-check('★ 本机形态：说明里明确「手机要和电脑连同一个网络」（局域网 IP 手机够不着）',
+check('本机形态：说明里明确「手机要和电脑连同一个网络」（局域网 IP 手机够不着）',
   pcNote.includes('连同一个网络'), pcNote.slice(0, 46));
-check('★ 本机形态：不该出现「不用连同一个网络」——那是公网才成立的话',
+check('本机形态：不该出现「不用连同一个网络」——那是公网才成立的话',
   !pcNote.includes('不用'), pcNote.slice(0, 46));
 
 /* 口径统一
@@ -111,21 +111,20 @@ check('★ 本机形态：不该出现「不用连同一个网络」——那是
  它们在同一屏里，任何一处漏改都会让页面自相矛盾。
 */
 const pcSub = await pc.evaluate(() => (document.getElementById('auth-sub') || {}).textContent.trim());
-check('★ 本机形态：提示语只说浏览器', pcHint.includes('浏览器'), pcHint);
-check('★ 本机形态：顶部副标题也统一成浏览器（窄屏切到扫码面时）',
+check('本机形态：提示语只说浏览器', pcHint.includes('浏览器'), pcHint);
+check('本机形态：顶部副标题也统一成浏览器（窄屏切到扫码面时）',
   !tagVisible || (pcSub.includes('浏览器') && !pcSub.includes('微信')), pcSub);
 
-/* 底部 App 图标：按需求**只剩「浏览器」一个**。
-   （演化：六个 → 微信+百度 → 只剩浏览器。）
-   顺带断言整页不再出现「微信 / 相机 / QQ」字样 —— 图标删了文案还留着，比不删更糟。 */
+/* 底部 App 图标只有「浏览器」一个。
+   顺带断言整页不出现「微信 / 相机 / QQ」字样 —— 图标删了文案还留着，比不删更糟。 */
 const scanApps = await pc.evaluate(() =>
   [...document.querySelectorAll('.scan-app')].map(e => e.textContent.replace(/\s+/g, '').trim()));
-check('★ 扫码 App 图标只剩「浏览器」一个',
+check('扫码 App 图标只剩「浏览器」一个',
   scanApps.length === 1 && scanApps[0].includes('浏览器'), JSON.stringify(scanApps));
 
 const pageText = await pc.evaluate(() => document.body.innerText);
 const leftover = pageText.match(/微信|相机|QQ/g);
-check('★ 登录页正文不再出现「微信 / 相机 / QQ」（图标删了文案也要跟着删）', !leftover,
+check('登录页正文不再出现「微信 / 相机 / QQ」（图标删了文案也要跟着删）', !leftover,
   leftover ? pageText.match(new RegExp(`.{0,20}(${[...new Set(leftover)].join('|')}).{0,20}`))[0] : '');
 
 /* ---------------- ② 手机端：扫码到达 ---------------- */
@@ -188,8 +187,8 @@ await mb.waitForURL(/\/app\/index\.html/, { timeout: 8000 }).catch(() => {});
 
 const mbToken = await mb.evaluate(() => { try { return localStorage.getItem('token') || ''; } catch { return ''; } });
 const mbUrl = mb.url();
-check('★ 手机端自己拿到了 token（核心）', !!mbToken, mbToken ? mbToken.slice(0, 14) + '…' : '(空)');
-check('★ 手机端进入移动版 index.html（核心）', /index\.html/.test(mbUrl), mbUrl.split('/').slice(-1)[0]);
+check('手机端自己拿到了 token（核心）', !!mbToken, mbToken ? mbToken.slice(0, 14) + '…' : '(空)');
+check('手机端进入移动版 index.html（核心）', /index\.html/.test(mbUrl), mbUrl.split('/').slice(-1)[0]);
 
 // 手机端登录态真的可用（经 /auth/me 验证，不是只看 localStorage）
 const meOk = await mb.evaluate(async () => {
@@ -198,7 +197,7 @@ const meOk = await mb.evaluate(async () => {
     return r.ok ? (await r.json()).username || 'ok' : 'http' + r.status;
   } catch (e) { return 'err'; }
 });
-check('★ 手机端 token 经 /auth/me 验证有效', meOk === uname, `me=${meOk} 期望=${uname}`);
+check('手机端 token 经 /auth/me 验证有效', meOk === uname, `me=${meOk} 期望=${uname}`);
 
 /* ---------------- ④ 电脑端：bonus 同步 ---------------- */
 console.log('\n--- ④ 电脑端同步（bonus） ---');

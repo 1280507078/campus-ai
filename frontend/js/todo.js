@@ -118,6 +118,65 @@ function srcBadge(t) {
     : "";
 }
 
+/* ---------- 类型标签 ----------
+   五个类型，只用来找（筛一下、扫一眼知道这堆是什么）。
+   不做「按类型统计拖延」这种，也不按类型排序 —— 那会把列表变成绩效表。
+*/
+const TODO_TAGS = ["作业", "考试", "社团", "生活", "学习"];
+let TAG_FILTER = "";              // 当前筛的类型，空 = 全部
+
+function tagChipsHtml(cur) {
+  return TODO_TAGS.map((t) =>
+    `<button type="button" class="tag-chip${cur === t ? " is-on" : ""}"`
+    + ` data-tag="${t}" aria-pressed="${cur === t}"`
+    + ` onclick="pickTag(this, '${t}')">${t}</button>`).join("");
+}
+
+/** 点一下选中、再点一下取消。选中态记在容器的 data-tag 上，两个表单互不干扰 */
+function pickTag(btn, tag) {
+  const box = btn && btn.closest(".todo-tag-row");
+  if (!box) return;
+  const cur = box.dataset.tag || "";
+  const next = cur === tag ? "" : tag;
+  box.dataset.tag = next;
+  box.querySelectorAll(".tag-chip").forEach((b) => {
+    const on = b.dataset.tag === next;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+/** 卡片上的类型徽章：没标就不占地方 */
+function tagChip(t) {
+  const v = (t && t.tag) || "";
+  if (!v) return "";
+  return `<span class="todo-tag">${escapeHtml(v)}</span>`;
+}
+
+/** 顶部筛选条：只在「至少有一条标过类型」时出现 */
+function renderTagFilter() {
+  const box = document.getElementById("todo-filter");
+  if (!box) return;
+  const used = new Set(TODOS.map((t) => t.tag).filter(Boolean));
+  if (!used.size) { box.hidden = true; box.innerHTML = ""; return; }
+  // 筛到一半标签被删光了：退回「全部」，否则列表永远空着还不给入口
+  if (TAG_FILTER && !used.has(TAG_FILTER)) TAG_FILTER = "";
+  const items = ["", ...TODO_TAGS.filter((t) => used.has(t))];
+  box.hidden = false;
+  box.innerHTML = items.map((t) => {
+    const on = TAG_FILTER === t;
+    const label = t || "全部";
+    return `<button type="button" class="filter-chip${on ? " is-on" : ""}"`
+      + ` aria-pressed="${on}" onclick="setTagFilter('${t}')">${label}</button>`;
+  }).join("");
+}
+
+function setTagFilter(tag) {
+  TAG_FILTER = tag || "";
+  render();
+  renderTagFilter();
+}
+
 /** 说明：加了就显示，没加不占地方（列表里也要看得到，不然写了等于没写） */
 function noteHtml(t) {
   const n = (t.note || "").trim();
@@ -264,6 +323,10 @@ function editFormHtml(t) {
              placeholder="第几章、找谁签字、要带什么"
              onkeydown="if (event.key === 'Enter') { event.preventDefault(); confirmEdit(${t.id}); }" />
     </span>
+    <div class="todo-tag-row" id="te-tag-row" data-tag="${escapeHtml(t.tag || "")}"
+         role="group" aria-label="类型（可不选）">
+      <span class="todo-tag-label">类型</span>${tagChipsHtml(t.tag || "")}
+    </div>
     <p class="te-tip muted">截止日期留空就是「没有截止」；要改上课时间请去时间表页改那条活动。</p>
   </div>`;
 }
@@ -277,7 +340,7 @@ function rowHtml(t) {
               aria-label="选择：${escapeHtml(t.title)}" data-pick="${t.id}"
               onclick="togglePick(${t.id})">${icon("check", 14)}</button>
       <div class="todo-body">
-        <div class="todo-title">${escapeHtml(t.title)}${srcBadge(t)}</div>
+        <div class="todo-title">${escapeHtml(t.title)}${tagChip(t)}${srcBadge(t)}</div>
         ${noteHtml(t)}
         <div class="todo-when">${dueChip(t)}${whenHint(t)}</div>
       </div>
@@ -290,7 +353,7 @@ function rowHtml(t) {
             aria-label="${t.done ? "取消完成" : "标记完成"}：${escapeHtml(t.title)}"
             onclick="toggleDone(${t.id})">${icon("check", 14)}</button>
     <div class="todo-body">
-      ${editing ? editFormHtml(t) : `<div class="todo-title">${escapeHtml(t.title)}${srcBadge(t)}</div>
+      ${editing ? editFormHtml(t) : `<div class="todo-title">${escapeHtml(t.title)}${tagChip(t)}${srcBadge(t)}</div>
       ${noteHtml(t)}
       <div class="todo-when">${dueChip(t)}${whenHint(t)}</div>`}
       ${!editing && placingId === t.id ? placeFormHtml(t) : ""}
@@ -311,15 +374,20 @@ function visibleTodos() {
   const q = KEY.trim().toLowerCase();
   return TODOS
     .filter((t) => !pendingDel.has(t.id))
+    .filter((t) => !TAG_FILTER || (t.tag || "") === TAG_FILTER)
     .filter((t) => !q
       || (t.title + " " + (t.note || "")).toLowerCase().indexOf(q) >= 0);
 }
 
 function emptySearchHtml() {
+  const why = KEY.trim() ? `没有找到「${escapeHtml(KEY.trim())}」` : `这一类还没有待办`;
+  const act = KEY.trim()
+    ? `<button class="btn ghost sm" type="button" onclick="clearSearch()">清空搜索</button>`
+    : `<button class="btn ghost sm" type="button" onclick="setTagFilter('')">看全部</button>`;
   return `<div class="empty">
       <div class="e-ico">${icon("inbox", 32)}</div>
-      <p>没有找到「${escapeHtml(KEY.trim())}」。</p>
-      <button class="btn ghost sm" type="button" onclick="clearSearch()">清空搜索</button>
+      <p>${why}。</p>
+      ${act}
     </div>`;
 }
 
@@ -349,13 +417,15 @@ function render() {
   if (!TODOS.length) {
     paintList(emptyAllHtml());
     renderBatch();
+    renderTagFilter();
     return;
   }
 
   const hit = visibleTodos();
   if (!hit.length) {
-    paintList(KEY.trim() ? emptySearchHtml() : emptyAllHtml());
+    paintList((KEY.trim() || TAG_FILTER) ? emptySearchHtml() : emptyAllHtml());
     renderBatch();
+    renderTagFilter();
     return;
   }
 
@@ -393,6 +463,7 @@ function render() {
 
   paintList(openHtml + doneHtml);
   renderBatch();
+  renderTagFilter();
 }
 
 /** 批量条：只在批量模式下出现，选了几条、能做什么都写在上面 */
@@ -525,10 +596,10 @@ async function refresh() {
    ============================================================ */
 
 /** 新建 */
-async function addTodo(title, due, note) {
+async function addTodo(title, due, note, tag) {
   await api("/todo", {
     method: "POST",
-    body: { title: title, due_date: due || "", note: note || "" },
+    body: { title: title, due_date: due || "", note: note || "", tag: tag || "" },
   });
   await refresh();
 }
@@ -724,10 +795,15 @@ async function confirmEdit(id) {
   if (bad) { toast(bad, "error"); dueEl.focus(); return; }
 
   try {
-    // 只发这三个字段：PATCH 是局部更新，没传的字段服务端不会动
+    // 只发这几个字段：PATCH 是局部更新，没传的字段服务端不会动
+    const tagRow = document.getElementById("te-tag-row");
     await api(`/todo/${id}`, {
       method: "PATCH",
-      body: { title: title, due_date: dueEl.value || "", note: (noteEl && noteEl.value) || "" },
+      body: {
+        title: title, due_date: dueEl.value || "",
+        note: (noteEl && noteEl.value) || "",
+        tag: (tagRow && tagRow.dataset.tag) || "",
+      },
     });
     editingId = 0;
     await refresh();
@@ -846,10 +922,19 @@ function bindForm() {
       const btn = /** @type {HTMLButtonElement|null} */ (form.querySelector("button[type=submit]"));
       if (btn) btn.disabled = true;
       try {
-        await addTodo(title, dueEl.value, noteEl ? noteEl.value : "");
+        const tagRow = document.getElementById("tf-tag-row");
+        await addTodo(title, dueEl.value, noteEl ? noteEl.value : "",
+          (tagRow && tagRow.dataset.tag) || "");
         titleEl.value = "";
         dueEl.value = "";
         if (noteEl) noteEl.value = "";
+        if (tagRow) {
+          tagRow.dataset.tag = "";
+          tagRow.querySelectorAll(".tag-chip").forEach((b) => {
+            b.classList.remove("is-on");
+            b.setAttribute("aria-pressed", "false");
+          });
+        }
         titleEl.focus();
       } catch (e) {
         toast(/** @type {Error} */ (e).message || "加不上，稍后再试", "error");
@@ -870,6 +955,182 @@ function bindForm() {
   }
 }
 
+/* ============================================================
+   本周回顾（周报）：一周看一次，不是每天催
+   ============================================================
+
+   和上面那条「不接情绪」是同一件事的两面：**不标红、不倒计时、不清零**，
+   但"这周做了什么"值得有一处能看见 —— 否则用户只记得没做完的那两件。
+   所以这里只在**周日 18:00 之后到周一整天**自动展开，其余时间收在按钮里；
+   统计口径也只有一周一次，做了几天、连续多少天一律不算。
+
+   逾期也只说「过了自己写的日期」，不叫延期、不染色：
+   那条红字一出来，这个页面就从"记事"变成"催债"。
+   */
+
+const RECAP_SEEN_KEY = "todo_recap_seen";
+const RECAP_BARS = ["一", "二", "三", "四", "五", "六", "日"];
+
+/** 「我的 → 待办周回顾」关掉了吗（键与 account.js 同一个） */
+function recapEnabled() {
+  try { return localStorage.getItem("todoRecapOn") !== "0"; } catch (e) { return true; }
+}
+
+/** 本周一 00:00 */
+function weekMonday(d) {
+  const x = new Date(d || new Date());
+  x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() || 7) - 1));
+  return x;
+}
+
+/** 这一周的键，形如 2026-W49 —— 用来记住"这一周的回顾看过了" */
+function weekKey(d) {
+  const mon = weekMonday(d);
+  const jan1 = new Date(mon.getFullYear(), 0, 1);
+  const days = Math.round((mon.getTime() - jan1.getTime()) / 86400000);
+  return `${mon.getFullYear()}-W${Math.floor(days / 7) + 1}`;
+}
+
+/** 是否是「该自动展开」的时刻：周日 18:00 之后，或周一整天 */
+function recapAutoOpen() {
+  const now = new Date();
+  if (now.getDay() === 1) return true;
+  return now.getDay() === 0 && now.getHours() >= 18;
+}
+
+/** 一周的课时（分钟/天）：按周次与单日记录判断，不拿 date 直比 */
+async function weekCourseMinutes(mondayISO, sundayISO) {
+  const res = await api(`/planner/timetable?start=${mondayISO}&end=${sundayISO}`);
+  const list = (res && res.courses) || [];
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(`${mondayISO}T00:00:00`);
+    d.setDate(d.getDate() + i);
+    const iso = todayISO(d);
+    const rows = typeof coursesOnDate === "function" ? coursesOnDate(list, iso) : [];
+    let mins = 0;
+    for (const c of rows) {
+      const a = typeof courseMinutes === "function" ? courseMinutes(c.start) : 0;
+      const b = typeof courseMinutes === "function" ? courseMinutes(c.end) : 0;
+      if (b > a) mins += b - a;
+    }
+    out.push(mins);
+  }
+  return out;
+}
+
+/** 组装回顾数据；拿不到课程就只报待办那部分（宁缺不编） */
+async function buildRecap() {
+  const mon = weekMonday();
+  const monISO = todayISO(mon);
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() + 6);
+  const sunISO = todayISO(sun);
+  const nowISO = todayISO();
+
+  let perDay = null;
+  try {
+    perDay = await weekCourseMinutes(monISO, sunISO);
+  } catch (e) {
+    perDay = null;
+  }
+
+  const live = TODOS.filter((t) => !pendingDel.has(t.id));
+  const done = live.filter((t) => t.done && t.done_at
+    && String(t.done_at).slice(0, 10) >= monISO).length;
+  const open = live.filter((t) => !t.done).length;
+  const past = live.filter((t) => !t.done && t.due_date && t.due_date < nowISO).length;
+
+  const mins = perDay ? perDay.reduce((a, b) => a + b, 0) : 0;
+  return { monISO, sunISO, perDay, done, open, past, mins };
+}
+
+function renderRecap(d) {
+  const title = document.getElementById("recap-title");
+  const line = document.getElementById("recap-line");
+  const stats = document.getElementById("recap-stats");
+  const bars = document.getElementById("recap-bars");
+  const foot = document.getElementById("recap-foot");
+  if (!title || !line || !stats || !bars || !foot) return;
+
+  const fmt = (iso) => iso.slice(5).replace("-", "/");
+  title.textContent = `本周回顾（${fmt(d.monISO)} – ${fmt(d.sunISO)}）`;
+
+  const hours = d.perDay ? Math.round(d.mins / 6) / 10 : null;
+  if (!d.done && !d.open) {
+    line.textContent = "这周还没记待办。想开始的话，写一条就行 —— 不用一次写完整周。";
+  } else if (d.done && d.open) {
+    line.textContent = `这周完成 ${d.done} 件，还有 ${d.open} 件没做。`;
+  } else if (d.done) {
+    line.textContent = `这周完成 ${d.done} 件，清单清干净了。`;
+  } else {
+    line.textContent = `这周记了 ${d.open} 件，还没打勾 —— 挑一件先做就行。`;
+  }
+
+  const items = [];
+  items.push(["完成", `${d.done} 件`]);
+  items.push(["没打勾", `${d.open} 件`]);
+  if (hours !== null) items.push(["课表", `${hours} 小时`]);
+  stats.innerHTML = items.map(([k, v]) =>
+    `<li><span class="rc-num">${escapeHtml(v)}</span><span class="rc-key">${escapeHtml(k)}</span></li>`
+  ).join("");
+
+  if (d.perDay) {
+    const max = Math.max(60, ...d.perDay);
+    const todayIdx = (new Date().getDay() || 7) - 1;
+    bars.innerHTML = d.perDay.map((m, i) => {
+      const pct = Math.round((m / max) * 100);
+      const h = Math.round(m / 6) / 10;
+      return `<div class="rc-bar${i === todayIdx ? " is-today" : ""}">`
+        + `<div class="rc-track"><div class="rc-fill" style="height:${pct}%"></div></div>`
+        + `<span class="rc-day">${RECAP_BARS[i]}</span>`
+        + `<span class="sr-only">${RECAP_BARS[i]}：${h} 小时课</span>`
+        + `</div>`;
+    }).join("");
+    bars.setAttribute("aria-label",
+      `本周每天课时：${d.perDay.map((m, i) => `${RECAP_BARS[i]} ${Math.round(m / 6) / 10} 小时`).join("，")}`);
+  } else {
+    bars.innerHTML = "";
+  }
+
+  const bits = [];
+  if (d.past) bits.push(`有 ${d.past} 件过了自己写的日期，没关系的`);
+  if (hours !== null && hours >= 25) bits.push("这周课排得满，留给自己的时间不多");
+  else if (hours !== null && hours < 12) bits.push("这周课不多，空档挺足");
+  bits.push("这里不统计连续天数，也不给拖延排名");
+  foot.textContent = bits.join("；") + "。";
+}
+
+async function toggleRecap(force) {
+  if (!recapEnabled()) return;
+  const box = document.getElementById("todo-recap");
+  if (!box) return;
+  const open = typeof force === "boolean" ? force : box.hidden;
+  if (!open) {
+    box.hidden = true;
+    const btn = document.getElementById("btn-recap");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    try { localStorage.setItem(RECAP_SEEN_KEY, weekKey()); } catch (e) { /* 存不下不影响 */ }
+    return;
+  }
+  box.hidden = false;
+  const btn = document.getElementById("btn-recap");
+  if (btn) btn.setAttribute("aria-expanded", "true");
+  const body = await buildRecap().catch(() => null);
+  if (!body) { box.hidden = true; return; }
+  renderRecap(body);
+}
+
+/** 进页面时判断要不要自动展开（一周只自动弹一次） */
+async function maybeAutoRecap() {
+  if (!recapAutoOpen()) return;
+  let seen = "";
+  try { seen = localStorage.getItem(RECAP_SEEN_KEY) || ""; } catch (e) { seen = ""; }
+  if (seen === weekKey()) return;
+  await toggleRecap(true);
+}
+
 async function boot() {
   renderTopbar("planner");       // 顶栏仍然高亮「学业规划」——待办是这一组里的子页
   bindForm();
@@ -883,6 +1144,14 @@ async function boot() {
   try {
     await loadAll();
     render();
+    /* 回顾卡按时间自己开（周日 18:00 后 / 周一），失败不影响列表本身。
+       「我的」里关掉之后，卡片和那颗按钮一起不出现 —— 不是换个地方藏。 */
+    if (recapEnabled()) {
+      maybeAutoRecap().catch(() => {});
+    } else {
+      const rbtn = document.getElementById("btn-recap");
+      if (rbtn) rbtn.hidden = true;
+    }
     /* 建议时段不在这里取：它要算未来 7 天的空档，而大多数访问只看一眼列表。
        点「放进时间表」时由 openPlace() 按需拉（见那里的说明）。 */
     if (left.length) {

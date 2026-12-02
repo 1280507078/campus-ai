@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>我的 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261201b" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261201b" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261201b" />
+  <link rel="icon" href="favicon.ico?v=20261202l" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261202l" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261202l" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
        这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
        没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
@@ -22,7 +22,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261201b" />
+  <link rel="stylesheet" href="css/style.css?v=20261202l" />
 </head>
 <body>
   <main id="main" class="container acc-page">
@@ -83,7 +83,7 @@
       </p>
     </section>
 
-    <!-- 2. 偏好：两项开关直接拨，语音方式这种要选的才开小窗。
+    <!-- 2. 偏好：几项开关直接拨，语音方式这种要选的才开小窗。
          这几项都存**本机**（localStorage），不是账号数据：
             同一台电脑换账号互不影响，换台设备各自决定。
 -->
@@ -103,8 +103,38 @@
           </label>
         </div>
 
+        <!-- 待办页的「本周回顾」。一周看一眼就够，不想看就整个关掉 ——
+             关掉不是"换个地方藏"，是待办页不再出现回顾卡，也不再出现那颗按钮。 -->
+        <div class="acc-row acc-row-static">
+          <div class="acc-row-txt">
+            <p class="acc-row-label" id="recap-label">待办周回顾</p>
+            <p class="acc-row-hint" id="recap-desc">待办页每周一次的回看：做完几件、还剩几件、这周课时。</p>
+            <p class="acc-row-hint" id="recap-hint" hidden>已关闭 —— 待办页不再出现回顾卡和「本周回顾」按钮。</p>
+          </div>
+          <label class="switch" for="toggle-recap">
+            <input type="checkbox" id="toggle-recap" role="switch"
+                   aria-labelledby="recap-label" aria-describedby="recap-desc" />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+
+        <!-- 食堂档口用哪种版式：列表（一行一个、信息密）/ 卡片（带封面）。
+             和食堂页右上角那个分段控件**同一个键**（canteenView）：
+               两处都能改，进食堂页立刻按这里的来。 -->
+        <div class="acc-row acc-row-static">
+          <div class="acc-row-txt">
+            <p class="acc-row-label" id="canteen-view-label">食堂档口版式</p>
+            <p class="acc-row-hint" id="canteen-view-desc">列表一行一个，卡片带封面。</p>
+          </div>
+          <div class="view-switch" id="canteen-view-switch" role="group"
+               aria-labelledby="canteen-view-label">
+            <button type="button" class="vs-btn is-on" data-view="row" aria-pressed="true">列表</button>
+            <button type="button" class="vs-btn" data-view="wall" aria-pressed="false">卡片</button>
+          </div>
+        </div>
+
         <!-- 小Y 要不要出现。
-             「不要就没这功能，不挡屏幕」：关掉 = 地图页右下角那颗球整个不出现，
+             「不要就没这功能，不挡屏幕」：关掉 = 每个页面右下角那颗球都不出现，
                不是把它藏一半、也不是只把问候收起来。
              状态记本机（键 yFabOn），和地图页「我的位置」那一排的滑块**同一个键** ——
                两处都能改，谁改都立刻生效。
@@ -114,8 +144,8 @@
         <div class="acc-row acc-row-static">
           <div class="acc-row-txt">
             <p class="acc-row-label" id="y-fab-label">小Y语音助手</p>
-            <p class="acc-row-hint" id="y-fab-desc">地图页右下角那颗球，关掉就不出现。</p>
-            <p class="acc-row-hint" id="y-fab-hint" hidden>已关闭 —— 地图页不再出现小Y，想用就回这里打开。</p>
+            <p class="acc-row-hint" id="y-fab-desc">每个页面右下角那颗球，关掉就不出现。</p>
+            <p class="acc-row-hint" id="y-fab-hint" hidden>已关闭 —— 各个页面都不再出现小Y，想用就回这里打开。</p>
           </div>
           <label class="switch" for="toggle-y-fab-acc">
             <input type="checkbox" id="toggle-y-fab-acc" role="switch"
@@ -123,6 +153,7 @@
             <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
           </label>
         </div>
+
         <!-- 答完要不要接着听。
              默认开：语音对话本来就是来回，每句都点一次话筒不像在跟人说话。
              但麦克风自己亮着是有代价的（图书馆、旁边有人聊天都会录进去），
@@ -141,14 +172,16 @@
             <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
           </label>
         </div>
+
         <button class="acc-row" id="row-voice" type="button">
           <span class="acc-row-label">小Y的说话方式</span>
           <span class="acc-row-value" id="acc-voice-value">点一下说话</span>
           <span class="acc-chev" aria-hidden="true"></span>
         </button>
 
+
       </div>
-      <!-- 三项都是本机偏好：换台电脑就是默认样子。写在这里，免得有人以为
+      <!-- 这几项都是本机偏好：换台电脑就是默认样子。写在这里，免得有人以为
            "关掉后账号也跟着关，换设备还这样"。 -->
       <p class="acc-foot-note">只在这台设备生效，不跟账号走。</p>
     </section>
@@ -224,11 +257,11 @@
     </div>
   </div>
 
-  <script src="js/config.js?v=20261201b"></script>
-  <script src="js/icons.js?v=20261201b"></script>
-  <script src="js/common.js?v=20261201b"></script>
+  <script src="js/config.js?v=20261202l"></script>
+  <script src="js/icons.js?v=20261202l"></script>
+  <script src="js/common.js?v=20261202l"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261201b"></script>
-  <script src="js/account.js?v=20261201b"></script>
+  <script type="module" src="js/theme-morph.js?v=20261202l"></script>
+  <script src="js/account.js?v=20261202l"></script>
 </body>
 </html>

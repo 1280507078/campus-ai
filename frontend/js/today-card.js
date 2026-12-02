@@ -7,8 +7,10 @@
    步行 `campus-graph.js` 的 `planCampusRoute()`（自建路网 + Dijkstra，纯前端、不发请求）
 
  ## 三个刻意的取舍
- 1. **不猜「你在哪」**：出发地是一个下拉（默认图书馆，和地图页的默认出发点一致），
-    选过之后存在 localStorage。项目早已删掉浏览器定位，这里也不往回加。
+ 1. **默认从你站的地方出发**：出发地下拉第一项是「我的位置」，按钮把起点交给地图页
+    按实时定位算（链接不带 `from`）。卡片自己**不定位** —— 首页不该为了几个数字弹权限框。
+    算不出你在哪，就不写步行分钟数、也不写「几点出门」，只写一句让人点按钮。
+    想要一个固定的估算（图书馆 / 各宿舍），在下拉里选，选过的记在 localStorage。
  2. **算不出来就少说一句**：教学楼匹配不到点位、或路网里两点不连通时，
     **不显示**步行时间与出门建议，只显示时间和地点 —— 而不是编一个分钟数出来。
  3. **余量要说清楚**：出门时间 = 上课时间 − 步行 − 5 分钟余量，文案里写明这 5 分钟，
@@ -17,10 +19,13 @@
  与情绪模块无关：这是一张**事实卡**（几点、在哪、走多久），不做任何判断或安慰。
 */
 
-/** 出发地存这里（浏览器级偏好，和 theme 一样不属于账号数据） */
-const TODAY_ORIGIN_KEY = "today_origin";
-/** 默认出发地：与地图页「起点留空」时的默认一致，避免两处说法不一样 */
-const TODAY_ORIGIN_DEFAULT = "图书馆";
+/** 出发地存这里（浏览器级偏好，和 theme 一样不属于账号数据）。
+ *  键换了 v2：默认值从「图书馆」变成「我的位置」，旧偏好留着会让老用户看不到新默认。 */
+const TODAY_ORIGIN_KEY = "today_origin_v2";
+/** 「按你现在站的地方算」这个选项；不是校园点位，所以没有坐标 */
+const TODAY_ORIGIN_ME = "我的位置";
+/** 默认出发地 */
+const TODAY_ORIGIN_DEFAULT = TODAY_ORIGIN_ME;
 /** 校内步行速度：80 米/分钟 —— 与 nav.js 的 renderCampusRoute 同一口径 */
 const TODAY_WALK_M_PER_MIN = 80;
 /** 出门时间额外留的余量（分钟）。写进文案，不藏着 */
@@ -133,11 +138,91 @@ function walkBetween(fromPt, toPt) {
   return { meters: meters, min: Math.max(1, Math.round(meters / TODAY_WALK_M_PER_MIN)) };
 }
 
-/** 出点候选：图书馆 + 各个宿舍（教学楼是"到"的地方，不是"从"的地方） */
+/** 出点候选：「我的位置」+ 图书馆 + 各个宿舍（教学楼是"到"的地方，不是"从"的地方） */
 function originOptions() {
   const places = typeof CAMPUS_PLACES !== "undefined" ? CAMPUS_PLACES : [];
   const dorms = places.filter((p) => p.type === "dorm").map((p) => p.name);
-  return [TODAY_ORIGIN_DEFAULT].concat(dorms.filter((n) => n !== TODAY_ORIGIN_DEFAULT));
+  const fixed = ["图书馆"].concat(dorms);
+  return [TODAY_ORIGIN_ME].concat(fixed.filter((n, i) => fixed.indexOf(n) === i));
+}
+
+/* ============================================================
+   饭点：下课去哪儿吃
+   ------------------------------------------------------------
+   只在「今天有课」且时间落在饭点前后才说。中午和晚上各一个窗口，
+   提前半小时开始提示（11:00 / 16:30），因为那时候人正在想"待会儿吃啥"。
+   距离从**刚下课/正在上**的那节课所在楼算起，不是从家算 —— 说的就是
+   "下课走几步能到"。
+   ============================================================ */
+const TODAY_MEAL_WINDOWS = [[11 * 60, 13 * 60 + 30], [17 * 60, 18 * 60 + 45]];
+
+/** 现在是不是饭点（含提前 30 分钟）。是就返回那个窗口的结束分钟 */
+function mealWindowEnd(nowMin) {
+  for (const [from, to] of TODAY_MEAL_WINDOWS) {
+    if (nowMin >= from - 30 && nowMin <= to) return to;
+  }
+  return null;
+}
+
+/** 离现在最近的那节课（刚下课 20 分钟内也算），用来当"从哪儿出发" */
+function classNearNow(list, nowMin) {
+  let best = null;
+  for (const c of list || []) {
+    const end = hhmmToMin(c.end);
+    if (!(end > 0)) continue;
+    if (end + 60 < nowMin) continue;          // 下课一小时以上，人早走了，不算
+    if (hhmmToMin(c.start) - 30 > nowMin) continue;  // 还没到，不算
+    if (!best || end < hhmmToMin(best.end)) best = c;
+  }
+  return best;
+}
+
+/** 最近的一家餐厅；算不出路网就返回 null（宁可不说，也不编分钟数） */
+function nearestCanteen(fromPt) {
+  const places = typeof CAMPUS_PLACES !== "undefined" ? CAMPUS_PLACES : [];
+  const foods = places.filter((p) => p.type === "food");
+  let best = null;
+  for (const p of foods) {
+    const r = walkBetween(fromPt, [p.lng, p.lat]);
+    if (!r) continue;
+    if (!best || r.min < best.min || (r.min === best.min && r.meters < best.meters)) {
+      best = { name: p.name, min: r.min, meters: r.meters };
+    }
+  }
+  return best;
+}
+
+/** 饭点那一行 HTML（没有可说的就返回空串，不留占位） */
+function mealHintHtml(list, nowMin) {
+  const end = mealWindowEnd(nowMin);
+  if (end === null) return "";
+  const c = classNearNow(list, nowMin);
+  if (!c) return "";                          // 今天这个点没课，就不硬凑"食堂推荐"
+  const from = courseCoords(c);
+  if (!from) return "";
+  const pick = nearestCanteen(from);
+  if (!pick) return "";
+  /* 「下课后」还是「上课前」，先看这节课**开没开始**。
+     classNearNow 把「还有 30 分钟就上」的课也算「在附近」，所以 18:30 晚餐档里
+     会给一节 19:00 的课说「下课后去吃饭」—— 那节课 21:00 才下，食堂早关了。
+     没开始的课只可能说「上课前」，而且要留得下吃饭的时间（不足 25 分钟就别提了，
+     人都到楼下了还劝他去食堂，只会让他迟到）。 */
+  const startMin = hhmmToMin(c.start);
+  const endMin = hhmmToMin(c.end);
+  let when;
+  if (startMin <= nowMin) {
+    // 正在上/刚下课：只有这节课**在饭点结束**才说得通（九点下课就别提食堂了）
+    if (!(endMin > 0) || endMin > end) return "";
+    when = "下课后去";
+  } else {
+    if (startMin - nowMin < 25) return "";
+    when = "上课前去";
+  }
+  /* 一整句排下来（不用 flex 分行）：拆成几个弹性项时，锚点会在每个项边界断行，
+     窄屏上会变成「上课前去 创四小镇」/「最近，走 2 分钟」/「去食堂 →」三行。 */
+  return `<p class="tn-meal">${icon("food", 15)}${when} <b>${escapeHtml(pick.name)}</b>`
+    + ` 最近，走 ${pick.min} 分钟（约 ${pick.meters} 米）`
+    + `<a class="tn-go" href="canteen.html">去食堂 →</a></p>`;
 }
 
 /* ============================================================
@@ -154,8 +239,6 @@ let TODAY_ORIGIN = TODAY_ORIGIN_DEFAULT;
 let TODAY_TODOS = 0;
 /** 课表请求失败（不是"今天没课"）—— 两个结论必须分开说，见 renderBody。 */
 let TODAY_FAILED = false;
-/** 用户手动展开/收起了「今天的安排」；null = 还没点过 */
-let TODAY_REST_OPEN = null;
 
 function readOrigin() {
   try {
@@ -234,23 +317,36 @@ function renderBody() {
     const start = hhmmToMin(nx.start);
     const end = hhmmToMin(nx.end);
     const running = nowMin >= start;
-    const originPt = nameCoords(TODAY_ORIGIN);
-    const route = walkBetween(originPt, courseCoords(nx));
-    const advice = running ? { text: "", urgent: false }
-      : leaveAdvice(start, route ? route.min : 0, nowMin);
+    /* 出发地是「我的位置」时卡片不定位：没有坐标就算不了路网距离，
+       这行只能写一句让人点按钮的话。选了固定的地点（图书馆/宿舍）才估分钟数。 */
+    const atMe = TODAY_ORIGIN === TODAY_ORIGIN_ME;
+    const originPt = atMe ? null : nameCoords(TODAY_ORIGIN);
+    /* 这节课的楼在不在图上。不在就**别给「带我去」** —— 那个链接会把楼名
+       直接当终点带过去，地图只能回一句「终点不是校园里的点位」，点了等于撞墙。
+       换成「在地图上选终点」，右边点位列表就在眼前。 */
+    const picked = courseCoords(nx);
+    const route = atMe ? null : walkBetween(originPt, picked);
+    const advice = running || !route ? { text: "", urgent: false }
+      : leaveAdvice(start, route.min, nowMin);
     const place = [nx.building, nx.location].filter(Boolean).join(" ");
     const toName = nx.building || nx.location || "";
 
     // 步行/出门这条：算得出就说，算不出就**换成一句诚实的说明**，不留空白也不编数字
     let walkLine = "";
     if (!running) {
-      if (route) {
-        walkLine = `<p class="tn-leave${advice.urgent ? " is-urgent" : ""}">`
+      /* 「楼不在图上」要排在最前面：这时候按钮已经换成「在地图上选终点」，
+         再说「点『带我去』」就是在指一个不存在的按钮。 */
+      if (!picked) {
+        walkLine = `<p class="tn-leave is-muted">地点「${escapeHtml(toName || "未填")}」没匹配到校园点位，`
+          + `给不出步行时间，也没法直接导航；点下面的按钮在图上挑一个。</p>`;
+      } else if (atMe) {
+        // 出发地就是「我的位置」（卡片上方那个下拉已经写着），这句只交代按钮干什么。
+        // 不写「点『带我去』」：按钮的文字是「带我去启智楼」，引一句残缺的标签更糊涂。
+        walkLine = `<p class="tn-leave is-muted">点下面的按钮，按实时定位算路线和出门时间。</p>`;
+      } else if (route) {
+        walkLine = `<p class="tn-leave has-ico${advice.urgent ? " is-urgent" : ""}">`
           + `${icon("compass", 15)}从${escapeHtml(TODAY_ORIGIN)}走 ${route.min} 分钟（约 ${route.meters} 米）· `
           + `<b>${escapeHtml(advice.text)}</b></p>`;
-      } else if (!courseCoords(nx)) {
-        walkLine = `<p class="tn-leave is-muted">地点「${escapeHtml(toName || "未填")}」没匹配到校园点位，`
-          + `所以给不出步行时间，出门自己留点余量。</p>`;
       } else {
         walkLine = `<p class="tn-leave is-muted">这两点之间没有可步行的路网，给不出步行时间，出门自己留点余量。</p>`;
       }
@@ -265,7 +361,10 @@ function renderBody() {
           </div>
           <div class="tn-place">${icon("pin", 15)}${escapeHtml(place || "地点待补充")}</div>
           ${walkLine}
-          ${toName ? `<a class="tn-go" href="nav.html?to=${encodeURIComponent(toName)}">看路线 →</a>` : ""}
+          ${mealHintHtml(list, nowMin)}
+          ${toName ? (picked
+            ? `<a class="tn-go tn-go-primary" href="nav.html?to=${encodeURIComponent(toName)}${atMe ? "" : `&amp;from=${encodeURIComponent(TODAY_ORIGIN)}`}&amp;go=1">带我去${escapeHtml(toName)} →</a>`
+            : `<a class="tn-go" href="nav.html">在地图上选终点 →</a>`) : ""}
         </div>
       </div>`;
   }
@@ -277,16 +376,14 @@ function renderBody() {
       + `<a class="tn-go" href="todo.html">去安排 →</a></p>`
     : "";
 
-  // 每分钟重绘会把手动展开的 <details> 弹回去。
-  //   记住用户上一次的选择：用户点过就以用户为准，没点过才按条数默认。
-  const restEl = box.querySelector(".today-rest");
-  if (restEl) TODAY_REST_OPEN = restEl.open;
-  const restOpen = TODAY_REST_OPEN === null ? list.length <= 3 : TODAY_REST_OPEN;
+  /* 今天的安排：**不做「点开才看得到」**。
+     列表照常渲染，长了由 deck-fold.js 统一收口：露几行 + 底边虚化 + 「显示完整」。
+     不做点击展开：整张卡展开后能到 500px 以上，会把首屏的功能卡顶下去。 */
   const rest = list.length
-    ? `<details class="today-rest"${restOpen ? " open" : ""}>
-        <summary>今天的安排（${list.length} 节）</summary>
+    ? `<div class="today-rest">
+        <p class="today-rest-h">今天的安排（${list.length} 节）</p>
         <ul>${list.map((c) => courseLineHtml(c, nowMin)).join("")}</ul>
-      </details>`
+      </div>`
     : "";
 
   box.innerHTML = head + main + todoLine + rest;
@@ -297,8 +394,8 @@ async function bootTodayCard() {
   if (!card) return;
 
   /* 未登录：只把「怎么过」这一面换成登录提示。
-     整张卡不再 hidden —— 它现在有三个面，「一句」不需要登录，
-        整块藏掉用户连鸡汤都看不到了（today-deck.js 负责切面）。
+     整张卡保持可见（三个面由 today-deck.js 切），「一句」不需要登录，
+     整块藏掉用户连那句也看不到了。
 */
   if (typeof getUser !== "function" || !getUser()) {
     const head = card.querySelector(".today-head");
@@ -354,16 +451,6 @@ async function bootTodayCard() {
   weatherP.then((got) => {
     if (got && got.live) { TODAY_LIVE = got.live; renderBody(); }
   }).catch(() => { /* 天气拿不到就不出天气条，卡片其余部分照常 */ });
-
-  // 用户手动展开/收起后记下来（重绘时要还原，见 renderBody）
-  if (box) {
-    box.addEventListener("toggle", (ev) => {
-      const d = /** @type {HTMLElement} */ (ev.target);
-      if (d && d.classList && d.classList.contains("today-rest")) {
-        TODAY_REST_OPEN = /** @type {HTMLDetailsElement} */ (d).open;
-      }
-    }, true);          // toggle 不冒泡，必须用捕获
-  }
 
   // 每分钟刷一次状态文字（"还赶得上" 会随时间变），下拉不会被重置
   setInterval(renderBody, 60000);

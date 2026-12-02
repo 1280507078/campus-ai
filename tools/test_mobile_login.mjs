@@ -80,8 +80,8 @@ async function runMode(tag, pcUrl) {
 
   const tok = await mb.evaluate(() => { try { return localStorage.getItem('token') || ''; } catch { return ''; } });
   const url = mb.url();
-  check(`${tag} ★ 手机拿到 token`, !!tok, tok ? tok.slice(0, 14) + '…' : '(空)');
-  check(`${tag} ★ 手机进入移动版 index.html`, /index\.html/.test(url), url.split('/').slice(-1)[0]);
+  check(`${tag} 手机拿到 token`, !!tok, tok ? tok.slice(0, 14) + '…' : '(空)');
+  check(`${tag} 手机进入移动版 index.html`, /index\.html/.test(url), url.split('/').slice(-1)[0]);
 
   const me = await mb.evaluate(async () => {
     try {
@@ -93,7 +93,7 @@ async function runMode(tag, pcUrl) {
       return r2.ok ? (await r2.json()).username : 'http' + r2.status;
     } catch (e) { return 'err'; }
   });
-  check(`${tag} ★ token 经 /auth/me 验证有效`, me === uname, `me=${me} 期望=${uname}`);
+  check(`${tag} token 经 /auth/me 验证有效`, me === uname, `me=${me} 期望=${uname}`);
   check(`${tag} 手机端无 JS 异常`, mbErrs.length === 0, mbErrs.slice(0, 1).join(''));
 
   await pcCtx.close();

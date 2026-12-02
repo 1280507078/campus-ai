@@ -3,7 +3,7 @@
  跑法：node tools/test_delete_scope.mjs
 
  为什么要有这个文件：
-   用户 报「删除课或者活动只能整门删掉」。根因是数据模型：
+   界面若只有一个「删除」，删一次就把整门课删掉。根因是数据模型：
    一条记录是**每周重复**的（`date` 只说明星期几，`weeks` 才说明哪几周上），
    所以「删掉这一节」本来就有两种意思，而界面只给了一个「删除」。
 
@@ -44,7 +44,7 @@ check("「删除本次」按钮存在（文案不带周次，周次写在下面�
   timetable.includes(">删除本次</button>"), "");
 check("「删除全部」按钮存在（文案不带次数）",
   timetable.includes('"删除全部"'), "");
-check("★ 按钮行允许换行（小窗四个按钮并排会超出去）",
+check("按钮行允许换行（小窗四个按钮并排会超出去）",
   timetable.includes("flex-wrap:wrap"), "");
 check("按钮文案不按 type 分叉（活动与课程同一套逻辑，只有「课程/活动」这个词不同）",
   /const label = c\.type === "activity" \? "活动" : "课程";/.test(timetable), "");
@@ -54,9 +54,9 @@ check("次数说明 repeatHint 对活动也生效",
 console.log("\n② 「只删这一次」的判定条件");
 check("要有当前浏览周次（weekNumberByDate(weekDates()[0])）",
   timetable.includes("weekNumberByDate(weekDates()[0])"), "");
-check("★★ 必须「本来就不止一次」才给这个选项",
+check("必须「本来就不止一次」才给这个选项",
   timetable.includes("weeks.length > 1 && weeks.includes(curWeek)"), "");
-check("★★ 必须「当前这周确实在上」才给这个选项（weeks.includes(curWeek)）",
+check("必须「当前这周确实在上」才给这个选项（weeks.includes(curWeek)）",
   timetable.includes("weeks.includes(curWeek)"), "");
 check("空 weeks（每周都上）按整个学期展开，不是当成 0 次",
   timetable.includes("r.all ? termWeeks() : r.weeks"), "");
@@ -64,7 +64,7 @@ check("termWeeks 的数量与 parseWeeks 的 TOTAL 同一公式",
   timetable.includes("SEM_WEEKS_BEFORE + SEM_WEEKS_AFTER + 1"), "");
 
 console.log("\n③ 删完必须立刻落库（不许再提示「记得点保存」）");
-check("★★ 反向守卫：删除那条「记得点「保存时间表」」的老提示没了",
+check("反向守卫：删除那条「记得点「保存时间表」」的老提示没了",
   !timetable.includes('toast("已删除，记得点「保存时间表」同步到账号"'),
   "（添加/修改仍可提示「记得点保存」，那两条不是删除）");
 check("「只删这一次」走 saveTimetable({ quiet: true })",
@@ -79,7 +79,7 @@ check("已持久化的行优先走 DELETE /planner/timetable/{id}",
 //   所以除了 catch 里的 false，还要看回读那条路。
 check("saveTimetable 返回 boolean，且回读失败也算 false（planner-core）",
   /return reloaded;/.test(core) && /catch[\s\S]{0,400}return false;/.test(core), "");
-check("★ 保存后回读失败不许退回 localStorage 的旧 _id",
+check("保存后回读失败不许退回 localStorage 的旧 _id",
   /loadTimetable\(true, \{ keepLocal: true \}\)/.test(core) &&
   /if \(keepLocal\) throw e;/.test(core), "");
 

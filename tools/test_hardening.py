@@ -122,11 +122,11 @@ def main() -> int:
                     headers=h)
         check("发布者能婉拒", r.status_code == 200, str(r.status_code))
         r = c.delete(f"/api/lostfound/claims/{cid}", headers=hb)
-        check("★ 婉拒后不能撤回（否则『申请→婉拒→撤回→再申请』无限循环）",
+        check("婉拒后不能撤回（否则『申请→婉拒→撤回→再申请』无限循环）",
               r.status_code == 400, str(r.status_code))
         r = c.patch(f"/api/lostfound/claims/{cid}", json={"status": "accepted"},
                     headers=h)
-        check("★ 终态不能改判（409）", r.status_code == 409, str(r.status_code))
+        check("终态不能改判（409）", r.status_code == 409, str(r.status_code))
 
         # 唯一索引确实落到库里（应用层挡不住并发）
         con = sqlite3.connect(_db)
@@ -134,7 +134,7 @@ def main() -> int:
             "SELECT name FROM sqlite_master WHERE type='index' "
             "AND name='uq_lost_claim_item_user'")]
         con.close()
-        check("★ 库里有 (item_id,user_id) 唯一索引", idx == ["uq_lost_claim_item_user"],
+        check("库里有 (item_id,user_id) 唯一索引", idx == ["uq_lost_claim_item_user"],
               str(idx))
 
         print("\n⑨ 接口层的四道闸（导入体积 / 频率 / 待办长度 / 天气参数）")
@@ -144,25 +144,25 @@ def main() -> int:
         big = _b64.b64encode(b"A" * (4 * 1024 * 1024 + 64)).decode()
         r = c.post("/api/planner/import-sheet",
                    json={"data": big, "name": "x.xlsx"}, headers=h)
-        check("★ 超过 4MB 的表格 413（不先解码、不解析）",
+        check("超过 4MB 的表格 413（不先解码、不解析）",
               r.status_code == 413, str(r.status_code))
 
         reset_limits()
         codes = [c.post("/api/planner/import-sheet",
                         json={"data": "notbase64", "name": "x.xlsx"},
                         headers=h).status_code for _ in range(7)]
-        check("★ 课表导入限 6 次/分钟，第 7 次 429",
+        check("课表导入限 6 次/分钟，第 7 次 429",
               codes[-1] == 429 and codes[0] != 429, str(codes))
 
         reset_limits()
         tid = c.post("/api/todo", json={"title": "长度上限"}, headers=h).json().get("id")
         r = c.request("PATCH", f"/api/todo/{tid}",
                       json={"note": "长" * 600}, headers=h)
-        check("★ PATCH 待办也挡超长备注（422，POST 早就挡了）",
+        check("PATCH 待办也挡超长备注（422，POST 早就挡了）",
               r.status_code == 422, str(r.status_code))
 
         r = c.get("/api/map/weather?city_adcode=../etc")
-        check("★ 天气接口拒绝非 6 位 adcode（400）",
+        check("天气接口拒绝非 6 位 adcode（400）",
               r.status_code == 400, str(r.status_code))
 
         # 朗读：三条路都要能走通。这条最容易退化 —— 换台机器没装语音模型时，
@@ -170,11 +170,11 @@ def main() -> int:
         from services import tts as _tts
 
         r = c.post("/api/tts/speak", json={"text": "你好"})
-        check("★ 朗读要登录（没 token 401，不然谁都能白嫖后端 CPU）",
+        check("朗读要登录（没 token 401，不然谁都能白嫖后端 CPU）",
               r.status_code == 401, str(r.status_code))
 
         r = c.post("/api/tts/speak", json={"text": "长" * 600}, headers=h)
-        check("★ 一次只念一句：超 300 字 422（长回答由前端切开）",
+        check("一次只念一句：超 300 字 422（长回答由前端切开）",
               r.status_code == 422, str(r.status_code))
 
         class _FakeVoice:
@@ -192,13 +192,13 @@ def main() -> int:
             _tts._voice = None
             _tts._load_failed = True
             r = c.post("/api/tts/speak", json={"text": "你好"}, headers=h)
-            check("★ 没有语音模型时 503（前端据此回落浏览器语音）",
+            check("没有语音模型时 503（前端据此回落浏览器语音）",
                   r.status_code == 503, str(r.status_code))
 
             _tts._load_failed = False
             _tts._voice = _FakeVoice()
             r = c.post("/api/tts/speak", json={"text": "你好"}, headers=h)
-            check("★ 合成成功返回 wav 二进制（不是 JSON 包 base64）",
+            check("合成成功返回 wav 二进制（不是 JSON 包 base64）",
                   r.status_code == 200
                   and r.headers.get("content-type", "").startswith("audio/wav")
                   and r.content[:4] == b"RIFF"
@@ -215,7 +215,7 @@ def main() -> int:
             _tts._voice.synthesize_wav = _count
             for _ in range(2):
                 c.post("/api/tts/speak", json={"text": "同一句话"}, headers=h)
-            check("★ 同一句话第二次走缓存，不重复过模型",
+            check("同一句话第二次走缓存，不重复过模型",
                   len(calls) == 1, str(calls))
         finally:
             _tts.clear_cache()
@@ -226,7 +226,7 @@ def main() -> int:
         from routers.planner import VISION_MAX_B64 as _vmax
         r = c.post("/api/planner/import-image",
                    json={"image": "A" * (_vmax + 8)}, headers=h)
-        check("★ 超过 8MB 的课表截图 413（不送模型）",
+        check("超过 8MB 的课表截图 413（不送模型）",
               r.status_code == 413, str(r.status_code))
 
         # 课表保存：不可能的时间 / 渲染不出来的节次
@@ -235,13 +235,13 @@ def main() -> int:
                    json={"courses": [{"date": _day, "slot_order": 3,
                                       "start": "25:99", "end": "08:55",
                                       "name": "坏时间"}]}, headers=h)
-        check("★ 25:99 这种时间 400（存进去会让格子印出 25:99、空档跟着算错）",
+        check("25:99 这种时间 400（存进去会让格子印出 25:99、空档跟着算错）",
               r.status_code == 400, str(r.status_code))
         r = c.post("/api/planner/timetable",
                    json={"courses": [{"date": _day, "slot_order": 3,
                                       "start": "09:00", "end": "08:00",
                                       "name": "倒序"}]}, headers=h)
-        check("★ 结束早于开始 → 400", r.status_code == 400, str(r.status_code))
+        check("结束早于开始 → 400", r.status_code == 400, str(r.status_code))
 
         r = c.post("/api/planner/timetable",
                    json={"courses": [{"date": _day, "slot_order": 0,
@@ -252,7 +252,7 @@ def main() -> int:
             "SELECT slot_order FROM courses WHERE name='零号格' "
             "AND user_id=(SELECT id FROM users WHERE username='hard_a')").fetchall()
         con.close()
-        check("★ slot_order=0 落到真实节次（0 不在任何格子里，写进去看不见）",
+        check("slot_order=0 落到真实节次（0 不在任何格子里，写进去看不见）",
               r.status_code == 200 and bool(_so) and _so[0][0] > 0, str(_so))
 
         # 建议时段的叫法必须和课表一致。order_no 是排序序号：3 = 「第一节」
@@ -263,7 +263,7 @@ def main() -> int:
         row = con.execute("SELECT label FROM time_slots WHERE order_no=?",
                           (body.get("slot_order", 0),)).fetchone()
         con.close()
-        check("★ 建议时段的叫法与课表一致（不是『第 N 节』）",
+        check("建议时段的叫法与课表一致（不是『第 N 节』）",
               r.status_code == 200 and bool(row)
               and body.get("slot_label") == row[0],
               f"{body.get('slot_label')} / {row}")
@@ -284,13 +284,13 @@ def main() -> int:
         check("绑定邮箱（要当前密码）200", r.status_code == 200, str(r.status_code))
         r = c.post("/api/auth/email",
                    json={"email": "hard-d2@example.com"}, headers=hd)
-        check("★ 只给邮箱、不给密码 → 400（不能拿 token 换找回凭据）",
+        check("只给邮箱、不给密码 → 400（不能拿 token 换找回凭据）",
               r.status_code == 400, str(r.status_code))
 
         r1 = c.post("/api/auth/forgot/send", json={"email": "hard-d@example.com"})
         r2 = c.post("/api/auth/forgot/send", json={"email": "hard-d@example.com"})
         check("没配发信 → 503", r1.status_code == 503, str(r1.status_code))
-        check("★ 第二次还是 503，不是「刚发过一条」的 429",
+        check("第二次还是 503，不是「刚发过一条」的 429",
               r2.status_code == 503, f"{r2.status_code} {r2.text[:60]}")
 
         print("\n⑩ 课表「删到一门不剩」也要真的删掉")
@@ -308,9 +308,9 @@ def main() -> int:
 
         r = c.post("/api/planner/timetable",
                    json={"courses": [], "start": _d10, "end": _d10}, headers=hd)
-        check("★ 提交空课表 + 同一区间 → 200", r.status_code == 200, str(r.status_code))
+        check("提交空课表 + 同一区间 → 200", r.status_code == 200, str(r.status_code))
         _tm = c.get(f"/api/planner/timetable?start={_d10}&end={_d10}", headers=hd).json()
-        check("★★ 那门课真的被删掉了（不能「删了刷新又回来」）",
+        check("那门课真的被删掉了（不能「删了刷新又回来」）",
               not (_tm.get("courses") or []), str(_tm)[:80])
 
         print("\n⑪ 日期与空输入：宁可报错，不许静默")
@@ -318,10 +318,10 @@ def main() -> int:
         # 这一类 bug 的共同点是**不报错**：接口 200、页面一片空、数据悄悄不对，
         # 用户要么以为自己的数据没了，要么根本不知道哪一条错了。
         r = c.get("/api/planner/timetable?start=abc&end=xyz", headers=hd)
-        check("★ 课表区间写错 → 400（原来 200 + 空表，用户以为课表没了）",
+        check("课表区间写错 → 400（200 + 空表会让用户以为课表没了）",
               r.status_code == 400, str(r.status_code))
         r = c.get("/api/planner/timetable?start=2026-12-31&end=2026-01-01", headers=hd)
-        check("★ 开始晚于结束 → 400", r.status_code == 400, str(r.status_code))
+        check("开始晚于结束 → 400", r.status_code == 400, str(r.status_code))
 
         print("\n⑪.5 单日查课表：看「那天上不上」，不是「记录日期等于那天」")
         # ------------------------------------------------------------------
@@ -340,28 +340,28 @@ def main() -> int:
                      "start": "2026-09-07", "end": "2026-09-07"}, headers=hd)
         _mon = c.get("/api/planner/timetable?start=2026-11-23&end=2026-11-23",
                      headers=hd).json()
-        check("★★ 单日查询能查到「每周都上」的课（首页今日卡片就靠它）",
+        check("单日查询能查到「每周都上」的课（首页今日卡片就靠它）",
               any(x["name"] == "每周一" for x in _mon.get("courses") or []),
               str(_mon)[:100])
         _sun = c.get("/api/planner/timetable?start=2026-11-22&end=2026-11-22",
                      headers=hd).json()
-        check("★ 星期不对的那天不返回", not (_sun.get("courses") or []), str(_sun)[:80])
+        check("星期不对的那天不返回", not (_sun.get("courses") or []), str(_sun)[:80])
         _out = c.get("/api/planner/timetable?start=2027-03-01&end=2027-03-01",
                      headers=hd).json()
-        check("★ 学期外不返回（寒假里不该显示出每周一）",
+        check("学期外不返回（寒假里不该显示出每周一）",
               not (_out.get("courses") or []), str(_out)[:80])
 
         # 待办「建议时段」同理：只查未来 7 天时，长期课一条都不在
         # courses 里，于是把建议排在上课时间上。这里直接看同一天的空档。
         _sg = c.get("/api/todo/suggest", headers=hd).json()
         _hit = [f for f in (_sg.get("free") or []) if f.get("date") == "2026-11-23"]
-        check("★★ 建议空档不会被「每周都上」的课占掉（08:10-08:55 必须被扣掉）",
+        check("建议空档不会被「每周都上」的课占掉（08:10-08:55 必须被扣掉）",
               not any(f["start"] <= "08:10" and f["end"] >= "08:55" for f in _hit),
               str(_hit)[:120])
         if _sg.get("date"):
             _same = c.get(f"/api/planner/timetable?start={_sg['date']}"
                           f"&end={_sg['date']}", headers=hd).json()
-            check("★★ 建议出来的 (日期, 节次) 真的没被占用",
+            check("建议出来的 (日期, 节次) 真的没被占用",
                   not any((x.get("slot_order") or 0) == _sg.get("slot_order")
                           for x in (_same.get("courses") or [])),
                   f"{_sg.get('date')} slot={_sg.get('slot_order')} {_same.get('courses')}"[:120])
@@ -372,18 +372,18 @@ def main() -> int:
                    json={"courses": [{"date": "2026-13-40", "slot_order": 3,
                                       "start": "08:10", "end": "08:55", "name": "坏日期"}],
                          "start": "2026-12-01", "end": "2026-12-01"}, headers=hd)
-        check("★ 上课日期 2026-13-40 → 422", r.status_code == 422, str(r.status_code))
+        check("上课日期 2026-13-40 → 422", r.status_code == 422, str(r.status_code))
         check("  并且指到具体哪一条", "第 1 项" in r.text, r.text[:80])
 
         # 空目标：被替换成「全面提升成绩」时，带「成绩」会被判成文档题
         # 用户什么都没说，却收到一段「学分认定怎么申请」外加出处。
         r = c.post("/api/planner/plan", json={"goal": "   ", "days": 1}, headers=hd)
-        check("★ 空目标 → 400（不替用户编一个目标去查手册）",
+        check("空目标 → 400（不替用户编一个目标去查手册）",
               r.status_code == 400, str(r.status_code))
         # 只打标点 = 什么都没说：不许查课表回一段「今天有两节课…」
         from services import refusals as _R
         r = c.post("/api/planner/plan", json={"goal": "??", "days": 1}, headers=hd)
-        check("★ 只打「??」→ 未识别口径，不是课表播报",
+        check("只打「??」→ 未识别口径，不是课表播报",
               r.status_code == 200 and r.json().get("plan") == _R.UNRECOGNIZED,
               r.text[:60])
 
@@ -392,10 +392,10 @@ def main() -> int:
         r = c.put("/api/emotion/mood",
                   json={"day": _dt.date.today().isoformat(), "mood": "怪"},
                   headers=hd)
-        check("★ 心情不认识 → 「未知的心情」（不是 mood填写有误）",
+        check("心情不认识 → 「未知的心情」（不是 mood填写有误）",
               r.status_code == 422 and "未知的心情" in r.text, r.text[:80])
         r = c.post("/api/todo", json={"title": "   "}, headers=hd)
-        check("★ 空待办 → 「待办内容不能为空」（不是 title填写有误）",
+        check("空待办 → 「待办内容不能为空」（不是 title填写有误）",
               r.status_code == 422 and "待办内容不能为空" in r.text, r.text[:80])
 
         # 导出系统的数据：认领申请里是用户自己写的线索和自己的联系方式
@@ -415,7 +415,7 @@ def main() -> int:
         _snap = _collect(user_id=_uid, username="hard_d")
         _sq = _snap.get("sqlite") or {}
         _claims = _sq.get("lost_claims_detail") or []
-        check("★ 导出我的数据包含「我发起的认领申请」（原来漏了这张表）",
+        check("导出我的数据包含「我发起的认领申请」（漏这张表会丢数据）",
               _sq.get("lost_claims") == 1
               and any(d.get("item_id") == _item for d in _claims),
               f"count={_sq.get('lost_claims')} detail={len(_claims)}")
@@ -433,7 +433,7 @@ def main() -> int:
         new_tok = r.json().get("access_token", "")
         check("改密成功并回发新 token", r.status_code == 200 and bool(new_tok),
               str(r.status_code))
-        check("★ 旧 token 立刻失效（401）",
+        check("旧 token 立刻失效（401）",
               c.get("/api/auth/me", headers=ho).status_code == 401)
         check("新 token 可用（200）",
               c.get("/api/auth/me",
@@ -460,8 +460,8 @@ def main() -> int:
             "LEFT JOIN lost_items i ON i.id = c.item_id WHERE i.id IS NULL"
         ).fetchone()[0]
         con.close()
-        check("★ 那条申请随启事一起消失（不是只删启事）", left == 0, str(left))
-        check("★ 库里没有指向不存在启事的孤儿行", orphan == 0, str(orphan))
+        check("那条申请随启事一起消失（不是只删启事）", left == 0, str(left))
+        check("库里没有指向不存在启事的孤儿行", orphan == 0, str(orphan))
 
         print("\n⑤ 限流清理不误伤长窗口")
         # ------------------------------------------------------------------
@@ -475,7 +475,7 @@ def main() -> int:
         for i in range(600):
             rl.allow(f"filler{i}", 100, 60)
         rec = rl._windows.get("mailday:a@b.com")
-        check("★ 60 秒窗口清 600 个键，24 小时窗口的计数还在",
+        check("60 秒窗口清 600 个键，24 小时窗口的计数还在",
               bool(rec) and int(rec.get("count") or 0) == 1, str(rec))
 
         print("\n⑥ 每天固定时段：全剪空时要用 fill 补回来")
@@ -485,8 +485,8 @@ def main() -> int:
                 "**周五**\n- 09:00-11:00：背单词，新词 50 个\n")
         out = clamp_daily_window(plan, 21 * 60, 22 * 60,
                                  fill=lambda d: "- 21:00-22:00：背单词，新词 50 个")
-        check("★ 白天的段落被剪掉", "08:00" not in out and "09:00" not in out)
-        check("★ 两天都被补上 21:00-22:00",
+        check("白天的段落被剪掉", "08:00" not in out and "09:00" not in out)
+        check("两天都被补上 21:00-22:00",
               out.count("21:00-22:00") == 2, str(out.count("21:00-22:00")))
 
         print("\n⑦ 打包清单与打包排除表一致")
@@ -519,10 +519,10 @@ def main() -> int:
 
         gen_dirs = named_set(gen, "EXCLUDE_DIRS") or set()
         gen_rel = named_set(gen, "EXCLUDE_REL") or set()
-        check("★ 清单的 EXCLUDE_DIRS 覆盖全部隐私目录（data_export/reports/uploads）",
+        check("清单的 EXCLUDE_DIRS 覆盖全部隐私目录（data_export/reports/uploads）",
               gen_dirs == EXPECTED_DIRS,
               f"缺: {sorted(EXPECTED_DIRS - gen_dirs)} / 多: {sorted(gen_dirs - EXPECTED_DIRS)}")
-        check("★ 清单的 EXCLUDE_REL 与约定一致（含 docs 两份与语料指纹）",
+        check("清单的 EXCLUDE_REL 与约定一致（含 docs 两份与语料指纹）",
               gen_rel == EXPECTED_REL,
               f"缺: {sorted(EXPECTED_REL - gen_rel)} / 多: {sorted(gen_rel - EXPECTED_REL)}")
 
@@ -536,8 +536,8 @@ def main() -> int:
                 if x is None or y is None or x != y:
                     bad.append(f"{name}: 只清单 {sorted((x or set()) - (y or set()))} / "
                                f"只打包 {sorted((y or set()) - (x or set()))}")
-            check("★ 清单与打包的四张排除表逐项相同", not bad, "；".join(bad))
-            check("★ 打包脚本会把 .env 里的 SECRET_KEY 清空（分发件不共用密钥）",
+            check("清单与打包的四张排除表逐项相同", not bad, "；".join(bad))
+            check("打包脚本会把 .env 里的 SECRET_KEY 清空（分发件不共用密钥）",
                   "_sanitize" in pack and "SECRET_KEY" in pack)
         else:
             print("  [NOTE] 本机没有 pack_zip.py：跳过两侧交叉比对"
@@ -564,21 +564,21 @@ def main() -> int:
             _txt = (_tmp / ".env").read_text(encoding="utf-8")
             _line = [l for l in _txt.splitlines() if l.startswith("SECRET_KEY=")]
             _val = _line[0].split("=", 1)[1] if _line else ""
-            check("★ 默认密钥会被换成随机串并写回 .env",
+            check("默认密钥会被换成随机串并写回 .env",
                   len(_val) >= 32 and "change-me-in-production" not in _val,
                   f"{len(_val)} 位")
-            check("★ 换完后进程内用的是同一把（不是只写文件）",
+            check("换完后进程内用的是同一把（不是只写文件）",
                   cfgmod.settings.SECRET_KEY == _val)
-            check("★ 写回时不动其它配置项", "A=1" in _txt)
+            check("写回时不动其它配置项", "A=1" in _txt)
 
             # env 注入（这里是空串）时不许写 .env —— 写了也读不到，下次启动又换
             (_tmp / ".env").write_text("SECRET_KEY=\n", encoding="utf-8")
             cfgmod.settings.SECRET_KEY = cfgmod._SECRET_DEFAULT
             os.environ["SECRET_KEY"] = ""
             cfgmod._ensure_secret_key()
-            check("★ 部署环境用 env 注入时不写 .env（否则每次重启都换钥匙）",
+            check("部署环境用 env 注入时不写 .env（否则每次重启都换钥匙）",
                   (_tmp / ".env").read_text(encoding="utf-8").strip() == "SECRET_KEY=")
-            check("★ 但进程内已经换成随机串（本次运行仍然安全）",
+            check("但进程内已经换成随机串（本次运行仍然安全）",
                   cfgmod.settings.SECRET_KEY != cfgmod._SECRET_DEFAULT
                   and len(cfgmod.settings.SECRET_KEY) >= 32)
         finally:
@@ -592,7 +592,7 @@ def main() -> int:
     # ---------------- ⑨ 长耗时接口不许攥着数据库连接 ----------------
     # 调模型要 10~60 秒，而 `Depends(get_db)` 的连接在请求结束前不归还；
     # QueuePool 只有 5+10，25 个并发同时点「生成计划」时前 15 个占满池子，
-    # 其余等 30 秒抛 `sqlalchemy.exc.TimeoutError` → **500**（验证 4/25）。
+    # 其余等 30 秒抛 `sqlalchemy.exc.TimeoutError` → **500**。
     # 修法：调模型前 `db.close()`。Session 之后仍可用（会自动重取连接），
     # 所以这条断言钉的是**顺序**——close 跑到调模型后面等于没修。
     def _func_body(rel: str, marker: str) -> str:
@@ -607,14 +607,14 @@ def main() -> int:
     #    实现和 db.close() 都在 `_plan_impl` 里。
     _plan_body = _func_body("routers/planner.py", "async def _plan_impl")
     _close_at = _plan_body.find("db.close()")
-    check("★ 生成计划：调模型前已归还连接（否则并发 15+ 就 500）",
+    check("生成计划：调模型前已归还连接（否则并发 15+ 就 500）",
           _close_at >= 0 and 0 <= _close_at < _plan_body.find("run_study_agent"),
           f"close@{_close_at} / agent@{_plan_body.find('run_study_agent')}")
 
     _img_body = _func_body("routers/planner.py", "async def import_timetable_image")
     _close_at = _img_body.find("db.close()")
     _model_at = _img_body.find("vision")
-    check("★ 课表识图：调视觉模型前已归还连接",
+    check("课表识图：调视觉模型前已归还连接",
           _close_at >= 0 and 0 <= _close_at < _model_at,
           f"close@{_close_at} / vision@{_model_at}")
 
@@ -623,7 +623,7 @@ def main() -> int:
     # 用**实际调用**作锚点：注释里也会出现 search_memory 这个词。
     #   外面套了一层 asyncio.wait_for（检索带超时），所以别锁 "await memory." 前缀。
     _model_at = _emo_body.find("memory.search_memory(")
-    check("★ 情绪对话：检索与生成前已归还连接",
+    check("情绪对话：检索与生成前已归还连接",
           _close_at >= 0 and 0 <= _close_at < _model_at,
           f"close@{_close_at} / search@{_model_at}")
 
@@ -649,19 +649,19 @@ def main() -> int:
     _down = _emb.find("now < _embed_down_until")
     _probe = _emb.find("now < _embed_probe_until")
     _http = _emb.find("httpx.AsyncClient")
-    check("★ 熔断与探路判断都在发请求之前",
+    check("熔断与探路判断都在发请求之前",
           0 <= _down < _http and 0 <= _probe < _http,
           f"down@{_down} probe@{_probe} http@{_http}")
     # 探路窗口只能管**熔断恢复期**。健康时也拦的话，并发的第二个调用会静默拿到
     #   空向量 —— 情绪陪伴每轮有检索 + 写记忆两次调用，后一次常落在前一次的
     #   时间窗里，表现成「记忆一会儿有一会儿没有」。
-    check("★ 探路窗口只在熔断恢复期生效（健康时不拦并发）",
+    check("探路窗口只在熔断恢复期生效（健康时不拦并发）",
           "_embed_down_until and now < _embed_probe_until" in _emb,
           _emb[_emb.find("if now < _embed_down_until"):][:220].replace("\n", " "))
-    check("★ 成功一次就清零（不等冷却结束）", "_embed_down_until = 0.0" in _emb)
-    check("★ 失败后进入冷却", "time.monotonic() + _EMBED_BACKOFF" in _emb)
+    check("成功一次就清零（不等冷却结束）", "_embed_down_until = 0.0" in _emb)
+    check("失败后进入冷却", "time.monotonic() + _EMBED_BACKOFF" in _emb)
     _main = _fn("services/glm.py", "async def glm_embed")
-    check("★ 缓存命中在打上游之前（重复问句不算第二次向量）",
+    check("缓存命中在打上游之前（重复问句不算第二次向量）",
           _main.find("_cache_get(k)") < _main.find("_embed_one"))
 
     # 「没拿到向量」（余额/网络）与「维度不符」（模型降级）必须分开记：
@@ -670,45 +670,45 @@ def main() -> int:
         _b = _fn("services/qdrant.py", fn_name)
         _empty = _b.find("if not vecs")
         _dim = _b.find("向量维度不符")
-        check(f"★ {fn_name.split()[-1]}：空向量与维度不符分开判",
+        check(f"{fn_name.split()[-1]}：空向量与维度不符分开判",
               0 <= _empty < _dim, f"empty@{_empty} dim@{_dim}")
-        check(f"★ {fn_name.split()[-1]}：不再把空向量写成「维度不符」",
+        check(f"{fn_name.split()[-1]}：不再把空向量写成「维度不符」",
               "if vecs else 0" not in _b)
 
     # ---------------- ⑪ 计划流式 ----------------
     # 同步接口要等 20~40 秒，用户全程只看到转圈。流式把 Agent 每跑完一个工具的
     # 真实结果推出去；正文仍一次给全（Agent 多轮工具调用，正文可能被质检整份替换）。
     _pl_src = (ROOT / "backend" / "routers" / "planner.py").read_text(encoding="utf-8")
-    check("★ 有 /plan/stream 路由", '@router.post("/plan/stream")' in _pl_src)
+    check("有 /plan/stream 路由", '@router.post("/plan/stream")' in _pl_src)
     _st = _func_body("routers/planner.py", "async def generate_plan_stream")
-    check("★ 流式响应的 media type 是 text/event-stream",
+    check("流式响应的 media type 是 text/event-stream",
           'media_type="text/event-stream"' in _st)
-    check("★ 带 X-Accel-Buffering: no（否则 nginx 会攒成一整块）",
+    check("带 X-Accel-Buffering: no（否则 nginx 会攒成一整块）",
           "X-Accel-Buffering" in _st)
-    check("★ 限流在开始推流之前（429 必须是真状态码，不是一条 error 事件）",
+    check("限流在开始推流之前（429 必须是真状态码，不是一条 error 事件）",
           0 <= _st.find("_check_plan_limit(user)") < _st.find("StreamingResponse"),
           f"limit@{_st.find('_check_plan_limit(user)')} / resp@{_st.find('StreamingResponse')}")
-    check("★ 心跳（: ping）在场：等模型时别让网关 60 秒断连", '": ping\\n\\n"' in _st or ": ping" in _st)
-    check("★ 取消时把还在跑的任务停掉（否则关页面还在白烧模型）",
+    check("心跳（: ping）在场：等模型时别让网关 60 秒断连", '": ping\\n\\n"' in _st or ": ping" in _st)
+    check("取消时把还在跑的任务停掉（否则关页面还在白烧模型）",
           "task.cancel()" in _st)
-    check("★ on_stage 透传给 Agent（首发 + 重排两处）",
+    check("on_stage 透传给 Agent（首发 + 重排两处）",
           _pl_src.count("on_stage=on_stage") >= 2,
           f"{_pl_src.count('on_stage=on_stage')} 处")
 
     _sa_src = (ROOT / "backend" / "services" / "study_agent.py").read_text(encoding="utf-8")
-    check("★ Agent 每跑完一个工具就推一次进度",
+    check("Agent 每跑完一个工具就推一次进度",
           _sa_src.find("_stage(summary)") > _sa_src.find("trace.append(trace_step"))
     _stage_fn = _fn("services/study_agent.py", "def _stage")
-    check("★ 进度回调抛异常不影响主流程（否则推送失败会把计划弄丢）",
+    check("进度回调抛异常不影响主流程（否则推送失败会把计划弄丢）",
           "except Exception" in _stage_fn)
 
     _common_src = (ROOT / "frontend" / "js" / "common.js").read_text(encoding="utf-8")
-    check("★ 前端有流式读取入口 apiStream", "async function apiStream" in _common_src)
-    check("★ 拿不到流时退回普通 JSON（旧后端/代理吃流也不崩）",
+    check("前端有流式读取入口 apiStream", "async function apiStream" in _common_src)
+    check("拿不到流时退回普通 JSON（后端或代理不支持流式也不崩）",
           "text/event-stream" in _common_src and "res.json()" in _common_src)
     _pp_src = (ROOT / "frontend" / "js" / "planner-plan.js").read_text(encoding="utf-8")
-    check("★ 计划页走流式接口", "/planner/plan/stream" in _pp_src)
-    check("★ 真实进度会替换轮播文案", ".wait-step" in _common_src or "wait-step" in _pp_src)
+    check("计划页走流式接口", "/planner/plan/stream" in _pp_src)
+    check("真实进度会替换轮播文案", ".wait-step" in _common_src or "wait-step" in _pp_src)
 
     # ---- ⑨ 静态资源压缩 ----
     # style.css 386 KB、common.js 121 KB，每个页面都要下。不压的话首屏最大的一笔
@@ -716,9 +716,9 @@ def main() -> int:
     print("\n--- ⑨ 静态资源 gzip ---")
     from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
     _main_src = (ROOT / "backend" / "main.py").read_text(encoding="utf-8")
-    check("★ main.py 装了 GZipMiddleware",
+    check("main.py 装了 GZipMiddleware",
           "add_middleware(GZipMiddleware" in _main_src)
-    check("★ 没自定义排除表（用默认值，SSE 才不会被压）",
+    check("没自定义排除表（用默认值，SSE 才不会被压）",
           "exclude_content_types" not in _main_src
           and "text/event-stream" in DEFAULT_EXCLUDED_CONTENT_TYPES)
     with TestClient(app) as c:
@@ -730,10 +730,10 @@ def main() -> int:
                       headers={"Accept-Encoding": "gzip"}) as gz:
             gz_raw = b"".join(gz.iter_raw())
             gz_enc = gz.headers.get("content-encoding")
-        check("★ 带 gzip 的请求拿到压缩体", gz_enc == "gzip", str(gz_enc))
-        check("★ 不带 gzip 的请求原样返回（老客户端不能被压坏）",
+        check("带 gzip 的请求拿到压缩体", gz_enc == "gzip", str(gz_enc))
+        check("不带 gzip 的请求原样返回（老客户端不能被压坏）",
               not plain.headers.get("content-encoding"))
-        check("★ 压完明显变小（386KB -> 百来 KB）",
+        check("压完明显变小（386KB -> 百来 KB）",
               0 < len(gz_raw) < len(plain.content) * 0.5,
               f"{len(gz_raw)} vs {len(plain.content)}")
 

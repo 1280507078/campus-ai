@@ -1,6 +1,6 @@
 // @ts-check
 /* common.js 自己的 ?v=。动态插进来的 y-chat.js 要跟它同一个版本号，
-   否则 bump_build 只改 HTML 里的标签，这个引用会一直吃旧缓存。 */
+   否则 bump_build 只改 HTML 里的标签，这个引用会一直读到已有缓存。 */
 const COMMON_VER = (function () {
   try {
     const s = document.currentScript;
@@ -216,12 +216,11 @@ function setToken(t) { localStorage.setItem("token", t); }
 /* 清掉登录态。
 
  这里必须把「跟随账号的本地数据」一并清掉，否则会串号：
- 用户在同一个浏览器里注册了新账号（比如每次都注册 admin），
- 但 localStorage 里的情绪对话 / 课表还是上一个账号留下的 ——
- 表现就是输入里说的「我每次用新压缩包注册 admin 进来还是这个对话」。
+ 同一个浏览器里注册或切换到新账号后，localStorage 里的情绪对话 / 课表
+ 还是上一个账号留下的，界面上看起来像「新账号继承了旧对话」。
 
- 后端数据是按 user_id 隔离的（新账号查到的是空库），但前端这三份数据
- 存在浏览器里、原本用的是全局键名，跟账号没关系，所以必须显式清理。
+ 后端数据是按 user_id 隔离的（新账号查到的是空库），但前端这几份数据
+ 存在浏览器里、用的是全局键名，跟账号没关系，所以必须显式清理。
 */
 function clearToken() {
   // 先记住是谁：removeItem("user") 之后就查不到 uid 了
@@ -265,7 +264,7 @@ function clearUserScopedData(uid) {
   // 兜底：把同前缀的其它键也一并清掉，避免以后新增的键忘了加到这里。
   // `plan_` 必须在列：学业规划的对话/天数/耗时估算（plan_chat_history 等）
   //    都是这个前缀 —— 漏了它，注销后换新账号（名字不同）仍会看到
-  //    上一个账号的伴学对话（线上验证发生过）。
+  //    上一个账号的伴学对话。
   try {
     Object.keys(localStorage)
       .filter(k => k.startsWith("emotion_") || k.startsWith("quiz_") ||
@@ -288,8 +287,8 @@ function getUser() {
  * 记录当前账号，并在「切换了账号」时清掉上一个账号的本地数据。
  *
  * 为什么需要这一步：登录成功后后端换发新 token，但如果用户换了个账号
- * （退出再注册），localStorage 里的对话/课表还是旧的，页面上会看到
- * 上一个账号的内容。这里用 uid 做一次比对，发现换了人就把残留清空。
+ * （退出再注册），localStorage 里还留着上一个账号的对话/课表，
+ * 页面上会看到别人的内容。这里用 uid 做一次比对，发现换了人就把残留清空。
  * @param {User} u
  * @returns {boolean} 是否发生了账号切换
  */
@@ -385,7 +384,36 @@ let _lbIndex = 0;
 /** 打开前的焦点与 body 滚动锁，关闭时原样还回去 */
 /** @type {Element|null} */
 let _lbFrom = null;
-let _lbOverflow = "";
+let _lbLocked = false;
+
+/* ---- 锁页面滚动（带滚动条宽度补偿）----------------------------------------
+   直接 `overflow: hidden` 会让桌面滚动条消失、视口宽出 15px：整页内容横向
+   跳一下，关掉再跳回来。用户看到的就是「点一下按钮，页面偏移了一点」。
+   这里把滚动条占的宽度补成 padding-right，宽度保持不变。
+
+   计数是为了嵌套：详情小窗上面再开大图、小窗里面再开一层确认框，
+   先关的那个不能把滚动解开。 */
+let _scrollLockN = 0;
+let _scrollPrevPad = "";
+
+function lockPageScroll() {
+  if (_scrollLockN === 0) {
+    const gap = window.innerWidth - document.documentElement.clientWidth;
+    _scrollPrevPad = document.body.style.paddingRight || "";
+    if (gap > 0) document.body.style.paddingRight = gap + "px";
+    document.body.style.overflow = "hidden";
+  }
+  _scrollLockN += 1;
+}
+
+function unlockPageScroll() {
+  if (_scrollLockN === 0) return;
+  _scrollLockN -= 1;
+  if (_scrollLockN > 0) return;
+  document.body.style.overflow = "";
+  document.body.style.paddingRight = _scrollPrevPad;
+  _scrollPrevPad = "";
+}
 
 function _lbEnsure() {
   if (_lb) return _lb;
@@ -450,8 +478,9 @@ function openLightbox(urls, start = 0) {
   _lbFrom = document.activeElement;
   _lbShow(start);
   box.hidden = false;
-  _lbOverflow = document.body.style.overflow;   // 可能已压在详情小窗下面，不解开
-  document.body.style.overflow = "hidden";
+  // 可能已压在详情小窗下面：用计数锁，关大图时不会把那一层也解开
+  lockPageScroll();
+  _lbLocked = true;
   const x = /** @type {HTMLElement|null} */ (box.querySelector(".lf-lb-x"));
   if (x) x.focus();
   announce(`查看大图，共 ${list.length} 张`);
@@ -461,7 +490,7 @@ function closeLightbox() {
   if (!_lb || _lb.hidden) return;
   _lb.hidden = true;
   _lbUrls = [];
-  document.body.style.overflow = _lbOverflow || "";
+  if (_lbLocked) { _lbLocked = false; unlockPageScroll(); }
   const back = _lbFrom;
   _lbFrom = null;
   if (back instanceof HTMLElement && back.isConnected) back.focus();
@@ -488,7 +517,7 @@ document.addEventListener("keydown", (ev) => {
    根本用不了这些功能。
    与其逐个换成 <button>（CSS 与内联样式都要跟着动、容易改坏），不如在这里
    补一层：元素标了 role="button" / role="link" 且可聚焦时，
-   Enter 与空格就等价于点击 —— 直接复用原来的 onclick，不重复实现一遍逻辑。
+   Enter 与空格就等价于点击 —— 直接复用原有的 onclick，不重复实现一遍逻辑。
    ============================================================ */
 
 function bindKeyboardActivation() {
@@ -852,7 +881,7 @@ function guideDone() {
   /* 服务端能回答时**以服务端为准**（true/false 都算）：
      users.id 没有 AUTOINCREMENT，注销后可能被下一个注册的人复用；
      如果这里优先读本机 guide_seen_<旧 id>，新账号会被误判成「看过」。
-     只有拿不到这个字段（旧缓存 / 老版本接口）才退回本机标记。 */
+     只有拿不到这个字段（接口未返回或响应被缓存）才退回本机标记。 */
   if (u && typeof u.guide_seen === "boolean") return u.guide_seen;
   try { return !!localStorage.getItem(guideSeenKey()); }
   catch {
@@ -1316,16 +1345,16 @@ function maybeShowGuide(active) {
  */
 let _apiBaseResolved = null;
 let _apiBaseProbing = null;
-/** 探测到的后端自报信息（build / features），供页面显示「后端是不是新版」 */
+/** 探测到的后端自报信息（build / features），供页面显示后端构建号 */
 let _apiInfo = null;
 
 function getApiInfo() { return _apiInfo; }
 
 async function _probeBase(candidate) {
-  // 注意：不能用根路径「/」来判断，因为前端静态服务器对 / 也返回 200，
+  // 不能用根路径「/」来判断，因为前端静态服务器对 / 也返回 200，
   // 会把前端自己误认成后端。必须打一个只有后端才有的接口。
   // 这里用 /api/ping：公开端点，必定 200，且静态服务器上没有这个路径。
-  // （不用 /api/auth/me：未登录返回 401，控制台会留下红色报错，演示时容易被误认为出错。）
+  // （不用 /api/auth/me：未登录返回 401，控制台会留下红色报错，容易被误认为出错。）
   const url = candidate.replace(/\/+$/, "") + "/ping";
   try {
     const ctl = new AbortController();
@@ -1334,9 +1363,8 @@ async function _probeBase(candidate) {
     //
     // 为什么：这个请求的唯一职责就是**问后端「你是哪一版」**。
     // 如果它被浏览器 HTTP 缓存命中，拿到的就是**上次那个后端**的回答 ——
-    // 于是「换了新包、页面却仍显示旧构建号」，而且不管重开多少次都一样，
-    // 因为缓存没失效。真实事故：用户换了包，页脚一直显示更早的构建号，
-    // 该请求曾被缓存，导致误判为「没换包成功」。
+    // 于是页脚会一直显示更早的构建号，不管重开多少次都一样，
+    // 因为缓存没失效，看起来就像文件没有更新成功。
     // 版本判断不能走缓存：不缓存优于返回可能错误的答案。
     const res = await fetch(url + "?t=" + Date.now(), {
       signal: ctl.signal,
@@ -1347,8 +1375,8 @@ async function _probeBase(candidate) {
     // 再校验一下响应体，避免别的服务恰好也返回 200
     const data = await res.json().catch(() => null);
     if (!(data && data.service === "campus-ai")) return false;
-    // 记下后端自报的版本信息 —— 这是「旧版/新版」唯一可靠的判别依据。
-    // 老后端没有这些键，_apiInfo 里就是 undefined。
+    // 记下后端自报的版本信息 —— 这是判断后端构建号的唯一可靠依据。
+    // 未提供这些字段的后端，_apiInfo 里就是 undefined。
     _apiInfo = { build: data.build || "", features: data.features || [] };
     return true;
   } catch {
@@ -1465,7 +1493,7 @@ async function api(path, opts = {}) {
         // 所有接口响应都不许进浏览器缓存：这些数据全是
         //   按用户、按当下算的（课表、待办、失物列表），一旦被缓存命中，
         //   用户会看到「刚保存的没生效 / 刚删的还在」，刷新也不管用 ——
-        //   与「/api/ping 被缓存导致换了包还显示旧构建号」是同一类问题。
+        //   与「/api/ping 被缓存导致构建号不更新」是同一类问题。
         //   这些请求本来就是几百毫秒的本地调用，不缓存没有性能代价。
         cache: "no-store",
         body: bodyText,
@@ -1574,7 +1602,7 @@ async function api(path, opts = {}) {
  *
  * 三种响应都要能处理：
  *   ① `text/event-stream`（正常）；
- *   ② 普通 JSON（旧后端 / 中间代理把流吃掉）→ 当一次性结果返回，功能不降级；
+ *   ② 普通 JSON（后端或中间代理不支持流式）→ 当一次性结果返回，功能不降级；
  *   ③ 非 2xx（429 限流、401 过期）→ 走和 `api()` 一样的中文提示。
  *
  * @param {string} path
@@ -1805,11 +1833,10 @@ function initialOf(user) {
 /* 管理端页面的文件名单。
  *
  * 这里必须是**完整名单**，不能再用正则逐个枚举。
- *    之前的写法是 `admin(?:-home|-feedback|-lostfound)?\.html`，
- *    数据页从 admin.html 改名成 admin-data.html 之后没跟上 —— 于是数据页被
- *    认成**用户页**：顶栏换成用户那四项（主页 / 学业规划 / 地图导航 / 情绪陪伴），
- *    「← 返回主页」也指向用户欢迎页。线上截图发现（管理员看着自己的后台，
- *    顶栏却是用户的）。
+ *    不能用 `admin(?:-home|-feedback|-lostfound)?\.html` 这类正则枚举：
+ *    admin-data.html 不在名单里，数据页会被认成**用户页** ——
+ *    顶栏换成用户那四项（主页 / 学业规划 / 地图导航 / 情绪陪伴），
+ *    「← 返回主页」也指向用户欢迎页。
  *    `tools/test_admin_api.py` 会拿磁盘上真实的 admin*.html 和这份名单对账，
  *    以后新增或改名管理页，漏改这里会直接红。
  */
@@ -1919,11 +1946,11 @@ function renderTopbar(active) {
   //
   // 原因：改昵称成功后 account.js 会再调一次 `renderTopbar("account")`
   // 刷新显示名；本函数若无条件 `document.body.prepend(bar)`，新旧两条会并存。
-  // 刷新显示名本身正确，问题在插入前没有清掉旧的。
+  // 刷新显示名本身正确，问题在插入前没有清掉已有节点。
   //
   // 所有现存的顶栏都带 .topbar 类，一并移除即可 ——
-  // 用 querySelectorAll 而不是 querySelector，是为了把历史遗留的多余顶栏
-  // （比如已经叠了两条的页面）也一次清干净，而不是每刷新一次只去掉一条。
+  // 用 querySelectorAll 而不是 querySelector，是为了把多余顶栏
+  // （比如已经叠了两条的页面）一次清干净，而不是每刷新一次只去掉一条。
   document.querySelectorAll("body > .topbar").forEach(el => el.remove());
   document.querySelectorAll("body > .skip-link").forEach(el => el.remove());
 
@@ -1988,16 +2015,16 @@ function renderTopbar(active) {
 /* ==================================================================
    小Y 的挂载：每一页都有，但只有地图页能画线
    ------------------------------------------------------------------
-   原来这段结构写在 nav.html 里，只有地图页能叫出小Y。学生真正会
-   问「现在去食堂来得及吗」的时候，往往人正站在学业规划或情绪页上，
-   所以改成公共脚本注入 —— 一处维护，所有页面同一份。
+   这段结构由公共脚本注入：学生问「现在去食堂来得及吗」时，
+   往往正站在学业规划或情绪页上；写在 nav.html 里则只有地图页能叫出小Y。
+   一处维护，所有页面同一份。
 
    没有地图的页面由 y-chat.js 自己判（hasMap）：路线类问题会转成
    「去地图上问这句」的按钮，带上原话跳过去，不装作查过。
    ================================================================== */
 
 /* common.js 自己的 ?v= 在文件开头（COMMON_VER）：动态插进来的 y-chat.js
-   要跟它同一个版本号，否则 bump_build 只改 HTML 里的标签，这里会一直吃旧缓存。 */
+   要跟它同一个版本号，否则 bump_build 只改 HTML 里的标签，这里会一直读到已有缓存。 */
 function loadYChat() {
   if (document.querySelector('script[src*="y-chat.js"]')) return;
   const s = document.createElement("script");
@@ -2006,7 +2033,7 @@ function loadYChat() {
 }
 
 /**
- * 把悬浮球与对话面板插进页面（幂等：已经在就别再插一份）。
+ * 把悬浮球与对话面板插进页面（幂等：已存在就不重复插）。
  * @returns {void}
  */
 function mountYAssistant() {
@@ -2061,6 +2088,13 @@ function mountYAssistant() {
       </span>
       <span class="y-head-txt"><b id="y-title">小Y同学</b><i>只认路，但认得准</i></span>
       <span class="y-badge" id="y-badge" hidden></span>
+      <!-- 收成小窗之后状态条也藏起来了：正在念的时候得留一个能停的地方，
+           否则要先展开再停 —— 边走边听的人腾不出手。只在「小窗 + 正在说」时出现。 -->
+      <button class="y-stop-speak" id="y-stop-speak" type="button" aria-label="停止朗读">
+        <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
+        </svg>
+      </button>
       <button class="y-min" id="y-min" type="button" aria-expanded="true"
               aria-label="收起面板看地图">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -2176,7 +2210,7 @@ function scheduleHeavyArt() {
  *      会对「管理员 + 无此参数」执行 replace 回 admin-data.html，不带参数等于点完被弹走。
  *
  * 视角靠 localStorage 的 `adminView` 判断，它由 renderTopbar 在调用本函数之前写好，
- *    因此这里读到的是「当前页属于哪个视角」。不要改成读 location.search：
+ *    因此这里读到的是「当前页属于哪个视角」。不能读 location.search：
  *    只有 index.html 会带 ?view=user，从它进入 planner 后就丢失了。
  *
  * 这条链上不要再写死 `href="index.html"`（account.html 页头曾有一处，
@@ -2587,7 +2621,7 @@ async function orPut(path, text) {
       var tx = db.transaction(OR_STORE, "readwrite");
       var store = tx.objectStore(OR_STORE);
       store.put({ path: path, text: text, at: now, uid: currentUid() });
-      /* 顺手清理：过期条目删掉；总量超上限时按时间删最旧的。
+      /* 顺手清理：过期条目删掉；总量超上限时按时间删最早的。
          放在同一个事务里，避免并发写时清出个半截。 */
       var all = store.getAll();
       all.onsuccess = function () {
@@ -2777,7 +2811,7 @@ var TODO_DEL_KEY = "todo_del_pending";
 /* 记下的形状是 `{uid, ids}`：只写一个 id 数组时，分不清是谁的 ——
    上一个人排在窗口里没发出去的那条删除，会在下一个人登录后被补发，
    而待办 id 是小整数，很容易正好删掉这个人的某一条。
-   旧版本留下的是纯数组（没有 uid），那时无法归属，一律当作不属于任何人。 */
+   纯数组（没有 uid）的既有数据无法归属，一律当作不属于任何人。 */
 function todoDelRead() {
   try {
     var raw = localStorage.getItem(TODO_DEL_KEY);

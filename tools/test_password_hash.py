@@ -83,7 +83,7 @@ with TestClient(app) as client:
     r = client.post("/api/auth/login", json={"username": "alice", "password": "wrong-pass"})
     check("错口令 401", r.status_code == 401, str(r.status_code))
 
-    # 直接塞一条「历史遗留的明文账号」
+    # 直接塞一条「库里的明文账号」
     db = get_session_factory()()
     db.add(User(username="legacy", hashed_password="legacy-pass-9", nickname="老用户"))
     db.commit()

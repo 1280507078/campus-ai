@@ -47,7 +47,7 @@ def _kind_of_heading(head: str) -> str | None:
     参数是 .bat 里 `for /f delims=:` 切出来的 **%%a** —— 即**冒号已被去掉**的
        前半段（例如 `无线局域网适配器 WLAN`）。所以这里不能依赖「行尾有没有冒号」。
 
-    这里有两点要注意，都只在特定系统/数据下才暴露，务必看懂再改：
+    有两点只在特定系统/数据下才暴露，改这段前需要先理解：
 
     【问题 1】标题识别不能只靠 "adapter"：
       中文 Windows 的标题是「无线局域网适配器 WLAN:」——**不含 adapter**，
@@ -137,12 +137,12 @@ def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
 
         # .bat 里判类型用的是 head（%%a），取 IP 用的是 tail（%%b）。
         #
-        # TRAP 3 的模拟：旧代码把两段拼成 `head + " " + tail` 之后，
+        # TRAP 3 的模拟：把两段拼成 `head + " " + tail` 之后，
         #    又对这个重建串做了一次 `tokens=2 delims=:`。由于分隔符已被吃掉，
         #    那次切分拿不到东西，IP 就是空的。
-        #    这里显式跑一遍「旧做法」，一旦它能成功取到 IP，说明的理解有误；
-        #    正常情况它必须是空 —— 这就是当年 LANIP 为空、脚本打开
-        #    `http://:5500/login.html` 的原因。
+        #    这里显式跑一遍「拼回两段再切」的写法；一旦它能取到 IP，说明理解有误；
+        #    正常情况它必须是空 —— LANIP 为空时脚本会打开
+        #    `http://:5500/login.html`。
         rebuilt = head + " " + tail
         legacy_parts = rebuilt.split(":")
         legacy_ip = (legacy_parts[1] if len(legacy_parts) > 1 else "").replace(" ", "")
@@ -182,8 +182,8 @@ def pick_lan_ip(ipconfig_text: str) -> tuple[str, list[dict]]:
 # 模拟的 ipconfig 输出（中英文各一份，都掺进虚拟网卡干扰）
 # ---------------------------------------------------------------------------
 
-# 关键点：VMware 的 192.168.56.1 排在**最前面** —— 这正是当年出错的场景。
-# 老逻辑（取第一条）会选中它，新逻辑必须跳过它选到 Wi-Fi 的 192.168.1.5。
+# 关键点：VMware 的 192.168.56.1 排在**最前面** —— 取第一条就会选中它。
+# 所以必须跳过它，选到 Wi-Fi 的 192.168.1.5。
 CN_WITH_VMWARE_FIRST = """
 Windows IP 配置
 
@@ -313,11 +313,11 @@ def main() -> int:
         bad += 1
         print("  [FAIL] 虚拟网段 192.168.56.1 未被排除")
 
-    # ── 回归：LANIP 绝不能是空（或含空格）────────────────────────────
-    # 真实事故：LANIP 为空 -> 脚本打开 http://:5500/login.html
-    #   -> 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN
-    #   -> 电脑和手机**全都打不开**。
-    # 这个 bug 能溜过测试，是因为用 `set "LINE=%%a %%b"` 重建字符串
+    # ── 回归：LANIP 不能是空（或含空格）────────────────────────────
+    # LANIP 为空时脚本会打开 http://:5500/login.html，
+    #   浏览器显示 %20=:5500/login.html 并报 NXDOMAIN，
+    #   电脑和手机**全都打不开**。
+    # 这类写法能溜过测试，是因为用 `set "LINE=%%a %%b"` 重建字符串
     #   再二次 `delims=:` 切分 —— 冒号丢失被掩盖了。
     # 所以这里对**所有**样本都断言：只要样本里存在可用的 IPv4，结果就不能为空。
     print("  --- 回归：结果不能是空串 / 不能带空格 ---")

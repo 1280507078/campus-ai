@@ -14,9 +14,9 @@ rem   This script shows every adapter and every IPv4 with its kind, marks which
 rem   one the launcher would pick, and tells the user plainly what to do next --
 rem   instead of leaving them staring at a black console window.
 rem
-rem !! Keep this file pure ASCII: cmd garbles non-ASCII text. !!
-rem !! The adapter-kind rules here must match start-windows.bat section 6 and
-rem !! tools\test_lan_ip.py. Change one, change all three.
+rem Keep this file pure ASCII: cmd garbles non-ASCII text.
+rem The adapter-kind rules here must match start-windows.bat section 6 and
+rem tools\test_lan_ip.py. Change all three together.
 
 setlocal enabledelayedexpansion
 title CampusAI - LAN check
@@ -40,12 +40,10 @@ set "NIC_NAME="
 
 rem Show the raw adapter headings plus the IPv4 lines, then classify.
 rem
-rem !! TRAP: do NOT rebuild the line as "%%a %%b" and split it again.
-rem !! for /f with delims=: CONSUMES the colon, so the rebuilt string has no colon
-rem !! left and a second `tokens=2 delims=:` yields an empty value. That is exactly
-rem !! how the launcher once ended up opening http://:5500/login.html (browser
-rem !! showed "%20=:5500/login.html", NXDOMAIN) and nothing could be opened at all.
-rem !! Read the IP straight from %%b -- it already holds everything after the colon.
+rem for /f with delims=: CONSUMES the colon, so a rebuilt "%%a %%b" string has no
+rem colon left and a second `tokens=2 delims=:` yields an empty value -- the IP
+rem goes missing and the URL becomes http://:5500/login.html.
+rem Read the IP straight from %%b -- it already holds everything after the colon.
 for /f "usebackq tokens=1,* delims=:" %%a in (`ipconfig ^| findstr /i /c:"adapter" /c:"IPv4" /c:"WLAN" /c:"Wi-Fi"`) do (
   set "LINE=%%a"
 
@@ -58,7 +56,7 @@ for /f "usebackq tokens=1,* delims=:" %%a in (`ipconfig ^| findstr /i /c:"adapte
     set "NIC_NAME=!LINE!"
   ) else (
     rem --- IPv4 line: print it with its kind and record candidates ---
-    rem The address lives in %%b (see the TRAP note above).
+    rem The address lives in %%b (the colon is consumed by for /f).
     set "CAND=%%b"
     set "CAND=!CAND: =!"
     if not "!CAND!"=="" (

@@ -607,6 +607,11 @@ class QuoteOut(BaseModel):
 # 刻意**没有** priority / 逾期 / 连续天数 这类字段 —— 那是待办 App 的标准套路，
 #    但会把"没做完"变成压力源，和情绪陪伴的定位打架。
 
+# 待办的几个类型。按「这堆事是什么」分，不按紧急程度分 ——
+#   「紧急 / 重要」那一套会把界面变成打分板，和本模块的定位冲突。
+TODO_TAGS = ("作业", "考试", "社团", "生活", "学习")
+
+
 class TodoIn(BaseModel):
     """新建待办。
 
@@ -617,6 +622,7 @@ class TodoIn(BaseModel):
     title: str = Field(..., max_length=128)
     note: str = Field("", max_length=500)
     due_date: str = ""              # "YYYY-MM-DD"，空 = 没有截止
+    tag: str = Field("", max_length=8)   # 作业 / 考试 / 社团 / 生活 / 学习；空 = 不分类
 
     @field_validator("title")
     @classmethod
@@ -630,6 +636,25 @@ class TodoIn(BaseModel):
     @classmethod
     def _due(cls, v: str) -> str:
         return _due_or_raise(v)
+
+    @field_validator("tag")
+    @classmethod
+    def _tag(cls, v: str) -> str:
+        return _tag_or_raise(v)
+
+
+def _tag_or_raise(v: str) -> str:
+    """待办类型：空 = 不分类；写了就必须是这几个之一。
+
+    不做「任意字符串都收」：标签会直接显示在卡片上，收下"The"、"作业 " 这类
+    脏值，筛选条里就会出现选项点不中、或者两条其实是一类的分家。
+    """
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    if s not in TODO_TAGS:
+        raise ValueError(f"待办类型只能是：{' / '.join(TODO_TAGS)}")
+    return s
 
 
 def _due_or_raise(v: str) -> str:
@@ -659,6 +684,7 @@ class TodoPatchIn(BaseModel):
     title: Optional[str] = Field(None, max_length=128)
     note: Optional[str] = Field(None, max_length=500)
     due_date: Optional[str] = None
+    tag: Optional[str] = Field(None, max_length=8)
     done: Optional[bool] = None
 
     @field_validator("title")
@@ -675,6 +701,11 @@ class TodoPatchIn(BaseModel):
     @classmethod
     def _due(cls, v):
         return v if v is None else _due_or_raise(v)
+
+    @field_validator("tag")
+    @classmethod
+    def _tag(cls, v):
+        return v if v is None else _tag_or_raise(v)
 
 
 class TodoBatchIn(BaseModel):
@@ -715,6 +746,7 @@ class TodoOut(BaseModel):
     title: str
     note: str = ""
     due_date: str = ""
+    tag: str = ""
     done: bool = False
     done_at: str = ""
     source: str = "user"

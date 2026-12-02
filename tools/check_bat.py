@@ -111,7 +111,7 @@ def check(path: pathlib.Path) -> list[str]:
     # 7. 危险模式：把 for /f delims=: 的两段拼回去、再二次 delims=: 切分
     #
     # 为什么单独立一条：这个写法**语法完全合法**，静默产生空值，不报任何错。
-    # 真实事故：脚本因此算出空的 LANIP，打开 http://:5500/login.html，
+    # 这种写法会算出空的 LANIP，打开 http://:5500/login.html，
     # 浏览器显示 %20=:5500/login.html 并报 NXDOMAIN —— 电脑和手机全都打不开，
     # 看起来像网络故障，实际是字符串被吃掉了一个冒号。
     #
@@ -123,8 +123,8 @@ def check(path: pathlib.Path) -> list[str]:
     # 8. 危险模式：`--dir "%%~dp0"` —— 结尾反斜杠吃掉引号
     #
     # 为什么单独立一条：同样**语法合法、不报错**，只是运行时目录不存在。
-    # 真实事故：前端窗口一开就打印
-    #     [错误] 目录不存在：C:\Users\z1280\my-web\frontend"
+    # 前端窗口一开就会打印
+    #     [错误] 目录不存在：<用户目录>\my-web\frontend"
     # 注意末尾那个孤零零的引号 —— 那就是线索。
     #
     # 原理：%%~dp0 展开后**自带结尾反斜杠**（...\frontend\）。
@@ -203,16 +203,13 @@ def _check_rebuild_and_resplit(lines: list[str]) -> list[str]:
 def check_dependency_sync() -> list[str]:
     """检查「依赖探测清单」是否覆盖了 requirements.txt 里的必需包。
 
-    这个检查来自一次真实事故（问题记录：「xls 还是不能识别」）：
+    两份清单各漏各的会互相掩护：requirements.txt 只列引擎而不列真正的包，
+    启动脚本的探测语句又只 import 核心 Web 栈 —— 缺包的机器就被判定为
+    「依赖齐全」，**连 pip install 都不会跑**，重装多少次还是「这个表格
+    读不了」。
 
-      requirements.txt 当初只列了 pandas 的**引擎**（xlrd / openpyxl），
-      忘了 pandas 本身；同时 start-windows.bat 的探测语句只 import
-      fastapi/uvicorn/sqlalchemy/jwt/pydantic_settings —— 于是缺 pandas
-      的机器被判定为「依赖齐全」，**连 pip install 都不会跑**。
-      用户重装多少次都没用，看到的还是「这个表格读不了」。
-
-    两个清单各漏各的，还互相掩护。这个检查把它们钉在一起：
-    凡 requirements.txt 里未注释的行，都必须出现在每个探测语句里。
+    这个检查把它们钉在一起：凡 requirements.txt 里未注释的**必需**行，
+    都必须出现在每个探测语句里（标了 `# optional:` 的除外）。
     """
     issues: list[str] = []
 
@@ -293,7 +290,7 @@ def main() -> int:
         targets = discover_scripts()
 
     if not targets:
-        print("\n[!!] 没有找到任何 .bat 文件，这不对劲（是不是被误删了？）")
+        print("\n[!!] 没有找到任何 .bat 文件（可能被误删）")
         return 1
 
     total = 0

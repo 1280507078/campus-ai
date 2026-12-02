@@ -30,7 +30,7 @@ VMware / VirtualBox / WSL 的虚拟网卡，浏览器会停在一个永远打不
 3. 横幅必须保留手机用的局域网地址（`http://!LANIP!:!APIPORT!/app/login.html`）；
 4. login.js 必须存在「局域网 IP 兜底」逻辑（`/system/lan-ip` + 回环判断）；
 5. 两份启动脚本（根目录 + 启动工具/）在这段逻辑上必须一致；
-6. 括号必须配对（早期同步漏掉半个 if 块，cmd 直接跑挂）。
+6. 括号必须配对（少半个 if 块会让 cmd 直接跑挂）。
 """
 import pathlib
 import re
@@ -85,7 +85,7 @@ if not main_blk or not alt_blk:
 
 # ── 1. 必须用 127.0.0.1 开浏览器（它永远能解析、不受虚拟网卡影响）──
 check(
-    "★ 用 127.0.0.1 开浏览器（与虚拟网卡无关，必然能打开）",
+    "用 127.0.0.1 开浏览器（与虚拟网卡无关，必然能打开）",
     'start "" "http://127.0.0.1:!WEBPORT!/login.html"' in main_blk,
 )
 
@@ -95,7 +95,7 @@ start_lines = [
     if line.strip().lower().startswith('start "" "http')
 ]
 check(
-    "★ 开浏览器不再使用局域网 IP（选到虚拟网卡会白页）",
+    "开浏览器不再使用局域网 IP（选到虚拟网卡会白页）",
     all("!LANIP!" not in s for s in start_lines),
     f"start 行数={len(start_lines)}",
 )
@@ -109,7 +109,7 @@ check(
 # 电脑端开 localhost 之后，「手机该敲什么地址」就只剩横幅这一条出口了，
 # 它一旦被删掉，用户就再也找不到手机入口。
 check(
-    "★ 横幅仍打印手机用的局域网地址（二维码之外的第二条出口）",
+    "横幅仍打印手机用的局域网地址（二维码之外的第二条出口）",
     "http://!LANIP!:!APIPORT!/app/login.html" in main_txt
     and "http://!LANIP!:!WEBPORT!/login.html" in main_txt,
 )
@@ -117,7 +117,7 @@ check(
 # ── 4. 前端必须有「局域网 IP 兜底」逻辑（和上面 1/2 条是同一条链）────────
 login_js = read_text(LOGIN_JS)
 check(
-    "★ login.js 会用后端 /system/lan-ip 补局域网 IP（二维码才能带上正确地址）",
+    "login.js 会用后端 /system/lan-ip 补局域网 IP（二维码才能带上正确地址）",
     "/system/lan-ip" in login_js,
 )
 check(

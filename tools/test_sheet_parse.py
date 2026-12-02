@@ -48,9 +48,9 @@ def main() -> int:
     from services.timetable_excel import parse_period, parse_timetable_excel
 
     print("\n① parse_period：时间不是节次")
-    check("★ 「08:10-08:55」不是节次（时间列会被当成节次列）",
+    check("「08:10-08:55」不是节次（时间列会被当成节次列）",
           parse_period("08:10-08:55") is None, str(parse_period("08:10-08:55")))
-    check("★ 「8:10:00」不是节次（openpyxl 的时间格）",
+    check("「8:10:00」不是节次（openpyxl 的时间格）",
           parse_period("8:10:00") is None, str(parse_period("8:10:00")))
     check("「第1节（08:10）」仍按 1 解析（带时间的节次标签不能误伤）",
           parse_period("第1节（08:10）") == 1, str(parse_period("第1节（08:10）")))
@@ -86,17 +86,17 @@ def main() -> int:
     out = parse_timetable_excel(buf.getvalue(), "课表.xlsx")
     got = {(c["weekday"], c["name"]): c for c in out["courses"]}
 
-    check("★ 节次按节次列算（不是时间列的 8/10 点）",
+    check("节次按节次列算（不是时间列的 8/10 点）",
           sorted(c["slot_order"] for c in out["courses"]) == [1, 1, 3, 3, 4],
           str(sorted(c["slot_order"] for c in out["courses"])))
-    check("★ 「博文楼-301」不再被当成第二门课",
+    check("「博文楼-301」不再被当成第二门课",
           (1, "博文楼-301") not in got and len(out["courses"]) == 5,
           str(sorted(n for _, n in got)))
     check("地点贴回那门课", got[(1, "高等数学")]["location"] == "博文楼-301",
           got[(1, "高等数学")]["location"])
     check("不带门牌号的「南区操场」也认成地点",
           got[(5, "体育（羽毛球）")]["location"] == "南区操场")
-    check("★ 课名里带「馆」不被误判（图书馆学概论）",
+    check("课名里带「馆」不被误判（图书馆学概论）",
           (6, "图书馆学概论") in got)
     check("周次备注没丢", got[(1, "高等数学")]["weeks"].startswith("1-16周"))
 
@@ -141,7 +141,7 @@ def main() -> int:
         parse_timetable_excel(buf3.getvalue(), "x.xlsx")
         check("应该抛 ValueError", False, "没抛")
     except ValueError as e:
-        check("★ 报错里说明要找「星期一~日」", "星期" in str(e), str(e)[:40])
+        check("报错里说明要找「星期一~日」", "星期" in str(e), str(e)[:40])
 
     print("\n" + "=" * 58)
     print(f"  结论: {passed} 通过 / {failed} 失败")

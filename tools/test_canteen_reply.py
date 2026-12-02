@@ -347,9 +347,9 @@ def main() -> int:
     #   （门头全是烧腊/套餐/汉堡/拉面，没有早饭），断言的是"没有就如实说"。
     miss_bf = _canteen_reply(db, "西区餐厅早饭吃什么",
                              now=datetime(2026, 11, 16, 8, 10))
-    check("★ 点名没有早餐档的食堂 → 如实说门头上没写",
+    check("点名没有早餐档的食堂 → 如实说门头上没写",
           "没有写" in miss_bf and "早饭" in miss_bf, miss_bf.splitlines()[0][:50])
-    check("★ 并指到有早饭的食堂（东区 / 六期）",
+    check("并指到有早饭的食堂（东区 / 六期）",
           "东区餐厅" in miss_bf and "六期餐厅" in miss_bf, miss_bf.splitlines()[0][:60])
     check("不把「这家没有」说成「全校没有」",
           "别的食堂也没查到" not in miss_bf)

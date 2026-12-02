@@ -5,8 +5,8 @@
 
 ## 为什么这两块要单独钉住
 
-**食堂档口**是「食堂 → 档口」**两层**结构。早前版本用一层结构去装它，表达不了
-归属关系，档口数据只能删掉一次。所以这里把结构本身钉死：一共 5 个食堂、
+**食堂档口**是「食堂 → 档口」**两层**结构：一层结构表达不了归属关系，
+改一次就得把档口数据全删了重铺。所以这里把结构本身钉死：一共 5 个食堂、
 只有东区是多层（7 层）、档口按楼层排序、脏数据不许把启动带崩。
 
 还有一条跨文件的隐式契约：**食堂的 name 必须和地图点位名逐字一致**，
@@ -18,7 +18,7 @@
 后端趋势接口必须同口径；两边不一致不会报错，只会让曲线和结果页对不上。
 
 全程用 %TEMP% 下的临时库，不碰 backend/campus_ai.db —— 那个文件一旦出现在
-   项目目录里，下次部署就会被推上线覆盖真实数据（这种情况出现过一次）。
+   项目目录里，下次部署就会被推上线覆盖真实数据。
 """
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ for (key, name, floors), it in zip(EXPECTED, items):
           it.get("key") == key and it.get("name") == name
           and int(it.get("floors") or 1) == floors,
           json.dumps(it, ensure_ascii=False)[:80])
-check("★ 只有东区是多层（其余 floors=1）",
+check("只有东区是多层（其余 floors=1）",
       sum(1 for it in items if int(it.get("floors") or 1) > 1) == 1)
 
 print("\n[2] 食堂名必须与地图点位名逐字一致（否则「去这里」算不出路线）")
@@ -121,7 +121,7 @@ n1 = seed.seed_canteens(db)
 check("写入了 3 条档口（没名字的那条被跳过）", n1 == 3, str(n1))
 rows = db.query(Stall).order_by(Stall.floor, Stall.order_no).all()
 check("档口按楼层升序返回", [s.floor for s in rows] == [1, 1, 3], str([s.floor for s in rows]))
-check("★ 价位 \"15元\" 解析不出来时留空，不许猜成 15 或 0",
+check("价位 \"15元\" 解析不出来时留空，不许猜成 15 或 0",
       next(s for s in rows if s.name == "牛肉面").price is None,
       str(next(s for s in rows if s.name == "牛肉面").price))
 check("floor=0 被夹到 1",
@@ -129,15 +129,15 @@ check("floor=0 被夹到 1",
 check("hours 没采集时是空串（不是「全天」）",
       next(s for s in rows if s.name == "牛肉面").hours == "")
 n2 = seed.seed_canteens(db)
-check("★ 再跑一次不重复插入（档口整组重建，数量不变）",
+check("再跑一次不重复插入（档口整组重建，数量不变）",
       n2 == 3 and db.query(Stall).count() == 3, f"{n2} / {db.query(Stall).count()}")
 seed.load_canteen_data = real_loader
 seed.seed_canteens(db)     # 还原成真实数据
 _real_stalls = sum(len(c.get("stalls") or []) for c in (real_loader() or []))
-check("★ 还原后档口数 = JSON 里的档口总数（旧数据一条不留）",
+check("还原后档口数 = JSON 里的档口总数（已有数据一条不留）",
       db.query(Stall).count() == _real_stalls,
       f"{db.query(Stall).count()} != {_real_stalls}")
-check("★ 说明「撤掉一个食堂，它的档口也跟着走」，不留孤儿行",
+check("说明「撤掉一个食堂，它的档口也跟着走」，不留孤儿行",
       db.query(Stall).filter(Stall.canteen_id.is_(None)).count() == 0)
 db.close()
 
@@ -161,7 +161,7 @@ except Exception as e:                                       # noqa: BLE001
 # 5.3 换回真实数据：不在 JSON 里的食堂必须被清掉，否则会留一个查不出来历的食堂
 seed.load_canteen_data = real_loader
 seed.seed_canteens(db2)
-check("★ 不在 JSON 里的食堂会被清掉（JSON 是唯一来源）",
+check("不在 JSON 里的食堂会被清掉（JSON 是唯一来源）",
       db2.query(Canteen).filter(Canteen.key == "x").count() == 0)
 check("恢复真实数据后仍只有 5 个食堂", db2.query(Canteen).count() == 5,
       str(db2.query(Canteen).count()))
@@ -191,9 +191,9 @@ with TestClient(app) as client:
           str([len(c.get("top") or []) for c in body]))
     dq = next(c for c in body if c["key"] == "dongqu")
     d = client.get("/api/canteen/dongqu").json()["stalls"]
-    check("★ 列表的 top 就是详情里最先出现的三家（同一套排序）",
+    check("列表的 top 就是详情里最先出现的三家（同一套排序）",
           dq["top"] == [s["name"] for s in d[:3]], str(dq["top"]))
-    check("★ 封面用的是档口照片（不是另造一张图）",
+    check("封面用的是档口照片（不是另造一张图）",
           dq["covers"][0] == next(s["photo"] for s in d if s.get("photo")), dq["covers"][0])
 
     r = client.get("/api/canteen/dongqu")
@@ -203,7 +203,7 @@ with TestClient(app) as client:
     check("GET /api/canteen/不存在的 -> 404",
           client.get("/api/canteen/nope").status_code == 404)
 
-    check("★ GET /api/emotion/trend 未登录 -> 401",
+    check("GET /api/emotion/trend 未登录 -> 401",
           client.get("/api/emotion/trend").status_code == 401,
           str(client.get("/api/emotion/trend").status_code))
 
@@ -223,13 +223,13 @@ with TestClient(app) as client:
     check("maxScore = 27（16 题版抑郁满分）", d.get("maxScore") == 27, str(d.get("maxScore")))
     check("count >= 1", (d.get("count") or 0) >= 1, str(d.get("count")))
     p = (d.get("points") or [{}])[0]
-    check("★ overall = max(抑郁, 焦虑)（不是相加）",
+    check("overall = max(抑郁, 焦虑)（不是相加）",
           p.get("overall") == max(p.get("depression", -1), p.get("anxiety", -1)),
           json.dumps(p, ensure_ascii=False))
     check("抑郁维度 = 27（前 9 题全 3 分）", p.get("depression") == 27, str(p.get("depression")))
     check("at 是带 Z 的 ISO 时间（前端才能按本地时区还原日期）",
           str(p.get("at", "")).endswith("Z"), str(p.get("at")))
-    check("★ days 有上限（防全表扫描）", client.get("/api/emotion/trend?days=99999", headers=h)
+    check("days 有上限（防全表扫描）", client.get("/api/emotion/trend?days=99999", headers=h)
           .json().get("days") == 180,
           str(client.get("/api/emotion/trend?days=99999", headers=h).json().get("days")))
 

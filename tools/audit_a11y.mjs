@@ -46,8 +46,8 @@ const CHROME = process.env.CHROME_PATH || (() => {
   return process.platform === 'win32' ? p : undefined;
 })();
 
-// 从竞赛树搬过来时改过：开发包多 3 页（待办 / 食堂档口 / 情绪趋势），
-//   必须一起扫，否则「17 页全清」这句话只对 14 页成立。
+// 开发包比竞赛包多 3 页（待办 / 食堂档口 / 情绪趋势），必须一起扫，
+//   否则「17 页全清」这句话只对 14 页成立。
 //   nav.html（地图页）与竞赛树一样不扫：它整页是 canvas + 第三方地图控件，
 //   axe 对 canvas 内部的判定没有意义，扫出来全是噪音。
 const PAGES = [

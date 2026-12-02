@@ -165,15 +165,15 @@ def main() -> int:
         check(f"「{raw}」-> {want}", bool(got) and got["name"] == want,
               f"实际 {got and got['name']}")
 
-    check("★ 「食堂」不瞎猜（有 5 个）", CR.resolve_place("食堂") is None)
+    check("「食堂」不瞎猜（有 5 个）", CR.resolve_place("食堂") is None)
     cand = CR.suggest_places("食堂")
-    check("★ 但能给出候选（>=3 个餐厅）", len(cand) >= 3, str(cand))
+    check("但能给出候选（>=3 个餐厅）", len(cand) >= 3, str(cand))
     check("不认识的地名返回 None", CR.resolve_place("霍格沃茨") is None)
     check("空串返回 None", CR.resolve_place("") is None)
 
     print("\n== 5. 边界：校外、同点、缺起点 ==")
     far = CR.plan_route([116.397, 39.908], [119.449, 26.005])   # 北京 -> 校内
-    check("★ 校外的点不硬算（返回 None）", far is None)
+    check("校外的点不硬算（返回 None）", far is None)
     outdoor = CR.plan_route([119.46, 26.02], [119.449, 26.005])  # 出校门约 1.5 公里
     check("离路网太远也不硬算", outdoor is None)
 
@@ -189,19 +189,19 @@ def main() -> int:
     # 调用方没带 route 结果时 quick_answer 要自己算 ——
     #   否则会出现「端到端能算出 661 米，单测却说过没接进路网」这种两套行为。
     _self = quick_answer("route", {"from": "知行楼", "to": "博文楼"})
-    check("★ 不带结果时自算（661 米）", "661" in _self, _self.splitlines()[0])
+    check("不带结果时自算（661 米）", "661" in _self, _self.splitlines()[0])
 
     same = quick_answer("route", {"from": "图书馆", "to": "图书馆"})
-    check("★ 起终点相同不报 69 米（直接说不用走）", "不用走" in same, same)
+    check("起终点相同不报 69 米（直接说不用走）", "不用走" in same, same)
 
     miss_from = quick_answer("route", {"from": "", "to": "博文楼"})
     check("缺起点时不编数字", "从哪走" in miss_from and "米" not in miss_from.split("\n")[0])
     check("缺起点时顺带答南北区", "南区" in miss_from, miss_from.splitlines()[0])
 
     amb = quick_answer("route", {"from": "食堂", "to": "图书馆"})
-    check("★ 多义地名先问清是哪个（不猜）", "东区餐厅" in amb and "米" not in amb)
+    check("多义地名先问清是哪个（不猜）", "东区餐厅" in amb and "米" not in amb)
     amb2 = quick_answer("route", {"from": "", "to": "食堂"})
-    check("★ 缺起点时也先纠地名（不能反过来问起点）", "东区餐厅" in amb2, amb2.splitlines()[0])
+    check("缺起点时也先纠地名（不能反过来问起点）", "东区餐厅" in amb2, amb2.splitlines()[0])
 
     print("\n== 6. 步行分钟 ==")
     check("661 米 -> 9 分钟", CR.walk_minutes(661) == 9, str(CR.walk_minutes(661)))
@@ -218,7 +218,7 @@ def main() -> int:
         got = CR.resolve_place(raw)
         check(f"「{raw}」= {want}", bool(got) and got["name"] == want,
               f"实际 {got and got['name']}")
-    check("★ 但仍不瞎猜单说「食堂」", CR.resolve_place("食堂") is None)
+    check("但仍不瞎猜单说「食堂」", CR.resolve_place("食堂") is None)
 
     items = CR.nearest("图书馆", "食堂")
     check("离图书馆最近的是西区餐厅", bool(items) and items[0]["name"] == "西区餐厅",
@@ -226,7 +226,7 @@ def main() -> int:
     check("最近设施按米数升序",
           [x["meters"] for x in items] == sorted(x["meters"] for x in items))
     check("最多给 3 个（不刷屏）", len(items) <= 3, str(len(items)))
-    check("★ 点位表里没有打印店就不硬凑", CR.nearest("图书馆", "打印") == [])
+    check("点位表里没有打印店就不硬凑", CR.nearest("图书馆", "打印") == [])
     check("参照点认不出返回空", CR.nearest("霍格沃茨", "食堂") == [])
     check("类目认不出返回空", CR.nearest("图书馆", "直升机") == [])
     _dorm = CR.nearest("图书馆", "宿舍")

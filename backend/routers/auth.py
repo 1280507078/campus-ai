@@ -206,7 +206,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
 
     # 防御性清理：users.id 没有 AUTOINCREMENT，新注册可能**复用**已注销用户的 id。
     #   若上一位持有者注销时云端清理失败（网络抖动等），这里不补一刀，
-    #   新账号第一次情绪对话就会检索到别人的隐私记忆（线上验证发生过）。
+    #   新账号第一次情绪对话就会检索到别人的隐私记忆。
     #   本账号此刻还没有写过任何向量；memory_scope 是新的，清理只会命中的是
     #   「历史残留」，不会误删本账号的数据。
     # 计时：这一段是**同步**的，注册按钮要等它。慢的时候必须在日志里留一行，
@@ -535,7 +535,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
                          db: Session = Depends(get_db)):
     """注销账号：输入密码确认后，删除账号及其**全部**数据，不可恢复。
 
-    要清的东西（漏一个都会出隐私事故）：
+    要清的东西（漏一个都会泄露隐私）：
       1. SQLite：**所有**带 user_id 的表（课表 / 待办 / 对话 / 测评 / 心情 / 反馈 /
          以后新增的），以及 users 行本身 —— 清单由 `services/user_purge`
          按 ORM 自动发现，删完逐表 count 复核；
@@ -556,7 +556,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     #     ② 启动时 seed_admin 会按配置里的 ADMIN_USERNAME / ADMIN_PASSWORD
     #        把不存在的管理员**重新建出来** —— 所谓注销只是暂时消失，
     #        重启后又回来（还带着配置里的口令）。让用户以为删干净了，比拒绝更糟。
-    #   将来真有多名管理员时，允许「还有别的管理员」的情况下注销自己。
+    #   有多名管理员时，允许「还有别的管理员」的情况下注销自己。
     if bool(getattr(user, "is_admin", False)):
         others = db.query(User).filter(User.is_admin.is_(True),
                                        User.id != user.id).count()
@@ -576,7 +576,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     #    打印一份人能读的清单，并落一份 JSON 到 backend/data_export/。
     #    顺序很重要 —— 必须在 db.delete 之前，删完就什么都读不到了。
     #    向量条数先 await 出来再交给同步的导出模块：data_export **不开事件循环**
-    #       （它同时被 lifespan 里的换包流程调用，那里已经在循环里了，见其文件头）。
+    #       （它同时被 lifespan 里的包更新流程调用，那里已经在循环里了，见其文件头）。
     #    整体 try 住：导出失败不能让用户注销不掉。
     vec_points = None # 向量条数（拿不到就按 0 报；下面的报告要用）
     try:
