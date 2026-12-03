@@ -204,6 +204,11 @@
   --dur-3: 240ms;
   --dur-4: 420ms;
   --ease-in: cubic-bezier(.55, .06, .68, .19);
+  /* 进出场是两条曲线，不是同一个 ease 反过来用：进场从峰值速度落下来
+     （decel），退场从静止冲出去（accel）。所以弹窗「关得比开得快」——
+     退出不需要被看清，它只需要让出位置。 */
+  --ease-decel: cubic-bezier(.05, .7, .1, 1);
+  --ease-accel: cubic-bezier(.3, 0, .8, .15);
 }
 
 /* ============================================================
@@ -545,6 +550,8 @@ h3 { font-size: 17px; }
   transition: background .18s var(--ease), color .18s var(--ease), transform .18s var(--ease);
 }
 .topbar nav a:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
+/* 按下去先缩一档再弹回：换页要等文档加载，这 90ms 是"点击已收到"的唯一凭据 */
+.topbar nav a:active { transform: scale(.96); transition-duration: var(--dur-1); }
 .topbar nav a.active {
   color: #fff; font-weight: 600;
   background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-2));
@@ -964,6 +971,14 @@ p.acc-row-label { margin: 0; }
   border-right: 1.5px solid var(--ink-faint);
   border-bottom: 1.5px solid var(--ink-faint);
   transform: rotate(-45deg) translate(-1px, -1px);
+  transition: transform var(--dur-2) var(--ease-spring),
+              border-color var(--dur-2) var(--ease);
+}
+/* 整行可点时，箭头往右挪 2px —— 提示"这一行通向下一个页面"，
+   位移发生在指针悬停、不是点击后，所以不会耽误跳转。 */
+.acc-row:hover .acc-chev::before {
+  transform: rotate(-45deg) translate(1px, 1px);
+  border-color: var(--brand-text);
 }
 
 /* 带说明的行（开关）：整行不可点，可点的是右边那个开关本身 */
@@ -980,6 +995,9 @@ p.acc-row-label { margin: 0; }
 /* 危险行：只有字和箭头变红，底还是白的 —— 整行铺红会像报错 */
 .acc-row-danger .acc-row-label { color: var(--danger-text); }
 .acc-row-danger .acc-chev::before { border-color: var(--danger-text); }
+/* 危险行的箭头悬停时保持红色：上面的通用悬停规则会把它染成品牌色，
+   一条"注销"旁边出现蓝箭头，读起来像普通设置项。 */
+.acc-row-danger:hover .acc-chev::before { border-color: var(--danger-text); }
 .acc-row-danger:hover { background: var(--danger-bg); }
 .acc-row-danger:active { background: var(--danger-bg-2); }
 .card.danger-zone { border-color: var(--danger-line); background: var(--card); }
@@ -2397,17 +2415,37 @@ html.img-ready .hero-slide--library {
 }
 
 /* 类型切换（课程 / 活动） */
-.type-switch { display: inline-flex; padding: 3px; border-radius: 10px;
+/* 选中态不画在按钮自己身上，而是让一块"滑块"滑过去：两个按钮同时换底色
+   会闪两下，滑块只有一块在动，眼睛跟得住。宽度由容器算出（两个按钮等宽，
+   因为标签都是两个字），不依赖 JS 量。 */
+.type-switch { display: inline-flex; position: relative; padding: 3px; border-radius: 10px;
   background: var(--card-3); gap: 3px; }
+.type-switch::before {
+  content: ""; position: absolute; left: 3px; top: 3px;
+  width: calc((100% - 9px) / 2); height: calc(100% - 6px);
+  border-radius: 8px; background: var(--card);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, .18);
+  transition: transform var(--dur-3) var(--ease-spring);
+}
+.type-switch:has(.ts-btn:nth-child(2).on)::before {
+  transform: translateX(calc(100% + 3px));
+}
+/* 深色主题里 --card 和轨道 --card-3 只差 6 级亮度，滑块几乎看不见。
+   往白里调 12% 并补一圈描边：不是换配色，是把"凸起"这件事补回来。 */
+html[data-theme="dark"] .type-switch::before {
+  background: color-mix(in srgb, var(--card) 88%, #fff);
+  box-shadow: 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, .35);
+}
 .ts-btn {
+  position: relative; z-index: 1;
   border: none; background: transparent; cursor: pointer;
   font-size: 13.5px; font-weight: 600; color: var(--ink-soft);
   padding: 7px 20px; border-radius: 8px;
-  transition: all .16s var(--ease); font-family: inherit;
+  transition: color var(--dur-2) var(--ease); font-family: inherit;
 }
 .ts-btn.on {
-  background: var(--card); color: var(--brand-text);
-  box-shadow: 0 2px 8px rgba(79, 70, 229, .18);
+  background: transparent; color: var(--brand-text);
+  box-shadow: none;
 }
 
 
@@ -2419,22 +2457,54 @@ html.img-ready .hero-slide--library {
   backdrop-filter: blur(3px);
   display: none; align-items: center; justify-content: center;
   z-index: 100; padding: 20px;
+  /* display 不是连续量。allow-discrete 让它推迟到淡出结束再切成 none，
+     否则 .show 一摘就是硬切 —— 退场动画永远看不见。
+     这条写在基础态里，只对「消失」生效；进场由 .show 那条覆盖。 */
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-accel),
+              display var(--dur-2) allow-discrete;
 }
-.modal-mask.show { display: flex; }
+.modal-mask.show {
+  display: flex; opacity: 1;
+  transition: opacity var(--dur-3) var(--ease-decel);
+}
+/* 从 display:none 变成 flex 的那一帧，必须先停在 0 —— 没有这个起点，
+   元素「出世即终值」，上面的 opacity 过渡一次都不会触发。 */
+@starting-style {
+  .modal-mask.show { opacity: 0; }
+}
 .modal {
   background: var(--card); border-radius: var(--r-lg); padding: 24px;
   width: 100%; max-width: 460px;
   box-shadow: var(--shadow-lg); max-height: 90vh; overflow: auto;
-  animation: rise .3s var(--ease) both;
+  /* 面板比遮罩晚一点起、幅度小一点：8px 只够读出「从下面来」，
+     再大就成了抽屉。退场这条用 accel、160ms —— 关窗要利落。 */
+  opacity: 0; transform: translateY(8px) scale(.985);
+  transition: transform var(--dur-2) var(--ease-accel),
+              opacity var(--dur-2) linear;
+}
+.modal-mask.show .modal {
+  opacity: 1; transform: none;
+  transition: transform var(--dur-3) var(--ease-decel),
+              opacity var(--dur-2) var(--ease-decel);
+}
+@starting-style {
+  .modal-mask.show .modal {
+    opacity: 0; transform: translateY(8px) scale(.985);
+  }
 }
 .modal h3 { margin: 0 0 16px; }
 .modal .close {
   float: right; cursor: pointer; color: var(--ink-soft); font-size: 22px;
   line-height: 1; width: 30px; height: 30px; border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
-  transition: background .16s var(--ease), color .16s var(--ease);
+  transition: background .16s var(--ease), color .16s var(--ease),
+              transform var(--dur-2) var(--ease-spring);
 }
-.modal .close:hover { color: var(--ink); background: var(--card-3); }
+/* 关闭键转四分之一圈：一个 × 转 90° 还是 ×，形状没变，但手上有"被接住"的回应。
+   角度再大就会读成"刷新"，反而让人犹豫。 */
+.modal .close:hover { color: var(--ink); background: var(--card-3); transform: rotate(90deg); }
+.modal .close:active { transform: rotate(90deg) scale(.9); }
 
 /* 课程详情的底部操作：窄屏上「导航去教学楼」独占一行，
    编辑 / 删除当前 / 删除全部 排下一行。
@@ -3149,9 +3219,13 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
               border-color .16s var(--ease), box-shadow .16s var(--ease);
 }
 .poi:hover { background: var(--ok-chip-bg); transform: translateY(-1px); }
+/* 按下缩、选中放大 2%：量表题一次要连点十几道，如果选中态只换颜色，
+   余光扫过去分不清"刚点的是哪一格"；这 2% 让被选中的那格自己站出来。 */
+.poi:active { transform: scale(.96); transition-duration: var(--dur-1); }
 .poi.selected {
   background: linear-gradient(135deg, var(--emotion), #f472b6);
   border-color: transparent; color: #fff; font-weight: 600;
+  transform: translateY(-1px) scale(1.02);
   box-shadow: 0 8px 18px rgba(236, 72, 153, .32);
 }
 
@@ -3434,14 +3508,22 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
   border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--card); color: var(--ink);
   font: inherit; font-size: 14px; line-height: 1.65; cursor: pointer;
-  transition: border-color .16s var(--ease), background .16s var(--ease);
+  transition: border-color .16s var(--ease), background .16s var(--ease),
+              box-shadow var(--dur-3) var(--ease-spring),
+              transform var(--dur-1) var(--ease-out);
 }
 .opt2-btn b { flex: none; font-weight: 700; color: var(--ink-soft); }
 /* 悬停/选中用 --chip-neutral-bg 而不是 --brand-soft：
    --brand-soft 只在浅色主题定义过，深色主题里它是浅紫底，配浅色字会瞎。
 */
 .opt2-btn:hover { border-color: var(--brand); background: var(--chip-neutral-bg); }
-.opt2-btn.selected { border-color: var(--brand); background: var(--chip-neutral-bg); }
+.opt2-btn:active { transform: scale(.99); }
+/* 选中再加一条 3px 的左内阴影：底色一样的两行里，只有选中的那条"贴着"品牌色，
+   而且它是从无到有长出来的，比直接换底色更容易被余光抓到。 */
+.opt2-btn.selected {
+  border-color: var(--brand); background: var(--chip-neutral-bg);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
 .opt2-btn.selected b { color: var(--brand-text); }
 .opt2-btn:focus-visible { outline: none; box-shadow: var(--ring); }
 
@@ -3639,9 +3721,16 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
   font-size: 14px; line-height: 1.5;
   box-shadow: 0 16px 40px rgba(20, 24, 40, .3);
   opacity: 0; pointer-events: none; z-index: 200;
-  transition: opacity .25s var(--ease), transform .25s var(--ease);
+  /* 退出用 accel（快、不回头），进场换成下面的弹簧（轻轻过冲一点）。
+     两条 transition 分别写在基础态与 .show 上 —— 过渡取的是"目标态"那一条。 */
+  transition: opacity var(--dur-2) linear,
+              transform var(--dur-2) var(--ease-accel);
 }
-.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.show {
+  opacity: 1; transform: translateX(-50%) translateY(0);
+  transition: opacity var(--dur-2) linear,
+              transform var(--dur-3) var(--ease-spring);
+}
 .toast .toast-ico { flex: none; display: inline-flex; align-items: center; }
 .toast .toast-ico svg { display: block; }
 .toast-ok .toast-ico { color: #4ade80; }
@@ -4695,23 +4784,29 @@ table.sr-only { left: -9999px; }
 /* ---- 长内容折叠（js/deck-fold.js） ----
    「今天的安排」是最容易长的一块：今天八节课时整张卡能到 500px 以上，
    把首屏的三张功能卡整个顶下去。这里照后台「最近慢请求」的做法收口：
-   露前三条 + 第四条只露一条缝并虚化，末尾压一层渐隐，下面给「显示完整 / 收起」。
+   露前两条 + 第三条只露一条缝并虚化，末尾压一层渐隐，下面给「显示完整 / 收起」。
 
    为什么按**条数**而不是按高度收：课名和楼名长短不一，同一条在窄屏上还会折成两行，
    同一屏上三条的高度能差一倍 —— 按高度会出现「三门课也被收起来」或者
    「六门课还全露着」，同一个数在两种屏上不是一回事。
    为什么不套内层滚动区：手机上内层滚动和外层页面滚动会抢手势，卡里滚半天页面不动。 */
 .fold-body { position: relative; }
-.fold-body.is-folded .today-item:nth-child(n + 5) { display: none; }
-/* 第四条只露一条缝：一眼看出「下面还有」，又不占掉一整行 */
-.fold-body.is-folded .today-item:nth-child(4) {
-  max-height: 19px; overflow: hidden;
+.fold-body.is-folded .today-item:nth-child(n + 4),
+.fold-body.is-folded .deck-todo-item:nth-child(n + 4) { display: none; }
+/* 两个面截止在**同一位置**：先把两边的行高统一成 38px（待办原来是 43px），
+   再让第 3 条都只露 22px。这样 2×38 + 22 = 98px，切换两个面时截止线不跳。 */
+.fold-body.is-folded .today-item:nth-child(3),
+.fold-body.is-folded .deck-todo-item:nth-child(3) {
+  max-height: 22px; overflow: hidden;
   opacity: .55; filter: blur(1.2px);
   pointer-events: none;
 }
+/* 渐隐压在截止线上：白→透明的 16px。用覆盖层而不是 mask-image ——
+   同一段 mask 在这张卡上不显示（Chrome 里 computed 有值、画面没变化），
+   覆盖层是稳的。 */
 .fold-body.is-folded::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 24px;
-  background: linear-gradient(to bottom, transparent, var(--card) 90%);
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 16px;
+  background: linear-gradient(to bottom, transparent, var(--card) 92%);
   pointer-events: none;
 }
 .fold-more {
@@ -4730,7 +4825,10 @@ table.sr-only { left: -9999px; }
 .deck-todo-list { list-style: none; margin: 0; padding: 0; }
 .deck-todo-item {
   display: flex; align-items: center; gap: 10px;
-  padding: 11px 2px; border-bottom: 1px dashed var(--line); font-size: 14px;
+  /* 行高定死 38px，和「今天的安排」的课程行一致 —— 两个面折叠后要截止在
+     同一条线上。标题本来就单行省略，定高不会裁字。 */
+  height: 38px; padding: 0 2px;
+  border-bottom: 1px dashed var(--line); font-size: 14px;
 }
 .deck-todo-item:last-child { border-bottom: 0; }
 .deck-todo-dot { width: 15px; height: 15px; border-radius: 50%; border: 1.6px solid var(--line); flex: none; }
@@ -4738,10 +4836,6 @@ table.sr-only { left: -9999px; }
 .deck-todo-due { flex: none; font-size: 12px; color: var(--ink-soft); }
 /* 只有「今天到期」染色：所有日期都标黄等于没有重点 */
 .deck-todo-due.is-today { color: var(--warn-ink); font-weight: 600; }
-.deck-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; }
-/* 链接文字用 --brand-text（--brand 当小字只有 3.99:1，不达标） */
-.deck-more-link { color: var(--brand-text); text-decoration: none; font-weight: 600; }
-.deck-more-link:hover { text-decoration: underline; }
 .deck-empty {
   display: flex; flex-direction: column; align-items: flex-start;
   justify-content: center; gap: 10px; min-height: 132px; font-size: 14px;
@@ -5494,12 +5588,15 @@ body.walk-picking #map { cursor: crosshair; }
   background: var(--line-2); transition: background .18s var(--ease);
 }
 .y-switch label::after {
-  content: ""; position: absolute; left: 2px; top: 50%; transform: translateY(-50%);
+  content: ""; position: absolute; left: 0; top: 50%; transform: translate(2px, -50%);
   width: 14px; height: 14px; border-radius: 50%; background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .22); transition: left .18s var(--ease);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .22);
+  /* 位移用 transform，不用 left：left 每帧都要重排这颗小圆，
+     轨道上还有文字，手机上一卡就是"圆点追不上手指"。 */
+  transition: transform var(--dur-2) var(--ease-spring);
 }
 .y-switch input:checked + label::before { background: var(--brand-fill); }
-.y-switch input:checked + label::after { left: 18px; }
+.y-switch input:checked + label::after { transform: translate(18px, -50%); }
 .y-switch input:focus-visible + label::before {
   outline: 2px solid var(--brand-text); outline-offset: 2px;
 }
@@ -5768,6 +5865,14 @@ html[data-theme="dark"] .adm-kpi {
 input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):focus,
 select:focus, textarea:focus {
   outline: none; box-shadow: var(--ring);
+}
+/* 聚焦环淡入，不要"啪"地出现。160ms 刚好跟得上手指：再慢会有一种
+   "键盘已经能打了、框还没亮"的脱节感。只过渡颜色与阴影，不动边框宽度。 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
+select, textarea {
+  transition: border-color var(--dur-2) var(--ease),
+              box-shadow var(--dur-2) var(--ease),
+              background-color var(--dur-2) var(--ease);
 }
 
 /* ---------- ④ 行内图标对齐汉字中线 ---------- */
@@ -6439,8 +6544,29 @@ html[data-theme="dark"] .mcal-cell.has-mood img { filter: drop-shadow(0 4px 8px 
 /* ---------- ① 跨页过渡 ---------- */
 @view-transition { navigation: auto; }
 
+/* 顶栏单独命名：换页时它不跟着 root 一起淡掉，而是自己留在一层上。
+   这是 MPA 里最便宜的「连续性」——导航条不动、只有内容换掉，读起来像同一个
+   应用在翻页，而不是一份份文档轮流出现。名字必须整页唯一，全站只有一条顶栏。 */
+.topbar { view-transition-name: topbar; }
+::view-transition-group(topbar) {
+  animation-duration: var(--dur-3);
+  animation-timing-function: var(--ease-decel);
+}
+/* 顶栏不参与交叉淡入：两张快照叠在一起时，旧页的「主页」和新页的
+   「学业规划」会同时亮着，看起来像两个页签都被选中。所以旧快照直接撤、
+   新快照直接上 —— 条子本身没变，只有那粒高亮瞬间挪位，读起来是"切页"不是"闪"。 */
+::view-transition-old(topbar) { animation: none; opacity: 0; }
+::view-transition-new(topbar) { animation: none; opacity: 1; }
+
 ::view-transition-old(root) { animation: vt-fade-out .14s ease-out both; }
 ::view-transition-new(root) { animation: vt-fade-in .22s var(--ease-out) both; }
+
+/* 系统开了「减少动态效果」就整段关掉：跨页快照是浏览器自己播的，
+   不会自动遵守偏好，必须显式 navigation: none。 */
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}
 
 @keyframes vt-fade-out {
   to { opacity: 0; transform: scale(.996); }
@@ -8451,3 +8577,45 @@ a.card.feature.admin { display: block; color: inherit; text-decoration: none; }
      别去改全局 --card —— 其它页的卡片是按眼调过的。
 */
 html[data-theme="dark"] #canteen-view .card { background: var(--card-2); }
+
+/* ============================================================
+   · 指针设备上的「按下去」
+   ------------------------------------------------------------
+   触屏那边（hover: none）早就有按压了，鼠标这边却只有悬停抬起：
+   点一张卡，卡片先浮起来、然后在跳转前一动不动，手感是"点空了"。
+   这里补 90ms 的落回 —— 只给确定可点的几类卡片，不给任意 .card
+   （账号页那种纯容器按下去会整块缩，像页面在抖）。
+   ============================================================ */
+@media (hover: hover) {
+  .feature:active {
+    transform: translateY(-1px) scale(.995);
+    transition-duration: var(--dur-1);
+  }
+  .canteen-card:active,
+  .stall:active,
+  .todo-item:active {
+    transform: scale(.995);
+    transition-duration: var(--dur-1);
+  }
+}
+
+/* ============================================================
+   · 减少动态效果：这一轮新增动效的静态等价物
+   ------------------------------------------------------------
+   弹窗进场靠 @starting-style、退场靠 display 的离散过渡；
+   分段控件的滑块与开关圆点靠 transform。系统要求减少动态时，
+   全部直接落到终值 —— 不留半透明、不留位移。
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .modal-mask,
+  .modal-mask.show,
+  .modal,
+  .modal-mask.show .modal { transition: none; }
+  .modal,
+  .modal-mask.show .modal { opacity: 1; transform: none; }
+  .type-switch::before,
+  .y-switch label::after { transition: none; }
+  input, select, textarea { transition: none; }
+  .feature:active, .canteen-card:active, .stall:active, .todo-item:active,
+  .poi:active, .opt2-btn:active { transform: none; }
+}

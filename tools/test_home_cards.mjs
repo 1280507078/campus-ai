@@ -74,7 +74,9 @@ check(/function deckShow\(/.test(deckJs), "today-deck.js 定义了 deckShow()");
 check(/ArrowRight/.test(deckJs) && /ArrowLeft/.test(deckJs), "左右方向键能切面");
 check(/getElementById\("deck-todo"\)/.test(deckJs), "待办面由 deckTodo() 填充");
 check(/api\("\/todo\/list\?status=open"\)/.test(deckJs), "待办面走 /todo/list?status=open（不是编的）");
-check(/slice\(0,\s*4\)/.test(deckJs), "只列前 4 条，剩下的给「全部」入口");
+check(/const CAP = 20/.test(deckJs) && /all\.slice\(0, CAP\)/.test(deckJs),
+  "待办面给足 20 条，收不收交给 deck-fold（只切 4 条时「显示完整」就是摆设）");
+check(!/还有 \$\{rest\} 条没列出来/.test(deckJs), "待办面不写「还有 N 条」，只留显示完整 / 收起");
 check(/home-deck-tab/.test(deckJs), "记住上次停在哪个面");
 /* 切面入场：只对「用户切过去」播，首屏那次不播 ——
    首屏已经有 #main 的 rise-in，再叠一层淡入就是重影。
@@ -104,18 +106,26 @@ check(
 check(/<details class="today-rest"/.test(todayCard) === false, "课程列表不再用 <details> 藏起来（改成露几行 + 虚化）");
 
 const foldJs = read("js/deck-fold.js");
-check(/FOLD_SHOW\s*=\s*4/.test(foldJs), "折叠按条数判断：露 4 条（第 4 条只露一条缝）");
+check(/FOLD_SHOW\s*=\s*3/.test(foldJs), "折叠按条数判断：露 3 条（第 3 条只露一条缝）");
 check(/MutationObserver/.test(foldJs), "每分钟重绘后要重新判断（today-card.js 会重绘）");
 check(/querySelectorAll\(pair\.rows\)\.length/.test(foldJs), "长度按条数量，不按像素高度（窄屏行高会变）");
 
 const deckCss = read("css/style.css");
 check(
-  /\.fold-body\.is-folded \.today-item:nth-child\(n \+ 5\) \{ display: none; \}/.test(deckCss),
-  "收起时第 5 条起不显示"
+  /\.fold-body\.is-folded \.today-item:nth-child\(n \+ 4\),\s*\n\s*\.fold-body\.is-folded \.deck-todo-item:nth-child\(n \+ 4\) \{ display: none; \}/.test(deckCss),
+  "收起时第 4 条起不显示（今天 / 待办两个面同一套）"
 );
 check(
-  /\.fold-body\.is-folded \.today-item:nth-child\(4\) \{[^}]*filter: blur\(/.test(deckCss),
-  "第 4 条只露一条缝并虚化（和后台「最近慢请求」同一个手势）"
+  /\.deck-todo-item \{[^}]*height: 38px/.test(deckCss),
+  "待办行定高 38px，和课程行一致（两个面截止线才对得上）"
+);
+check(
+  /\.fold-body\.is-folded \.today-item:nth-child\(3\),\s*\n\s*\.fold-body\.is-folded \.deck-todo-item:nth-child\(3\) \{[^}]*max-height: 22px/.test(deckCss),
+  "第 3 条只露 22px：今天 / 待办同一条规则"
+);
+check(
+  /\.fold-body\.is-folded::after \{[^}]*height: 16px;[^}]*linear-gradient\(to bottom, transparent, var\(--card\) 92%\)/.test(deckCss),
+  "截止线上压一层 16px 渐隐（两个面同一段）"
 );
 check(/body\.classList\.toggle\("is-folded"/.test(foldJs), "展开/收起只切一个 class");
 const foldPos = index.indexOf("js/deck-fold.js");

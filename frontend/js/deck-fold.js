@@ -1,10 +1,12 @@
 // @ts-check
-/* 首页「今天」卡牌的课程列表折叠（样式见 style.css 的「长内容折叠」）。
+/* 首页「今天」卡牌的折叠（样式见 style.css 的「长内容折叠」）。
+   两个面共用这一套：「怎么过」的今天的安排，以及「待办」。
 
  ## 解决什么
    「今天的安排」是最容易长的一块：今天八节课时整张卡能到 500px 以上，
-   把首屏的三张功能卡整个顶下去。这里照后台「最近慢请求」的做法收口：
-   露前三条 + 第四条只露一条缝并虚化，下面给「显示完整 / 收起」。
+   待办面同样 —— 攒了十几条未完成，一面就能把首屏的三张功能卡整个顶下去。
+   这里照后台「最近慢请求」的做法收口：露前两条 + 第三条只露一条缝并虚化，
+   末尾压一层渐隐，下面给「显示完整 / 收起」。
    不做内层滚动区：手机上内层滚动和外层页面滚动会抢手势，卡里滚半天页面不动。
 
  ## 按条数，不按高度
@@ -21,12 +23,13 @@
    条数少到不用收时把这个状态清掉，下次再变长重新从收起开始。
 */
 
-/** 露几条（第 4 条只露一条缝，所以大于 4 条才收） */
-const FOLD_SHOW = 4;
+/** 露几条（第 3 条只露一条缝，所以大于 3 条才收） */
+const FOLD_SHOW = 3;
 
-/** 容器 → 按钮。容器由 today-card.js 重绘，按钮是它的兄弟节点（不会被 innerHTML 冲掉） */
+/** 容器 → 按钮。容器由 today-card.js / today-deck.js 重绘，按钮是它的兄弟节点（不会被 innerHTML 冲掉） */
 const FOLD_PAIRS = [
-  { body: "today-body", btn: "today-more", rows: ".today-item" },
+  { body: "today-body", btn: "today-more", rows: ".today-item", show: FOLD_SHOW },
+  { body: "deck-todo-body", btn: "deck-todo-more", rows: ".deck-todo-item", show: FOLD_SHOW },
 ];
 
 /** 用户点开过的容器 id */
@@ -34,7 +37,7 @@ const foldOpen = new Set();
 
 /**
  * 把一对容器/按钮刷成该有的样子。
- * @param {{body: string, btn: string, rows: string}} pair
+ * @param {{body: string, btn: string, rows: string, show?: number}} pair
  */
 function foldApply(pair) {
   const body = document.getElementById(pair.body);
@@ -42,7 +45,7 @@ function foldApply(pair) {
   if (!body || !btn) return;
 
   const total = body.querySelectorAll(pair.rows).length;
-  const long = total > FOLD_SHOW;
+  const long = total > (pair.show || FOLD_SHOW);
   const open = long && foldOpen.has(pair.body);
   if (!long) foldOpen.delete(pair.body);
 

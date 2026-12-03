@@ -69,7 +69,7 @@ function deckShow(name, focusTab) {
   try { localStorage.setItem(DECK_KEY, name); } catch (e) { /* 隐私模式：记不住就算了 */ }
 }
 
-/** 待办面：最多列 4 条未完成的，剩下的给一个「全部 N 条」入口 */
+/** 待办面：列出未完成的（最多 20 条），超过 3 条时由 deck-fold.js 收口 */
 async function deckTodo() {
   const box = document.getElementById("deck-todo");
   if (!box) return;
@@ -97,8 +97,11 @@ async function deckTodo() {
     }
 
     /* 排序交给后端（_sort_key 已经按「今天到期 → 有截止 → 没有截止 → 创建时间」排好），
-       这里只切前 4 条 —— 前端再排一次，两处口径迟早会不一致。 */
-    const shown = all.slice(0, 4);
+       前端不再排第二次。这里给足 20 条，收不收由 deck-fold.js 按条数决定 ——
+       只切 4 条的话，「显示完整」展开后还是 4 条，按钮就成了摆设。
+       20 条是上限：再多就超出「扫一眼」的范围，剩下的去待办页看。 */
+    const CAP = 20;
+    const shown = all.slice(0, CAP);
     const today = todayStr();
     const items = shown.map((t) => {
       const due = t.due_date || "";
@@ -112,13 +115,9 @@ async function deckTodo() {
       </li>`;
     }).join("");
 
-    const rest = all.length - shown.length;
-    box.innerHTML = `
-      <ul class="deck-todo-list">${items}</ul>
-      <div class="deck-more">
-        <span class="muted">${rest > 0 ? `还有 ${rest} 条没列出来` : `共 ${all.length} 条未完成`}</span>
-        <a class="deck-more-link" href="todo.html">全部待办 →</a>
-      </div>`;
+    box.innerHTML = `<ul class="deck-todo-list">${items}</ul>`;
+    /* 这一面只留「显示完整 / 收起」，不再写「还有 N 条」，也不挂「全部待办」：
+       待办页在顶栏就能进，卡里多一行会把折叠的手势冲淡。 */
   } catch (e) {
     box.innerHTML = `<p class="muted" style="margin:0;">待办暂时取不到，<a href="todo.html">去待办页看看</a>。</p>`;
   }
