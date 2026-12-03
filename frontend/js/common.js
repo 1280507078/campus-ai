@@ -1299,14 +1299,33 @@ function clearGuideTimers() {
 function maybeShowGuide(active) {
   if (!getToken()) return;                                  // 未登录不引导
   if (active === "login" || active === "scan") return;
-  if (guideDone()) return;                                  // 这个账号已经看过
+
+  /* 「我的 → 新手引导 → 重新看一遍」是跳到首页带 `?guide=1` 过来的：
+     这时无视「每个账号看过一次」和「刚登录那一屏」两条闸，直接播一遍。
+     播之前先把参数从地址栏抹掉，刷新不会又弹。 */
+  let replay = false;
+  try {
+    const sp = new URLSearchParams(location.search);
+    if (sp.get("guide") === "1") {
+      replay = true;
+      sp.delete("guide");
+      const qs = sp.toString();
+      history.replaceState(null, "", location.pathname
+        + (qs ? "?" + qs : "") + location.hash);
+    }
+  } catch (e) { replay = false; }
+
+  if (!replay && guideDone()) return;                       // 这个账号已经看过
 
   // 只拦「刚登录 / 注册后的那一屏」。带 token 直开页面（书签 / 自动化测试 /
   // 从别处跳进来）不弹 —— 否则一层遮罩会把首次点击全挡住。
-  let stamp = 0;
-  try { stamp = Number(sessionStorage.getItem(FRESH_LOGIN_KEY) || 0); } catch { stamp = 0; }
-  const age = Date.now() - stamp;
-  if (!(stamp > 0 && age >= 0 && age < GUIDE_FRESH_MS)) return;
+  // 重播是用户自己点的，不走这条闸。
+  if (!replay) {
+    let stamp = 0;
+    try { stamp = Number(sessionStorage.getItem(FRESH_LOGIN_KEY) || 0); } catch { stamp = 0; }
+    const age = Date.now() - stamp;
+    if (!(stamp > 0 && age >= 0 && age < GUIDE_FRESH_MS)) return;
+  }
 
   /* 目标可能比顶栏晚出现（地图、测评清单、列表都由接口或脚本渲染）。
      多试几次；全都指不到就把标记留着 —— 这一屏确实没东西可指
@@ -2009,7 +2028,10 @@ function renderTopbar(active) {
   injectCampusDeco();
 
   // 小Y 挂在每一页上（管理员页不给：那里是审内容，不指路）
-  if (!showAdminNav) mountYAssistant();
+  // 学业规划页例外：这一页本身就是「和小Y聊聊」的整屏对话，再挂一个悬浮球
+  //   就是同一个助手两个入口；手机上它还会压住对话内容与输入区。
+  const isPlanPage = /\/plan\.html$/.test(location.pathname);
+  if (!showAdminNav && !isPlanPage) mountYAssistant();
 }
 
 /* ==================================================================

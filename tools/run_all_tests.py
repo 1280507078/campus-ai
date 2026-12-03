@@ -66,6 +66,8 @@ PY_TESTS = [
     "test_lost_found.py",
     # 地图页小Y：只操作地图、图上没画的点不算认得、朗读清洗与两个开关的键名 ——
     "test_y_chat_contract.py",
+    # 小Y 手册速查：只读不调模型、片段能直接念、查不到返回空 ——
+    "test_docs_search_api.py",
     # 「周六18-19点上钢琴课，排2周」要写成一条课，不是排一天计划 ——
     "test_schedule_add.py",
     # 常用时间说法（昨天/明后天/周六日/10-24/工作日/每天…）——

@@ -57,6 +57,13 @@ check(/\.todo-add input\s*\{[^}]*border:\s*1px solid var\(--line\)/.test(css),
   "输入框有站内描边与圆角（不是原生 2px 灰槽）");
 check(/html\[data-theme="dark"\]\s*\.todo-add input\[type="date"\]/.test(css),
   "深色主题下日历图标有单独处理（不然是块浅灰贴纸）");
+/* 说明框要独占第二行。这条规则原本就写了，但选择器少一个 `input.`，
+   被上面 `input[type="text"]` 的 `flex: 1 1 260px` 压回来 ——
+   表现是四样东西挤一行、标题只剩 260px，只有肉眼能看出来。 */
+check(/\.todo-add input\.todo-note-in\s*\{[^}]*flex:\s*1 1 100%/.test(css),
+  "「补充一句」独占第二行（选择器带 input.，压得过 input[type=text]）");
+check(!/\.todo-add \.todo-note-in\s*\{/.test(css),
+  "没有同名的低优先级规则在旁边打架");
 
 /* ------------------------------------------------------------------ */
 console.log("\n--- ③ 建议胶囊：浅品牌底 + 无描边 ---");
@@ -229,6 +236,34 @@ for (const f of ["favicon.png", "img/icon-192.png", "img/icon-512.png"]) {
     `${f} 的调色板里有品牌靛 #4f46e5（最近距离 ${pal ? d.toFixed(1) : "无调色板"}）`,
     pal ? "" : "→ 图标不是 tools/make_icons.mjs 生成的，改色后请重跑一次");
 }
+
+/* ---------------- ⑦ 动效口径：空闲时只允许一个常驻动画 ---------------- */
+/* 悬浮小Y 挂在每一页。它身上原本有三个无限动画（呼吸 / 光晕 / 环转），
+   全站就一直在动 —— 而它自己的注释写的是「常驻只跑呼吸」。
+   这里按**规则块**取，不全文搜关键词：is-busy / is-listening / is-speaking
+   三态本来就该动，只有空闲态那几条基础规则不许有 animation。
+   加动画最容易，删动画最难，所以钉住的是「哪几条不该有」。 */
+console.log("\n--- ⑦ 动效口径 ---");
+const cssBlock = (sel) => {
+  const i = css.indexOf(sel + " {");
+  if (i < 0) return "";
+  return css.slice(i + sel.length, css.indexOf("}", i));
+};
+check(cssBlock(".y-fab-in") !== "" && /animation:\s*yBreathe/.test(cssBlock(".y-fab-in")),
+  "悬浮小Y 空闲时只跑「呼吸」");
+check(!/animation\s*:/.test(cssBlock(".y-halo")),
+  "空闲光晕不呼吸（常驻脉动会一直把视线拽向右下角）",
+  "→ 只在 .is-busy / .is-listening / .is-speaking 下起 animation");
+check(!/animation\s*:/.test(cssBlock(".y-ring")),
+  "空闲时环不转（转速是状态，不是装饰）");
+/* 空闲没有动画时，只改 duration 是起不来的 —— 三态必须写完整 animation。 */
+check(/animation:\s*ySpin/.test(cssBlock(".y-fab.is-busy .y-ring")),
+  "「正在答」时环用完整 animation 起转（不是只改 duration）");
+
+check(/@keyframes deckIn/.test(css) && /\.deck-pane\.is-swap \{ animation: deckIn/.test(css),
+  "三面切换有入场（deckIn）");
+check(/\.deck-pane\.is-swap \{ animation: none; \}/.test(css),
+  "减少动效时切面不播（信息一个字不少）");
 
 console.log(`\n结论: ${pass} 通过 / ${fail} 失败\n`);
 process.exit(fail ? 1 : 0);

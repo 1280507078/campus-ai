@@ -986,3 +986,18 @@ class SpeakIn(BaseModel):
     """一次朗读请求：一句（前端按句切好），不是整条回答。"""
     text: str = Field(min_length=1, max_length=300)
     slow: bool = False
+
+
+# ---- 小Y 手册速查（只读片段，不调模型） ----
+
+class DocHitOut(BaseModel):
+    """一条手册命中：给页内助手照着念的一句原文 + 出处。"""
+    source: str = ""          # 篇名，例如《全国大学英语四六级考试报名》
+    section: str = ""         # 小节名，可能是空
+    text: str = ""            # 已压成一段的原文（表格行已剔除）
+    score: float = 0.0        # 检索分，仅用于前端判断「这条够不够贴」
+
+
+class DocSearchOut(BaseModel):
+    count: int = 0
+    hits: List[DocHitOut] = []

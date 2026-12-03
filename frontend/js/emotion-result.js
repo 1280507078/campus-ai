@@ -394,9 +394,56 @@ function render() {
 
   renderOthers(all, current);
   hydrateIcons();
+  revealResult();
 
   // 常规测评才画趋势（趣味测评没有抑郁/焦虑分数）
   if (current.kind === "phq") renderTrend();
+}
+
+/* ---------------- 结果「定格」 ----------------
+ 这一页是整条测评的落点。原来的写法是分数直接砸出来、条形一出生就是终值 ——
+ 但那几条 `width` 过渡（.bar > i / .pd-bar i / .scl-bar i）其实一直在样式里，
+ 只是元素创建时就带着终值，过渡永远不会被触发。这里补的是**起点**：
+ 数字从 0 滚到实际值，条形从 0 长到占比，十维那组按行错开。
+ 减少动效偏好下整段跳过，直接给终值（信息一点不少）。 */
+const REVEAL_MS = 620;
+
+function countUp(el, to) {
+  const t0 = performance.now();
+  const tick = (t) => {
+    const k = Math.min(1, (t - t0) / REVEAL_MS);
+    /* easeOutCubic：起步快、收尾稳，最后几帧不会「跳」一下 */
+    el.textContent = String(Math.round(to * (1 - Math.pow(1 - k, 3))));
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function revealResult() {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const main = document.getElementById("result-main");
+  if (!main) return;
+
+  /* 大分数：只有数字型的量表有 .rh-num（MBTI / DISC 是分类结果，没有分数） */
+  const big = main.querySelector(".rh-num");
+  if (big) {
+    const n = Number((big.textContent || "").replace(/[^\d]/g, ""));
+    if (Number.isFinite(n) && n > 0) {
+      big.textContent = "0";
+      countUp(big, n);
+    }
+  }
+
+  /* 条形：读回行内终值 -> 归零 -> 下一帧放回去，交给 CSS 过渡。
+     错开 40ms 是为了让 SCL-90 那十行像「一行行扫过去」，全排一起会糊成一片。 */
+  const bars = [...main.querySelectorAll(".bar > i, .pd-bar > i, .scl-bar > i")];
+  bars.forEach((el, i) => {
+    const to = el.style.width;
+    if (!to || !/%$/.test(to)) return;
+    el.style.width = "0%";
+    el.style.transitionDelay = Math.min(i * 40, 240) + "ms";
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = to; }));
+  });
 }
 
 /** 其他量表的结果入口：一个设备上做过几份就列几个 */

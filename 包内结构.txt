@@ -1,8 +1,8 @@
 Campus AI Assistant —— 包内结构
 ========================================================
 
-共 434 个文件，合计 79,402,872 字节
-本包构建号：2026-12-02-l
+共 436 个文件，合计 79,558,432 字节
+本包构建号：2026-12-03-c
 
 说明：本包零依赖即用，不需要 Node.js / npm / 构建。
       双击 start-windows.bat 即可（首次会自动装 Python 依赖）。
@@ -19,7 +19,7 @@ Campus AI Assistant —— 包内结构
 【.github/】 （1 个）
     .github/workflows/ci.yml                                 9,196 字节
 
-【backend/】 （110 个）
+【backend/】 （111 个）
     backend/.env                                             4,558 字节
     backend/.env.example                                     7,592 字节
     backend/build.txt                                           14 字节
@@ -81,7 +81,7 @@ Campus AI Assistant —— 包内结构
     backend/eval/docs_cases_holdout.json                     8,483 字节
     backend/main.py                                         26,327 字节
     backend/models/orm.py                                   28,615 字节
-    backend/models/schemas.py                               40,916 字节
+    backend/models/schemas.py                               41,512 字节
     backend/requirements.txt                                 3,499 字节
     backend/routers/admin.py                                19,403 字节
     backend/routers/auth.py                                 36,953 字节
@@ -90,7 +90,7 @@ Campus AI Assistant —— 包内结构
     backend/routers/feedback.py                              7,173 字节
     backend/routers/lostfound.py                            46,953 字节
     backend/routers/map_weather.py                           5,740 字节
-    backend/routers/planner.py                             426,401 字节
+    backend/routers/planner.py                             427,389 字节
     backend/routers/speech.py                                2,341 字节
     backend/routers/todo.py                                 19,931 字节
     backend/schema.sql                                       7,790 字节
@@ -102,6 +102,7 @@ Campus AI Assistant —— 包内结构
     backend/services/dialog_state.py                         4,222 字节
     backend/services/docs_fallback.py                       14,239 字节
     backend/services/docs_lexicon.py                        11,872 字节
+    backend/services/docs_quick.py                           5,823 字节
     backend/services/email_code.py                           4,395 字节
     backend/services/emotion_guard.py                       16,831 字节
     backend/services/glm.py                                 25,037 字节
@@ -142,7 +143,7 @@ Campus AI Assistant —— 包内结构
     docs/img/shot-mood.jpg                                 156,515 字节
     docs/img/shot-nav.jpg                                  352,434 字节
     docs/img/shot-timetable.jpg                            224,166 字节
-    docs/技术文档.pdf                                        3,258,675 字节
+    docs/技术文档.pdf                                        3,307,299 字节
 
 【frontend/】 （184 个）
     frontend/account.html                                   14,883 字节
@@ -259,7 +260,7 @@ Campus AI Assistant —— 包内结构
     frontend/img/stalls/xiqu-1-04.webp                      16,994 字节
     frontend/img/stalls/xiqu-1-05.webp                       9,764 字节
     frontend/index.html                                     21,094 字节
-    frontend/js/account.js                                  52,867 字节
+    frontend/js/account.js                                  53,365 字节
     frontend/js/admin-data.js                               25,197 字节
     frontend/js/admin-feedback.js                            9,375 字节
     frontend/js/admin-home.js                               15,593 字节
@@ -267,7 +268,7 @@ Campus AI Assistant —— 包内结构
     frontend/js/campus-graph.js                             48,658 字节
     frontend/js/campus.js                                   23,758 字节
     frontend/js/canteen.js                                  21,681 字节
-    frontend/js/common.js                                  137,703 字节
+    frontend/js/common.js                                  138,422 字节
     frontend/js/config.js                                    6,374 字节
     frontend/js/daily-quote.js                               5,038 字节
     frontend/js/deck-fold.js                                 3,378 字节
@@ -310,7 +311,7 @@ Campus AI Assistant —— 包内结构
     frontend/js/walk-filter.js                               7,295 字节
     frontend/js/walk-nav.js                                 49,907 字节
     frontend/js/weather.js                                  10,649 字节
-    frontend/js/y-chat.js                                  239,510 字节
+    frontend/js/y-chat.js                                  318,814 字节
     frontend/jsconfig.json                                     336 字节
     frontend/login.html                                     11,106 字节
     frontend/lostfound.html                                 16,475 字节
@@ -330,7 +331,7 @@ Campus AI Assistant —— 包内结构
     frontend/vendor/morphicons/resample-CXlaZ5ZQ.js         16,008 字节
     frontend/vendor/morphicons/spring-B_P92nf6.js            2,700 字节
 
-【tools/】 （114 个）
+【tools/】 （115 个）
     tools/_chrome_path.mjs                                   1,731 字节
     tools/_week_helpers.mjs                                  2,416 字节
     tools/audit_a11y.mjs                                    13,341 字节
@@ -357,7 +358,7 @@ Campus AI Assistant —— 包内结构
     tools/qa_campus_graph.py                                 8,585 字节
     tools/refdata/campus_shot.json                             274 字节
     tools/refdata/campus_shot.png                          565,707 字节
-    tools/run_all_tests.py                                  14,923 字节
+    tools/run_all_tests.py                                  15,050 字节
     tools/seed_test_accounts.py                             16,722 字节
     tools/setup_mail.py                                      6,163 字节
     tools/shrink_png.py                                      6,898 字节
@@ -389,6 +390,7 @@ Campus AI Assistant —— 包内结构
     tools/test_docs_fallback.py                              6,225 字节
     tools/test_docs_hybrid.py                               10,271 字节
     tools/test_docs_lexicon.py                               8,133 字节
+    tools/test_docs_search_api.py                            5,417 字节
     tools/test_embed_cache.py                                4,275 字节
     tools/test_emotion_chat.py                              70,705 字节
     tools/test_feedback_withdraw.py                          9,015 字节
@@ -429,7 +431,7 @@ Campus AI Assistant —— 包内结构
     tools/test_stream_skeleton.mjs                           2,599 字节
     tools/test_study_agent.py                               83,434 字节
     tools/test_term_timetable.mjs                           15,037 字节
-    tools/test_theme_guide.mjs                              34,779 字节
+    tools/test_theme_guide.mjs                              35,609 字节
     tools/test_time_words.py                                14,715 字节
     tools/test_timetable_freeze.mjs                         55,158 字节
     tools/test_today_card.mjs                               18,107 字节
@@ -441,8 +443,8 @@ Campus AI Assistant —— 包内结构
     tools/test_weather_answer.py                            10,697 字节
     tools/test_weather_cache.mjs                             7,368 字节
     tools/test_xls_import.mjs                               38,233 字节
-    tools/test_y_chat_contract.py                           52,830 字节
-    tools/test_y_chat_e2e.mjs                               30,891 字节
+    tools/test_y_chat_contract.py                           64,738 字节
+    tools/test_y_chat_e2e.mjs                               30,912 字节
     tools/test_y_voice_ops.mjs                              24,339 字节
     tools/verify.js                                          4,207 字节
 
@@ -461,7 +463,7 @@ Campus AI Assistant —— 包内结构
     Dockerfile                                               1,934 字节
     jsconfig.json                                              398 字节
     LICENSE                                                  1,412 字节
-    README.md                                               24,497 字节
+    README.md                                               25,202 字节
     start-windows.bat                                       25,153 字节
 
 --------------------------------------------------------

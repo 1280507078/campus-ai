@@ -106,6 +106,20 @@ check(/换一个更长的时间范围/.test(HISTORY), "提示可以换更长窗�
 check(/不做预测/.test(HISTORY), "曲线旁写明「不做预测」（只回看，不预测）");
 check(/不是诊断线/.test(HISTORY), "参考线说明仍在（不是诊断线）");
 
+/* ---------------- ⑨ 结果「定格」 ---------------- */
+/* 分数和条形是「算出来的」结果。直接砸出来，看着像页面本来就长这样；
+   而条形那几条 width 过渡其实一直在样式里，只是元素出生即终值，永远不会播。
+   这几条钉的是「有没有起点」，少任何一条都只是变得不好看，不会报错。 */
+console.log("\n--- ⑨ 结果定格 ---");
+check(/function revealResult\(/.test(RESULT), "结果页有 revealResult()");
+check(/revealResult\(\);/.test(RESULT), "render() 里真调了（不是写了没接）");
+check(/el\.style\.width = "0%"/.test(RESULT) && /el\.style\.width = to/.test(RESULT),
+  "条形先归零再放回终值（否则 .bar > i 的过渡永远不触发）");
+check(/big\.textContent = "0"/.test(RESULT) && /countUp\(big, n\)/.test(RESULT),
+  "大分数从 0 滚到实际值");
+check(/prefers-reduced-motion: reduce[\s\S]{0,40}return;/.test(RESULT),
+  "减少动效时整段跳过，直接给终值");
+
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);
 console.log("=".repeat(60));

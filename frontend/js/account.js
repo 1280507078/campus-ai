@@ -929,9 +929,17 @@ function paintView() {
    ------------------------------------------------------------
    引导本身的"看过"标记是每个账号一次的，重看**不会**影响那个标记 ——
    点一次就立刻放一遍，看完关掉即可，不用再改任何状态。
+
+   重播回首页放：四步导览里的功能卡（学业规划 / 情绪陪伴 / 地图）
+   只长在首页上，站在「我的」页直接 `showGuide()` 时三步都指不到，
+   会整体退化成指顶栏，看起来像「引导只围着这一页转」。
+   管理员回他的主页，`guideSteps` 会按 admin-home 那套走。
    ============================================================ */
 const replay = el("btn-replay-guide");
-if (replay) replay.addEventListener("click", () => showGuide());
+if (replay) replay.addEventListener("click", () => {
+  const u = (typeof getUser === "function" ? getUser() : null) || me || {};
+  location.href = (u.is_admin ? "admin-home.html" : "index.html") + "?guide=1";
+});
 
 /* ============================================================
    初始化

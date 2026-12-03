@@ -76,6 +76,12 @@ check(/getElementById\("deck-todo"\)/.test(deckJs), "待办面由 deckTodo() 填
 check(/api\("\/todo\/list\?status=open"\)/.test(deckJs), "待办面走 /todo/list?status=open（不是编的）");
 check(/slice\(0,\s*4\)/.test(deckJs), "只列前 4 条，剩下的给「全部」入口");
 check(/home-deck-tab/.test(deckJs), "记住上次停在哪个面");
+/* 切面入场：只对「用户切过去」播，首屏那次不播 ——
+   首屏已经有 #main 的 rise-in，再叠一层淡入就是重影。
+   写成两条断言，是因为「给所有切面都播」和「首屏也播」都只靠肉眼才看得出来。 */
+check(/if \(on\) deckEnter\(pane\)/.test(deckJs), "切面给新显示的那一面放入场");
+check(/!deckPainted\) return/.test(deckJs) && /deckPainted = true;/.test(deckJs),
+  "首屏那一次不播（deckPainted 在首轮结束后才置真）");
 
 const deckPos = index.indexOf("js/today-deck.js");
 const cardPos = index.indexOf("js/today-card.js");

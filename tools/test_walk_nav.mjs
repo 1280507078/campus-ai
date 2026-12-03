@@ -964,5 +964,21 @@ console.log("\n== 10. 定位置信（能报楼名吗）==");
     /class="row walk-actions"/.test(read("frontend/nav.html")));
 }
 
+/* ---------- 路线「长出来」 ---------- */
+/* 一条线整块出现时看不出方向；生长动画本身就是「哪头是起点」的说明。
+   这几条钉的是实现口径，不是样式 —— 改坏了页面照样能用，只有盯着看才发现。 */
+{
+  const NAVJS = stripJs(read("frontend/js/nav.js"));
+  check("主路从起点长到终点（growRoute）", /function growRoute\(/.test(NAVJS));
+  check("先定视野再生长 —— 反过来的话镜头会跟着短线走，画完再跳一次",
+    /setFitView\(campusPolylines[\s\S]{0,120}growRoute\(solidLine, solid\)/.test(NAVJS));
+  /* 11 个节点的路线里两段长路能差十倍：按 slice(0, n) 推进会一次跳掉半条街，
+     必须累计长度 + 段内插值。 */
+  check("按长度推进而不是按点数切（长边不跳段）",
+    /Math\.hypot\(pts\[i\]\[0\] - pts\[i - 1\]\[0\]/.test(NAVJS) && /const cut = \(k\) =>/.test(NAVJS));
+  check("减少动效时直接给整条（线的信息不少）",
+    /prefers-reduced-motion: reduce[\s\S]{0,60}return;/.test(NAVJS));
+}
+
 console.log(`\n结论：${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);

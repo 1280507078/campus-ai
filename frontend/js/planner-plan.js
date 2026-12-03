@@ -584,8 +584,8 @@ const PLAN_GREETING_NARROW =
 
 /*开场白最后那句**只在这排胶囊真的显示时**才带上（见 greetChipsHtml）：
   第一句问完之后胶囊就让位给追问气泡了，这句话还留着就成了空话。
-  不要写「几个」：手机端只留第一颗（见 style.css 的 620px 断点）
-     那时候只有一颗，说"几个"自相矛盾。
+  不要写「几个」：手机端开场白这排要横向滑动才看得全（回答里的追问仍只留一颗），
+     说"几个"不如说"这排"准确。
 */
 const GREET_CHIPS_LINE = "下面的常用问法，点一下就直接发出去。";
 
@@ -974,21 +974,53 @@ function renderPlanChat() {
   const greet = (planBrief ? greetBase + "\n\n" + planBrief : greetBase)
     + (greetChips ? "\n" + GREET_CHIPS_LINE : "");
   const last = planMessages.length - 1;
-  box.innerHTML = `<div class="msg ai"><div class="stack">`
+  box.innerHTML = `<div class="msg ai greet"><div class="stack">`
     + `<div class="bubble plan-text greeting">${escapeHtml(greet)}</div>`
     + greetChips
     + `</div></div>`
     + planMessages.map((m, i) => planMsgHtml(m, i === last ? followupHtml(m, i) : "", i)).join("");
   // 胶囊刚从 <template> 里搬出来，图标还没成 SVG（见 plan.html 的注释）
   if (greetChips) hydrateIcons();
-  box.scrollTop = box.scrollHeight;
+  /* 有对话才贴底；只有开场白时留在顶部。
+     开场白 + 五颗胶囊在手机上比对话区高，一律 scrollTop = scrollHeight 会把
+     开头切成半截（看到的第一句是「了。直接说目标…」）。 */
+  const isFresh = inkNext && planMessages.length > inkedUpTo;
+  box.classList.toggle("is-chat", planMessages.length > 0);
+  if (!planMessages.length) {
+    // 只有开场白：留在顶部（见上）
+    box.scrollTop = 0;
+  } else {
+    /* 新回答比对话区高时，贴底会让人从计划的**最后一天**开始读 ——
+       等了十几秒，第一眼却是结尾。先定位到这条回答的开头；
+       短回答依旧贴底，像普通聊天。 */
+    const fresh = isFresh ? [...box.querySelectorAll(".msg.ai")].pop() : null;
+    if (fresh && fresh.offsetHeight > box.clientHeight - 24) {
+      /* offsetTop 相对 .plan-chat-box（CSS 里 position:relative）：
+         用 rect 相减会被 .msg 的入场 transform 带偏 8px，开头那条被切掉。 */
+      box.scrollTop = Math.max(0, fresh.offsetTop - 10);
+    } else {
+      box.scrollTop = box.scrollHeight;
+    }
+  }
 
   // 逐字晕开只给**这一轮新拿到**的那条回答（sendPlan 里置的标记）。
   //   按「条数变多」判断会把历史也一起算进去：重开页面时最后一条计划
   //   会在已经排满的气泡里重新晕一遍，一两秒内看着像空的。
-  if (inkNext && planMessages.length > inkedUpTo) {
+  if (isFresh) {
     const ai = [...box.querySelectorAll(".msg.ai .bubble.plan-text")].pop();
-    inkIn(ai, { per: 13 });
+    const days = ai ? ai.querySelectorAll(".plan-day") : [];
+    if (days.length >= 2) {
+      /* 多天计划：一天一天展开（CSS 的 planDayIn）。这是这一页唯一的编排：
+         把「接下来几天怎么过」按天依次放到眼前，比整块砸下来更符合阅读顺序。
+         错开上限 6 档，7 天计划最后两天同时出现，不让最后一天等太久。 */
+      ai.classList.add("is-stagger");
+      for (let i = 0; i < days.length; i++) {
+        days[i].style.setProperty("--i", String(Math.min(i, 6)));
+      }
+    } else if (ai && (ai.textContent || "").length <= 80) {
+      /* 一两句的短回答才逐字晕开（见上） */
+      inkIn(ai, { per: 13 });
+    }
   }
   inkNext = false;
   inkedUpTo = planMessages.length;
@@ -1122,13 +1154,22 @@ function updatePlanTip() {
   const tip = onEl("plan-tip");
   if (!tip) return;
   const n = (typeof courses !== "undefined" ? courses : []).filter(c => c.name).length;
+  // 手机上一句长提示要占三行，把输入框挤出首屏 —— 留最短的那半句就够：
+  //   已经读到几条、想改天数怎么说。桌面上仍写全。
+  const narrow = typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
   // 上限是 MAX_PLAN_DAYS=7（后端 `_plan_days_of` 截断并追加 MAX_PLAN_NOTE），
   // 所以这里不能再举「排两周」——用户照说一句，拿到的还是 7 天。
-  const how = "想改天数直接说「排 3 天」「排 5 天」；一次最多 7 天，更长就下周说「接着排这周」。";
+  const how = narrow
+    ? "想改天数说「排 3 天」；一次最多 7 天。"
+    : "想改天数直接说「排 3 天」「排 5 天」；一次最多 7 天，更长就下周说「接着排这周」。";
   tip.textContent = n
-    ? `已读到你的 ${n} 条时间表安排 —— Agent 会避开上课时间，只往空档里排。${how}`
-    : `当前时间表为空也没关系 —— 直接说「周六 18-19 点上钢琴课」这类话，`
-      + `我会写进时间表；想要更贴合就先回时间表页导入课程。${how}`;
+    ? narrow
+      ? `已读到 ${n} 条安排，只往空档里排。${how}`
+      : `已读到你的 ${n} 条时间表安排 —— Agent 会避开上课时间，只往空档里排。${how}`
+    : narrow
+      ? `时间表为空也能排（先导课程会更贴合）。${how}`
+      : `当前时间表为空也没关系 —— 直接说「周六 18-19 点上钢琴课」这类话，`
+        + `我会写进时间表；想要更贴合就先回时间表页导入课程。${how}`;
 }
 
 /* ===========================================================================
@@ -1163,6 +1204,12 @@ function etaKey(kind) { return ETA_KEY + "_" + (kind || "plan"); }
       猜偏了只影响措辞贴不贴切，不会改变回答走向，所以判据可以粗一点。
 */
 const ASK_KIND = {
+  /* 查课表是**取一条事实**：后端在本地按课表算，一秒内返回，不进模型。
+     必须先于 plan 判 —— 「安排」在 plan 里，可「这周的课程安排」是名词短语；
+     更要紧的是下面「短句沿用上一轮」那条：「今天有几节课」只有六个字，
+     上一轮排过计划就会被当成追问，气泡写「正在排，大概还要 60 秒」，
+     而答案其实立刻就到。用户看到的「又在排计划」就是这么来的。 */
+  quick: /几节课|几门课|有课吗|有课么|有课没|有课不|上什么课|什么课|课表|课程表|课程安排|第几节|第几周|几点上课|几点下课|几点放学|哪个教室|哪间教室|哪个楼|谁教|哪个老师|早八|早课|晚课|有课吧/,
   // 「冲 90 分」「考到 85」这类**目标句**必须算 plan。它们一个"排/计划/安排"都不带，
   //   却被这一页最常发的东西撞上：验证「期末数据结构冲 90 分」判成 quick
   //   气泡报「大概还要 13 秒」，实际跑了 54 秒 —— 用户等到 13 秒就开始怀疑卡死了。
@@ -1174,10 +1221,15 @@ const ASK_KIND = {
 /** 猜这句话属于哪类（只影响等待文案与按钮字）。 */
 function guessAskKind(text) {
   const s = String(text || "");
+  if (ASK_KIND.quick.test(s)) return "quick";
   if (ASK_KIND.plan.test(s)) return "plan";
   if (ASK_KIND.docs.test(s)) return "docs";
-  // 短追问沿用上一轮的类别：「那要多久」本身没有关键词，但它接的是上一件事。
-  if (s.length <= 10) {
+  /* 短追问沿用上一轮的类别：「那要多久」「改成 5 天」本身没有关键词。
+     只认真的接话形状 —— 所有短句都沿用会把「今天有雨吗」这种独立的小问题
+     接到上一轮的计划上，同样报成「正在排」。 */
+  const follow = s.length <= 12
+    && (/^(?:那|这|改|换|再|还|然后|接着)/.test(s) || /(?:呢|吧)[？?。！!~～\s]*$/.test(s));
+  if (follow) {
     const last = planMessages.slice().reverse()
       .find(m => m && m.role === "assistant" && Array.isArray(m.trace) && m.trace.length);
     if (last) {

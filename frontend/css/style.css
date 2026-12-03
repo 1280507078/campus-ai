@@ -191,6 +191,19 @@
   --ease-out: cubic-bezier(.215, .61, .355, 1);
   /* 弹簧：过阻尼，回弹一下就停（笔记里 1200/80 的那一组手感） */
   --ease-spring: cubic-bezier(.34, 1.42, .58, 1);
+  /* 动效口径（全站一套，别在控件里现编毫秒数）：
+       ① 只动 transform / opacity —— 动 width/gap/top 会让整段文字重排；
+       ② 时长只有四档（--dur-1..4）：按下 90、状态 160、入场 240、编排 420；
+       ③ 一屏只留一个"编排"（首页是卡片光斑，学业规划页是计划按天展开），
+          其余动效都只做反馈，不抢戏；
+       ④ 每个动效都要有 prefers-reduced-motion 的静态等价物。
+     学习的是方法（反馈、节奏、编排、连续性），不是把获奖站的 3D 倾斜、
+     磁吸按钮、自定义光标搬过来 —— 那是别人的语言，不是这个校园工具的。 */
+  --dur-1: 90ms;
+  --dur-2: 160ms;
+  --dur-3: 240ms;
+  --dur-4: 420ms;
+  --ease-in: cubic-bezier(.55, .06, .68, .19);
 }
 
 /* ============================================================
@@ -574,8 +587,10 @@ h3 { font-size: 17px; }
   font: inherit; font-size: 14px; font-weight: 500; line-height: inherit;
   color: var(--ink-soft); background: transparent; border: none; cursor: pointer;
   padding: 7px 13px; border-radius: 999px;
-  transition: background .18s var(--ease), color .18s var(--ease);
+  transition: background .18s var(--ease), color .18s var(--ease),
+              transform var(--dur-1) var(--ease);
 }
+.theme-btn:active { transform: scale(.96); }
 .theme-btn:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
 .theme-ico { display: inline-flex; align-items: center; }
 .theme-label { white-space: nowrap; }
@@ -597,8 +612,10 @@ h3 { font-size: 17px; }
   color: var(--ink-soft); background: transparent;
   border: none; cursor: pointer;
   padding: 8px 10px; border-radius: var(--r-sm);
-  transition: background .16s var(--ease), color .16s var(--ease);
+  transition: background .16s var(--ease), color .16s var(--ease),
+              transform var(--dur-1) var(--ease);
 }
+.theme-menu button:active { transform: scale(.98); }
 .theme-menu button:hover { color: var(--brand-text); background: rgba(63, 125, 156, .10); }
 .theme-menu button.active { color: var(--brand-text); font-weight: 600; background: var(--brand-soft); }
 
@@ -1171,8 +1188,10 @@ p.acc-row-label { margin: 0; }
   display: grid; place-items: center;
   border: 0; border-radius: 50%; background: transparent;
   color: var(--ink-soft); font-size: 22px; line-height: 1; cursor: pointer;
-  transition: background .16s var(--ease), color .16s var(--ease);
+  transition: background .16s var(--ease), color .16s var(--ease),
+              transform var(--dur-1) var(--ease);
 }
+.dlg-x:active { transform: scale(.92); }
 .dlg-x:hover { background: var(--card-3); color: var(--ink); }
 .dlg-x:focus-visible { outline: none; box-shadow: var(--ring); }
 .dlg-desc { margin: 7px 20px 0; font-size: 13px; line-height: 1.65; color: var(--ink-soft); }
@@ -1431,9 +1450,11 @@ html.img-ready .hero-slide--library {
 .feature .go {
   position: relative; z-index: 1; margin-top: 14px; font-weight: 600; font-size: 14px;
   color: var(--brand-text); display: inline-flex; align-items: center; gap: 4px;
-  transition: gap .2s var(--ease);
 }
-.feature:hover .go { gap: 9px; }
+/* 箭头右移用 transform，不用 gap：gap 每帧触发布局，5 张卡同时 hover 时
+   会连带整段文字重排。只动箭头自己，GPU 合成，文字位置一点不动。 */
+.feature .go span { display: inline-block; transition: transform .2s var(--ease); }
+.feature:hover .go span { transform: translateX(5px); }
 
 .feature.planner { border-top-color: var(--planner); }
 .feature.planner .go { color: var(--planner); }
@@ -2722,6 +2743,9 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
    而不是飘在页面别处（那样最让人看不出"这是个 Agent"）。
 */
 .plan-chat-box {
+  /* 定为定位参照：对齐「这一条回答的开头」时用 offsetTop，
+     它按布局算、不受 rise 入场动画的 transform 影响（rect 会差 8px）。 */
+  position: relative;
   /* 空对话时只有开场白 + 一排胶囊（约 300px），360 的下限会白占 60px；
      上限按视口算：卡片顶在 ~282，430 = 顶栏/页头/页签 + 输入区 + 一点呼吸，
      保证 composer 不被顶出屏幕。不支持 min()/dvh 的内核落回 580。 */
@@ -2733,6 +2757,34 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 /* 手机：页头已经占掉 ~330，天花板再压到 40vh/40dvh，聊天很长时输入框仍在首屏 */
 @media (max-width: 640px) {
   .plan-chat-box { max-height: 40vh; max-height: 40dvh; }
+}
+
+/* ---- 学业规划：整屏对话 ----
+   手机上的固定内容（顶栏 96 + 返回主页 + 页头 + 页签 + 卡片头 + 输入区 + 提示）
+   已经占掉五百多，再给对话区 40dvh，整页就比视口高出一百多 ——
+   输入框贴着首屏底边、提示句被切掉，用户得先滚一下才能看清这页怎么用。
+   改成整页 flex：对话区吃掉剩余高度，输入区与提示始终留在屏内。
+   只在窄屏生效：桌面 580px 的上限够用，没必要把大屏也撑满。 */
+@media (max-width: 640px) {
+  .page-plan main.container {
+    min-height: calc(100dvh - var(--topbar-h));
+    display: flex; flex-direction: column;
+  }
+  /* 开场白已经把「怎么用」说过一遍，页头这句在手机上只剩占位作用 */
+  .page-plan .page-head { margin-bottom: 12px; }
+  .page-plan .page-head p.muted { display: none; }
+  .page-plan .subnav-row { margin-bottom: 14px; }
+  /* 顶栏第一项就是「主页」，这一行在手机上只占 60px —— 让给对话区 */
+  .page-plan .back-home { display: none; }
+  .page-plan .plan-card {
+    flex: 1 1 auto; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  /* basis 0：对话区按「剩余空间」分配，而不是按内容高度再收缩；
+     内容少时也不会缩成一条 —— 220 是还能看清两条消息的下限。 */
+  .page-plan .plan-chat-box {
+    flex: 1 1 0; min-height: 220px; max-height: none;
+  }
 }
 /* width:100% 不能省：只写 max-width 时，列向 flex 的宽度由内容决定，
    计划正文会缩到 ~55%，右边空一大片，和下面「AI 的气泡要宽」的意图相反。 */
@@ -2750,6 +2802,21 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
 */
 .plan-day { margin: 0 0 10px; }
 .plan-day:last-child { margin-bottom: 0; }
+/* 计划是「一天一天展开」的：新回答里的每一天错开 45ms 淡入上浮。
+   只在刚拿到的那条回答上挂（.is-stagger 由 planner-plan.js 加）——
+   翻历史、重开页面不再重播：计划是拿来照着做的，不是每次都演一遍。
+   错开上限 6 档：7 天计划最后两天同时出现，不让最后一天等 300ms 以上。 */
+@keyframes planDayIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.plan-text.is-stagger .plan-day {
+  animation: planDayIn var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(70ms + var(--i, 0) * 45ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-text.is-stagger .plan-day { animation: none; }
+}
 .plan-day-h {
   /* 不能用 flex + gap：整段回答会被 common.js 的 inkIn() 逐字包成 <span class="ch">，
      进了 flex 容器就**每个字都变成一个 flex item**，gap 把「」拉成
@@ -2845,13 +2912,32 @@ textarea#msg { display: block; resize: none; overflow-y: auto; max-height: 96px;
       （上面那条「窄屏不许换行」只对页面底部那排有效）。
 */
 .msg.ai .stack .chip-row { margin: 0; flex-wrap: wrap; overflow: visible; }
-/* 窄屏只保留第一颗快捷提问：5 颗在 390px 上会折成 4~5 行，开场白被顶得很高。
-   桌面仍给 5 颗；窄屏保留的那一颗是任何账号都用得上、且一点就答的。
+/* 窄屏回答里的追问只保留第一颗：5 颗在 390px 上会折成 4~5 行，回答被顶得很高。
+   桌面仍给全部；窄屏保留的那一颗是任何账号都用得上、且一点就答的。
    用 display:none 而不是 opacity/visibility：后者既留空位、又能被 Tab 到。
-   留一颗是刻意的取舍（放不下），不是没做完 —— 别再改成横滑或换行。
+   开场白那排是**入口**，不受这条约束 —— 单独放成横向滑动（见下面的 .page-plan 规则）。
 */
 @media (max-width: 620px) {
   .msg.ai .stack .chip-row .chip:nth-child(n + 2) { display: none; }
+}
+/* 学业规划开场白这一排是**入口**（不是回答里的追问），五颗都得能点到：
+   横向滚动给出全部，右缘渐隐提示「还有」。上面那条「只留第一颗」管的是
+   回答下面的追问气泡 —— 那时候用户已经在聊了，少一颗不影响入口发现。 */
+@media (max-width: 640px) {
+  /* 开场白这条放到整宽：胶囊行沿用 92% 时只有 237px，
+     两颗胶囊正好塞满、第三颗一点都露不出来，「还能滑」就没有提示。 */
+  .page-plan .msg.ai.greet .stack { max-width: 100%; }
+  .page-plan .msg.ai .stack #plan-chips {
+    flex-wrap: nowrap; overflow-x: auto; gap: 6px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  }
+  /* 收紧左右内边距：237px 的行宽原本只够 1 颗多一点，第二颗被切在字中间；
+     收到 6/10 后正好放下两颗，第三颗落在渐隐区 —— 看得出「还能往左滑」。
+     `:nth-child(n)` 只为提权重（压过 620px 那条「只留第一颗」）。 */
+  .page-plan .msg.ai .stack #plan-chips .chip:nth-child(n) {
+    display: inline-flex; padding: 6px 10px;
+  }
 }
 /* 与竞赛包（`.plan-chip`）同一套观感：**浅品牌底 + 无描边**。
    描边版（白底 + 1px 线）在这页会跟下面的输入框抢注意力 ——
@@ -4597,6 +4683,15 @@ table.sr-only { left: -9999px; }
 */
 .deck-pane { min-height: 132px; }
 
+/* 切面入场：同一张卡里换内容，所以只做「淡入 + 上浮 3px」——
+   三个面共用一个容器，尺寸靠上面的 min-height 已经稳住，不需要动画去补高度。
+   不做交叉淡出：出面的那一侧立刻消失才跟手，慢慢淡走会显得点击没反应。 */
+@keyframes deckIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
+}
+.deck-pane.is-swap { animation: deckIn .16s var(--ease-out); }
+
 /* ---- 长内容折叠（js/deck-fold.js） ----
    「今天的安排」是最容易长的一块：今天八节课时整张卡能到 500px 以上，
    把首屏的三张功能卡整个顶下去。这里照后台「最近慢请求」的做法收口：
@@ -4956,8 +5051,11 @@ html[data-theme="eye"] .todo-add input[type="date"]::-webkit-calendar-picker-ind
 .rc-bar.is-today .rc-day { color: var(--brand-text); font-weight: 600; }
 .recap-foot { font-size: 12.5px; margin: 0; }
 
-/* 新建表单的第二行：说明是可选的，所以比第一行矮一档，也不抢「添加」的视线 */
-.todo-add .todo-note-in { flex: 1 1 100%; height: 40px; font-size: 13.5px; }
+/* 新建表单的第二行：说明是可选的，所以比第一行矮一档，也不抢「添加」的视线。
+   选择器必须带 `input.` —— 上面 `input[type="text"]` 是「类 + 属性」，
+   比单独的 `.todo-note-in` 高一档；只写类名会被它的 `flex: 1 1 260px` 压回来，
+   说明框就又被挤到第一行，标题只剩 260px 宽。 */
+.todo-add input.todo-note-in { flex: 1 1 100%; min-width: 0; height: 40px; font-size: 13.5px; }
 
 /* 搜索 + 批量入口：列表上面一条，不占整行高度 */
 .todo-tools { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
@@ -5969,6 +6067,7 @@ html[data-theme="eye"] .hero::before {
   .hero::before { animation: none; }
   #main > section, #main > .card, #main > .features, #main > .stats,
   #main > .page-head, #main > .auth-card, #main > .confirm-card { animation: none; }
+  .deck-pane.is-swap { animation: none; }
   .feature:hover, .feature:focus-visible { transform: none; }
   .brand-y { transition: none; }
   .topbar .logo:hover .brand-y, .auth-brand:hover .brand-y { transform: rotate(-3deg); }
@@ -6797,15 +6896,20 @@ html.no-today-deck #today-deck { display: none; }
   display: inline-block; position: relative;
   width: 46px; height: 26px; border-radius: 999px;
   background: var(--line);
-  transition: background .18s ease;
+  transition: background .2s var(--ease), transform .09s var(--ease);
 }
 .switch-thumb {
   position: absolute; top: 3px; left: 3px;
   width: 20px; height: 20px; border-radius: 50%;
   background: var(--on-brand);            /* 彩底上的圆点：任何主题都是白 */
   box-shadow: 0 1px 3px rgba(15, 23, 42, .28);
-  transition: transform .18s ease;
+  /* 圆点是「滑到位」而不是「走过去」：这里用跟待办勾选、页签同一组过阻尼弹簧，
+     0.24s 刚好回弹一下就停。轨道颜色比圆点慢 40ms 收尾，看着像圆点把颜色带过去。 */
+  transition: transform .24s var(--ease-spring);
 }
+/* 按下缩的是**整条轨道**，不是圆点：圆点单独缩会像从槽里掉出来。
+   90ms（--dur-1）够快，松手时弹簧把它带回去。 */
+.switch:active .switch-track { transform: scale(.96); }
 .switch input:checked + .switch-track { background: var(--brand-fill); }
 .switch input:checked + .switch-track .switch-thumb { transform: translateX(20px); }
 .switch input:focus-visible + .switch-track {
@@ -7066,10 +7170,13 @@ html[data-theme="eye"] {
 
 @keyframes yBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 
+/* 空闲时是一圈静态柔光：光晕会呼吸，但**只在它真的在干活时**才呼吸。
+   常驻脉动的光斑会一直把视线往右下角拽 —— 那是路演封面的手法，
+   不是每天开十几次的工具该有的。 */
 .y-halo {
   position: absolute; inset: -12px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(circle, rgba(139, 92, 246, .22), rgba(139, 92, 246, 0) 70%);
-  animation: yHalo 3.2s ease-in-out infinite;
+  opacity: .62;
 }
 @keyframes yHalo {
   0%, 100% { opacity: .5; transform: scale(.94); }
@@ -7078,8 +7185,8 @@ html[data-theme="eye"] {
 
 .y-ring {
   position: absolute; inset: 0; width: 64px; height: 64px; display: block;
-  /* 平时 9 秒一圈（几乎察觉不到「在转」），发问时由 .is-busy 加速 */
-  animation: ySpin 9s linear infinite;
+  /* 静止：环本身就是圈渐变描边，不转也好看。只在下三段「在答 / 在听 / 在说」时转，
+     转速就是状态：1.8s 在算、2.2s 在听、5.5s 在念。动起来因此有了含义。 */
 }
 @keyframes ySpin { to { transform: rotate(360deg); } }
 
@@ -7094,9 +7201,10 @@ html[data-theme="eye"] {
   background: var(--ok); border: 2.5px solid var(--card);
 }
 
-/* 发问中：环加速 —— 唯一一处「正在工作」的视觉信号，不再额外加 loading 文案 */
-.y-fab.is-busy .y-ring { animation-duration: 1.8s; }
-.y-fab.is-busy .y-halo { animation-duration: 1.6s; }
+/* 发问中：环与光晕同时启动 —— 唯一一处「正在工作」的视觉信号，不再额外加 loading 文案。
+   写完整 animation 而不是只改 duration：空闲时没有动画，只给时长不会让它转起来。 */
+.y-fab.is-busy .y-ring { animation: ySpin 1.8s linear infinite; }
+.y-fab.is-busy .y-halo { animation: yHalo 1.6s ease-in-out infinite; }
 
 /* 首次进站的一次性招呼：6 秒后自己收，不挡路 */
 .y-fab-hello {
@@ -7293,7 +7401,7 @@ html[data-theme="eye"] {
 }
 
 /* 在听：光晕快速一跳一跳，球略微内收 —— 像在侧耳 */
-.y-fab.is-listening .y-ring { animation-duration: 2.2s; }
+.y-fab.is-listening .y-ring { animation: ySpin 2.2s linear infinite; }
 .y-fab.is-listening .y-halo { animation: yListen 1.1s ease-in-out infinite; }
 .y-fab.is-listening .y-ball { transform: scale(.94); }
 @keyframes yListen {
@@ -7302,7 +7410,7 @@ html[data-theme="eye"] {
 }
 
 /* 在说：光晕跟着句子起伏，比「在听」慢一档 */
-.y-fab.is-speaking .y-ring { animation-duration: 5.5s; }
+.y-fab.is-speaking .y-ring { animation: ySpin 5.5s linear infinite; }
 .y-fab.is-speaking .y-halo { animation: ySpeak 1.4s ease-in-out infinite; }
 @keyframes ySpeak {
   0%, 100% { opacity: .5;  transform: scale(1); }

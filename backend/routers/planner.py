@@ -12,7 +12,7 @@ import re
 import time
 from datetime import date as ddate, datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -26,7 +26,8 @@ from models.schemas import (TimetableUpdate, PlanRequest,
                             PlanResponse, TimeSlotOut, CourseIn,
                             PlanChatIn, PlanChatOut,
                             ImportImageIn, ImportImageOut, ImportedCourse,
-                            ImportSheetIn, ImportSheetOut, norm_date)
+                            ImportSheetIn, ImportSheetOut, norm_date,
+                            DocSearchOut)
 from routers.auth import get_current_user
 # 计划的出口质检（占位 / 七天同一套 / 排太满），见 services/plan_review.py
 from services import refusals as R
@@ -149,6 +150,24 @@ def get_slots(db: Session = Depends(get_db)):
     """返回 6:00-23:00 的空白时间表槽位（含南北区作息，前端据此渲染课表网格）。"""
     slots = db.query(TimeSlot).order_by(TimeSlot.order_no).all()
     return [_slot_out(s) for s in slots]
+
+
+@router.get("/docs/search", response_model=DocSearchOut)
+async def search_docs(q: str = Query("", max_length=80),
+                      limit: int = Query(3, ge=1, le=5),
+                      user: User = Depends(get_current_user)):
+    """页内助手（小Y）的手册速查：只回片段与出处，**不调模型**。
+
+    为什么不复用 `/chat`：那条路要过一遍大模型，慢且会改写原文；
+    而「四六级怎么报名」这类问题要的只是手册里那两行字。
+    检索走与手册问答同一个 `qdrant.search_docs`（查询扩展 + 字面锚点 + 重排），
+    所以两边不会出现「这边查得到、那边查不到」。
+
+    查不到就返回 `count: 0`，由前端决定改口「去手册问答页问」——
+    这里不补一句「可能是…」，那是编。
+    """
+    from services import docs_quick
+    return await docs_quick.lookup(q, limit=limit)
 
 
 def _course_hits_range(c: Course, lo: ddate, hi: ddate) -> bool:

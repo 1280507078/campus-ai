@@ -528,8 +528,22 @@ check("清空对话前有确认",
 // 重开页面时最后一条计划不该重新晕一遍：四十行的气泡空一两秒，看着像没加载出来
 check("只有这一轮新拿到的回答才晕开（历史不重播）",
   /let inkNext = false/.test(JS)
-  && /if \(inkNext && planMessages\.length > inkedUpTo\)/.test(JS)
+  && /const isFresh = inkNext && planMessages\.length > inkedUpTo/.test(JS)
+  && /if \(isFresh\)/.test(JS)
   && /inkNext = false;\s*\n\s*inkedUpTo = planMessages\.length;/.test(JS));
+// 计划动辄四五十行：逐字包 span 要两秒，刚等完十几秒的人第一眼是糊字，
+// 而且换行被改写会把「从开头读」的滚动位置带偏。
+check("长计划不逐字晕开（只有一两句的短回答才做动效）",
+  /days\.length >= 2/.test(JS) && /length <= 80\)/.test(JS));
+check("多天计划按天依次入场（不是整块砸下来）",
+  /classList\.add\("is-stagger"\)/.test(JS)
+  && /--i/.test(JS) && /animation: planDayIn/.test(CSS)
+  && /prefers-reduced-motion: reduce[\s\S]{0,120}is-stagger/.test(CSS));
+check("空对话时开场白从顶部开始（贴底会把第一句切掉半截）",
+  /if \(!planMessages\.length\) \{[\s\S]{0,160}box\.scrollTop = 0;/.test(JS));
+check("新回答比对话区高时从开头读（不落到计划的最后一天）",
+  /offsetHeight > box\.clientHeight - 24/.test(JS)
+  && /fresh\.offsetTop - 10/.test(JS));
 
 check("工具调用记录由 traceHtml() 渲染，且挂在 AI 消息内部（不是独立区块）",
   /function planMsgHtml/.test(JS)
@@ -582,6 +596,16 @@ check("等待文案按问句分三套（plan / docs / quick）",
   /const WAIT_LINES = \{/.test(JS) && /\n  plan: \[/.test(JS)
   && /\n  docs: \[/.test(JS) && /\n  quick: \[/.test(JS));
 check("分组只用来选文案、不参与路由（注释里写明）", /不参与路由/.test(JS));
+// 实测：上一轮排过计划之后问「今天有几节课」，按钮变成「正在排」、
+// 气泡报「大概还要 60 秒」，而课表答案不到一秒就回来了。
+// 问课是取事实，必须先于 plan 与「短句沿用上一轮」判。
+check("问课/查课表不按「排计划」报时（quick 先于 plan）",
+  JS.indexOf('if (ASK_KIND.quick.test(s)) return "quick"') > 0
+  && JS.indexOf('if (ASK_KIND.quick.test(s)) return "quick"')
+     < JS.indexOf('if (ASK_KIND.plan.test(s)) return "plan"'));
+check("只有像追问的短句才沿用上一轮类别（独立短句不沿用）",
+  JS.indexOf("const follow = s.length <= 12") > 0
+  && JS.indexOf("那|这|改|换|再|还|然后|接着") > 0);
 check("耗时预估按类别分开记（别拿排计划的 60 秒给「查一条流程」报时）",
   /function etaKey\(kind\)/.test(JS) && /estimatedMs\(askKind\)/.test(JS)
   && /rememberMs\(Date\.now\(\) - t0, askKind\)/.test(JS));
@@ -615,6 +639,15 @@ check("胶囊内的图标清掉全局 margin-right（间距交给 gap，否则�
   /\.chip \.h-ico \{ margin: 0;/.test(CSS));
 check("忙碌态真的置灰（视觉上要能看出点不动）",
   /\.chip:disabled \{ opacity: \.5/.test(CSS));
+
+// 手机整页当聊天用：固定内容占掉五百多，再给对话区 40dvh 会把输入框与提示
+// 挤出首屏（页高 951 / 视口 844）。整页 flex，对话区吃掉剩余高度。
+check("手机上对话区吃掉剩余高度（输入框与提示留在首屏）",
+  /\.page-plan main\.container \{[\s\S]{0,120}min-height: calc\(100dvh - var\(--topbar-h\)\)/.test(CSS)
+  && /\.page-plan \.plan-chat-box \{[\s\S]{0,80}flex: 1 1 0/.test(CSS));
+check("开场白那排能滑到全部 5 颗（回答里的追问仍只留 1 颗）",
+  /\.page-plan \.msg\.ai \.stack #plan-chips \{[\s\S]{0,200}flex-wrap: nowrap/.test(CSS)
+  && /#plan-chips \.chip:nth-child\(n\)/.test(CSS));
 
 /* ===========================================================================
    ⑤ 计划正文按天分块
@@ -839,7 +872,10 @@ const NO_COLON_PLAN = "12/04 19:00-21:00 高数，搭建这周要考的范围框
   + "12/05 19:00-21:00 英语，专项突破";
 const ncHtml = planTextHtml(NO_COLON_PLAN);
 check("没有冒号的「日期 时段 任务」：标题只到日期",
-  /<div class="plan-day-h">12\/04<\/div>/.test(ncHtml), ncHtml.slice(0, 120));
+  // 「今天」徽章会挂在日期后面（跑测试当天正好是 12/04 时才有）——
+  //   断言不能假定那天不是今天，否则每天过零点就红一次。
+  /<div class="plan-day-h">12\/04(?:<span class="plan-today">今天<\/span>)?<\/div>/.test(ncHtml),
+  ncHtml.slice(0, 120));
 check("标题里不许留半截钟点（12/04 19）",
   !/plan-day-h[^>]*>[^<]*\s\d{1,2}<\/div>/.test(ncHtml));
 check("正文不许从分钟开始（「00-21:00 高数」）",

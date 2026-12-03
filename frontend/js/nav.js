@@ -2489,6 +2489,59 @@ async function startNav() {
 
 let campusPolylines = [];    // 校内自绘路线（实线主路 + 两端虚线接入段）
 
+/**
+ * 让实线从起点「长」到终点（700ms）。
+ *
+ * 为什么值得做：整条线一下子出现时，看不出哪头是起点、往哪边走 ——
+ * 而「先画哪一段」本身就是方向信息，等于把箭头没说完的话说了一遍。
+ *
+ * 为什么是逐帧 setPath 而不是 CSS：高德折线没有 stroke-dashoffset 可调，
+ * 它只认一组坐标；校内路网的节点数是几十个，逐帧换 path 的代价可以接受。
+ * 减少动效偏好下不画，直接给整条（线的信息一点不少）。
+ */
+const ROUTE_DRAW_MS = 700;
+function growRoute(poly, pts) {
+  if (!poly || !pts || pts.length < 3) return;
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  /* 按**长度**推进，不按点数：一条 11 个节点的路线里，两段长路的长度能差十倍，
+     按点数切会在长边上一次跳掉半条街。先累计每段长度，再在段内插值取端点。 */
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    seg.push(Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    total += seg[seg.length - 1];
+  }
+  if (!total) return;
+
+  const cut = (k) => {
+    const want = total * k;
+    let acc = 0;
+    const out = [pts[0]];
+    for (let i = 0; i < seg.length; i++) {
+      if (acc + seg[i] <= want) { out.push(pts[i + 1]); acc += seg[i]; continue; }
+      const t = (want - acc) / seg[i];
+      if (t > 0.01) {
+        out.push([pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+                  pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]);
+      }
+      break;
+    }
+    return out;
+  };
+
+  const t0 = performance.now();
+  /* 先露最短的一段：整条先画出来再缩回去，会闪一下 */
+  try { poly.setPath(cut(0.02)); } catch (_) { return; }
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ROUTE_DRAW_MS);
+    /* 路线可能已经被「清除」掉：setPath 会抛，抛了就停手，别再排队 */
+    try { poly.setPath(k < 1 ? cut(k) : pts); } catch (_) { return; }
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 /** 清掉所有校内自绘线 */
 function clearCampusPolylines() {
   campusPolylines.forEach(p => { try { map.remove(p); } catch (_) {} });
@@ -2518,14 +2571,17 @@ function drawCampusRoute(route, labels) {
   };
 
   if (legIn)  campusPolylines.push(new AMapLib.Polyline({ path: legIn,  ...dashedOpts }));
-  campusPolylines.push(new AMapLib.Polyline({
+  const solidLine = new AMapLib.Polyline({
     path: solid,
     strokeColor: "#0a7cff", strokeWeight: 6, strokeOpacity: 0.9,
     lineJoin: "round", showDir: true,      // 箭头，跟高德路线一个观感
-  }));
+  });
+  campusPolylines.push(solidLine);
   if (legOut) campusPolylines.push(new AMapLib.Polyline({ path: legOut, ...dashedOpts }));
   map.add(campusPolylines);
   try { map.setFitView(campusPolylines, false, [70, 70, 70, 70]); } catch (_) { /* 忽略 */ }
+  /* 先定视野，再让主路长出来：反过来的话镜头会跟着短线走，画完还要再跳一次。 */
+  growRoute(solidLine, solid);
 
   const mins = Math.max(1, Math.round(route.meters / 80));   // 校内步行 ~80m/min
   renderCampusSteps(route, labels);

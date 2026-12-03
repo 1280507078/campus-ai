@@ -260,6 +260,18 @@ check("引导步骤指向的都是真实存在的页面",
   common.includes("#theme-switch .theme-btn") &&
   common.includes("nav a.user"));
 
+/* 重播入口长在「我的」页，但四步导览里的功能卡只长在首页上 ——
+   站在「我的」页直接 showGuide()，三步都指不到，会整体退化成指顶栏，
+   看起来像「引导只围着这一页转」。所以重播要跳回首页再放。 */
+check("重播引导回首页（管理员回管理主页）",
+  /\(u\.is_admin \? "admin-home\.html" : "index\.html"\) \+ "\?guide=1"/.test(read(ACCOUNT_JS)));
+check("?guide=1 跳过「这个账号看过」的闸门",
+  /if \(sp\.get\("guide"\) === "1"\)/.test(common) &&
+  /if \(!replay && guideDone\(\)\) return;/.test(common));
+check("重播参数播完即抹（刷新不会又弹）",
+  /sp\.delete\("guide"\)/.test(common) &&
+  /history\.replaceState\(null, "", location\.pathname/.test(common));
+
 /* 管理端那套：顶栏只有「数据 / 反馈」，用户导览的功能卡一个都不在 ——
    整段跳过时，管理员既看不到引导、guide_seen_at 也永远是空。
    所以两套步骤并存，管理员登录后照样弹一次并写库。
@@ -338,7 +350,8 @@ const btnAt = acctHtml.indexOf('id="btn-replay-guide"');
 const guideCard = acctHtml.slice(Math.max(0, btnAt - 520), btnAt + 110);
 check("新增的引导卡片文案不含「课表」", countIn(guideCard, "课表") === 0,
   countIn(guideCard, "课表") ? "卡片里出现了「课表」" : "");
-check("account.js 给重播按钮接了线", /btn-replay-guide[\s\S]*showGuide\(\)/.test(read(ACCOUNT_JS)));
+check("account.js 给重播按钮接了线（跳首页带 ?guide=1 重播）",
+  /btn-replay-guide[\s\S]*\?guide=1/.test(read(ACCOUNT_JS)));
 
 /* ============================================================
    ⑧ 反向守卫：这次的改动不许碰坏老东西

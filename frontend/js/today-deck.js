@@ -28,6 +28,21 @@ function deckPanes() {
 }
 
 /**
+ * 切过去的那一面放一次入场（淡入 + 上浮 3px，见 style.css 的 deckIn）。
+ * 首屏那一次不播：卡片本身已经在跑 rise-in，再叠一层就是重影。
+ */
+let deckPainted = false;
+
+/** @param {HTMLElement|null|undefined} pane */
+function deckEnter(pane) {
+  if (!pane || !deckPainted) return;
+  pane.classList.remove("is-swap");
+  /* 读一次布局把「移除类名」落到样式上，否则同一帧里再加回来不会重播 */
+  void pane.offsetWidth;
+  pane.classList.add("is-swap");
+}
+
+/**
  * 切到某个面。
  * @param {string} name today | todo | quote
  * @param {boolean} [focusTab] 键盘切换时把焦点也移过去（鼠标点击不用）
@@ -45,8 +60,12 @@ function deckShow(name, focusTab) {
       tab.tabIndex = on ? 0 : -1;
       if (on && focusTab) tab.focus();
     }
-    if (pane) pane.hidden = !on;
+    if (pane) {
+      pane.hidden = !on;
+      if (on) deckEnter(pane);
+    }
   });
+  deckPainted = true;
   try { localStorage.setItem(DECK_KEY, name); } catch (e) { /* 隐私模式：记不住就算了 */ }
 }
 

@@ -74,12 +74,16 @@ def main() -> int:
     _fetch_calls = len(__import__("re").findall(r"(?<![\w.])fetch\(", js))
     # 课表和待办的数据在 planner-core / todo 的模块作用域里（`let courses`），
     # 面板读不到，只能读一次接口。所以这条从「一个请求都不发」收成**只读不写**：
-    # 允许的两条 GET 之外，出现任何路径、或带 method 的写调用都算越界。
+    # 白名单之外出现任何路径、或带 method 的写调用都算越界。
+    # 失物公告板是第三条只读：查「有没有人捡到 X」要看真数据，
+    # 只查已审核 + 还在找的拾获启事，不碰发布和认领。
+    # 手册速查是第四条：只回片段与出处，不调模型（/planner/chat 仍在禁区）。
     _api_paths = set(__import__("re").findall(r"""api\(\s*["'`](/[^"'`?]+)""", js))
-    chk("只读：只调课表/待办两条 GET，没有 /planner/chat，也没有写请求",
+    chk("只读：只调课表/待办/失物/手册四条 GET，没有 /planner/chat，也没有写请求",
         not __import__("re").search(r"""["'`]/planner/chat""", js)
         and not __import__("re").search(r"api\([^)]*method\s*:", js)
-        and _api_paths <= {"/planner/timetable", "/todo/list"}
+        and _api_paths <= {"/planner/timetable", "/todo/list", "/lostfound",
+                           "/planner/docs/search"}
         and _fetch_calls == _tts_fetch == 1)
     for fn in ("startNav(", "clearRoute(", "locateMe(", "toggleType(", "setZoomAndCenter("):
         chk(f"白名单操作存在：{fn}", fn in js)
@@ -107,7 +111,7 @@ def main() -> int:
 
     # ---------- 5. 时间 / 日期 ----------
     chk("「几点」必须是整句（否则「图书馆几点关门」被答成现在几点）",
-        "^(现在)?(几点了?" in js)
+        "(?:现在)?(?:是)?(?:几点了?|现在时间|现在钟点)" in js)
     chk("「几点关门」走开放时间口径，指向手册问答",
         "开放和营业时间" in js)
 
@@ -123,7 +127,9 @@ def main() -> int:
     chk("报警号码念「幺二零」，不念「一百二十」",
         '"幺二零"' in js and '"幺幺零"' in js)
     chk("号码换读法卡 \\b（1200 米不能被念成幺二零0 米）",
-        r'replace(/\b120\b/g, "幺二零")' in js)
+        r'replace(/(打|拨|拨打|叫|电话|急救|报警|火警|匪警)' in js
+        and '"幺二零"' in js
+        and r'replace(/\b120\b/g' not in js)
     chk("朗读文本去掉只给眼睛看的备注（校内路线）",
         "校内路线" in js and "replace(/[（(]" in js)
     chk("「食堂餐饮」不直接念给用户（内部标签要削后缀）",
@@ -153,7 +159,8 @@ def main() -> int:
     chk("预取时就把 <audio> 建好并 preload（句间空档是从这儿省出来的）",
         'a.preload = "auto";' in js and "return { a: a, url: url };" in js)
     chk("「12-03 截止」念成「12 月 3 日」（「-」按字面会念成「杠」）",
-        '.replace(/(\\d{2})-(\\d{2})/g' in js and '" 月 " + Number(d) + " 日"' in js)
+        '.replace(/(?<!\\d)(\\d{2})-(\\d{2})(?!\\d)' in js
+        and '" 月 " + Number(d) + " 日"' in js)
     chk("「信息楼-402」中间的杠也断开（房号不念「杠」）",
         '.replace(/([\\u4e00-\\u9fa5])-(?=\\d)/g, "$1 ")' in js)
     chk("楼名重复时只说一遍（location 常自带楼名：信息楼 + 信息楼-402）",
@@ -443,7 +450,7 @@ def main() -> int:
         "const meal = /早饭|午饭" in js
         and 'return await doNavigate("", best.p.name' in js)
     chk("「早饭有什么」仍走清单（祈使句与提问分开）",
-        "if (meal && !/有什么|有哪些" in js)
+        "(nearAsk || !/有什么|有哪些" in js)
     chk("「随便 / 不知道去哪」按定位挑一个最近的",
         "function undecidedAnswer" in js and "那我替你挑个近的" in js)
     chk("拿不到定位时改成反问，不编一个「最近的」",
@@ -466,8 +473,76 @@ def main() -> int:
     chk("「最近的食堂怎么走」直接画线（怎么走 = 要路线）",
         "走一趟|怎么走|怎么去|咋走" in js)
     chk("「去最近的食堂」也算祈使（不只有「带我去」）", "|^去|^到/" in js)
-    chk("「算了 / 不用了」收住话题，不硬塞兜底", "算了|算了算了|没事了" in js)
+    chk("「算了 / 不用了 / 就这些谢谢」收住话题，不硬塞兜底",
+        "(?:算了|没事了|不用了|不问了|就这些|就这样)" in js)
+
+    # ---------- 6.12b 语音输入容错 ----------
+    chk("口语先擦一遍再匹配（口气词 / 语气词 / 咋·啥 / 同音字）",
+        "const V_HEAD" in js and "const V_TAIL" in js
+        and "const V_WORDS" in js and "function voiceTidy" in js)
+    chk("擦洗只用于判断，气泡里还是原话",
+        "const q = voiceTidy(ord ? ord.say : rawQ);" in js
+        and 'push("me", mdLite(q));' in js)
+    chk("地名同音字复用 ASR_FIX（不另维护一份）",
+        "let t = fixAsr(String(s || \"\").replace" in js
+        and "地名同音字不在这里列" in js)
+    chk("「啦」不当语气词抹掉（「到啦」不能只剩「到」）",
+        "const V_TAIL = /(?:啊|呀|吧|呢|呗|嘛|哦|噢|哈" in js)
+    chk("「到了」整句锚定（「我手机找不到了」不能答「到了就好」）",
+        "/^(?:我)?(?:已经)?到(?:了|啦)" in js)
+    chk("音量与语速分开（「大声点」不改语速）",
+        "function setVol" in js and "a.volume = voiceVol;" in js
+        and "u.volume = voiceVol;" in js)
+    chk("听得见吗 / 怎么没声音 / 你说话呀 都有回应",
+        "听得见吗|听得清吗" in js and "怎么(?:没|不出)(?:声音|声)" in js
+        and "怎么不说话|你咋不(?:说话|出声)" in js)
     chk("同音表补了平远楼 / 创四小镇 / 学生公寓", "创世小镇" in js and "平原楼" in js)
+
+    # ---------- 6.12c 语音场景：按时刻、按课名、纠正、控制回执 ----------
+    chk("按时刻问课（「八点有课吗」不必先说「现在」）",
+        "function askClock(q)" in js and "const clk = askClock(q);" in js)
+    chk("12 小时制的那半边再试一次（「两点有课吗」= 下午两点）",
+        "pmHint && clk.h < 12" in js and "at(clk.h + 12, clk.m)" in js)
+    chk("时刻念中文（下午两点 / 九点三十分，不念「14 点」）",
+        'h12 === 2 ? "两"' in js and "function cnMinute(m)" in js)
+    chk("「高数在哪个教室 / 英语谁教」按课程名答，不答成今天随便一节",
+        "function nearestOfCourse" in js and "const attrAsk =" in js
+        and "老师没写在课表里" in js)
+    chk("「高数几点上课 / 数据结构几点下课」先认课名",
+        "const nc2 = courseNamed(list, q);" in js)
+    chk("「这礼拜 / 下礼拜」与「这周」同义",
+        "|(?:这|本|下)(?:个)?(?:周|礼拜|星期))/" in js)
+    chk("「待会儿有课吗」答接下来那一节",
+        "(待会|待会儿|一会|一会儿|过会|过会儿|等下|等会儿|接下来)" in js
+        and "接下来是 " in js)
+    chk("语音纠正：「我说的是明天」按新日子重答",
+        "async function correctAnswer(q)" in js
+        and "lastQuestion.replace(new RegExp(DAYS" in js
+        and '"按「" + what + "」——"' in js)
+    chk("「我刚才问的是什么」答上一问，且不覆盖上一问",
+        "你刚才问的是「" in js and "keepQuestion = true;" in js)
+    chk("控制回执不进 lastReply（说完「慢点」再「再说一遍」念的是真答案）",
+        "let ctlTurn = false;" in js and "if (!ctlTurn) {" in js
+        and "SMALL_TALK[i].ctl" in js)
+    chk("「停 / 安静 / 声音太大了」都能停",
+        "(?:停|停一下|停一停|停止|安静|安静点|闭嘴)" in js
+        and "(?:太|有点)?(?:大|响)(?:了|啦)" in js)
+    chk("百分比念「百分之三十」，不念「三十百分之」",
+        "function pctWords(n)" in js and '"百分之" + pctWords(n)' in js)
+    chk("固定电话先摘横杠（0591-83969815 不被当成 91 月 83 日）",
+        '(\\d{3,4})-(\\d{7,8})' in js and "b.split(\"\").join(\" \")" in js)
+    chk("「这个月 / 这个点」不被当口气词剥掉",
+        "这个(?!页|月|星期|礼拜|学期|时候|点)" in js)
+    chk("「这周末有课吗」只答周六周日",
+        "(周末|礼拜六|礼拜天|星期六|星期日|星期天)" in js and "周末没课。" in js)
+    chk("「高数一周上几次」按本周七天里数，不拿记录数除学期周数",
+        "一周|每周|一星期" in js and '"」这周 " + per + " 节。' in js)
+    chk("「明天要带什么书」说清课表不记教材",
+        "课表里不记教材" in js)
+    chk("「几点出门」按下一节往前推十分钟",
+        "提前十分钟出门的话" in js)
+    chk("「校医院怎么走」不被电话那条抢（问路就问路）",
+        "怎么走|怎么去|在哪|路线|导航|多远" in js)
 
     # ---------- 6.13 能力自述 ----------
     chk("问「你会什么」给四个可点的入口", "我会四件事" in js and "能干什么" in js)
@@ -559,8 +634,10 @@ def main() -> int:
     # 写在 nav.html 里就只有地图页能用。这里查注入源，不查具体某一页。
     for el in ("y-fab", "y-panel", "y-body", "y-form", "y-mic", "y-input", "y-voice-tip"):
         chk(f"common.js 注入 #{el}", f'id="{el}"' in common or f'"{el}"' in common)
-    chk("每一页都挂（顶栏渲染时一起插，管理员页除外）",
-        "if (!showAdminNav) mountYAssistant();" in common)
+    chk("每一页都挂（顶栏渲染时一起插，管理员页与学业规划页除外）",
+        # 学业规划页本身就是「和小Y聊聊」的整屏对话，再挂悬浮球就是同一个助手
+        # 两个入口，手机上还会压住对话内容与输入区。
+        "if (!showAdminNav && !isPlanPage) mountYAssistant();" in common)
     chk("重复调用不会插出第二个（幂等）",
         'if (document.getElementById("y-panel")) { loadYChat(); return; }' in common)
     chk("y-chat.js 由公共脚本按同一版本号加载（bump_build 只改 HTML 里的标签）",
@@ -690,7 +767,8 @@ def main() -> int:
         "function termAnswer" in js and "weekNumberByDate(todayIso())" in js
         and "还剩 " in js)
     chk("「今天还有几节 / 下午有课 / 来得及」按当前时间算，不推去学业规划",
-        "还有几节|还剩几节" in js and "下午(有课|的课|有安排)" in js
+        "还有几节|还剩几节" in js
+        and "(上午|早上|中午|下午|晚上|今晚|明早|明晚|今早)(有课|的课|有安排|上课|没课|有空|没空)" in js
         and "来得及|赶得上" in js)
     chk("「这学期几门课」与「这周几门课」分开答",
         '(isTerm ? "这学期 " : "这周 ")' in js and "isTerm" in js)
@@ -703,13 +781,14 @@ def main() -> int:
     chk("账号页「我叫什么 / 我邮箱是什么」只说明，不弹窗",
         "acc-nick-value" in js and "acc-email-value" in js)
     chk("「周几」整句锚定（别把「这周几门课」答成今天星期几）",
-        r"/^(今天|现在)?(是)?(星期几|周几)[？?。！!]*$/" in js)
+        r"q.match(/^(今天|明天|后天|现在)?(是)?(星期几|周几)" in js)
     # ---- 第三轮：日子追问 / 节次口径 / 待办数 / 换页 ----
     chk("「下周三」要算到下周（前缀写成并列组时永远匹配不到下）",
         "(下|这|本|上)?(?:个)?(?:周|星期|礼拜)" in js
         and 'm[1] === "下"' in js and "m[1] === \"上\"" in js)
     chk("「这周还有几节」算到今天之后到周日，不拿今天冒充整周",
-        "/(这|本)周/.test(q) && /(还有|还剩|剩下|剩几|几节)/.test(q)" in js
+        "/(?:这|本)(?:个)?(?:周|礼拜|星期)/.test(q)" in js
+        and "|还剩|剩下|剩几|几节|几门|多少门|多少节)/.test(q)" in js
         and "这周还有 " in js)
     chk("「今天几点下课」答最后一节的结束时间",
         "/几点(下课|放学|结束)|什么时候(下课|放学)|下课时间/" in js
@@ -726,7 +805,7 @@ def main() -> int:
         "(几号|几月几号|几月几日|什么日子)" in js
         and r"/^(今天|现在)?(是)?(几号|几月几号|几月几日|什么日子)[？?。！!]*$/" in js)
     chk("「下周有几节课」按下一整周算，带星期几的（下周三）不算",
-        "!/下周[一二三四五六日天1-7]/.test(q)" in js
+        "!/(?:下)(?:个)?(?:周|礼拜|星期)[一二三四五六日天1-7]/.test(q)" in js
         and '下周 " + count + " 节' in js)
     chk("待办能数条数、能说最早到期的是哪条",
         "async function todoAnswer" in js and "最早到期的是「" in js
@@ -737,7 +816,7 @@ def main() -> int:
     chk("「能打开待办页吗」也是换页（前缀不只认「去 / 打开」）",
         "|能|可以|帮我|我想|我要)/.test(q)" in js)
     chk("校历 / 作息 / 快递这类指到手册问答，不落「没听明白」",
-        "校历、作息和校园服务" in js and "|门禁|熄灯|热水|快递|驿站/," in js)
+        "校历、作息和校园服务" in js and "|门禁|熄灯|热水|快递|驿站" in js)
 
     # 待办页「今天有几条待办」
     chk("待办页能数当前列表几条、其中几条勾掉了",
@@ -772,7 +851,7 @@ def main() -> int:
     chk("「明天有英语课吗」答那天有没有这门课，没有就把那天的课报出来",
         'label1 + "没有" + name' in js and 'label1 + "有"' in js)
     chk("「有早八吗」按 8:30 前有没有第一节算（没说是哪天就是今天）",
-        "早八)/" in js and "没有早八，第一节 " in js)
+        "|早八|来得及|赶得上" in js and "没有早八，第一节 " in js)
     chk("「这周几节课」与「这周还有几节」分开算（前者是整周总数）",
         "const onlyLeft = /还有|还剩|剩下|剩几/.test(q);" in js
         and '(onlyLeft ? "这周还有 " : "这周共 ")' in js)
@@ -791,12 +870,92 @@ def main() -> int:
     chk("点名某个食堂时报它的档口数，不回「一共 5 个食堂」",
         'const named = got.items.filter(function (x) { return q.indexOf(x.name) >= 0; })[0];' in js)
     chk("「这周哪天空」按空档日答（不含「课」字也进课表问答）",
-        "const freeAsk = /(这|本|下)周/" in js
+        "const freeAsk = /(?:这|本|下)(?:个)?(?:周|礼拜|星期)/" in js
         and "!TT_ASK.test(q) && !named && !freeAsk" in js)
     chk("非地图页也有点位（spots 从 CAMPUS_PLACES 兜底，首页「今天吃什么」才答得出）",
         'typeof CAMPUS_PLACES !== "undefined"' in js)
     chk("转介带可点入口（「去学业规划」不只是嘴上说）",
-        "href: go.href" in js and "const go = GO_PAGES.filter" in js)
+        "const go = GO_PAGES.filter" in js and "setOptions([go" in js)
+    chk("转介把原话带给学业规划（?q= 预填，过去不用再打一遍）",
+        'go.href + "?q=" + encodeURIComponent(q)' in js
+        and "const carry = !!go && go.href === \"plan.html\"" in js)
+    chk("操作类问题单独成表（改密码 / 导入课表 / 换主题不该落兜底）",
+        "function howToAnswer(q)" in js and "const HOW_TO = [" in js
+        and "/导入课表|课表导入|导入" in js and "/换主题|换个?配色" in js)
+    chk("「帮我排一下今天的计划」连人带话送去学业规划",
+        "carry: true" in js and "去学业规划排一下" in js)
+    chk("失物问答查真数据（只查已审核、还在找的拾获启事）",
+        "async function lostAsk(q)" in js
+        and '"/lostfound?kind=found&status=open&q="' in js)
+    chk("「上午 / 晚上 / 明早有课吗」按半天答（不只认下午）",
+        "const halfWord = /(上午|早上|中午|下午|晚上|今晚|明早|明晚|今早)/" in js
+        and "/上午|早上|明早|今早/.test(half)" in js)
+    chk("「第一节课几点」不带日子时按今天算",
+        "let day = dayOfAsk(q);" in js and "day = new Date();" in js)
+    chk("「最早的待办是什么」也认（不只「最早到期」）",
+        "(最早|最近|最先).{0,4}(到期|待办|任务|一件|事)" in js)
+    chk("「哪个食堂近」与「最近的食堂」同一条路",
+        "const nearAsk = /(哪个|哪家).{0,4}(食堂|餐厅)" in js)
+    chk("手册速查：答不了先查原文（分数 + 篇名双闸，防止答非所问）",
+        "async function docsLookup(q)" in js
+        and '"/planner/docs/search?q="' in js
+        and "Number(h.score) < 0.55" in js
+        and "src.indexOf(t) >= 0" in js)
+    chk("转介前先试手册（查得到就不说「没有资料」）",
+        "async function offTopicAnswer(q)" in js
+        and "const doc = await docsLookup(q);" in js)
+    chk("话题词先剥动词（「补办校园卡」不该命中《学生证补办流程》）",
+        "^(补办|办理|报名|申请|查询|领取|缴纳|预约|借用)" in js)
+    chk("动作词要出现在正文（「校园网怎么连」不拿《密码找回》顶）",
+        "q.match(/怎么(连|上网|用|充|报|申请|办理|预约|借|查|找回|补办|报销)/)" in js)
+
+    # ---------- 语音口语：节次 / 陈述句 / 纠错 / 情绪 ----------
+    chk("dayLabel 两边都归零点（过了中午不会把今天说成明天）",
+        "const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());" in js
+        and "const diff = Math.round((day - base) / 86400000);" in js)
+    chk("节次问法：第 N 节 / 头两节 / 最后一节 / 倒数第 N 节按当天顺序数",
+        "const nth = q.match(" in js and "sortedN.slice(0, n2)" in js
+        and "倒数第" in js)
+    chk("节次超出当天节数时说清一共几节，不硬凑",
+        "节，没有第" in js)
+    chk("「九点半上课在哪」问的是地点（命中课程时报教室，不只报有没有课）",
+        'clockText + "是 "' in js)
+    chk("「带我去上课 / 去教室」直接按下一节的地点导航",
+        "const GO_CLASS_ASK =" in js and 'doNavigate("", locC, {})' in js)
+    chk("「我下课了」回一句辛苦 + 下一节（不推给学业规划）",
+        "要回宿舍或者去吃饭" in js)
+    chk("「马上上课了 / 要迟到了」按下一节报剩余时间",
+        "马上(?:就)?(?:要)?上课" in js and "要迟到了" in js)
+    chk("「我在上课」按此刻正在上的那一节答",
+        "^(?:我)?(?:现在)?(?:在|上着)?(?:上课|课)" in js)
+    chk("语音纠正认「不是我是说明天」（是 / 说 顺序反过来也对）",
+        "(?:我)?(?:就)?是(?:说|问|要)" in js)
+    chk("纠正维度词（「我问的是教室 / 几点」）换一面重问，不当地名",
+        "按「教室」" in js and "按「时间」" in js)
+    chk("「刚才那个再说一遍」也重听（指代在前不挡）",
+        "(?:刚才|刚刚|上面|上一条|上一句|前面)(?:那个|那句|那条|这个|这句)?" in js)
+    chk("「再读一遍」也认（说 / 念 / 讲 / 读 都算）",
+        "(?:说|念|讲|读|重复)" in js)
+    chk("「你刚说几点」只报上一条里的时间，不整段重念",
+        "刚说的是 " in js)
+    chk("一句情绪先接住再指去情绪陪伴（不答「没听明白」）",
+        "function moodAnswer(q)" in js and "去情绪陪伴" in js)
+    chk("情绪只在整句都是情绪时接（带在哪 / 几点的不抢）",
+        "/在哪|怎么|几点|多少|有没有|能不能|可不可以|吗$|么$|呢$/" in js)
+    chk("「声音太小了」调大音量（和「太大了」方向相反）",
+        "(?:太|有点|好|很)小(?:了|啦|点|点儿)" in js)
+    chk("「语速太快了 / 说得太快了」放慢（必须带语速 / 说 / 念）",
+        "(?:说话|说|语速|速度|念|读)(?:得|的)?(?:太|有点|好|很)快" in js)
+    chk("课名同音字只在认课名时用（高属 / 大雾 / 思休）",
+        '["高属", "高等数学"]' in js and '["大雾", "大学物理"]' in js)
+    chk("「第二结课」按「第二节」认（只改带数字的第 N 结 / 界）",
+        "第([一二三四五六七八九十两\\d]{1,2})[结届界]" in js)
+    chk("「那明天呢」接完天气接日期（不只接课表）",
+        'lastKind = "weather"' in js and 'lastKind = "date"' in js)
+    chk("手册话题词剥评价词（「转专业难吗」认得出《转专业申请流程》）",
+        "标准难易累烦值贵" in js)
+    chk("「挂科」按手册里的「重修」查（别名只在原词对不上时用）",
+        '"挂科": "重修"' in js)
 
     print()
     print(f"{passed} 通过，{failed} 失败")

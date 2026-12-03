@@ -4,9 +4,9 @@
 
 <p>
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
-  <img alt="tests" src="https://img.shields.io/badge/tests-74%20suites-2EA043">
+  <img alt="tests" src="https://img.shields.io/badge/tests-75%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--12--02--l-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--12--03--a-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -47,12 +47,13 @@
 | 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、空表放示例、按周 / 全部清空并可撤回、按教学楼切换南北区作息、AI 生成计划（流式进度）、待办类型标签与筛选、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
 | 学校事务问答 | 47 篇语料的双通道检索（向量 + BM25）、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | 心情日历（12 种心情）、情绪对话（流式、长期记忆、危机识别与求助卡）、五种测评（精简 16 题 / 完整 SCL-90 90 题 / MBTI / DISC / 大五）、结果分级与建议、趋势曲线 | `emotion-chat.html` `emotion-quiz.html` `emotion-quiz-run.html` `emotion-result.html` `emotion-trend.html` |
-| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示、页内语音助手（语音问路 / 报位置，本地神经语音朗读，答完自动续听） | `nav.html` |
+| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示 | `nav.html` |
 | 食堂档口 | 5 个食堂 / 73 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
 | 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、拍照认物（顺带列出相似启事）、关键词搜索与命中高亮、分页、发布者自己改启事、管理员审核、认领申请单 | `lostfound.html` |
 | 账号 | 注册 / 登录 / 扫码登录、找回密码、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `forgot.html` `scan-confirm.html` |
 | 首次引导 | 新用户登录后 4 步聚光灯导览：指向页面真实控件、首步给动作（先导入时间表）、可跳过、看过时间记在服务端；管理员使用管理端步骤 | 全局（`js/common.js`） |
 | 反馈 | 学生提交反馈、查看历史与回复 | `feedback.html` |
+| 页内助手（小Y） | 每页右下角（管理端除外）：打字或按住说话；问课表 / 待办 / 本页操作 / 手册原文 / 失物公告板，答不了给可点的出口；语音输入先擦口语（口气词、语气词、咋 / 啥、同音字），朗读走本地神经语音，音量与语速可调，答完可续听 | 全局（`js/y-chat.js`） |
 | 管理端 | 管理首页（六项运行指标 + 三入口 + 近 24 小时走势）、数据看板、反馈处理、失物审核 | `admin-home.html` `admin-data.html` `admin-feedback.html` `admin-lostfound.html` |
 
 > 管理端四页统一按 `admin-*` 命名。数据页为 `admin-data.html`；`admin.html` 保留为一个跳板页，既有链接（含 `?sharecode=…`）会自动转到新地址。
@@ -141,18 +142,19 @@
 │   ├── js/                   # 页面逻辑 + 公共模块
 │   │                         #   campus-graph.js：校园步道路网 + Dijkstra
 │   └── js/vendor/            # 本地第三方（ECharts），不依赖 CDN
-├── tools/                    # 81 个 test_* 脚本（Python 51 / Node 30）+ 构建与路网工具
+├── tools/                    # 83 个 test_* 脚本（Python 52 / Node 31）+ 构建与路网工具
 ├── Dockerfile                # 非 root 运行 + HEALTHCHECK
 ├── start-windows.bat         # Windows 一键启动（装依赖 + 挑局域网 IP + 自测）
 └── docs/                     # 技术文档（md / pdf）、启动说明与配图
 ```
 
-### 3.4 四个关键设计
+### 3.4 五个关键设计
 
 1. **能算的不调模型**——第几周、空档、里程、分值、楼栋数量均在本地计算，毫秒级返回，不受模型波动影响。
 2. **工具边界清晰**——8 个 function calling 工具中 6 个只读，2 个面向待办（1 个写入、1 个查询）；排程不会污染真实课表。
 3. **三道反幻觉闸**——手册问答在检索后插入确定性判据：分数不够不调模型、动作词缺失直接拦住、对象错配直接拦住。
 4. **零 Key 可运行**——缺 GLM / Qdrant / 高德任一，只降级对应功能，页面不白屏。
+5. **页内助手只读**——小Y 只发四条 GET（课表、待办、公告板、手册速查），不调模型、不写数据；课表与待办在本地算，只有手册事务才去检索，且片段要过分数与话题两道闸才念出来。
 
 ---
 
@@ -307,6 +309,7 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 | 情绪疏导 | 「情绪陪伴」→ AI 对话 或 情绪测评（五种量表） |
 | 发布失物 | 「失物招领」→ 发布，上传图片可辅助填表，管理员审核后上公告板 |
 | 提交反馈 | 首页或账号页进入「反馈」 |
+| 用页内助手 | 每页右下角的悬浮球（管理端除外）：打字或点话筒说话，问课表、待办、本页操作、手册原文；答不了时给可点的下一步 |
 
 ### 管理端
 
@@ -323,11 +326,11 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 
 | 目标 | 命令 | 说明 |
 |------|------|------|
-| 全量回归 | `python tools/run_all_tests.py` | 74 项，输出「N 通过 / M 失败」与退出码 |
-| 后端契约 | `python tools/test_study_agent.py` 等 | 50 个 Python 脚本，覆盖 Agent、RAG、鉴权、限流、导入、看板口径 |
+| 全量回归 | `python tools/run_all_tests.py` | 75 项，输出「N 通过 / M 失败」与退出码 |
+| 后端契约 | `python tools/test_study_agent.py` 等 | 52 个 Python 脚本，覆盖 Agent、RAG、鉴权、限流、导入、看板口径 |
 | 故障注入 | `python tools/test_hardening.py` | 本地假模型返回 429 / 500 / 坏 JSON / 空 choices，断言接口仍 200 且有降级文案 |
 | 并发与入参 | `python tools/test_backend_race.py` / `test_db_dialect.py` | 同名并发注册、`max_length` 与列宽一致、MySQL 方言边界 |
-| 前端纯逻辑 | `node tools/test_term_timetable.mjs` 等 | 30 个 Node 脚本，多数不起服务、不开浏览器 |
+| 前端纯逻辑 | `node tools/test_term_timetable.mjs` 等 | 31 个 Node 脚本，多数不起服务、不开浏览器 |
 | 全站 e2e | `node tools/test_site_smoke.mjs` | 逐页打开，断言无控制台错误、无白屏 |
 | 无障碍 | `node tools/audit_a11y.mjs` | axe-core 扫 WCAG 2.1 A/AA，浅色 / 护眼 / 黑夜三轮 |
 | 路网质量 | `python tools/qa_campus_graph.py` | 将路线投到底图道路像素上量距离；需 `numpy scipy pillow` |
@@ -335,7 +338,7 @@ python -m services.rag_docs             # 重建 Qdrant 的 campus_docs 集合
 | 检索泛化 | `python tools/eval_docs_holdout.py` | 30 条 held-out 负样本 + 41 条边界问法；报拒答率与误拒率 |
 | 计划批量 | `python tools/eval_plan.py` | 5 套课表 × 30 组约束，核硬约束、天数、每日总量 |
 
-共 81 个 `test_*` 脚本（Python 51、Node 30），其中 74 项进入全量清单。CI 配置在 `.github/workflows/ci.yml`：后端契约与覆盖率、前端静态守卫、e2e 与无障碍、镜像构建与冒烟。
+共 83 个 `test_*` 脚本（Python 52、Node 31），其中 75 项进入全量清单。CI 配置在 `.github/workflows/ci.yml`：后端契约与覆盖率、前端静态守卫、e2e 与无障碍、镜像构建与冒烟。
 
 ---
 
