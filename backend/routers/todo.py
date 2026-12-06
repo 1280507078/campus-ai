@@ -96,8 +96,29 @@ def _placed_label(c: Course, label: str) -> str:
     return f"{day} {span}"
 
 
+def _linked(c: Course | None, t: Todo) -> Course | None:
+    """`course_id` 指向的那一行，现在还**是**「这条待办的安排」吗？
+
+    `course_id` 只是一个整数，不是引用完整性。时间表整段保存是「删掉区间内
+      所有行、再插一遍」，SQLite 会把刚删掉的 id **回收**给新插的行 ——
+      一条被删掉的活动，它的 id 很快就可能变成同一天另一门课的 id。
+      只看「id 相等」就认，待办页会显示「已安排 12-06 第五节 14:00-14:45」，
+      而那是别人的课；用户点删除时 `_placed_activity` 又不认它 ——
+      一处说已安排、一处说不是，正是最难查的那种不一致。
+
+    所以判据只能有一条：是活动，且名字没被用户改过（与 `_placed_activity` 同源）。
+    """
+    if c is None:
+        return None
+    if (c.type or "") != "activity":
+        return None
+    if (c.name or "").strip() != (t.title or "").strip():
+        return None
+    return c
+
+
 def _out(t: Todo, cmap: dict[int, Course], slots: dict[int, str] | None = None) -> dict:
-    c = cmap.get(t.course_id) if t.course_id else None
+    c = _linked(cmap.get(t.course_id) if t.course_id else None, t)
     # 节次名取不到就退回「第 N 节」——比空白强，至少说明放在了哪一行
     _label = ((slots or {}).get(int(c.slot_order or 0)) or "").strip() if c else ""
     return {
@@ -116,6 +137,22 @@ def _out(t: Todo, cmap: dict[int, Course], slots: dict[int, str] | None = None) 
                          if c else ""),
         "created_at": _iso_z(t.created_at),
     }
+
+
+def _placed_activity(db: Session, t: Todo) -> Course | None:
+    """待办当初放进时间表的那条活动；已经不该跟着待办走的返回 None。
+
+    两个条件都要满足才算「还是当初那条」：
+      · `type == "activity"` —— 有人可能把 course_id 指到一门课上；
+      · 名字没改过 —— 用户在时间表里改了名，说明已经把它当成自己的安排了，
+        这时候再跟着待办删/挪，就是把他手改的东西弄丢。
+    """
+    if not t.course_id:
+        return None
+    c = (db.query(Course)
+         .filter(Course.id == t.course_id, Course.user_id == t.user_id)
+         .one_or_none())
+    return _linked(c, t)
 
 
 def _own_todo(db: Session, user: User, todo_id: int) -> Todo:
@@ -201,14 +238,17 @@ def patch_todo(todo_id: int, payload: TodoPatchIn,
 @router.delete("/{todo_id}")
 def delete_todo(todo_id: int, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
-    """删除待办。
+    """删除待办，**连同它放进时间表的那一条**一起删。
 
-    **不连带删除它放进时间表的那条活动。**
-    因为「放进时间表」是一个**交付**动作：那条安排已经属于时间表了，
-    用户在时间表页看到它、在那里删它。这里连带删掉，就成了"删了待办、
-    课表里凭空少一节课"——一个查不出原因的删除。
+    若只删待办、把活动留在时间表里，等于把「放进时间表」当成一次交付。
+    实际用下来这是最像 bug 的行为：待办删了，日程提醒里还挂着它，
+    用户不知道那是"留在课表里的旧安排"，只会觉得没删干净。
+    折中办法见 `_placed_activity`：只删还是当初那条的（活动 + 名字没改过）。
     """
     t = _own_todo(db, user, todo_id)
+    c = _placed_activity(db, t)
+    if c is not None:
+        db.delete(c)
     db.delete(t)
     db.commit()
     return {"ok": True}
@@ -231,6 +271,10 @@ def batch_todos(payload: TodoBatchIn, user: User = Depends(get_current_user),
             .filter(Todo.user_id == user.id, Todo.id.in_(ids)).all())
     if payload.action == "delete":
         for t in rows:
+            # 和单条删除同一口径：连它放进时间表的那条一起删（见 _placed_activity）
+            c = _placed_activity(db, t)
+            if c is not None:
+                db.delete(c)
             db.delete(t)
     else:
         val = payload.action == "done"
@@ -263,17 +307,41 @@ def place_todo(todo_id: int, payload: TodoPlaceIn,
     if slot is None:
         raise HTTPException(status_code=400, detail=f"没有第 {payload.slot_order} 节")
 
+    # 已经安排过就**先收旧的那条**：换一节 = 挪过去，不是再建一条。
+    #   只改 course_id、旧活动留在原地，会让日程提醒出现两条同名安排
+    #   （同一件事占两节），表现为重复而非改期。
+    old = _placed_activity(db, t)
+    if old is not None:
+        same = (old.date == payload.date
+                and int(old.slot_order or 0) == int(payload.slot_order))
+        if same:
+            # 重复点「确定」不该报 409，也不该多出一条：按原样返回
+            return {
+                "ok": True,
+                "todo": _out(t, {old.id: old},
+                             {int(slot.order_no): (slot.label or "").strip()}),
+                "course": {"id": old.id, "date": old.date, "type": old.type,
+                           "slot_order": old.slot_order, "start": old.start_time,
+                           "end": old.end_time, "name": old.name,
+                           "weeks": old.weeks or ""},
+            }
+
     # 一个时间点只能放一条安排（与 courses 的唯一约束一致）。先查再插，
     # 目的是给一句**能读懂**的话，而不是让唯一约束抛 500。
     occupied = (db.query(Course)
                 .filter(Course.user_id == user.id, Course.date == payload.date,
                         Course.slot_order == payload.slot_order).one_or_none())
-    if occupied is not None:
+    if occupied is not None and (old is None or occupied.id != old.id):
         raise HTTPException(
             status_code=409,
             detail=f"{payload.date[5:]} 第 {payload.slot_order} 节已经有「{occupied.name}」了，"
                    f"换一节，或者先去时间表把那条移走",
         )
+
+    if old is not None:
+        # 先落删除再插新行；后面插入失败会 rollback，旧安排原样回来
+        db.delete(old)
+        db.flush()
 
     # 活动是**一次性的**，所以 weeks 必须写死成那一天所在的周
     #   。空 weeks 在课表里的含义是「每周都上」：
@@ -348,7 +416,9 @@ def _day_cn(iso: str, today: str) -> str:
 
 
 @router.get("/suggest", response_model=TodoSuggestOut)
-def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def suggest_slot(due: str = Query("", max_length=10),
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
     """给「放进时间表」挑一个空档：从未完成待办的角度，找最近的可行时间。
 
     这一条是**别人家的待办做不到的**：别的待办 App 不知道你几点下课。
@@ -360,6 +430,16 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
     """
     today = ddate.today().isoformat()
     days = SUGGEST_DAYS
+
+    # 截止日期只用来**选**，不缩小搜索窗口：
+    #   缩小到截止那天，一旦排不下就什么都给不出来；保留 7 天才能给一句
+    #   "截止前排不下，最近能放的是明天" —— 比一个空建议有用。
+    due_iso = ""
+    try:
+        if due:
+            due_iso = ddate.fromisoformat(due[:10]).isoformat()
+    except ValueError:
+        due_iso = ""
 
     # 1) 取这名学生**全部**课程（格式与 Agent 工具吃的一致）
     #
@@ -375,23 +455,30 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
                 "name": c.name, "weeks": c.weeks or "",
                 "location": c.location or c.building} for c in rows]
 
-    from services.study_agent import free_slots as _free_slots
-    data = _free_slots(courses, today, days)
-
-    # 2) 节次表：把"空档"翻译成"第几节"
+    # 2) 节次表：既用来把"空档"翻译成"第几节"，也用来定「一天算到几点」。
+    #    先取它，是因为最后那一节（22:00-23:00）必须落进空档窗口：
+    #    窗口停在 22:00 时，晚上 21:40 之后今天就没有候选了，
+    #    一条今天截止的待办会被建议到明天。
     slots = db.query(TimeSlot).order_by(TimeSlot.order_no).all()
     slot_defs = [{"order": s.order_no, "label": s.label or "",
                   "start": s.start_time.strftime("%H:%M"),
                   "end": s.end_time.strftime("%H:%M")} for s in slots]
+    _ends = [_minutes(sd["end"]) for sd in slot_defs]
+    last_end = max([m for m in _ends if m > 0] or [22 * 60])
+
+    from services.study_agent import free_slots as _free_slots
+    # now_pad=0：待办要的是「哪一节还空着」，不是「现在起还能学多久」。
+    #   留 10 分钟起身余量时，21:52 想放进 22:00 那节会被判成整节已开始。
+    data = _free_slots(courses, today, days, end_min=last_end, now_pad=0)
 
     free_all: list[dict] = []
-    picked: dict | None = None
+    candidates: list[dict] = []
     for day in data.get("days") or []:
         d = day.get("date") or ""
         for seg in day.get("free") or []:
             free_all.append({"date": d, "start": seg["start"], "end": seg["end"],
                              "minutes": seg["minutes"]})
-            if seg["minutes"] < MIN_FREE_MINUTES or picked is not None:
+            if seg["minutes"] < MIN_FREE_MINUTES:
                 continue
             lo, hi = _minutes(seg["start"]), _minutes(seg["end"])
             for sd in slot_defs:
@@ -403,7 +490,7 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
                     #   会和课表格子里的叫法对不上，看起来像算错了。
                     label = (sd.get("label") or "").strip()
                     label = label or f"{sd['start']}-{sd['end']}"
-                    picked = {
+                    candidates.append({
                         "date": d,
                         "slot_order": sd["order"],
                         "slot_label": label,
@@ -412,13 +499,30 @@ def suggest_slot(user: User = Depends(get_current_user), db: Session = Depends(g
                         "reason": (f"{_day_cn(d, today)} {seg['start']}-{seg['end']} "
                                    f"空着 {seg['minutes'] / 60:.1f} 小时，"
                                    f"{label}（{sd['start']}-{sd['end']}）放得下"),
-                    }
+                    })
                     break
+
+    # 有截止日期时**先只看截止之前**的那些空档。
+    #   截止今天 22:00 的事，被建议到明天 10:55，等于给了一个已经过期的安排。
+    picked: dict | None = None
+    late = False
+    if due_iso:
+        picked = next((c for c in candidates if c["date"] <= due_iso), None)
+        if picked is None and candidates:
+            picked = candidates[0]
+            late = True
+    elif candidates:
+        picked = candidates[0]
 
     if picked is not None:
         # 找到建议也**不提前 return**：直接 return 时
         #   `free` 只装到「建议那一天」为止 —— 字段名叫 free（全部空档），
         #   实际只给了前一半，前端拿它画可选时段就会缺天。
+        if late:
+            picked["reason"] = (
+                f"截止 {due_iso[5:]}，之前几天排不下；最近能放的是 "
+                + picked["reason"] + "（会晚于截止）"
+            )
         picked["free"] = free_all
         return picked
 

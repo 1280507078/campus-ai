@@ -531,7 +531,7 @@ async function newTicket() {
   try {
     // 刷新即作废旧票：后端 scan_create 收到 old_ticket 会当场
     //   把它从内存里删掉。不带这个参数，旧二维码在剩余 TTL 内还能扫、还能换登录态，
-    //   而界面上已经换了新码 —— 用户以为旧码失效了，实际没有。
+    //   而界面上已经换了新码 —— 旧码看起来失效，实际仍有效。
     const q = currentTicket ? `?old_ticket=${encodeURIComponent(currentTicket)}` : "";
     const data = await api(`/auth/scan/create${q}`, { method: "POST" });
     currentTicket = data.ticket;
@@ -595,7 +595,7 @@ function setScanHint() {
  动作那句话**全站一套**：`请用手机上的浏览器扫上面这个码…`
 
    **界面上只回答「用什么打开」，不解释谁不行、也不解释为什么** ——
-   把平台限制或技术原因写进用户界面，既啰嗦，又容易被误读成
+   把平台限制或技术原因写进用户界面，既冗长，又容易被误读成
    "这应用有问题"。所以不按部署形态分话术：哪儿都只有「用浏览器打开」这一句。
 
  唯一保留的差别是**「要不要连同一个网络」这个前提**，而且它不是话术差异、
@@ -912,7 +912,7 @@ async function showBackendBuild() {
       return;
     }
     /* 版本一致 = 没有需要诊断的东西。这一行常驻页脚时，和上面的
-       构建标记凑成两行小字，登录页显得很啰嗦；所以只在版本落后、
+       构建标记凑成两行小字，登录页显得冗长；所以只在版本落后、
        构建号对不上这两种需要人处理的情况下才出现。
 */
     el.hidden = true;

@@ -917,7 +917,7 @@ function routeOriginNoteHtml(labels) {
 
 /* 实时行走导航的状态。
    全部集中在这里，是为了让 stopWalk() 能一处清干净 —— 定位这东西最怕
-   「界面上没了、后台还在 watchPosition」，用户以为关了，一直在耗电。
+   「界面上没了、后台还在 watchPosition」，看起来关了，实际一直在耗电。
 */
 let meWatchId = null;      // watchPosition 的句柄（null = 没在跟踪）
 let meMarker = null;       // 「我」的箭头（我的位置）
@@ -1096,7 +1096,7 @@ function locateSupport() {
       reason: "这个浏览器没有提供定位能力。请直接在「起点」里选校内点位。",
     };
   }
-  // 只在安全上下文里浏览器才给坐标：https ✅ / localhost ✅ / 内网 http ❌
+  // 只在安全上下文里浏览器才给坐标：https / localhost 可用，内网 http 不可用
   if (window.isSecureContext === false) {
     return {
       ok: false,
@@ -1348,8 +1348,8 @@ function setWalkSrc(snap, acc, meta) {
     el.textContent = `· 大概在「${snap.name}」附近（定位不太准`
       + (alt ? `，也可能是「${alt.name}」` : "") + "，错了点下面改）";
   } else if (snap) {
-    // 「已贴到」比「按 X 显示」更像人话：它直接说明"我把用户的点挪到这儿了"。
-    // 偏得很少（< 15 米）就不提米数 —— 那点差距用户根本感觉不到，纯噪音。
+    // 「已贴到」比「按 X 显示」更明确：它直接说明点位已被吸附到这里。
+    // 偏得很少（< 15 米）就不提米数 —— 那点差距没有辨认价值。
     el.textContent = snap.dist >= 15
       ? `· 已贴到「${snap.name}」（偏 ${Math.round(snap.dist)} 米）`
       : `· 已贴到「${snap.name}」`;
@@ -2422,7 +2422,7 @@ async function startNav() {
 
     // 旧路线若还在跟踪，先停掉它那条 watch 再取点 // 两个 watchPosition 同时挂着时，部分内核（微信 / QQ 内置浏览器）只喂
     //   第一个订阅：第二次点「开始导航」会白等到 7 秒超时，然后**悄悄回落到
-    //   图书馆** —— 用户以为自己只是换了个终点，起点却被换掉了。
+    //   图书馆** —— 起点被同步换掉，而输入里只换了终点。
     //   旧路线随后就要被新路线替换，先停不影响任何东西。
     if (walkState) stopWalk(true);
 
@@ -2468,12 +2468,12 @@ async function startNav() {
         originNote = `起点已贴到「${me.snapName}」`;
       } else if (me.source === "guess") {
         /* 没接进任何点位：起点就是实测的那个点，路线从它起算，
-           只是贴不到楼名。别让用户以为位置被挪过。 */
+           只是贴不到楼名。不要造成位置被挪过的印象。 */
         originNote = "定位没贴到楼，起点按你所在位置算";
       }
     } else {
       // 定位失败**不自动改用图书馆**。
-      //   留空的语义就是「从我的位置出发」；悄悄换起点会让用户以为定位成功了。
+      //   留空的语义就是「从我的位置出发」；悄悄换起点会造成定位成功的假象。
       //   这里如实说定位没拿到，并给一个**显式**的「改用图书馆出发」按钮。
       showOriginFallback(me.reason);
       return toast(`没能定位（${me.reason || "浏览器没给位置"}）。`
@@ -2696,9 +2696,35 @@ function clearRoute() {
     默认是空的（config.py 里还是个 TODO），于是后端只能返回占位文案
     「暂时拿不到实时天气…」。加上第 ② 级兜底后，**不配任何 Key 也能出天气**。
 */
+/** 逐日预报的小卡片：日期/温度都来自接口，不拿「明天」硬凑没有的那几天。 */
+function renderWxDays(list, box) {
+  if (!box || !Array.isArray(list)) return;
+  box.innerHTML = list.map((d, i) => {
+    const v = (typeof weatherVisual === "function" && typeof icon === "function")
+      ? weatherVisual(String(d.dayweather || d.nightweather || "")) : null;
+    const ico = v && v.name
+      ? `<span class="wx-ico" style="color:${v.color}">${icon(v.name, 20)}</span>` : "";
+    let label = "今天";
+    if (i > 0) {
+      const dt = new Date(String(d.date || "").slice(0, 10) + "T00:00:00");
+      label = isNaN(dt.getTime()) ? `第 ${i + 1} 天`
+        : "周" + "日一二三四五六"[dt.getDay()];
+    }
+    const hi = Number(d.daytemp), lo = Number(d.nighttemp);
+    const span = Number.isFinite(hi) && Number.isFinite(lo)
+      ? `${hi}° <span class="muted">${lo}°</span>` : "--";
+    return `<div class="wx-day"><b>${label}</b><div class="wx-day-v">${ico}<span>${span}</span></div></div>`;
+  }).join("");
+}
+
 async function loadWeather() {
+  const card = document.getElementById("weather-tip");
   const el = document.getElementById("weather-text");
-  if (!el) return;
+  if (!card || !el) return;
+  const unavailable = (msg) => {
+    card.classList.add("is-empty");
+    el.textContent = msg || "暂时拿不到实时天气，出门前记得看一眼窗外，按需增减衣物。";
+  };
   try {
     // 取数交给 weather.js（首页「今天怎么过」用的是同一份）
     const got = await loadWeatherLive(CONFIG.CITY_ADCODE);
@@ -2709,13 +2735,22 @@ async function loadWeather() {
     const hasTemp = typeof wxHasTemp === "function"
       ? wxHasTemp(live)
       : !(live.temperature === null || live.temperature === undefined || live.temperature === "");
-    if (!hasTemp) {
-      el.textContent = got.tip || "暂时拿不到实时天气，出门前记得看一眼窗外，按需增减衣物。";
-      return;
+    if (!hasTemp) { unavailable(got.tip); return; }
+    card.classList.remove("is-empty");
+
+    const fc = Array.isArray(live.forecast) ? live.forecast : [];
+    const today = fc[0] || {};
+    const hi = Number(today.daytemp), lo = Number(today.nighttemp);
+    const tempEl = document.getElementById("wx-temp");
+    const placeEl = document.getElementById("wx-place");
+    if (tempEl) tempEl.textContent = `${live.temperature}°C`;
+    if (placeEl) {
+      const wd = "日一二三四五六"[new Date().getDay()];
+      const range = Number.isFinite(hi) && Number.isFinite(lo) ? `  ${lo}~${hi}°` : "";
+      placeEl.textContent = `${live.city || ""} · 周${wd}${range}`;
     }
-    const badge = `${live.city || ""} ${live.weather || ""} ${live.temperature}℃`
-      .replace(/\s+/g, " ").trim();
-    el.textContent = badge + (got.tip ? " · " + got.tip : "");
+    el.textContent = got.tip || "";
+
     WX_NOW = live;
     /* 路线可能比天气先算完：补画一次（不滚动，别把用户正在看的列表拽走） */
     if (lastRouteKind === "amap" && lastRoute) {
@@ -2723,21 +2758,21 @@ async function loadWeather() {
     } else if (lastRouteKind === "campus" && lastCampusRoute) {
       renderCampusSteps(lastCampusRoute, lastRouteLabels, { silent: true });
     }
-    /* 标题图标**写死**成 data-icon="weather"（一朵云）时，
-       「晴 22℃」旁边会挂着一朵云/伞，和首页「今天」卡的太阳对不上。
-       这里跟首页同一套口径：weatherVisual(实况文案) 决定图标与颜色。
-*/
+    /* 图标跟首页同一套口径：weatherVisual(实况文案) 决定图标与颜色 */
     const ico = document.getElementById("weather-ico");
     if (ico && typeof weatherVisual === "function" && typeof icon === "function") {
       const v = weatherVisual(live.weather);
       if (v) {
-        ico.innerHTML = icon(v.name, 20);
+        ico.innerHTML = icon(v.name, 34);
         ico.style.color = v.color;
         ico.dataset.icon = v.name;   // 供其余逻辑识别，避免再被 hydrateIcons 覆盖
       }
     }
+
+    // 只摆三天：更多天数需要展开一层，会把地图往下挤。
+    renderWxDays(fc.slice(0, 3), document.getElementById("wx-days"));
   } catch (_) {
-    el.textContent = "暂时拿不到实时天气，出门前记得看一眼窗外，按需增减衣物。";
+    unavailable();
   }
 }
 
@@ -2748,7 +2783,7 @@ async function loadWeather() {
 /* ---------- 点位快捷列表 ---------- */
 /**
  * 渲染「常用点位」快捷按钮，**按类型分组**显示。
- * 45 个点平铺成一长条没法看，所以按类型分块，每块前面加个小标题。
+ * 45 个点平铺成一长条失去可读性，所以按类型分块，每块前面加个小标题。
  */
 function renderPOIs() {
   const box = document.getElementById("poi-list");

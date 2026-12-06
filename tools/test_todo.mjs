@@ -258,9 +258,10 @@ check("换日期只刷新下拉与提示（整页重绘会把选择器关掉）"
 check("进页面只拉 /todo/list：节次表与建议时段按需取（大多数访问根本不排时间）",
   !/api\("\/planner\/slots"\)/.test(slice("async function loadAll", "let slotsLoading"))
   && /async function ensureSlots/.test(jsSrc)
-  && /Promise\.all\(\[ensureSlots\(\), loadSuggest\(\)\]\)/.test(jsSrc));
-check("建议时段一次页面只试一次（失败就当没有建议，不反复打服务端）",
-  /suggestTried = true/.test(jsSrc) && /if \(SUGGEST \|\| suggestTried\) return/.test(jsSrc));
+  && /Promise\.all\(\[ensureSlots\(\), loadSuggest\(t\.due_date\)\]\)/.test(jsSrc));
+check("建议时段一次表单只试一次（失败就当没有建议，不反复打服务端）",
+  /suggestTried = true/.test(jsSrc) && /if \(suggestTried\) return/.test(jsSrc)
+  && /SUGGEST = null;\s*\n\s*suggestTried = false;/.test(jsSrc));
 check("搜索重绘不把「已完成」的折叠区关回去（一个字就关掉像点错了）",
   /function paintList/.test(jsSrc) && /wasOpen\) \{[\s\S]{0,80}next\.open = true/.test(jsSrc));
 check("当前选的节次被占时自动落到第一个空着的",
@@ -332,6 +333,10 @@ check("筛选按类型过滤，且能一键回「全部」",
 check("类型只用来找：不按类型排序（反向守卫）",
   !/sort\([^)]*\.tag/.test(jsSrc) && !/sort\([^)]*tag/.test(jsSrc));
 check("规划转的待办标成「学习」", /tag="学习"/.test(read("backend/services/study_agent.py")));
+check("切回页面时重新拉列表（别处删了 / 安排了，回来要能看到）",
+  /syncTodosOnReturn/.test(jsSrc) && /visibilitychange/.test(jsSrc));
+check("切回刷新不冲掉正在填的表单",
+  /function syncTodosOnReturn[\s\S]{0,300}placingId \|\| editingId/.test(jsSrc));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

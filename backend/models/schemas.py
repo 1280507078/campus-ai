@@ -119,7 +119,7 @@ class CourseIn(BaseModel):
     这种 `""` 用 `Optional[float]` 直接解析会失败：
         float("") -> ValueError -> Pydantic 报 422
     而课表保存是**一批一起提交**的，只要有一条脏数据，
-    **整批都存不进去** —— 用户看到的是「保存失败 / 后端连不上」，
+    **整批都存不进去** —— 表现为「保存失败 / 后端连不上」，
     实际只是某一格的教学楼没填。这种情况很隐蔽，所以在入口处就抹平掉。
 
     解析规则：能转数字就转；空串 / None / "null" / 非法值一律当 None（表示"没有坐标"）。
@@ -252,7 +252,7 @@ class ImportedCourse(BaseModel):
     #   ② 「一大节两行」（课名行 + 教室行，课程单元格上下合并）
     #      -> 节次列的 1、2 是同一大节的两个小节，课实际占 2 格，span = 2
     #
-    #   模板 ② 如果按 1 导入，课会落到第一、三、五…节上，用户看到的是
+    #   模板 ② 如果按 1 导入，课会落到第一、三、五…节上，表现为
     #   「每格只有一节、隔一格才有课」，与课表上「连堂两节」的观感不符。
     #   解析器（services/timetable_excel.py）已经判好并透传到这里。
     slot_span: int = 1
@@ -389,7 +389,7 @@ class PlanResponse(BaseModel):
 class ChatIn(BaseModel):
     message: str
     history: List[dict] = []
-    # 「换一句」时带上用户觉得没接住的那条回复。**只在它确实出现在 history 里时才生效**
+    # 「换一句」时带上没接住的那条回复。**只在它确实出现在 history 里时才生效**
     # （见 emotion.py 的 _safe_avoid）—— 否则这就是一个能把任意文字塞进系统提示词的入口。
     avoid: str = ""
 
@@ -550,6 +550,14 @@ class CanteenDetailOut(BaseModel):
     floors: int = 1
     note: str = ""
     stalls: List[StallOut] = []
+
+
+class TagVoteIn(BaseModel):
+    """给某个档口的某个标签加一 / 取消。`on` 只能二选一，不提供「再加一次」。"""
+    stall_id: int = Field(..., gt=0)
+    tag: str = Field(..., min_length=1, max_length=32)
+    on: bool
+
 
 
 # ---- 情绪趋势 --------------------------------------------------------

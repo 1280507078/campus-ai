@@ -255,9 +255,10 @@ function updatePlaceHint() {
   const text = placeHintText(dateEl.value);
   hint.textContent = text;
   hint.hidden = !text;
-  // 建议那句只对「它建议的那一天」成立：换了日期还挂在下面就是假信息
+  // 建议那句只对「它建议的那一天」成立：换了日期还挂在下面就是假信息。
+  // 没有建议（date 为空）时要留着 —— 那句话是在解释"为什么没给日期"。
   const tip = document.getElementById("tp-suggest");
-  if (tip) tip.hidden = !(SUGGEST && SUGGEST.date === dateEl.value);
+  if (tip) tip.hidden = !(SUGGEST && (!SUGGEST.date || SUGGEST.date === dateEl.value));
 }
 
 /*「放进时间表」的行内表单。日期/节次默认用后端给的**建议**（它知道用户的空档）。
@@ -274,7 +275,7 @@ function placeFormHtml(t) {
     : `<option value="0">正在读取节次…</option>`;
 
   const tip = SUGGEST && SUGGEST.reason
-    ? `<p class="tp-tip" id="tp-suggest"${SUGGEST.date === pick.date ? "" : " hidden"}>`
+    ? `<p class="tp-tip" id="tp-suggest"${(!SUGGEST.date || SUGGEST.date === pick.date) ? "" : " hidden"}>`
       + `${icon("sparkle", 14)}<span>${escapeHtml(SUGGEST.reason)}</span></p>`
     : "";
 
@@ -531,7 +532,7 @@ function undoLast() {
 
 async function loadAll() {
   // 不能把失败吞成空数组：render() 会把「取不到」画成
-  //   「还没有待办」，用户以为自己的待办被清空了，而 boot() 的 catch 永远走不到。
+  //   「还没有待办」，会被误读成待办被清空，而 boot() 的 catch 永远走不到。
   //   待办列表是主数据 —— 失败就让它抛，由 boot 显示错误块。
   //
   // 进页面只取这一样。节次表（/planner/slots）与建议时段（/todo/suggest）
@@ -559,11 +560,12 @@ async function ensureSlots() {
 
 /** 建议时段按需取一次：拉不到就不显示建议，**不要编一个**（建议错了比没有建议更糟）。 */
 let suggestTried = false;
-async function loadSuggest() {
-  if (SUGGEST || suggestTried) return;
-  suggestTried = true;              // 一次页面只试一次，失败就当没有建议
+async function loadSuggest(due) {
+  if (suggestTried) return;
+  suggestTried = true;              // 一次表单只问一次，失败就当没有建议
   try {
-    SUGGEST = await api("/todo/suggest");
+    // 带上截止日期：截止今天的事被建议到明天，等于给了一个已经过期的安排
+    SUGGEST = await api("/todo/suggest" + (due ? `?due=${encodeURIComponent(due)}` : ""));
   } catch (e) {
     SUGGEST = null;
   }
@@ -688,6 +690,11 @@ function openPlace(id) {
   placingId = id;
   editingId = 0;                 // 与「编辑」互斥：一次只展开一个表单
   placingPick = null;            // 用建议值
+  // 建议是按「这条待办的截止日期」算的，换一条必须重新问；
+  // 沿用上一条会把它的日期一起带过来，表现为建议跳到了别天。
+  SUGGEST = null;
+  suggestTried = false;
+  const t = TODOS.find(x => x.id === id) || {};
   render();
 
   /* 表单要两样东西：节次表（下拉的选项）和建议时段（默认落在哪一节）。
@@ -704,7 +711,7 @@ function openPlace(id) {
     render();
     ensureBusy();       // 建议可能刚换了日期，按新日期再查一次占用
   };
-  Promise.all([ensureSlots(), loadSuggest()]).then(refreshForm);
+  Promise.all([ensureSlots(), loadSuggest(t.due_date)]).then(refreshForm);
   ensureBusy();         // 先用今天（或已知的建议）画一版，别让表单空着
 }
 
@@ -1169,3 +1176,20 @@ async function boot() {
 }
 
 boot();
+
+/* 切回本页时重新拉一次列表：另一个标签页里删了待办、或把它放进了时间表，
+   停留在这页看到的还是旧的（"已安排"标签也是按那次读取算的）。
+   正在填表单时不刷 —— 会把用户输入冲掉；5 秒内只同步一次。 */
+let _todoSyncAt = Date.now();
+function syncTodosOnReturn() {
+  if (document.hidden) return;
+  if (placingId || editingId) return;
+  const now = Date.now();
+  if (now - _todoSyncAt < 5000) return;
+  _todoSyncAt = now;
+  if (typeof refresh === "function") refresh().catch(() => {});
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncTodosOnReturn();
+});
+window.addEventListener("focus", syncTodosOnReturn);

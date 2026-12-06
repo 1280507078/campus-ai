@@ -53,21 +53,25 @@ def _int_or_none(v):
 
 
 def _wear_line(high, low) -> str:
-    """按今天的气温给一句穿衣建议；拿不到温度就不说。"""
+    """按今天的气温给一句穿衣建议；拿不到温度就不说。
+
+    文案口语一点、带上具体度数；说白天/夜里时一定带时间词，
+    别把预报当成此刻。与 weather.js 的 buildWeatherTip 同一套说法。
+    """
     if high is not None and high >= 32:
-        return "白天偏热，注意防晒补水。"
+        return "白天最高 %d 度，有点热，防晒和水别忘。" % high
     if low is not None and low <= 5:
-        return "气温低，注意保暖。"
+        return "夜里低到 %d 度，帽子围巾都戴上，别冻着。" % low
     if high is not None and low is not None and high - low >= 9:
-        return "早晚温差大，带件外套。"
+        return "白天 %d 度、夜里 %d 度，温差有点大，带件外套热了能脱。" % (high, low)
     t = high if high is not None else low
     if t is None:
         return ""
     if t >= 26:
-        return "白天暖和，穿短袖就行。"
+        return "气温 %d 度，穿短袖正合适，舒服着来。" % t
     if t >= 18:
-        return "穿轻薄长袖就行。"
-    return "出门加件外套。"
+        return "气温 %d 度，一件轻薄长袖刚好，不冷不热。" % t
+    return "气温才 %d 度，出门多带件外套，别着凉。" % t
 
 
 def _rule_based_tip(live: dict) -> str:
@@ -78,7 +82,8 @@ def _rule_based_tip(live: dict) -> str:
       左边是**实况**（19:02 晴），右边是**今日预报**（白天阴、夜间小雨）。
       模型把预报当成「今天」直接说了出来，第一反应是「今天到底是阴是晴」。
       这里用规则，守住一条：**说现在只用实况，说之后必带时间词**
-      （「夜里」「晚归」），两句话永远不在同一个时间点上打架。
+      （「夜里」「晚归」「白天」），两句话永远不在同一个时间点上打架。
+      文案写得口语些、带上具体度数，跟 weather.js 的 buildWeatherTip 同一套。
     """
     now_w = (live.get("weather") or "").strip()
     fc = live.get("forecast") or []
@@ -86,15 +91,15 @@ def _rule_based_tip(live: dict) -> str:
     night_w = (today.get("nightweather") or "").strip()
 
     if _rainy(now_w):
-        head = "正在下%s，出门记得带伞。" % ("雪" if "雪" in now_w else "雨")
+        head = "正下着%s呢，出门记得带伞，别淋着。" % ("雪" if "雪" in now_w else "雨")
     elif _rainy(night_w):
         # 实况没说时间，就必须把「夜里」写在句子里，否则读者会以为说的是此刻。
         # 也不再说「现在晴」：左边那颗 badge 已经写着「晴 22℃」，重复一遍是废话。
-        head = "夜里转%s，晚归带把伞。" % night_w
+        head = "夜里转%s，晚归记得带把伞。" % night_w
     else:
-        head = "今天不用带伞。"
+        head = "今天不用带伞，放心出门。"
 
-    # 已经在说伞的那句里，不再追加穿衣建议 —— 一行字超过 34 个字在手机上是两行
+    # 已经在说伞的那句里，不再追加穿衣建议 —— 避免两句都提伞
     wear = "" if _rainy(now_w) or _rainy(night_w) else _wear_line(
         _int_or_none(today.get("daytemp")), _int_or_none(today.get("nighttemp"))
     )

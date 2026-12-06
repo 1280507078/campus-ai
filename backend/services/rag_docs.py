@@ -179,7 +179,7 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
                 # 表格块**不吃重叠**：往后回退 60 字就又退回半行了，
                 #   前面的行尾对齐等于白做。表头由 build_chunks 补。
                 at_row = True
-            if cut >= size * 0.55:          # 离末尾太近就不值当切（会切出极短块）
+            if cut >= size * 0.55:          # 离末尾太近就不切（会切出极短块）
                 end = start + cut + 1
         piece = text[start:end].strip()
         if len(piece) >= MIN_CHUNK:

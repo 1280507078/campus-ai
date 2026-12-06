@@ -238,6 +238,11 @@ check("清空「全部」也确认，且写明会存到账号",
   /清空全部 \$\{n\} 门课？会立刻存到账号/.test(TT_JS));
 check("撤回后重新落库（不是只把界面加回来）",
   /function undoClearCourses[\s\S]{0,500}saveTimetable\(\{ quiet: true \}\)/.test(TT_JS));
+check("切回页面时重新读课表（另一个标签页删了安排，回来不能还是旧的）",
+  /syncTimetableOnReturn/.test(coreCode) && /visibilitychange/.test(coreCode)
+  && /function syncTimetableOnReturn[\s\S]{0,400}loadTimetable\(true\)/.test(coreCode));
+check("切回刷新不冲掉未保存的编辑",
+  /function syncTimetableOnReturn[\s\S]{0,300}isDirty\(\)/.test(coreCode));
 
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);

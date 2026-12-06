@@ -6,7 +6,7 @@
   <img alt="CI" src="https://github.com/1280507078/campus-ai/actions/workflows/ci.yml/badge.svg?branch=main">
   <img alt="tests" src="https://img.shields.io/badge/tests-75%20suites-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-All%20Rights%20Reserved-6E7781">
-  <img alt="build" src="https://img.shields.io/badge/build-2026--12--03--a-2563EB">
+  <img alt="build" src="https://img.shields.io/badge/build-2026--12--07--a-2563EB">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-3776AB">
   <img alt="frontend" src="https://img.shields.io/badge/frontend-zero--build-0EA5A4">
 </p>
@@ -47,9 +47,9 @@
 | 学业规划 | 学期课表（按周渲染、周次条 1–20 周）、新增课程与活动、Excel / CSV / JSON 导入（先预览确认再写入）、空表放示例、按周 / 全部清空并可撤回、按教学楼切换南北区作息、AI 生成计划（流式进度）、待办类型标签与筛选、计划与待办互转 | `planner.html` `plan.html` `reminder.html` `todo.html` |
 | 学校事务问答 | 47 篇语料的双通道检索（向量 + BM25）、三道反幻觉闸、答案带原文出处 | `plan.html`（对话内） |
 | 情绪陪伴 | 心情日历（12 种心情）、情绪对话（流式、长期记忆、危机识别与求助卡）、五种测评（精简 16 题 / 完整 SCL-90 90 题 / MBTI / DISC / 大五）、结果分级与建议、趋势曲线 | `emotion-chat.html` `emotion-quiz.html` `emotion-quiz-run.html` `emotion-result.html` `emotion-trend.html` |
-| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、天气提示、实时行走与偏航提示 | `nav.html` |
-| 食堂档口 | 5 个食堂 / 73 个档口，楼层与品类筛选，档口照片与主营品类 | `canteen.html` |
-| 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、拍照认物（顺带列出相似启事）、关键词搜索与命中高亮、分页、发布者自己改启事、管理员审核、认领申请单 | `lostfound.html` |
+| 地图导航 | 校园点位、起终点步行路线（自建路网）、文字指引、实时行走与偏航提示；天气卡给出实况、出行建议与三天预报，建议带温度与穿着提示 | `nav.html` |
+| 食堂档口 | 5 个食堂 / 73 个档口，楼层与品类筛选；点击档口打开小窗，查看照片、品类与六个特点标签，标签计数全校共享、一人一票可取消 | `canteen.html` |
+| 失物招领 | 发布寻物 / 招领（地点自由填写、可传图、识图辅助填表）、拍照认物（顺带列出相似启事）、关键词搜索与命中高亮、类型与「全部 / 我发布的」来源筛选、分页、发布者自己改启事、管理员审核、认领申请单 | `lostfound.html` |
 | 账号 | 注册 / 登录 / 扫码登录、找回密码、改昵称、改密码、注销（级联删数据 + 清向量记忆）；口令加盐哈希存储 | `login.html` `account.html` `forgot.html` `scan-confirm.html` |
 | 首次引导 | 新用户登录后 4 步聚光灯导览：指向页面真实控件、首步给动作（先导入时间表）、可跳过、看过时间记在服务端；管理员使用管理端步骤 | 全局（`js/common.js`） |
 | 反馈 | 学生提交反馈、查看历史与回复 | `feedback.html` |
@@ -88,6 +88,10 @@
 
 ![](docs/img/shot-lostfound.jpg)
 
+**食堂档口：楼层与品类筛选，点开看标签计数**
+
+![](docs/img/shot-canteen.jpg)
+
 **首次引导：聚光灯指向真实入口**
 
 ![](docs/img/shot-guide.jpg)
@@ -103,9 +107,9 @@
 | 层 | 组成 | 说明 |
 |----|------|------|
 | 表现层 | 23 个静态页面（原生 HTML / CSS / JS） | 零构建、零依赖；一套设计令牌支持浅色 / 黑夜 / 护眼三主题 |
-| 接口层 | FastAPI 9 组路由：`auth` `planner` `todo` `emotion` `map_weather` `canteen` `feedback` `lostfound` `admin` | Pydantic 校验、JWT 鉴权、按用户限流 |
+| 接口层 | FastAPI 10 组业务路由：`auth` `planner` `todo` `emotion` `map_weather` `canteen` `feedback` `lostfound` `admin` `tts`，另有 `system` / `ping` 两个辅助接口 | Pydantic 校验、令牌鉴权、按用户限流 |
 | 服务层 | `study_agent`（8 工具 + 六类路由）、`rag_docs` + `bm25_docs`、`docs_lexicon`、`plan_review`、`emotion_guard`、`vision`、`timetable_excel`、`glm`、`qdrant`、`amap`、`lostfound_vision`、`user_purge` 等 | 外部服务全部可缺，缺则降级 |
-| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 16 张表；两个向量集合：`campus_docs` / `emotion_memory` |
+| 数据层 | SQLite（可切 MySQL）+ Qdrant（可选） | 17 张表；两个向量集合：`campus_docs` / `emotion_memory` |
 
 ### 3.2 技术栈与选型理由
 
@@ -129,7 +133,7 @@
 │   ├── config.py             # 全部配置（.env 优先）
 │   ├── database.py           # 引擎 / 建表 / 老库补列 / 启动初始化
 │   ├── seed.py               # 时间槽种子 + 管理员 + 演示账号
-│   ├── models/               # orm.py（16 张表）+ schemas.py（请求/响应模型）
+│   ├── models/               # orm.py（17 张表）+ schemas.py（请求/响应模型）
 │   ├── routers/              # auth / planner / todo / emotion / map_weather /
 │   │                         #   canteen / feedback / lostfound / admin
 │   ├── services/             # study_agent / rag_docs / bm25_docs / docs_lexicon /

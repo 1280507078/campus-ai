@@ -194,7 +194,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
     db.add(user)
     # 上面那次「先查重再插入」挡不住并发：
     #   6 个请求同时注册同一个名字，5 个走到这里，唯一索引让其中几个抛
-    #   IntegrityError → 未处理 → 500。用户看到的是「服务器开小差了」，
+    #   IntegrityError → 未处理 → 500，表现为「服务器开小差了」，
     #   而用户只要换个名字就能注册成功 —— 这个错完全不该由用户承担。
     #   唯一索引才是最终裁决者，这里把它的拒绝翻译成与上面同一句话。
     try:
@@ -481,7 +481,7 @@ def forgot_send(data: EmailIn, request: Request, db: Session = Depends(get_db)):
     try:
         mailer.send_code(email, code)
     except mailer.MailError as e:
-        # 发失败 = 这个码不能留着（用户根本没见过它），额度也要退回去：
+        # 发失败 = 这个码不能留着（没到过用户手里），额度也要退回去：
         # 否则「过一会儿再试一次」这句话是假的 —— 下一次点就是 429。
         logger.warning("验证码邮件没发出去：%s", e)
         email_code.invalidate(db, user)
@@ -555,7 +555,7 @@ async def delete_account(data: AccountDelete, user: User = Depends(get_current_u
     #     ① 管理员是数据大屏与反馈处理的**唯一入口**，删掉就没人能管后台；
     #     ② 启动时 seed_admin 会按配置里的 ADMIN_USERNAME / ADMIN_PASSWORD
     #        把不存在的管理员**重新建出来** —— 所谓注销只是暂时消失，
-    #        重启后又回来（还带着配置里的口令）。让用户以为删干净了，比拒绝更糟。
+    #        重启后又回来（还带着配置里的口令）。表面删净而实际仍在，比直接拒绝更糟。
     #   有多名管理员时，允许「还有别的管理员」的情况下注销自己。
     if bool(getattr(user, "is_admin", False)):
         others = db.query(User).filter(User.is_admin.is_(True),

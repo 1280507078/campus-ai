@@ -200,7 +200,7 @@ def main() -> int:
 
     # 同一类问题：提示词里写了成品句示例
     #   「现在翻开第 3 章，先做 5 道选择题」，模型逐字抄给用户 ——
-    #   而用户根本没说过自己在学什么教材。提示词里不许再有可整句照抄的示例。
+    #   而输入里没提过什么教材。提示词里不许再有可整句照抄的示例。
     check("COACH_PROMPT 里不再有可整句照抄的成品示例",
           "翻开第" not in COACH_PROMPT and "做 5 道选择题" not in COACH_PROMPT)
 
@@ -547,7 +547,7 @@ def main() -> int:
             # ---- 模型只写了考试当天：必须先删事件日、再补天 ----
             #   顺序反了的话，补天会先用本地模板把前几天铺满，删掉当天后
             #   交付的是一份**没有抬头、没有说明**的裸日程块 —— 同样几行字，
-            #   用户看到的是"系统拼的"而不是一份完整计划。
+            #   传达的是"系统拼的"而不是一份完整计划。
             from datetime import date as _dt2
             _exam, _span = planner_router.parse_date_range("下周五考数据结构",
                                                           _dt2.today())
@@ -967,7 +967,7 @@ def main() -> int:
           _planner_src.count("strip_echo_phrases(plan)") == 2,
           str(_planner_src.count("strip_echo_phrases(plan)")))
     # 重排会再走一遍工具（读课表、算空档），进度条看着像倒回去了 ——
-    #   必须先说一句为什么，否则用户以为卡住
+    #   必须先说一句为什么，否则会被误读成卡住
     check("重排前先告诉用户原因（那一段要等 40 秒）",
           "这一版有几处不合适，正在重排一次" in _planner_src)
 

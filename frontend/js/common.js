@@ -184,10 +184,20 @@ function coursesOnDate(list, iso) {
   return (list || [])
     .filter(c => {
       if (!c || !c.date) return false;
-      // ① 日期完全相等：这条就是录在这一天的（活动、待办放进来的、单日调课），
-      //    无论学期内外都算 —— 它不依赖"第几周"的推断。
-      if (String(c.date).slice(0, 10) === iso) return true;
-      // ② 学期外算不出周次：不要把「每周重复」的课搬到这天（见 courseShownInWeek）。
+      // ① 日期完全相等：只有**活动**（待办放进来的、手动加的一次性安排）
+      //    才不看周次 —— 它写在哪天就是哪天。
+      //    课程不能在这一步放行：课程的 date 只是「第一次出现」的锚点，
+      //    上不上由 weeks 决定（见 courseShownInWeek）。若在这一步无条件
+      //    return true，date 落在今天、weeks 却不含本周的数据就会
+      //    「时间表里没有、日程提醒里却有」—— 同一份数据两个答案。
+      if (String(c.date).slice(0, 10) === iso) {
+        if ((c.type || "") === "activity") return true;
+        // 学期外算不出周次：这条只能是用户明确录在那一天的单日记录，按日期算。
+        if (wk == null) return true;
+        return courseShownInWeek(c, wk);
+      }
+      // ② 其它日期：按「星期几 + 周次」判断。学期外算不出周次时
+      //    courseShownInWeek 返回 false，不会把「每周重复」的课搬过来。
       if (wk == null) return false;
       return weekdayOf(c.date) === wd && courseShownInWeek(c, wk);
     })
@@ -199,8 +209,14 @@ function coursesOnDate(list, iso) {
 /** 单条：这门课在 iso 这一天要不要上（口径同 coursesOnDate）。 */
 function courseOnDate(c, iso) {
   if (!c || !iso || !c.date) return false;
-  if (String(c.date).slice(0, 10) === iso) return true;   // 单日记录
   const wk = weekNumberByDate(iso);
+  if (String(c.date).slice(0, 10) === iso) {
+    // 同 coursesOnDate ①：活动写在哪天就是哪天；学期外的单日记录也按日期；
+    // 学期内的课程仍以 weeks 为准。
+    if ((c.type || "") === "activity") return true;
+    if (wk == null) return true;
+    return courseShownInWeek(c, wk);
+  }
   if (wk == null) return false;                           // 学期外：不重复
   if (weekdayOf(c.date) !== weekdayOf(iso)) return false;
   return courseShownInWeek(c, wk);
@@ -1416,7 +1432,7 @@ async function resolveApiBase() {
     //      同源同端口，不该再去猜端口。放在最前面 = 一次命中、零探测延迟。
     //      没有这一项时会挨个试 8000~8005，每个最多等 1200ms；
     //      首页的天气是「页面加载即请求」，一旦探测排在后面就会迟迟拿不到数据，
-    //      用户看到的是「暂时拿不到天气」，而后端实际正常运行。
+    //      表现为「暂时拿不到天气」，而后端实际正常运行。
     //   1) 再试「跟当前页面同主机」的默认端口 —— 兼容前后端分开跑（前端 5500）的老方式，
     //      手机访问时会优先命中电脑的局域网地址（不能用 localhost，那是手机自己）。
     //   2) 最后试 config.js 推导出的地址（启动脚本可能已注入实际端口）。
@@ -1737,7 +1753,7 @@ function toChineseError(data, status) {
     500: "服务器开小差了，请稍后重试",
     502: "服务暂时不可用，请稍后重试",
     // 503 / 504 单独给一句人话：线上网关约 60 秒就断连，
-    //   AI 规划跑太久时用户看到的是「操作失败」，完全猜不到是「太慢了」。
+    //   AI 规划跑太久时表现为「操作失败」，看不出是「太慢了」。
     //   504 那句还要告诉用户「再点一次通常会快很多」—— 因为第二次往往命中缓存/短路径，
     //   同一句请求第一次 63 秒超时、第二次 22 秒就成功了。
     503: "服务器正忙，等几秒再点一次",
@@ -2235,7 +2251,7 @@ function scheduleHeavyArt() {
  *    因此这里读到的是「当前页属于哪个视角」。不能读 location.search：
  *    只有 index.html 会带 ?view=user，从它进入 planner 后就丢失了。
  *
- * 这条链上不要再写死 `href="index.html"`（account.html 页头曾有一处，
+ * 这条链上不要再写死 `href="index.html"`（account.html 页头也不可写死，
  *    与这里注入的按钮并排出现，且不带 ?view=user，管理员点了会被弹回数据大屏）。
  *    全站只留这一处，改跳转改这里。
  */

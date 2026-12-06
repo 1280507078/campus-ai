@@ -354,7 +354,7 @@ function openNick() {
     d.busy(btn, true, "保存中…");
     try {
       const r = await api("/auth/profile", { method: "PATCH", body: { nickname: v } });
-      // 同步本地用户信息 + 顶栏显示名，否则用户以为没生效
+      // 同步本地用户信息 + 顶栏显示名，否则改动看起来没生效
       me = Object.assign({}, me, { nickname: r.nickname });
       setUser(me);
       paintIdentity();
@@ -849,7 +849,7 @@ function openDelete() {
   /** 第一步：校验密码非空；通过后**不立刻删**，而是换成第二次确认。 */
   function next() {
     if (!pwd.value) { d.error("请输入密码", "del-pwd"); pwd.focus(); return; }
-    // 注销前再提示一遍，确定才注销；不用「输入用户名」这种麻烦方案。
+    // 注销前再提示一遍，确定才注销；不引入需要手动输入用户名的步骤。
     confirmFinal(pwd.value);
   }
 }

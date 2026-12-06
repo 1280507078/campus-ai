@@ -60,7 +60,18 @@ function renderGrid() {
   //    用课程自己的日期会退化成「永远都上」（因为它无论如何都属于某一周），
   //    这正是本节要避免的。当前周次从 weekDates() 的第一天推。
   const curWeek = weekNumberByDate(dates[0]);
-  const shown = courses.filter(c => courseShownInWeek(c, curWeek));
+  // 「本周显示哪些」与日程提醒 / 首页同一判据（coursesOnDate）：
+  //   课程看周次，活动看它落在哪一天。
+  //   若只按 courseShownInWeek 过滤，活动（待办放进来的、手动加的一次性安排）
+  //   的 weeks 一旦和 date 不一致 —— 把安排手动挪到别的日期就会这样 ——
+  //   就会被藏起来：同一条安排，日程提醒里有、时间表里没有。
+  //   活动是一次性的，date 就是真相，不该再由 weeks 决定它出不出现。
+  const shown = courses.filter(c => {
+    if ((c.type || "") === "activity") {
+      return dates.indexOf(String(c.date || "").slice(0, 10)) >= 0;
+    }
+    return courseShownInWeek(c, curWeek);
+  });
 
   // 本周每一列（周日..周六）对应的日期 -> 落在这一列的课
   const byDate = {};
@@ -225,7 +236,7 @@ function renderChip(c, span) {
 
   // 周次角标：把原始串（最长 60 字符）压成 "2-3,6-8,19周" 这种紧凑写法。
   // 空 weeks（手动加的课、图片识别的课）不显示角标 —— 那类就是「每周都上」，
-  // 标一个「每周」反而啰嗦。
+  // 标一个「每周」反而冗余。
   const wkSet = parseWeeks(c.weeks);
   const wkLabel = wkSet.all ? "" : formatWeeksLabel(wkSet.weeks);
   const chipWeeks = wkLabel ? `<span class="chip-weeks">${escapeHtml(wkLabel)}</span>` : "";
@@ -256,7 +267,7 @@ function uncertainLabel(k) {
     name: "课程名", building: "教学楼", location: "教室",
     slot_order: "节次", weekday: "星期", time: "时间",
     // 「日期」是「知道星期几、但没有参考周一所以算不出具体日期」，
-    // 属于信息不全而非认错，单独给个说法，免得用户以为星期也错了
+    // 属于信息不全而非认错，单独给个说法，避免被误读成星期有误
     date: "日期",
   })[k] || k;
 }
@@ -592,7 +603,10 @@ function saveFromForm() {
     const taken = courses.find(c => c.date === obj.date && c.slot_order === obj.slot_order);
     if (taken) {
       const curWeek = weekNumberByDate(obj.date);
-      const shownHere = courseShownInWeek(taken, curWeek);
+      // 活动看日期（它一定显示在点的那一格），课程看周次 —— 与网格、提醒同一口径。
+      const shownHere = (taken.type || "") === "activity"
+        ? true
+        : courseShownInWeek(taken, curWeek);
       if (shownHere) {
         toast(`这个时间点已经有「${taken.name}」了，一个时间点只能放一条`, "error");
       } else {
@@ -886,7 +900,7 @@ function toLocalCourse(r) {
   //   1. slotByOrder() 查不到 -> slot = {} -> 时间算出来是空字符串，
   //      课表按节次分格时这条课落在**不存在的行上**，整条消失；
   //   2. 核对表的节次下拉里没有这个值，select 会退回到第一项，
-  //      用户看到的是「第一节」但数据里还是 999，改完保存就对不上了。
+  //      界面显示「第一节」但数据里还是 999，改完保存就对不上了。
   // 所以这里一律夹到合法范围，并对越界值标黄提示用户核对。
   const rawSlot = Number(r.slot_order);
   const maxOrder = slots.length ? slots[slots.length - 1].order_no : 12;
@@ -1306,7 +1320,7 @@ function onReviewSlot(sel) {
     const t = slotTimeFor(s, region);
     c.start = t.start || c.start;
     c.end = t.end || c.end;
-    // 节次是用户自己选的，之前的「节次存疑」可以消掉了
+    // 节次是用户自己选的，「节次存疑」不再适用
     c._uncertain = (c._uncertain || []).filter(k => k !== "slot_order");
     sel.classList.remove("miss");
     sel.closest("tr").classList.toggle("row-bad", (c._uncertain || []).length > 0);
@@ -1496,7 +1510,7 @@ function confirmImport() {
 
     // ② 格子被**别的**课占着 -> 仍按「放不下」处理。
     //    教务系统确实会在同一节次排两门课（理论 + 实验），一个格子放不下，
-    //    叫它「重复」会让用户以为系统看错了，于是既不补也不查。
+    //    叫它「重复」会造成系统误判的印象，于是既不补也不查。
     if (bucket.length) { clashNames.push(c.name); dup++; return; }
 
     // ③ 空格子：照旧追加。

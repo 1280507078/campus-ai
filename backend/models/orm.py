@@ -261,6 +261,26 @@ class Stall(Base):
     canteen = relationship("Canteen", back_populates="stalls")
 
 
+class StallTagVote(Base):
+    """档口标签的「加一」：一个用户对一个档口的一个标签只能有一条。
+
+    标签计数要**全校共享**，但一个人反复点不能刷数。学生端没有后台审核，
+    所以去重靠数据库唯一约束 —— 应用层「先查再插」挡不住双击/并发
+    （和失物认领是同一类坑）。注销账号时按 user_id 外键自动清理。
+    """
+    __tablename__ = "stall_tag_votes"
+    __table_args__ = (
+        UniqueConstraint("stall_id", "user_id", "tag", name="uq_stall_tag_user"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    stall_id = Column(Integer, ForeignKey("stalls.id", ondelete="CASCADE"),
+                      index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     index=True, nullable=False)
+    tag = Column(String(32), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Todo(Base):
     """待办：**没有时间点的**一件事。
 
@@ -455,7 +475,7 @@ class LostClaim(Base):
 
     # 一个人对一条启事只能有一条申请。
     #   入口是「先查再插」，双击 / 并发会插出两条一样的（发布者看到两份、
-    #   申请人撤回的可能不是用户以为的那条）。应用层只能挡顺序请求，
+    #   申请人撤回的可能不是当前那条）。应用层只能挡顺序请求，
     #   所以这里加唯一约束兜底；老库由 database._ensure_indexes() 补索引。
     __table_args__ = (
         UniqueConstraint("item_id", "user_id", name="uq_lost_claim_item_user"),

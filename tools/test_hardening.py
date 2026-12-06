@@ -318,7 +318,7 @@ def main() -> int:
         # 这一类 bug 的共同点是**不报错**：接口 200、页面一片空、数据悄悄不对，
         # 用户要么以为自己的数据没了，要么根本不知道哪一条错了。
         r = c.get("/api/planner/timetable?start=abc&end=xyz", headers=hd)
-        check("课表区间写错 → 400（200 + 空表会让用户以为课表没了）",
+        check("课表区间写错 → 400（200 + 空表会造成课表已清空的假象）",
               r.status_code == 400, str(r.status_code))
         r = c.get("/api/planner/timetable?start=2026-12-31&end=2026-01-01", headers=hd)
         check("开始晚于结束 → 400", r.status_code == 400, str(r.status_code))

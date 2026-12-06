@@ -1,8 +1,8 @@
 Campus AI Assistant —— 包内结构
 ========================================================
 
-共 436 个文件，合计 80,178,369 字节
-本包构建号：2026-12-04-a
+共 438 个文件，合计 81,336,891 字节
+本包构建号：2026-12-07-a
 
 说明：本包零依赖即用，不需要 Node.js / npm / 构建。
       双击 start-windows.bat 即可（首次会自动装 Python 依赖）。
@@ -20,7 +20,7 @@ Campus AI Assistant —— 包内结构
     .github/workflows/ci.yml                                 9,196 字节
 
 【backend/】 （111 个）
-    backend/.env                                             4,558 字节
+    backend/.env                                             5,354 字节
     backend/.env.example                                     7,592 字节
     backend/build.txt                                           14 字节
     backend/config.py                                       12,406 字节
@@ -73,77 +73,80 @@ Campus AI Assistant —— 包内结构
     backend/data/campus_docs/食堂与档口一览.md                      4,717 字节
     backend/data/campus_graph.json                          33,053 字节
     backend/data/canteens.json                              16,328 字节
-    backend/database.py                                     34,190 字节
+    backend/database.py                                     33,536 字节
     backend/errors.py                                        8,922 字节
     backend/eval/agent_cases.json                           16,817 字节
     backend/eval/agent_cases_holdout.json                    4,402 字节
     backend/eval/docs_cases.json                            47,726 字节
     backend/eval/docs_cases_holdout.json                     8,483 字节
-    backend/main.py                                         26,327 字节
-    backend/models/orm.py                                   28,615 字节
-    backend/models/schemas.py                               41,512 字节
+    backend/main.py                                         25,782 字节
+    backend/models/orm.py                                   29,111 字节
+    backend/models/schemas.py                               40,727 字节
     backend/requirements.txt                                 3,499 字节
     backend/routers/admin.py                                19,403 字节
-    backend/routers/auth.py                                 36,953 字节
-    backend/routers/canteen.py                               3,716 字节
-    backend/routers/emotion.py                              86,479 字节
+    backend/routers/auth.py                                 36,223 字节
+    backend/routers/canteen.py                               6,090 字节
+    backend/routers/emotion.py                              84,762 字节
     backend/routers/feedback.py                              7,173 字节
-    backend/routers/lostfound.py                            46,953 字节
-    backend/routers/map_weather.py                           5,740 字节
-    backend/routers/planner.py                             427,389 字节
+    backend/routers/lostfound.py                            46,313 字节
+    backend/routers/map_weather.py                           6,265 字节
+    backend/routers/planner.py                             420,718 字节
     backend/routers/speech.py                                2,341 字节
-    backend/routers/todo.py                                 19,931 字节
+    backend/routers/todo.py                                 24,605 字节
     backend/schema.sql                                       7,790 字节
     backend/seed.py                                         27,019 字节
     backend/services/amap.py                                 8,171 字节
     backend/services/bm25_docs.py                           14,816 字节
-    backend/services/campus_route.py                        25,907 字节
+    backend/services/campus_route.py                        25,285 字节
     backend/services/data_export.py                         22,300 字节
     backend/services/dialog_state.py                         4,222 字节
     backend/services/docs_fallback.py                       14,239 字节
-    backend/services/docs_lexicon.py                        11,872 字节
-    backend/services/docs_quick.py                           5,823 字节
+    backend/services/docs_lexicon.py                        11,863 字节
+    backend/services/docs_quick.py                           5,958 字节
     backend/services/email_code.py                           4,395 字节
     backend/services/emotion_guard.py                       16,831 字节
-    backend/services/glm.py                                 25,037 字节
+    backend/services/glm.py                                 24,477 字节
     backend/services/guard.py                                5,032 字节
     backend/services/llm_json.py                             6,616 字节
-    backend/services/lostfound_images.py                     7,078 字节
+    backend/services/lostfound_images.py                     6,900 字节
     backend/services/lostfound_match.py                     15,692 字节
     backend/services/lostfound_search.py                     9,476 字节
     backend/services/lostfound_vision.py                    16,456 字节
     backend/services/mailer.py                               5,373 字节
     backend/services/metrics.py                             11,839 字节
     backend/services/plan_constraints.py                     3,093 字节
-    backend/services/plan_review.py                         61,119 字节
+    backend/services/plan_review.py                         59,866 字节
     backend/services/qdrant.py                              46,704 字节
-    backend/services/rag_docs.py                            17,121 字节
+    backend/services/rag_docs.py                            16,746 字节
     backend/services/rate_limit.py                           4,418 字节
     backend/services/refusal_gate.py                         4,438 字节
-    backend/services/refusals.py                            26,355 字节
+    backend/services/refusals.py                            25,923 字节
     backend/services/rerank_docs.py                          3,507 字节
     backend/services/scan_login.py                           7,610 字节
-    backend/services/study_agent.py                        469,657 字节
-    backend/services/timetable_excel.py                     41,512 字节
+    backend/services/study_agent.py                        463,165 字节
+    backend/services/timetable_excel.py                     40,616 字节
     backend/services/trace.py                                1,719 字节
     backend/services/tts.py                                  6,990 字节
     backend/services/user_purge.py                           7,096 字节
-    backend/services/vision.py                              27,981 字节
+    backend/services/vision.py                              27,454 字节
     backend/tts_voice/zh_CN-huayan-medium.onnx           63,201,294 字节
     backend/tts_voice/zh_CN-huayan-medium.onnx.json          4,822 字节
 
-【docs/】 （11 个）
+【docs/】 （14 个）
     docs/img/arch.png                                      238,578 字节
     docs/img/flow.png                                       84,435 字节
-    docs/img/shot-admin.jpg                                184,578 字节
-    docs/img/shot-agent.jpg                                194,377 字节
-    docs/img/shot-guide.jpg                                130,841 字节
-    docs/img/shot-home.jpg                                 208,960 字节
-    docs/img/shot-lostfound.jpg                            245,267 字节
-    docs/img/shot-mood.jpg                                 184,130 字节
-    docs/img/shot-nav.jpg                                  446,431 字节
-    docs/img/shot-timetable.jpg                            289,483 字节
-    docs/技术文档.pdf                                        3,604,678 字节
+    docs/img/shot-admin.jpg                                168,180 字节
+    docs/img/shot-agent.jpg                                192,168 字节
+    docs/img/shot-canteen-dialog.jpg                       215,385 字节
+    docs/img/shot-canteen.jpg                              308,646 字节
+    docs/img/shot-guide.jpg                                115,508 字节
+    docs/img/shot-home.jpg                                 213,208 字节
+    docs/img/shot-lostfound.jpg                            207,515 字节
+    docs/img/shot-mood.jpg                                 187,237 字节
+    docs/img/shot-nav.jpg                                  467,466 字节
+    docs/img/shot-timetable.jpg                            293,393 字节
+    docs/技术文档.md                                           144,887 字节
+    docs/技术文档.pdf                                        4,144,944 字节
 
 【frontend/】 （184 个）
     frontend/account.html                                   14,883 字节
@@ -152,8 +155,8 @@ Campus AI Assistant —— 包内结构
     frontend/admin-home.html                                10,876 字节
     frontend/admin-lostfound.html                            5,489 字节
     frontend/admin.html                                      2,093 字节
-    frontend/canteen.html                                    3,605 字节
-    frontend/css/style.css                                 422,420 字节
+    frontend/canteen.html                                    4,152 字节
+    frontend/css/style.css                                 419,732 字节
     frontend/emotion-chat.html                               5,065 字节
     frontend/emotion-quiz-run.html                           4,194 字节
     frontend/emotion-quiz.html                               5,262 字节
@@ -260,37 +263,37 @@ Campus AI Assistant —— 包内结构
     frontend/img/stalls/xiqu-1-04.webp                      16,994 字节
     frontend/img/stalls/xiqu-1-05.webp                       9,764 字节
     frontend/index.html                                     22,031 字节
-    frontend/js/account.js                                  53,365 字节
+    frontend/js/account.js                                  52,176 字节
     frontend/js/admin-data.js                               25,197 字节
     frontend/js/admin-feedback.js                            9,375 字节
     frontend/js/admin-home.js                               15,593 字节
     frontend/js/admin-lostfound.js                          18,069 字节
     frontend/js/campus-graph.js                             48,658 字节
     frontend/js/campus.js                                   23,758 字节
-    frontend/js/canteen.js                                  21,681 字节
-    frontend/js/common.js                                  138,706 字节
+    frontend/js/canteen.js                                  29,276 字节
+    frontend/js/common.js                                  136,686 字节
     frontend/js/config.js                                    6,374 字节
     frontend/js/daily-quote.js                               5,038 字节
     frontend/js/deck-fold.js                                 3,702 字节
     frontend/js/emotion-archive.js                           1,053 字节
     frontend/js/emotion-chart.js                             6,909 字节
-    frontend/js/emotion-chat.js                             42,476 字节
+    frontend/js/emotion-chat.js                             41,488 字节
     frontend/js/emotion-result.js                           23,541 字节
     frontend/js/feedback.js                                  8,010 字节
     frontend/js/forgot.js                                    6,712 字节
     frontend/js/icons.js                                    17,386 字节
-    frontend/js/login.js                                    44,511 字节
-    frontend/js/lostfound.js                                97,100 字节
+    frontend/js/login.js                                    43,568 字节
+    frontend/js/lostfound.js                                95,372 字节
     frontend/js/mood-calendar.js                            14,813 字节
     frontend/js/mood-data.js                                 2,514 字节
     frontend/js/mood-notes.js                               14,064 字节
     frontend/js/mood-nudge.js                                3,773 字节
-    frontend/js/nav.js                                     132,281 字节
-    frontend/js/planner-core.js                             27,948 字节
-    frontend/js/planner-plan.js                             89,657 字节
-    frontend/js/planner-reminder.js                         11,098 字节
-    frontend/js/planner-timetable.js                        83,916 字节
-    frontend/js/qrcode.js                                   23,219 字节
+    frontend/js/nav.js                                     133,812 字节
+    frontend/js/planner-core.js                             28,476 字节
+    frontend/js/planner-plan.js                             89,618 字节
+    frontend/js/planner-reminder.js                         11,156 字节
+    frontend/js/planner-timetable.js                        83,010 字节
+    frontend/js/qrcode.js                                   22,602 字节
     frontend/js/quiz/quiz-center.js                          2,653 字节
     frontend/js/quiz/quiz-engine.js                          3,934 字节
     frontend/js/quiz/quiz-history.js                        10,672 字节
@@ -303,26 +306,26 @@ Campus AI Assistant —— 包内结构
     frontend/js/quiz/scales.js                               4,606 字节
     frontend/js/scan-confirm.js                              4,716 字节
     frontend/js/theme-morph.js                               4,371 字节
-    frontend/js/today-card.js                               22,263 字节
+    frontend/js/today-card.js                               21,798 字节
     frontend/js/today-deck.js                                6,654 字节
-    frontend/js/todo.js                                     47,566 字节
+    frontend/js/todo.js                                     47,688 字节
     frontend/js/types.js                                     3,260 字节
     frontend/js/vendor/echarts.min.js                    1,030,896 字节
     frontend/js/walk-filter.js                               7,295 字节
     frontend/js/walk-nav.js                                 49,907 字节
-    frontend/js/weather.js                                  10,649 字节
-    frontend/js/y-chat.js                                  318,814 字节
+    frontend/js/weather.js                                  10,985 字节
+    frontend/js/y-chat.js                                  318,808 字节
     frontend/jsconfig.json                                     336 字节
     frontend/login.html                                     11,106 字节
-    frontend/lostfound.html                                 16,475 字节
+    frontend/lostfound.html                                 16,767 字节
     frontend/manifest.json                                     699 字节
-    frontend/nav.html                                       12,422 字节
+    frontend/nav.html                                       12,941 字节
     frontend/plan.html                                       8,277 字节
     frontend/planner.html                                    7,761 字节
     frontend/reminder.html                                   3,372 字节
     frontend/scan-confirm.html                               3,257 字节
     frontend/serve_nocache.py                                5,288 字节
-    frontend/sw.js                                           4,611 字节
+    frontend/sw.js                                           4,605 字节
     frontend/todo.html                                       6,651 字节
     frontend/vendor/morphicons/dom.js                       13,870 字节
     frontend/vendor/morphicons/LICENSE                       1,066 字节
@@ -349,7 +352,7 @@ Campus AI Assistant —— 包内结构
     tools/fix_course_times.py                                5,580 字节
     tools/gen_campus_data.py                                 8,072 字节
     tools/gen_canteen_docs.py                                5,913 字节
-    tools/gen_structure.py                                  14,244 字节
+    tools/gen_structure.py                                  14,203 字节
     tools/get_tts_model.py                                   2,854 字节
     tools/lookup_buildings.py                               10,592 字节
     tools/make_hero.py                                       2,363 字节
@@ -366,7 +369,7 @@ Campus AI Assistant —— 包内结构
     tools/test_a11y_keys.mjs                                10,355 字节
     tools/test_account_purge_fuzz.py                        12,568 字节
     tools/test_admin_api.py                                 31,270 字节
-    tools/test_amap_cache.py                                 4,331 字节
+    tools/test_amap_cache.py                                 4,206 字节
     tools/test_answer_scope.py                              95,956 字节
     tools/test_api_base.mjs                                 14,111 字节
     tools/test_auth_token.mjs                                9,095 字节
@@ -374,29 +377,29 @@ Campus AI Assistant —— 包内结构
     tools/test_campus_graph.mjs                             16,224 字节
     tools/test_campus_places.mjs                             7,969 字节
     tools/test_campus_route.py                              15,511 字节
-    tools/test_canteen.mjs                                  18,530 字节
+    tools/test_canteen.mjs                                  21,014 字节
     tools/test_canteen_api.py                               12,245 字节
     tools/test_canteen_docs.py                               3,558 字节
     tools/test_canteen_reply.py                             23,068 字节
     tools/test_capability_list.py                            8,082 字节
     tools/test_chip_answers.py                               6,424 字节
     tools/test_corpus_quality.py                             9,011 字节
-    tools/test_course_on_date.mjs                           12,015 字节
+    tools/test_course_on_date.mjs                           13,468 字节
     tools/test_data_export.py                               10,766 字节
     tools/test_db_dialect.py                                 8,113 字节
-    tools/test_delete_scope.mjs                              7,285 字节
+    tools/test_delete_scope.mjs                              7,151 字节
     tools/test_deleted_account_ux.py                        14,605 字节
     tools/test_dialog_state.py                               2,965 字节
     tools/test_docs_fallback.py                              6,225 字节
     tools/test_docs_hybrid.py                               10,271 字节
     tools/test_docs_lexicon.py                               8,133 字节
-    tools/test_docs_search_api.py                            5,417 字节
+    tools/test_docs_search_api.py                            5,536 字节
     tools/test_embed_cache.py                                4,275 字节
     tools/test_emotion_chat.py                              70,705 字节
     tools/test_feedback_withdraw.py                          9,015 字节
     tools/test_forgot_password.py                           18,350 字节
     tools/test_guide_seen.py                                 9,908 字节
-    tools/test_hardening.py                                 43,620 字节
+    tools/test_hardening.py                                 42,868 字节
     tools/test_home_cards.mjs                               18,726 字节
     tools/test_injection_guard.py                            4,699 字节
     tools/test_lan_ip.py                                    13,756 字节
@@ -410,11 +413,11 @@ Campus AI Assistant —— 包内结构
     tools/test_mood_notes.py                                14,180 字节
     tools/test_offline_queue.mjs                             5,616 字节
     tools/test_password_hash.py                              5,978 字节
-    tools/test_plan_chat.mjs                                56,502 字节
+    tools/test_plan_chat.mjs                                55,580 字节
     tools/test_plan_chat_api.py                             18,818 字节
     tools/test_plan_constraints.py                           3,953 字节
     tools/test_plan_eval.py                                  3,209 字节
-    tools/test_plan_quality.py                             122,129 字节
+    tools/test_plan_quality.py                             120,252 字节
     tools/test_quiz_bank.mjs                                13,494 字节
     tools/test_quiz_history.mjs                              7,960 字节
     tools/test_rag_docs.py                                  29,922 字节
@@ -430,19 +433,19 @@ Campus AI Assistant —— 包内结构
     tools/test_site_smoke.mjs                                4,225 字节
     tools/test_stream_skeleton.mjs                           2,599 字节
     tools/test_study_agent.py                               83,434 字节
-    tools/test_term_timetable.mjs                           15,037 字节
+    tools/test_term_timetable.mjs                           15,437 字节
     tools/test_theme_guide.mjs                              35,609 字节
-    tools/test_time_words.py                                14,715 字节
+    tools/test_time_words.py                                14,393 字节
     tools/test_timetable_freeze.mjs                         55,158 字节
-    tools/test_today_card.mjs                               18,107 字节
-    tools/test_todo.mjs                                     22,079 字节
-    tools/test_todo_api.py                                  27,749 字节
+    tools/test_today_card.mjs                               18,092 字节
+    tools/test_todo.mjs                                     22,438 字节
+    tools/test_todo_api.py                                  32,160 字节
     tools/test_ui_alignment.mjs                             16,758 字节
     tools/test_walk_filter.mjs                               2,673 字节
     tools/test_walk_nav.mjs                                 56,664 字节
     tools/test_weather_answer.py                            10,697 字节
     tools/test_weather_cache.mjs                             7,368 字节
-    tools/test_xls_import.mjs                               38,233 字节
+    tools/test_xls_import.mjs                               37,489 字节
     tools/test_y_chat_contract.py                           64,958 字节
     tools/test_y_chat_e2e.mjs                               30,912 字节
     tools/test_y_voice_ops.mjs                              24,339 字节
@@ -462,8 +465,7 @@ Campus AI Assistant —— 包内结构
     check-windows.bat                                        3,382 字节
     Dockerfile                                               1,934 字节
     jsconfig.json                                              398 字节
-    LICENSE                                                  1,412 字节
-    README.md                                               25,776 字节
+    README.md                                               25,777 字节
     start-windows.bat                                       25,153 字节
 
 --------------------------------------------------------

@@ -130,7 +130,7 @@ with TestClient(app) as client:
     t2 = r.json()
     check("建第二条（不带日期）-> 200", r.status_code == 200 and t2["due_date"] == "")
     # 日期框写「」也能存进去：后端把坏日期**静默吞成空**时，
-    #   用户看到的是「保存成功，截止日期没了」。
+    #   表现为「保存成功，截止日期没了」。
     #   接口层返回 422，并把「为什么」写进 detail。
     bad = client.post("/api/todo", json={"title": "买牙膏2", "due_date": "2026-13-45"},
                       headers=A)
@@ -307,14 +307,58 @@ with TestClient(app) as client:
     check("时间表里那条活动被删掉后，待办不再显示「已安排」（悬空引用要当没安排）",
           after["placed"] is False and after["placed_label"] == "")
 
-    # ---- 删待办**不**连带删时间表里的安排 ----
+    # ---- 删待办要连带删掉它放进时间表的那条 ----
+    #   若按"放进时间表算交付"判断，日程提醒里会一直挂着已删的待办。
     r = client.post(f"/api/todo/{t1['id']}/place",
                     json={"date": day, "slot_order": 5}, headers=A)
     cid2 = r.json()["course"]["id"]
     check("删待办 -> 200", client.delete(f"/api/todo/{t1['id']}", headers=A).status_code == 200)
     tm2 = client.get(f"/api/planner/timetable?start={day}&end={day}", headers=A).json()
-    check("删待办**不**连带删掉时间表里那条活动（那是交付，不是副本）",
-          any(c["id"] == cid2 for c in tm2["courses"]))
+    check("删待办连带删掉时间表里那条活动（否则日程提醒里会一直挂着它）",
+          all(c["id"] != cid2 for c in tm2["courses"]))
+
+    # 但在时间表里**改过名**的，说明用户已经把它当成自己的安排：保留。
+    t5 = client.post("/api/todo", json={"title": "会被改名的安排"}, headers=A).json()
+    p5 = client.post(f"/api/todo/{t5['id']}/place",
+                     json={"date": day, "slot_order": 7}, headers=A).json()
+    _c5 = p5["course"]
+    client.post("/api/planner/timetable",
+                json={"courses": [{"date": _c5["date"], "type": "activity",
+                                   "slot_order": _c5["slot_order"],
+                                   "start": _c5["start"], "end": _c5["end"],
+                                   "name": "改名后的安排", "teacher": "",
+                                   "location": "", "building": "",
+                                   "weeks": _c5["weeks"], "lng": "", "lat": ""}],
+                      "start": day, "end": day}, headers=A)
+    client.delete(f"/api/todo/{t5['id']}", headers=A)
+    tm5 = client.get(f"/api/planner/timetable?start={day}&end={day}", headers=A).json()
+    check("改过名的那条不跟着待办删（用户已经把它当成自己的安排）",
+          any(c["name"] == "改名后的安排" for c in tm5["courses"]))
+
+    # ---- 同一件事改期：只留新的那条，不能堆出两条 ----
+    t6 = client.post("/api/todo", json={"title": "改期的事"}, headers=A).json()
+    p6a = client.post(f"/api/todo/{t6['id']}/place",
+                      json={"date": day, "slot_order": 8}, headers=A).json()
+    p6b = client.post(f"/api/todo/{t6['id']}/place",
+                      json={"date": day, "slot_order": 9}, headers=A).json()
+    check("改期 -> 200", p6b["course"]["slot_order"] == 9, str(p6b["course"]))
+    tm6 = client.get(f"/api/planner/timetable?start={day}&end={day}", headers=A).json()
+    _same = [c for c in tm6["courses"] if c["name"] == "改期的事"]
+    check("改期只留一条（旧那条要删掉，否则提醒里出现两条同名）",
+          len(_same) == 1 and _same[0]["slot_order"] == 9,
+          str([(c["slot_order"], c["name"]) for c in _same]))
+    check("旧那一节已经空了（不是靠 id 判断：删完再插可能复用同一个自增 id）",
+          all(not (c["slot_order"] == 8 and c["name"] == "改期的事")
+              for c in tm6["courses"]),
+          str([(c["slot_order"], c["name"]) for c in tm6["courses"]]))
+    r6 = client.post(f"/api/todo/{t6['id']}/place",
+                     json={"date": day, "slot_order": 9}, headers=A)
+    check("同一格重复提交 -> 200 且不新增（不是 409）",
+          r6.status_code == 200
+          and len([c for c in client.get(
+              f"/api/planner/timetable?start={day}&end={day}", headers=A
+          ).json()["courses"] if c["name"] == "改期的事"]) == 1,
+          str(r6.status_code))
 
     # ---- 保存课表（区间内整段删了重插）之后，待办的「已安排」不能丢 ----
     # 保存 = delete + insert，courses.id 全部重生。待办的 course_id 不跟着搬
@@ -360,6 +404,17 @@ with TestClient(app) as client:
     check("建议出来的 (日期, 节次) 真的没被占用 —— 编一个假建议比没建议更糟",
           not any((c["slot_order"] or 0) == sg["slot_order"] for c in busy),
           f"{sg['date']} 第 {sg['slot_order']} 节")
+
+    # 截止日期要参与挑选：截止今天的事被建议到明天，等于给了一个过期安排
+    from datetime import date as _due_d          # noqa: E402
+    _today = _due_d.today().isoformat()
+    sgd = client.get("/api/todo/suggest?due=2020-01-01", headers=S).json()
+    check("截止日期早已过去时，明确提示会晚于截止（不假装来得及）",
+          "会晚于截止" in sgd["reason"], sgd["reason"])
+    sgt = client.get(f"/api/todo/suggest?due={_today}", headers=S).json()
+    check("带截止日期时只挑截止之前的空档；排不下就明说",
+          (sgt["date"] and sgt["date"] <= _today) or "会晚于截止" in sgt["reason"],
+          f"{sgt['date']} | {sgt['reason']}")
 
     # 把接下来 7 天全排满 -> 必须诚实地说没有建议
     slots_all = client.get("/api/planner/slots", headers=S).json()
@@ -459,6 +514,17 @@ try:
     check("空课表时整天都是空档（08:00-22:00 = 840 分钟）",
           fs["days"][0]["free_total_minutes"] == 840,
           str(fs["days"][0]["free_total_minutes"]))
+
+    # 待办建议必须覆盖节次表的最后一节（22:00-23:00）。
+    #   窗口停在 22:00 时，晚上 21:40 之后今天一个候选都没有，
+    #   一条「今天截止」的待办会被推到明天 —— 表现为
+    #   「今天加的待办，安排在了明天」。
+    late = agent.free_slots([], "2026-11-03", 1, end_min=23 * 60, now_pad=0)
+    check("传 end_min 后窗口到 23:00（22:00 那一节建议得到）",
+          late["days"][0]["free_total_minutes"] == 900,
+          str(late["days"][0]["free_total_minutes"]))
+    check("默认口径没被改：仍是 08:00-22:00",
+          agent.free_slots([], "2026-11-03", 1)["days"][0]["free_total_minutes"] == 840)
 finally:
     sdb.close()
 

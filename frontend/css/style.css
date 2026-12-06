@@ -2144,7 +2144,7 @@ html.img-ready .hero-slide--library {
 }
 
 /* 「线上」角标：这类课没有实体教室，点了也导航不过去，
-   标出来省得用户以为「学校没收录这栋楼」。 */
+   标出来避免被误读成「学校没收录这栋楼」。 */
 .chip-online {
   display: inline-block; margin-right: 4px; padding: 0 5px;
   border-radius: 99px; font-size: 10px; font-weight: 600;
@@ -2197,7 +2197,7 @@ html.img-ready .hero-slide--library {
      · `clip` 是**裁切**而不是**滚动**，它**不会建立滚动容器**，
        也就**不会**把另一个轴强制变成 auto。
      · 于是 sticky 的定位祖先回到页面本身，表头 `top` 就能锚在
-       *视口**（减掉顶栏）上 —— 页面滑到最底下，表头依然在。309px → 0px ✅
+       *视口**（减掉顶栏）上 —— 页面滑到最底下，表头依然在（309px → 0px）。
 
    手机端表格要横向滚（`min-width` 撑出 720px），`clip` 会把横向也裁掉、
    导致左右滑不动，所以手机端保留 `overflow: auto` + `max-height`
@@ -3210,6 +3210,60 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
    落在浅色卡片上对比度足够；--wx 取不到（后端没配 Key）时退回深色。
 */
 #weather-text { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* 天气卡：实况 / 建议 / 三天预报共用一张卡。
+   取不到实况时 is-empty 退化成一行 —— 不拿占位数字冒充天气。 */
+.weather-tip.wx-card {
+  display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr) auto;
+  align-items: center; gap: 10px 18px; padding: 18px 20px;
+}
+.weather-tip.wx-card .wx-main { display: flex; align-items: center; gap: 10px; }
+.weather-tip.wx-card .wx-ico {
+  display: inline-grid; place-items: center; width: 42px; height: 42px; flex: 0 0 auto;
+}
+.weather-tip.wx-card .wx-ico svg { width: 100%; height: 100%; }
+.weather-tip.wx-card .wx-temp {
+  font-size: 32px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em;
+  color: var(--ink);
+}
+.weather-tip.wx-card .wx-sub { font-size: 13px; margin-top: 2px; white-space: nowrap; }
+.weather-tip.wx-card .wx-advice {
+  min-width: 0; border-left: 1px solid var(--info-line-2); padding-left: 18px;
+}
+.weather-tip.wx-card .wx-advice-tag {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand-text);
+  font-size: 12px; font-weight: 600;
+}
+.weather-tip.wx-card p#weather-text {
+  display: block; margin: 6px 0 0; font-size: 14px; line-height: 1.5;
+}
+.weather-tip.wx-card .wx-days {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.weather-tip.wx-card .wx-day {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 10px 8px; border-radius: var(--r-sm);
+  background: var(--card); border: 1px solid var(--info-line-2);
+}
+.weather-tip.wx-card .wx-day b { display: block; font-size: 13px; color: var(--ink); }
+.weather-tip.wx-card .wx-day-v {
+  display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 2px;
+}
+.weather-tip.wx-card .wx-day .wx-ico { width: 22px; height: 22px; }
+.weather-tip.wx-card .wx-day span { font-size: 13px; color: var(--ink); }
+.weather-tip.wx-card.is-empty { grid-template-columns: 1fr; }
+.weather-tip.wx-card.is-empty .wx-main,
+.weather-tip.wx-card.is-empty .wx-days { display: none; }
+.weather-tip.wx-card.is-empty .wx-advice { border-left: 0; padding-left: 0; }
+@media (max-width: 720px) {
+  .weather-tip.wx-card { grid-template-columns: 1fr; gap: 12px; padding: 16px; }
+  .weather-tip.wx-card .wx-advice {
+    border-left: 0; border-top: 1px solid var(--info-line-2); padding: 12px 0 0;
+  }
+  .weather-tip.wx-card .wx-days { gap: 8px; }
+}
 .poi-list { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .poi-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .poi {
@@ -3229,7 +3283,7 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
   box-shadow: 0 8px 18px rgba(236, 72, 153, .32);
 }
 
-/* 点位分组：45 个点平铺成一长条没法看，按类型分块 + 小标题。
+/* 点位分组：45 个点平铺成一长条失去可读性，按类型分块 + 小标题。
    左边那条彩色竖线（内联 style 注入）表示类型，跟地图标记颜色一致。 */
 .poi-group-head {
   display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
@@ -3583,7 +3637,7 @@ a.chip:hover { background: var(--brand-soft-3); color: var(--brand-text); }
    一行一个因子：左名字、中均分条、右数值。参考线（均分 2 分）用一条
    绝对定位的竖虚线画在条上 —— 它必须能压在填充条**上面**，所以 padding
    留在 .scl-bar 本身、不给 i 加 z-index。
-   颜色统一用 --planner：给「超出参考线」的那几条单独上红，会让用户以为
+   颜色统一用 --planner：给「超出参考线」的那几条单独上红，会造成
    其余几维「没问题」，而这一页恰恰要说十维是一张剖面图。 */
 .scl-list { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
 .scl-row {
@@ -4793,7 +4847,7 @@ table.sr-only { left: -9999px; }
 .fold-body { position: relative; }
 .fold-body.is-folded .today-item:nth-child(n + 4),
 .fold-body.is-folded .deck-todo-item:nth-child(n + 4) { display: none; }
-/* 两个面截止在**同一位置**：先把两边的行高统一成 38px（待办原来是 43px），
+/* 两个面截止在**同一位置**：先把两边的行高统一成 38px（待办原为 43px），
    再让第 3 条都只露 22px。这样 2×38 + 22 = 98px，切换两个面时截止线不跳。 */
 .fold-body.is-folded .today-item:nth-child(3),
 .fold-body.is-folded .deck-todo-item:nth-child(3) {
@@ -6340,6 +6394,74 @@ html[data-theme="dark"] .guide-spot {
 }
 .stall-meta { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* 档口卡可点开小窗：只改 transform/opacity，不引新的动效通道 */
+.stall-open {
+  text-align: left; width: 100%; color: inherit; font: inherit;
+  cursor: pointer; appearance: none;
+  border: 1px solid var(--line);
+  transition: transform .18s var(--ease), box-shadow .18s var(--ease);
+}
+.stall-open:hover { box-shadow: var(--shadow, 0 8px 20px rgba(0, 0, 0, .08)); }
+.stall-open:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* 外面保持线上原样：卡片上不放标签按钮，只有小窗里的 sd-tag 可点 */
+
+/* 档口小窗：原生 dialog，遮罩/焦点/Esc 由浏览器管 */
+.stall-dlg {
+  width: min(460px, calc(100vw - 32px)); max-height: min(84vh, 720px);
+  padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--card); color: var(--ink);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .22);
+  overflow: auto;
+}
+.stall-dlg::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
+.stall-dlg .sd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 16px 18px 8px;
+}
+.stall-dlg .sd-head h2 { margin: 0; font-size: 18px; }
+.stall-dlg .sd-x {
+  width: 30px; height: 30px; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--card-3); color: var(--ink-soft); font-size: 20px; line-height: 1;
+}
+.stall-dlg .sd-body { padding: 0 18px 4px; }
+.stall-dlg .sd-photo {
+  width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-md);
+  background-color: var(--card-3); background-size: cover; background-position: center;
+  display: grid; place-items: center; color: var(--ink-faint);
+}
+.stall-dlg .sd-disclaimer {
+  margin: 6px 0 12px; padding: 10px 12px; border-radius: var(--r-sm);
+  background: var(--info-bg-2); font-size: 12.5px; line-height: 1.55;
+}
+.stall-dlg .sd-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.stall-dlg .sd-tag {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  padding: 5px 11px; border: 1px solid transparent; border-radius: 999px;
+  background: var(--brand-soft); color: var(--brand-text); font: inherit; font-size: 12.5px;
+  transition: transform .16s var(--ease), border-color .16s var(--ease);
+}
+.stall-dlg .sd-tag:hover { transform: translateY(-1px); }
+.stall-dlg .sd-tag:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.stall-dlg .sd-tag.is-on {
+  background: var(--brand-fill, var(--brand)); color: #fff;
+  border-color: var(--brand);
+}
+.stall-dlg .sd-tag i { font-style: normal; opacity: .75; }
+.stall-dlg .sd-note {
+  border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px;
+}
+.stall-dlg .sd-note b { display: block; margin-bottom: 6px; }
+.stall-dlg .sd-note p { margin: 6px 0; display: flex; gap: 12px; }
+.stall-dlg .sd-k { flex: 0 0 56px; color: var(--ink-faint); font-size: 12px; }
+.stall-dlg .sd-foot {
+  display: flex; justify-content: flex-end; gap: 16px;
+  padding: 14px 18px 20px;
+  border-top: 1px solid var(--line);   /* 按钮排与上面的内容分层，不糊在一起 */
+}
+@media (prefers-reduced-motion: reduce) {
+  .stall-open, .stall-photo { transition: none; }
+}
+
 @media (hover: hover) {
   .stall:hover { transform: translateY(-3px); }
   .stall:hover .stall-photo { transform: scale(1.035); }
@@ -6357,7 +6479,8 @@ html[data-theme="dark"] .guide-spot {
 
 /* 品类筛选：只列**这一层真有**的品类（数量跟着楼层变），所以不会出现
    「点了之后一个档口都没有」的空筛选。 */
-.cat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 2px; }
+/* 筛选条与卡片之间留 16px：贴在一起时胶囊下沿会压到照片上沿，看着像没分层 */
+.cat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 16px; }
 .cat-chip {
   font: inherit; font-size: 13px; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px;
@@ -7698,6 +7821,10 @@ a.y-q { display: inline-block; text-decoration: none; }
 }
 .lf-list-title { margin: 0; font-size: 16px; letter-spacing: .2px; }
 .lf-filter-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 来源筛选是第二组：跟类型之间留一道竖线，免得「全部」出现两次像重复控件 */
+.lf-mine-btns {
+  border-left: 1px solid var(--info-line-2); padding-left: 10px; margin-left: 2px;
+}
 /* 搜索独占一行，下面是类型筛选：挤在同一行时 4 个控件抢不出宽度，
    手机上会被压成几个小方块。底色与边框跟表单输入框同一套令牌。 */
 .lf-search { flex: 1 1 100%; position: relative; }
@@ -7890,7 +8017,7 @@ a.y-q { display: inline-block; text-decoration: none; }
 #lf-recog-btn { margin-top: 8px; }
 
 /* AI 识别结果卡片
-   原仅是一行 12.5px 的灰字，用户根本看不出「识别发生过」。
+   原仅是一行 12.5px 的灰字，看不出「识别发生过」。
    现在是一张卡：说像什么 → 两个按钮（填进表单 / 系统自己写）→ 填完可撤销。
 */
 .lf-recog-card {

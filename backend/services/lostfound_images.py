@@ -59,7 +59,7 @@ def save(data: bytes) -> str:
 def normalize(urls: list) -> list[str]:
     """校验发布请求里的图片 URL 列表：最多 3 张、只认本模块生成的形状、去重。
 
-    超过 3 张直接报 400（不是静默截断）：截断会让用户以为第 4 张传上去了。
+    超过 3 张直接报 400（不是静默截断）：截断会造成第 4 张已上传的假象。
     """
     if not isinstance(urls, list):
         return []

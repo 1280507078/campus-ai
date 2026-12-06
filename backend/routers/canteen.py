@@ -17,9 +17,63 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models.orm import Canteen, Stall
-from models.schemas import CanteenBrief, CanteenDetailOut, CanteenListOut, StallOut
+from models.schemas import (CanteenBrief, CanteenDetailOut, CanteenListOut,
+                            StallOut, TagVoteIn)
+from routers.auth import get_current_user
+from models.orm import User
 
 router = APIRouter()
+
+
+@router.get("/tag-votes")
+def tag_votes(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """全校标签计数 + 当前用户点过哪些。一次查完，不为每张卡再发请求。
+
+    计数按档口 id 分组：档口改名后计数不会丢，同名档口也不会互相串。
+    """
+    from models.orm import StallTagVote
+
+    rows = db.query(StallTagVote.stall_id, StallTagVote.tag,
+                    func.count(StallTagVote.id)).group_by(
+                        StallTagVote.stall_id, StallTagVote.tag).all()
+    counts: dict[str, dict[str, int]] = {}
+    for sid, tag, n in rows:
+        counts.setdefault(str(sid), {})[tag] = int(n)
+    mine = db.query(StallTagVote.stall_id, StallTagVote.tag).filter(
+        StallTagVote.user_id == user.id).all()
+    return {
+        "counts": counts,
+        "mine": [f"{sid}\u0001{t}" for sid, t in mine],
+    }
+
+
+@router.put("/tag-vote")
+def set_tag_vote(payload: TagVoteIn, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    """给标签加一 / 取消。唯一约束保证一个人一个标签最多一条，刷不出第二条。"""
+    from sqlalchemy.exc import IntegrityError
+    from models.orm import StallTagVote
+    from services.rate_limit import allow as _rate_allow
+
+    if not _rate_allow(f"canteen-tag:{user.id}", limit=30, window_sec=60):
+        raise HTTPException(status_code=429, detail="点得太快了，缓一缓再试")
+    if db.query(Stall).filter(Stall.id == payload.stall_id).one_or_none() is None:
+        raise HTTPException(status_code=404, detail="没有这个档口")
+
+    old = (db.query(StallTagVote)
+           .filter(StallTagVote.stall_id == payload.stall_id,
+                   StallTagVote.user_id == user.id,
+                   StallTagVote.tag == payload.tag).one_or_none())
+    if payload.on and old is None:
+        db.add(StallTagVote(stall_id=payload.stall_id, user_id=user.id, tag=payload.tag))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()                      # 并发双击撞唯一约束：当已经加过
+    elif not payload.on and old is not None:
+        db.delete(old)
+        db.commit()
+    return {"ok": True, "on": payload.on}
 
 
 @router.get("/list", response_model=CanteenListOut)

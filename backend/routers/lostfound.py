@@ -418,6 +418,7 @@ def my_items(limit: int = Query(30, ge=1, le=LIST_MAX),
 @router.get("", response_model=list[LostItemOut])
 def list_items(response: Response,
                kind: str = Query("", pattern="^(|lost|found)$"),
+               mine: bool = Query(False),
                status: str = Query("open", pattern="^(open|closed|all)$"),
                q: str = Query("", max_length=32),
                page: int = Query(1, ge=1),
@@ -444,6 +445,10 @@ def list_items(response: Response,
     query = db.query(LostItem).filter(LostItem.review_status == "approved")
     if kind:
         query = query.filter(LostItem.kind == kind)
+    if mine:
+        # 「我发布的」是公告板的一个**视图**，不是另一个接口：
+        #   同一份排序、搜索、已解决开关与分页都照旧，只是把范围缩到自己发的。
+        query = query.filter(LostItem.user_id == user.id)
     if status != "all":
         query = query.filter(LostItem.status == status)
     terms = [t for t in q.split() if t][:3]
@@ -469,7 +474,7 @@ def list_items(response: Response,
     mine_map = _claims_of(db, [r.id for r in rows], for_user=int(user.id))
     # 自己的条目也要带「N 人申请」：前端 `lfFindRow` 先查公告板这份数据，
     #   只在 /mine 里给 count 的话，发布者从公告板点开自己的启事会看到
-    #   「还没有人申请」—— 实际有人申请，用户以为没人理。
+    #   「还没有人申请」—— 实际有人申请，文案与状态相反。
     counts = _claims_of(db, [r.id for r in rows])
     # 「可能匹配 N」：整屏一次算完（见 services/lostfound_match.best_hits）。
     #   候选池是「已审核 + 还在找」的全部启事，两种 kind 都要 —— 列表本身可能混着。

@@ -75,7 +75,7 @@ check("上限 30（与后端 max(1, min(30, days)) 对齐，别一边 30 一边 
 // 暂时性死区（TDZ）防护：`let planDays = DAYS_DEFAULT;` 若排在
 //   `const DAYS_DEFAULT = 7;` **前面**，脚本顶层就抛 ReferenceError，
 //   后果是**整页全哑**（后面的函数都没定义、按钮点了没反应），
-//   而语法检查和小白读代码都看不出来 —— 这个 bug 是真浏览器 e2e 抓到的。
+//   而语法检查和阅读代码都看不出来 —— 这条由真浏览器 e2e 覆盖。
 const iDaysDefault = JS.indexOf("const DAYS_DEFAULT");
 const iPlanDays = JS.indexOf("let planDays");
 check("DAYS_DEFAULT 的声明排在用到它的 let planDays 之前（否则整页 TDZ 全哑）",

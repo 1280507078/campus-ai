@@ -14,7 +14,7 @@
 /* 缓存桶的版本号。**换掉不带 ?v= 的静态资源（比如 img/mood 下的表情图）时，
    必须把这个数字加一** —— 那些图片的 URL 不变，stale-while-revalidate 会先把
    旧图发给用户，看起来像「改了没生效」。加一之后 activate 会删掉整个旧桶。 */
-const CACHE = "campus-ai-v74";
+const CACHE = "campus-ai-v76";
 
 /* 哪些静态资源要预缓存：入口页 + 全局脚本/样式 + 图标。
  * 其余页面/脚本在第一次访问时被运行时缓存。 */
@@ -94,7 +94,7 @@ self.addEventListener("fetch", (event) => {
       if (!cached) return net;                 // 头一次来，没得挑，只能等
 
       /* 有缓存还得给网络设个上限：服务端冷启动时浏览器一两分钟拿不到 HTML，
-         那段时间里缓存一秒都没被用上，用户看到的是纯白屏。
+         那段时间里缓存一秒都没被用上，界面上是纯白屏。
          超时先给缓存页，网络那一份继续跑完写回缓存。 */
       const hit = await Promise.race([net.catch(() => null), wait(NAV_TIMEOUT)]);
       if (hit) return hit;

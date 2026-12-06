@@ -215,7 +215,8 @@ async function loadWeatherLive(adcode, opts) {
  这句话交给模型写会出现「福州市 晴 22℃ · 今天阴天，带伞防小雨」：
    左边是实况（19:02 晴），右边是今日预报（白天阴、夜间小雨），模型把预报当成
    「今天」说了出来，看的人直接问「今天到底是阴是晴」。
-   现在的规矩：**说现在只用实况，说之后必带时间词**（「夜里」「晚归」）。
+   现在的规矩：**说现在只用实况，说之后必带时间词**（「夜里」「晚归」「白天」）。
+   文案可以口语一点、带上具体度数，但不许把预报说成此刻。
    改这里必须同时改 backend/routers/map_weather.py，两处口径不能分叉。
 */
 function buildWeatherTip(live) {
@@ -226,23 +227,25 @@ function buildWeatherTip(live) {
   const night = String(today.nightweather || "");
 
   let head;
-  if (rainy(w)) head = `正在下${/雪/.test(w) ? "雪" : "雨"}，出门记得带伞。`;
-  else if (rainy(night)) head = `夜里转${night}，晚归带把伞。`;  // 「现在晴」由 badge 说，别重复
-  else head = "今天不用带伞。";
+  if (rainy(w)) head = `正下着${/雪/.test(w) ? "雪" : "雨"}呢，出门记得带伞，别淋着。`;
+  else if (rainy(night)) head = `夜里转${night}，晚归记得带把伞。`;  // 「现在晴」由 badge 说，别重复
+  else head = "今天不用带伞，放心出门。";
 
-  // 已经在说伞的那句里就不再叠穿衣建议，否则手机上一行变两行
+  // 已经在说伞的那句里就不再叠穿衣建议：避免两句都提伞
   if (rainy(w) || rainy(night)) return head;
 
   const hi = Number(today.daytemp);
   const lo = Number(today.nighttemp);
   const hasHi = today.daytemp != null && !isNaN(hi);
   const hasLo = today.nighttemp != null && !isNaN(lo);
-  if (hasHi && hi >= 32) return head + "白天偏热，注意防晒补水。";
-  if (hasLo && lo <= 5) return head + "气温低，注意保暖。";
-  if (hasHi && hasLo && hi - lo >= 9) return head + "早晚温差大，带件外套。";
+  if (hasHi && hi >= 32) return head + `白天最高 ${hi} 度，有点热，防晒和水别忘。`;
+  if (hasLo && lo <= 5) return head + `夜里低到 ${lo} 度，帽子围巾都戴上，别冻着。`;
+  if (hasHi && hasLo && hi - lo >= 9) {
+    return head + `白天 ${hi} 度、夜里 ${lo} 度，温差有点大，带件外套热了能脱。`;
+  }
   const t = hasHi ? hi : (hasLo ? lo : NaN);
   if (isNaN(t)) return head;
-  if (t >= 26) return head + "白天暖和，穿短袖就行。";
-  if (t >= 18) return head + "穿轻薄长袖就行。";
-  return head + "出门加件外套。";
+  if (t >= 26) return head + `气温 ${t} 度，穿短袖正合适，舒服着来。`;
+  if (t >= 18) return head + `气温 ${t} 度，一件轻薄长袖刚好，不冷不热。`;
+  return head + `气温才 ${t} 度，出门多带件外套，别着凉。`;
 }

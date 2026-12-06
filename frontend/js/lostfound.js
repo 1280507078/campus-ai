@@ -38,6 +38,8 @@ const lfEl = (id) => document.getElementById(id);
 
 /** 当前筛选：""=全部 / lost / found；是否含已解决 */
 let lfKind = "";
+/** 来源筛选：false=所有人 / true=只看自己发的（与类型筛选正交） */
+let lfMineOnly = false;
 let lfShowClosed = false;
 /** 搜索词：交给后端过滤（分页之后前端只拿到当前页，本地过滤等于只在 20 条里找） */
 let lfQ = "";
@@ -354,7 +356,8 @@ function renderList() {
       <div class="empty">
         <div class="e-ico" data-icon="inbox" data-icon-size="32"></div>
         <p>${searching ? `没有匹配「${escapeHtml(lfQ)}」的启事。`
-          : (lfKind || lfShowClosed ? "这个筛选下还没有启事。" : "公告板还是空的。")}</p>
+          : (lfKind || lfMineOnly || lfShowClosed
+             ? "这个筛选下还没有启事。" : "公告板还是空的。")}</p>
         <p class="muted">${searching
           ? "换个词试试，或者清空搜索看全部。"
           : "公告板只显示管理员已审核的启事。丢了东西、捡到东西，都可以点「发布」发一条。"}</p>
@@ -486,6 +489,7 @@ async function loadList() {
   const seq = ++lfSeq;
   const qs = new URLSearchParams();
   if (lfKind) qs.set("kind", lfKind);
+  if (lfMineOnly) qs.set("mine", "1");
   qs.set("status", lfShowClosed ? "all" : "open");
   qs.set("limit", String(LF_PAGE_SIZE));
   qs.set("page", String(lfPage));
@@ -1453,6 +1457,18 @@ document.querySelectorAll("[data-kind]").forEach((b) => {
   });
 });
 
+/* 来源筛选与类型筛选正交：选「我发布的」之后仍然能按寻物/拾获收窄。 */
+document.querySelectorAll("[data-mine]").forEach((b) => {
+  b.addEventListener("click", () => {
+    lfMineOnly = b.getAttribute("data-mine") === "1";
+    lfPage = 1;
+    document.querySelectorAll("[data-mine]").forEach((x) => {
+      x.classList.toggle("btn-on", x === b);
+    });
+    loadList();
+  });
+});
+
 /* 搜索：停 250ms 再发请求，逐字发等于把公告板刷成压力测试 */
 const lfQInput = /** @type {HTMLInputElement|null} */ (lfEl("lf-q"));
 const lfQX = /** @type {HTMLButtonElement|null} */ (lfEl("lf-q-clear"));
@@ -1898,7 +1914,7 @@ let lfRecog = null;
 /** @type {{title: string, detail: string}|null} */
 let lfRecogSnap = null;
 
-/** 描述合并上限：表单允许 300，但三张图各写一句会很啰嗦 */
+/** 描述合并上限：表单允许 300，但三张图各写一句会过长 */
 const RECOG_MAX_DETAIL = 120;
 
 /** 已上传成功的图（最多 3 张，与发布上限一致） */

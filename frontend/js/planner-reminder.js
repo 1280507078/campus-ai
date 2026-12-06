@@ -249,10 +249,9 @@ function checkUpcoming() {
   });
 }
 
-/** 切回本页时立刻刷新一次（避免停留在页面上半天看到的还是上一次的数据）。 */
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) callIfDefined("renderReminders");
-});
+/* 切回本页时的刷新统一在 planner-core.js（syncTimetableOnReturn）：
+   时间表、日程提醒、学业规划三页都要这个行为，各写一遍必然漏掉一两页。
+   本页要做的只是 renderReminders —— 它由 loadTimetable 的 refreshAllViews 调。 */
 
 /* ---------- 启动 ---------- */
 (async function initReminderPage() {

@@ -279,6 +279,42 @@ check("切换控件只在第一态出现（进食堂后没有版式可言）", c
 check("CSS 里品类胶囊、补位卡、下一层入口都有样式",
   /\.cat-chip\s*\{/.test(css) && /\.stall-guide\s*\{/.test(css) && /\.stall-next\s*\{/.test(css));
 
+// ---- 档口小窗（照片 / 品类 / 全校标签计数）----
+check("档口卡可点开小窗（role=button；卡里不再嵌标签按钮，所以不能是 <button>）",
+  canteenJs.includes('role="button" tabindex="0" class="card stall stall-open"')
+  && canteenJs.includes('aria-haspopup="dialog"'));
+check("小窗用原生 dialog：Esc / 遮罩 / × 都交给浏览器与委托",
+  canteenPage.includes('id="stall-dlg"') && canteenJs.includes("dlg.showModal")
+  && canteenJs.includes('ev.key === "Escape"') === false   // 原生 dialog 自带 Esc
+  && canteenJs.includes('dlg.addEventListener("close"'));
+check("关窗后焦点回到那张档口卡（键盘用户不迷路）",
+  canteenJs.includes("lastStallBtn.focus()"));
+check("没有任何星级/参考分：没有真实打分就不摆星级",
+  !/sd-score|sd-stars|stall-score|★|refScore|参考分/.test(canteenSrc));
+check("计数来自后端、不是本机伪造（全校共享）",
+  canteenJs.includes('api("/canteen/tag-votes")')
+  && canteenJs.includes('api("/canteen/tag-vote"')
+  && !/canteenTagVotes|voteStore\(\)/.test(canteenSrc));
+check("写明计数是全校的、同账号只算一次",
+  canteenJs.includes("数字是全校同学点过的次数")
+  && canteenJs.includes("同一账号一个标签只算一次"));
+check("标签是全档口通用的一套（不按品类分、不读用户内容）",
+  canteenJs.includes("const REVIEW_TAGS = [") && !/REVIEW_TAGS\[cat\]/.test(canteenSrc)
+  && !/现烤|皮脆|半只|冰饮/.test(canteenSrc));   // 用剥注释的源码，注释里只是反例
+check("不编造未采集的人均/距离",
+  !/人均\s*\d|距离\s*\d/.test(canteenJs));
+check("外面保持线上原样：卡片上不放标签和分数",
+  !/stall-tags|stall-score|tagButton\(/.test(canteenJs.split("function stallCard")[1].split("}")[0]));
+check("通用标签够多（至少 10 种，不是三五个凑数）",
+  (canteenJs.match(/"[^"]+",\s*"[^"]+",\s*"[^"]+"/g) || []).length >= 4);
+check("后端按档口 id 去重，唯一约束挡并发双击",
+  /uq_stall_tag_user/.test(read("backend/models/orm.py"))
+  && read("backend/routers/canteen.py").includes("IntegrityError"));
+check("小窗里放档口照片（没有照片时用同尺寸占位）",
+  canteenJs.includes('class="sd-photo"') && canteenJs.includes("sd-photo-empty"));
+check("小窗样式有 reduced-motion 静态等价物",
+  /prefers-reduced-motion[\s\S]{0,120}\.stall-open/.test(css));
+
 console.log("\n" + "=".repeat(60));
 console.log(`  结论: ${pass} 通过 / ${fail} 失败`);
 console.log("=".repeat(60) + "\n");

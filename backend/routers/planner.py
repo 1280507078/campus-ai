@@ -189,6 +189,12 @@ def _course_hits_range(c: Course, lo: ddate, hi: ddate) -> bool:
         anchor = ddate.fromisoformat(str(c.date or "")[:10])
     except ValueError:
         return False
+    # 活动是一次性的：date 就是它唯一的时间，不看 weeks。
+    #   待办放进时间表、或用户手动加一条安排，weeks 只是「第几周」的标注；
+    #   若也按 weeks 过滤，把它手动挪到别的日期后（date 变了、weeks 还是旧周）
+    #   首页按单日查就查不到 —— 日程提醒（整学期查）里却有。
+    if (c.type or "") == "activity":
+        return lo <= anchor <= hi
     ws = _parse_weeks(c.weeks or "")
     d = lo + timedelta(days=(anchor.weekday() - lo.weekday()) % 7)
     while d <= hi:
@@ -309,7 +315,7 @@ def _free_windows(lo: int, hi: int, busy: list, min_len: int = 30) -> list:
 
     问「下午有空吗」时，光说「有 1 门课」等于把判断丢回给用户 ——
     把空档算出来才是答完。短于 `min_len` 的缝不算（25 分钟连课间都算不上，
-    列出来只会显得很啰嗦）。
+    列出来只会显得冗长）。
     """
     out, cur = [], lo
     for s, e in sorted(busy):
@@ -838,7 +844,7 @@ def _apply_plan_todos(db, user, goal: str, history: list) -> tuple[bool, str, li
 
     # 同一份计划只导入一次：那颗胶囊可能被连点，也可能隔一会儿又点一次。
     #   只按 (标题, 日期) 去重的话，第二次会"把剩下那条补上"——
-    #   用户看到的是"我又没让用户加，怎么多了一条"。要补剩下的，显式说「剩下的也记上」。
+    #   在没有显式要求时会多出一条用户没点名的安排。要补剩下的，显式说「剩下的也记上」。
     already = sum(1 for t in tasks if (t["title"], t["date"]) in existing)
     if already and not re.search(r"剩下|其余|都记|全部", goal):
         return (True, f"这份计划里的任务都已经记过了（{already} 条），没有新的。", [])
@@ -1851,7 +1857,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
         # **超过一周的范围**不能按天铺开。
         #   不能无条件 `min(7, n)` —— 「下个月有课吗」解析出 30 天也只扫 7 天，
         #   然后答「（10-24 ~ 10-30）有课，一共 10 节」，把 11 月剩下的三周整个漏掉。
-        #   而且一个月逐天列 30 行也没法看。所以大范围改走**汇总**：
+        #   而且一个月逐天列 30 行也失去可读性。所以大范围改走**汇总**：
         #   报总数 + 每周节奏 + 课名，不给具体日期（日期一多就必然会算错）。
         if n > 7:
             return _local_ask_span(
@@ -1974,7 +1980,7 @@ def _local_ask(courses: list, goal: str, today, force: bool = False):
             return f"{tag}{_tod[0] if _tod else ''}没有课。{_tail}", _tr
         _uniq = _uniq_course_hits(hits)
         # 「门」按课名算、「节」按记录算：连堂课是两条记录、一门课。
-        # 只在两个数不一致时才把「节」补出来，不要让答案变啰嗦。
+        # 只在两个数不一致时才把「节」补出来，避免答案冗长。
         more = (f"（当天共 {len(_uniq)} 门课）"
                 if len(_uniq) > 1 else "")
         if _ask_end:
@@ -2360,7 +2366,7 @@ _SMALL_TALK = [
      #        `tools/test_capability_list.py`，它会把这些句子逐条发给 `route_of`
      #        和对应的本地回答，任何一句答成"没写 / 没有这个"就红）。
      #     ② 只写**现在真能做**的。清单不是宣传语，是操作说明：
-     #        写进去的每一条都在承诺"你这么说，我就答得上"。
+     #        写进去的每一条都是一条能被识别并执行的请求。
      "我大概能帮你办这些事（按你会问的来分）：\n"
      "\n① 看你自己的时间表 —— 只读，不改教务系统\n"
      "   「明天有课吗」「这周有几节课」「下周三第几节、在哪」「数据结构老师是谁」\n"
@@ -3079,12 +3085,18 @@ def save_timetable(payload: TimetableUpdate, user: User = Depends(get_current_us
                        Course.id, Course.date, Course.slot_order).filter(
                        Course.user_id == user.id,
                        Course.date >= span_from, Course.date <= span_to).all()}
-        for key, old_id in old_ids.items():
-            new_id = new_ids.get(key)
-            if new_id and new_id != old_id:
-                db.query(Todo).filter(Todo.user_id == user.id,
-                                      Todo.course_id == old_id)\
-                    .update({"course_id": new_id}, synchronize_session=False)
+        # 映射必须先算完，再一次性落库。整段删插后 id 会被回收复用，
+        #   逐条 update 会让后一条把前一条刚写好的 course_id 又改走，
+        #   待办最终指到别人的课上 —— 显示「已安排」却删不掉那条。
+        remap = {old_id: new_ids[key] for key, old_id in old_ids.items()
+                 if key in new_ids and new_ids[key] != old_id}
+        if remap:
+            hit = (db.query(Todo)
+                   .filter(Todo.user_id == user.id,
+                           Todo.course_id.in_(list(remap)))
+                   .all())
+            for t in hit:
+                t.course_id = remap[t.course_id]
     db.commit()
     return {"ok": True, "count": count}
 
@@ -3222,7 +3234,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
       2. 用户导入失败（识别没读出来），库里自然也没有。
 
     这两种情况下 AI 都会一本正经地回答「你还没有添加任何课程，目前你的课表是空的」，
-    用户看到的是「我刚填的课表白填了」。
+    表现为「刚填的课表白填了」。
 
     因此**优先用前端传上来的 courses**，库里那份只在「前端没传」时才兜底 ——
     这样「所见即所得」，页面上显示的课表就是 AI 看到的课表。
@@ -3618,8 +3630,8 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
                     "summary": "读到 0 条课程/活动"}])
 
     # 「太满了 / 松一点」是对**上一版计划**说的。上一轮如果是反问
-    #   （"想主攻哪门课？"），就没有可改的那一份 —— 交给模型，它会从零排一版，
-    #   还写着"已按用户的要求放松"，而用户看到的是凭空冒出来的计划。
+    #   （"想主攻哪门课？"），就没有可改的那一份 —— 交给模型会生成一版新的，
+    #   还写着"已按用户的要求放松"，正文却是一条凭空冒出来的计划。
     _SLOTS_IN_TEXT = re.compile(r"\d{1,2}:\d{2}\s*[-–—~至到]\s*\d{1,2}:\d{2}")
     if (_route == "plan" and feedback_kind(goal, bool(ctx_line)) == "less"
             and last_ai and len(_SLOTS_IN_TEXT.findall(last_ai)) < 2):
@@ -3797,7 +3809,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
         elif _hard and not (_only_short and 0 < _gap <= 2):
             logger.info("计划自检未通过（重排一次）：%s", " / ".join(_issues)[:160])
             # 重排会**再走一遍同样的工具**（读课表、算空档），进度条看着像倒回去了。
-            #   必须先说一句为什么 —— 否则用户以为卡住、或者以为前一条进度是假的。
+            #   必须先说一句为什么 —— 否则无法区分是卡住还是前一条进度无效。
             #   这一步实测要 40 秒上下，是整个等待里最长的一段。
             if on_stage:
                 try:
@@ -4052,7 +4064,7 @@ async def _plan_impl(req: PlanRequest, user: User, db: Session, on_stage=None,
     # 顺序是**先删事件当天、再补天**：倒过来的话，模型只写了考试当天那一块时，
     #   补天会先把前几天用本地模板铺满，删掉当天后交出去的是一份
     #   只有日程块、没有抬头和说明的半成品；先删则会走下面的整份本地版，
-    #   用户看到的是格式完整、口径一致的一版。
+    #   交出去的是格式完整、口径一致的一版。
     plan = _drop_event_day(plan, goal, _plan_start_of(goal))
     # 裁完可能**一条都不剩**：模型只写了考试当天那一块。这时不能把空字符串
     #   交给前端 —— 页面会显示一张空白卡片，看起来像坏了。整份换成本地版
@@ -5316,7 +5328,7 @@ def _local_plan(courses: list, goal: str, days: int, start=None,
                 else "%d 分钟" % _cap_min)
     # 这几句是**给用户看的**，不能露实现词。
     #   不能写「（本地生成·未接入 AI）」「当前 AI 服务未配置或暂时不可用」——
-    #   用户看到的是"这系统坏了/没配好"，而不是"这份计划是兜底版"。
+    #   这类措辞传达的是系统故障，而不是"这份计划是兜底版"。
     #   三处兜底（有课表 / 只排一段 / 空课表）用同一句开头：
     #   说清"这次没一次排到位"+ 下一步能做什么（再说一次就重排）。
     _intro = (
@@ -5615,7 +5627,7 @@ KNOWN_BUILDINGS = {
 #   教务系统导出的课表用的是**口语简称**（「商教514」而不是「商德楼514」），
 #   而 KNOWN_BUILDINGS 里只有正式名。没有这张表时，「商教514」匹配不上任何一栋楼，
 #   后果是**这栋楼没有坐标、不能导航**，而且核对弹窗里会把它标黄 ——
-#   用户以为是自己填错了，是系统不认识这个叫法。
+#   问题在系统不认识这个叫法，而非输入有误。
 #
 # 两个必须遵守的规则（写错了会误伤别的楼）：
 #   1. **键要短于值，且必须是「不会出现在别的楼名里」的串**。
@@ -7037,7 +7049,7 @@ _BIG_PERIOD_TO_ORDER = {1: 3, 3: 5, 5: 9, 7: 11, 9: 14, 11: 16}
 #   第 1 节=3、第 2 节=4（相邻，+1 可以），但第 4 节=6、第 5 节=9（+1 得 7，
 #   而 7 是「12:00」那个占位槽）。
 #   写 +1 的后果：连堂的下半节被挂到「12:00」那一行 —— 界面上那行没有课名标签，
-#   用户看到的是"上午的课有一半跑到中午去了"，很难联想到是 +1 的锅。
+#   表现为上午的课有一半落到中午那一行，与 +1 的对应关系被掩盖。
 #
 # 这张表只描述**小节之间**的相邻关系，不含占位槽，所以不会走错。
 _NEXT_CLASS_ORDER = {3: 4, 4: None, 5: 6, 6: None, 9: 10, 10: None,
@@ -7120,8 +7132,8 @@ async def import_timetable_sheet(payload: ImportSheetIn,
         # 兜底文案里必须带上异常类型。
         #
         # 这条兜底要带上真实异常信息：只显示「这个表格读不了」时，
-        #   真实异常只写在服务器日志里，用户根本拿不到 ——
-        # 用户只能反复猜「是不是文件问题」「是不是版本不兼容」。
+        #   真实异常只写在服务器日志里，拿不到具体原因 ——
+        # 只能反复猜「是不是文件问题」「是不是版本不兼容」。
         #
         # 现在在文案末尾追加 `[类型名]`，用户截图时就把真凶一起带过来了，
         # 一眼能分清是编码/依赖问题（ModuleNotFoundError）还是数据问题（KeyError）。
@@ -7166,7 +7178,7 @@ async def import_timetable_sheet(payload: ImportSheetIn,
         uncertain: list = []
         if order is None or order not in valid_orders:
             # 表格里写了超出作息范围的节次：就近挂一个合法槽并标黄，
-            # 让用户自己在核对表里改 —— 静默丢一条课比标黄麻烦得多。
+            # 让用户自己在核对表里改 —— 静默丢课的代价高于标黄。
             order = _nearest_slot("", slots) if slots else 3
             order = max(1, min(max_order, order))
             uncertain.append("slot_order")

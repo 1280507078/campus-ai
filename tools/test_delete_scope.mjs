@@ -75,7 +75,7 @@ check("已持久化的行优先走 DELETE /planner/timetable/{id}",
   timetable.includes("/planner/timetable/${id}") && timetable.includes('method: "DELETE"'), "");
 // 判据是「失败时必须 return false」——不许假装成功。
 //   起返回值还多一层含义：**保存后的回读失败也算没对齐**，
-//   这时要 return false（且不许 markClean），否则用户以为可以放心删课。
+//   这时要 return false（且不许 markClean），否则会被误读成可安全删课。
 //   所以除了 catch 里的 false，还要看回读那条路。
 check("saveTimetable 返回 boolean，且回读失败也算 false（planner-core）",
   /return reloaded;/.test(core) && /catch[\s\S]{0,400}return false;/.test(core), "");

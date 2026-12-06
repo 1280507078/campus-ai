@@ -706,7 +706,7 @@ async function send(textArg, opts = {}) {
   }
 
   // 429 的那句本来就是人话（「说得有点快，歇一会儿再说」），直接说出来，
-  // 不要再盖一层兜底文案 —— 否则用户以为是自己说错了什么。
+  // 不要再盖一层兜底文案 —— 否则会被误读成输入有误。
   if (/说得有点快|过于频繁|稍后再试/.test(errMsg)) {
     addMsg("assistant", errMsg);
     return;

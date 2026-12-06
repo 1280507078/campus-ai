@@ -193,7 +193,8 @@ console.log(`\n⑤ 真跑日程提醒页的渲染代码（不是只看源码文�
   vm.runInContext(
     "function requireAuth(){};\n" + common + "\n" + core + "\n"
     + read("frontend/js/planner-reminder.js")
-    + "\n;globalThis.__r = { dayBlockHtml, setCourses(l){ courses = l; }, isoSame: todayIso };",
+    + "\n;globalThis.__r = { dayBlockHtml, setCourses(l){ courses = l; }, isoSame: todayIso,"
+    + " listOn: (iso) => coursesOnDate(courses, iso), weekNumberByDate };",
     ctx2
   );
   const R = ctx2.__r;
@@ -220,6 +221,33 @@ console.log(`\n⑤ 真跑日程提醒页的渲染代码（不是只看源码文�
   const html2 = R.dayBlockHtml(today, "今天", 0);
   check("但 weeks 不含本周时照样不显示（周次过滤没被绕过）",
     !html2.includes("只在第 1 周") && html2.includes("共 0 项"), "");
+
+  // ── 同一份数据，时间表网格 / 日程提醒 / 首页必须给同一个答案 ──
+  //   课程：date 只是锚点，上不上看 weeks；活动：date 就是真相。
+  //   若对「date 完全相等」一律放行，一条 date 落在今天、
+  //   weeks 却不含本周的课就会「时间表里没有、提醒里却有」。
+  const wk = R.weekNumberByDate(today);
+  const other = wk === 1 ? "2周" : "1周";
+
+  R.setCourses([
+    { name: "矛盾课", date: today, type: "course", start: "08:00", end: "09:40", weeks: other },
+  ]);
+  check("课程 date 落在今天、weeks 不含本周：不出现（与网格同口径）",
+    !R.listOn(today).map(c => c.name).includes("矛盾课"),
+    R.listOn(today).map(c => c.name).join("|"));
+
+  R.setCourses([
+    { name: "一次性活动", date: today, type: "activity", start: "08:00", end: "09:40", weeks: other },
+  ]);
+  check("活动 date 落在今天、weeks 写错：照样出现（活动看日期，不看周次）",
+    R.listOn(today).map(c => c.name).includes("一次性活动"),
+    R.listOn(today).map(c => c.name).join("|"));
+
+  R.setCourses([
+    { name: "每周课", date: today, type: "course", start: "08:00", end: "09:40", weeks: "" },
+  ]);
+  check("空 weeks 仍是每周：今天要出现",
+    R.listOn(today).map(c => c.name).includes("每周课"), "");
 }
 
 console.log(`\n结论：${pass} 通过 / ${fail} 失败`);

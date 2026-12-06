@@ -69,9 +69,9 @@ EXCLUDE_NAMES = {".DS_Store", "Thumbs.db", "包内结构.txt", "campus-ai.zip"}
 EXCLUDE_REL = {
     "backend/.package_marker",
     "backend/campus_ai.db",
-    # 两份文档的「可读版」只随提交包（-ss）提供，正式包里只有 README.md
-    # 与 docs/技术文档.pdf —— pack_zip 排掉的两个文件，这里必须一起排。
-    "docs/README.pdf", "docs/技术文档.md",
+    # 正式包只带两份文档：README.md 与 docs/技术文档（md + pdf）。
+    # README 的 PDF 版不进包 —— pack_zip 排掉的文件，这里必须一起排。
+    "docs/README.pdf",
     # 语料指纹（services/rag_docs.py 写的运行时产物）。它是**本机状态**，
     # 不属于「这个包里有什么」—— 列进去会让用户对照清单时找不到它。
     "backend/data/.docs_fingerprint",

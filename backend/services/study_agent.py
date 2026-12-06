@@ -493,6 +493,13 @@ def _course_on_date(c: dict, d: _date) -> bool:
         return False
     if anchor.weekday() != d.weekday():      # 0=周一：星期必须一致
         return False
+    # 活动是一次性的：date 就是它唯一的时间，不看 weeks。
+    #   与 `_course_hits_range`、前端 `courseOnDate` 同一口径 —— 同一份数据
+    #   在「时间表 / 日程提醒」和「学业规划 / 小Y」里必须给同一个答案。
+    #   学期外放进来的安排算不出周次、weeks 为空，按 weeks 会让它在学期内
+    #   每个同星期几都命中；按 date 才只落在录进去的那一天。
+    if (c.get("type") or "") == "activity":
+        return raw == d.isoformat()
     wk = _week_number(d)
     if wk is None:
         # 学期外没有「第几周」可言：课表只覆盖 1~20 周，寒假/暑假打开首页
@@ -592,15 +599,25 @@ def _tool_find_free_slots(ctx: dict, args: dict) -> tuple[dict, str]:
             pass
 
     courses = ctx.get("courses") or []
-    day_start, day_end = 8 * 60, 22 * 60        # 08:00 - 22:00
+    # 08:00-22:00 是「学习时间」的口径（学业规划排计划用它）。
+    #   但节次表最后一节是 22:00-23:00：待办要「放进某一节」时，
+    #   若窗口也停在 22:00，晚上 21:40 之后今天就没有候选，
+#   一条「今天截止」的待办会被建议到明天，表现为「今天加的待办排到了明天」。
+#   所以允许调用方用 day_end_min 覆盖，
+    #   学业规划那条路不传，口径不变。
+    day_start = 8 * 60
+    day_end = int(ctx.get("day_end_min") or 22 * 60)
     # 今天**已经过去的时间不能排进计划**。
     #   晚上 20:15 问「帮我排这周的计划」，输出第一行是「08:00-10:05 复习计算机网络」
     #   —— 那段时间早过去了，整份计划从第一行起就不可执行，而模型自己不会意识到。
     #   加 10 分钟余量（起身、翻书），免得排出「20:16-20:20 做两道题」这种段。
+    #   待办建议传 now_pad=0：那一节是用户明确要「放进去」的，
+    #   21:52 想把事放进 22:00 那节完全合理，余量会把整节判成已开始。
     now_min = ctx.get("now_min")
     if now_min is None:
         _now = datetime.now()
         now_min = _now.hour * 60 + _now.minute
+    now_pad = int(ctx.get("now_pad", 10))
     # 「今晚八点能干什么」这类**单点时间**提问：只报这一小段。
     #   不夹的话，问的是 20:00 之后，模型仍会从 08:00 排起。
     focus = ctx.get("focus") or None
@@ -617,7 +634,7 @@ def _tool_find_free_slots(ctx: dict, args: dict) -> tuple[dict, str]:
             continue                     # 只问这一段，别的天整段不报
         lo, hi = day_start, day_end
         if day == _date.today():
-            lo = max(lo, now_min + 10)
+            lo = max(lo, now_min + now_pad)
         if focus:
             if focus_lo >= 0:
                 lo = max(lo, focus_lo)
@@ -727,7 +744,8 @@ def total_hours(minutes: int) -> str:
     return f"{minutes / 60:.1f}"
 
 
-def free_slots(courses: list, date_from: str = "", days: int = 1) -> dict:
+def free_slots(courses: list, date_from: str = "", days: int = 1,
+               end_min: int = 22 * 60, now_pad: int = 10) -> dict:
     """算空档的**对外入口**（待办页的「建议时段」用它）。
 
     为什么不另写一份：项目里已经有"把当天的占用从 08:00-22:00 里扣掉"的实现
@@ -740,8 +758,14 @@ def free_slots(courses: list, date_from: str = "", days: int = 1) -> dict:
 
     `all_slots`：不截成 4 段。调用方（待办「建议时段」）
       要的是"最早能放下的那一段"，被截断的清单会把更早的空档藏起来。
+
+    `end_min`：一天算到几点。默认 22:00（学习时间）。待办建议要传
+      节次表的最后结束时间 —— 否则 22:00-23:00 这一节永远建议不到。
+    `now_pad`：今天从「现在 + 几分钟」起算。默认 10（起身余量），
+      待办建议传 0（用户是在挑一整节，不是让模型现排学习计划）。
     """
-    ctx = {"courses": courses or [], "window": ("", ""), "all_slots": True}
+    ctx = {"courses": courses or [], "window": ("", ""), "all_slots": True,
+           "day_end_min": end_min, "now_pad": now_pad}
     data, _ = _tool_find_free_slots(ctx, {"date": date_from, "days": days})
     return data
 
@@ -1139,7 +1163,7 @@ COACH_PROMPT = (
     #   写成"要写清做什么"，它才有内容可填。
     # 这里**绝对不能给成品句示例**：写了
     #   「比如「现在翻开第 3 章，先做 5 道选择题」」，模型会逐字抄给用户 ——
-    #   而用户根本没说过自己在学什么教材，"第 3 章"凭空出现。示例只要是一句
+    #   而实际输入没提过什么教材，"第 3 章"凭空出现。示例只要是一句
     #   完整的话，就会被抄；四个不同的提示词上都出现过同一现象。
     #   只给**要素**（做什么、翻到哪部分、做多少），让模型自己组装。
     "最后给出**今天 10 分钟内就能动手的具体第一步**：写清做什么、翻到哪一部分、"
@@ -1698,7 +1722,7 @@ def parse_date_range(goal: str, today: _date, allow_past: bool = False,
         """把用户说的日期挪到**未来**。两种写法要分开处理：
 
         - 说了月份（`explicit_month=True`，如「1月5日」）：过去就翻**年**。
-          翻月是错的 —— 「1 月 5 日」翻到 11-05，用户看到的是完全另一个日子。
+          翻月是错的 —— 「1 月 5 日」翻到 11-05，指向的是另一个日子。
         - 只说日号（如「20 号」「5 号」）：指的是**最近的那个 20 号**，过去就翻月。
           这里必须**循环**：只加一次月的话，「20 号」若碰上月末会停在过去，
             于是 `run_study_agent` 当成"没点名"，起点退回今天，
@@ -1813,7 +1837,7 @@ def parse_date_range(goal: str, today: _date, allow_past: bool = False,
         # 与默认天数，硬按"到月底"算会把交作业的当天也排上复习。
         # 「下个月底」必须带「下个/这个/本」才接：
         #   「下个月底之前把高数复习完」不能落到 ③.6 整月规则（起点会变成 12-01，
-        #   今天到 11-30 这五天浪费）；用户说的是"到月底之前做完"。
+        #   今天到 11-30 这五天浪费）；输入写的是"到月底之前做完"。
         m = re.search(r"(?:到|至)\s*(下个?|这个?|本)?\s*月底"
                       r"|(下个?|这个?|本)?\s*月底(?:前|之前)"
                       r"|(下个?|这个?|本)\s*月底", s)
@@ -2125,7 +2149,7 @@ def parse_constraints(goal: str) -> dict:
          「每天别超过两小时」「周末不要给我安排」「晚上不要排到十一点以后」
        这三句里一个"要"字都没有，于是：
          · `parse_daily_hours` 认不出"别超过两小时" → 上限丢了，模型可能排 4 小时；
-         · 周末照排 —— 用户周末要回家/打工，这两天的计划用户根本执行不了；
+         · 周末照排 —— 周末要回家/打工，这两天的计划无法执行；
          · 晚上排到 23:30 —— 说了"别过 11 点"还是熬夜。
        计划本身写得再漂亮，违反其中任何一条就是"没听我说话"。
 
@@ -2439,7 +2463,7 @@ def parse_focus_window(goal: str, now: datetime | None = None):
         _day_txt = "后天"
     else:
         # 隔了三天以上（「周三」「下周三」）必须把周几写进标签 ——
-        #   写「今天」会让用户以为排错了日子。
+        #   写「今天」会造成排错日子的误读。
         _day_txt = "周" + "一二三四五六日"[day.weekday()]
     _from = _hhmm(lo if lo is not None else hi)
     label = ("%s%s %s-%s" % (_day_txt, period or "", _from, _hhmm(hi))).strip()
@@ -4296,7 +4320,7 @@ _CANTEEN_DISH = re.compile(
 #   答了一份"做奶茶的档口：东区蜜雪冰城 / 古茗 / 冰雪时光 / 1點點"。
 #   用户问的是图书馆让不让带，得到的却是哪里有卖 —— 答非所问，而且看起来很像答案。
 #   对照：「图书馆允许喝饮料吗」「图书馆能带吃的吗」都答对了 —— 因为「饮料/吃的」
-#   不在品类词表里。可见问题出在**品类词抢走了场所规定题**，不是文档路不行。
+#   不在品类词表里。原因是**品类词抢走了场所规定题**，与文档路无关。
 #   只在"场所 + 允许/禁止类动词"同时出现时挡：单说「奶茶多少钱」「哪里有奶茶」
 #      仍然要答档口，那是真的在问卖的地方。
 _PLACE_RULE_Q = re.compile(
@@ -4887,7 +4911,7 @@ def _confusable_answer(row, hits: list) -> str:
     other = str(row[4]) if len(row) > 4 else ""
     advice = str(row[3]) if len(row) > 3 and row[3] else ""
     # 只列"讲的是另一件事"的那几篇：同批命中里可能有无关的（问成绩时混进四六级），
-    #   全列出来会让用户以为系统连它们一起当依据了。
+    #   全列出来会造成它们也被当作依据的误读。
     picked = [h for h in hits
               if re.search(str(row[2]), str(h.get("text") or "")
                            + str(h.get("source") or ""))] or hits
@@ -5002,7 +5026,7 @@ def _docs_wrong_entity_answer(ents: list, hits: list, query: str = "") -> str:
 # （判定仍用原词：片段里没出现"丢"就是没写这事）。
 _PHENOMENON = {"丢了": "补办", "丢失": "补办", "遗失": "补办",
                # 问「怎么请病假」时展示成「请假」更顺，
-               #   也不要让用户以为"手册里区分了病假/事假"—— 一句都没写。
+               #   也不要造成"手册里区分了病假/事假"的误读 —— 一句都没写。
                "请病假": "请假", "请事假": "请假", "病假": "请假", "事假": "请假"}
 
 
@@ -5181,7 +5205,7 @@ def _clean_sources(ans: str) -> str:
          读起来像系统把文档数错了。
       ② **自相矛盾**：正文写「学校手册里没有写具体的考试安排」，
          下一行却标着四个出处。既然没写，那四个出处就是**凑数的** ——
-         而标出处这个动作本身会让用户以为答案有依据。
+         而标出处这个动作本身会造成答案有依据的假象。
 
     为什么放后处理而不是写进提示词：提示词是"请求"，这里要的是"保证"。
       而且提示词里已经有三条「不要…」，再加一条只会稀释前面的。
@@ -5411,7 +5435,7 @@ async def ask_docs(goal: str, context: str = "") -> tuple[str, list]:
 
     # 这条路已是硬拦截、不调模型，所以不需要「强提示模型」的措辞要求
     #    （不许套别的流程 / 不许标出处 / 不许编窗口名）——
-    #    留着会让人误以为这条路仍靠提示词兜底。
+    #    留着会造成这条路仍靠提示词兜底的误读。
     try:
         answer = (await glm_chat(
             [{"role": "system", "content": DOCS_PROMPT},
@@ -6466,7 +6490,7 @@ _TODO_HINTS = ("记成待办", "记到待办", "加到待办", "存成待办", "
 #
 #     08:00-10:00 钢琴课练习
 #     10:00-12:00 复习高等数学
-#     14:00-16:00 预习线性代数        ← 用户根本没提过线代
+#     14:00-16:00 预习线性代数        ← 输入里没提过线代
 #     16:00-18:00 自习时间
 #
 # 根因不是模型笨，是**意图判错了**：`_PLAN_VERBS` 里有「排」，
@@ -7246,7 +7270,7 @@ def build_user_message(today: _date, days: int, goal: str, who_line: str = "",
     days = max(1, min(30, int(days or 1)))
     # start 与 today 是**两个不同的东西**，别合并：
     #     today = 真正的今天（模型判断「今晚」「明天」要用它）；
-    #     start = 用户点名的那天（"20-21 号"）。计划从 start 起算，但"今天几号"仍要说实话。
+    #     start = 用户点名的那天（"20-21 号"）。计划从 start 起算，"今天几号"仍按真实日期给。
     start = start or today
     end_day = start + timedelta(days=days - 1)
     weekday_cn = "一二三四五六日"[today.weekday()]

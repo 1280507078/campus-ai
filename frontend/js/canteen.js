@@ -198,27 +198,67 @@ function renderList() {
   view.innerHTML = listView === "wall" ? wallHtml() : rowHtml();
 }
 
-/** 一张档口卡 */
+/* ------------------------------------------------------------------
+   档口标签的全校点击计数
+   ------------------------------------------------------------------
+   真值在后端 stall_tag_votes：按档口 + 账号 + 标签唯一约束去重，
+     点一下 = 加 1，再点 = 取消，反复点只在这两态之间切换（不叠加）。
+   本机只缓存一份计数和已点集合用来渲染得快，刷新后从接口重新拉。
+*/
+/* 通用标签：所有档口共用同一套，不写「现烤」「皮脆」这种只对某家成立的词 ——
+   标签是给人快速点一下的，不是档口介绍。按品类分出来的差异由「档口品类」那行说。 */
+const REVIEW_TAGS = [
+  "出餐快", "分量足", "味道好", "价格实惠", "适合打包", "环境干净",
+  "选择多", "位置便利", "口味稳定", "服务好", "热乎", "排队短",
+];
+/* 标签计数：**全校共享**，来自后端 stall_tag_votes。
+   一个人一个标签只有一条记录（数据库唯一约束），所以本机状态只用来渲染得快一点；
+   真值在接口里，刷新页面会重新拉。
+*/
+let tagCounts = {};                 // { stallId: { tag: n } }
+let tagMine = new Set();            // 当前用户点过的 `${stallId}<SEP>${tag}`
+const TAG_SEP = "\u0001";
+
+async function loadTagVotes() {
+  try {
+    const got = await api("/canteen/tag-votes");
+    tagCounts = got && got.counts && typeof got.counts === "object" ? got.counts : {};
+    tagMine = new Set(Array.isArray(got && got.mine) ? got.mine : []);
+  } catch (e) {
+    tagCounts = {};
+    tagMine = new Set();
+  }
+}
+
+/** 一个标签按钮：数字是全校计数；已点过的账号上色，再点就取消 */
+function tagButton(s, tag, cls) {
+  const sid = Number(s.id) || 0;
+  const on = tagMine.has(`${sid}${TAG_SEP}${tag}`);
+  const n = Number((tagCounts[String(sid)] || {})[tag] || 0);
+  return `<button type="button" class="${cls}${on ? " is-on" : ""}"
+    data-stall-id="${sid}" data-tag="${escapeHtml(tag)}"
+    aria-pressed="${on}" aria-label="${escapeHtml(tag)}，${n} 人觉得，${on ? "已加，点一下取消" : "点一下加 1"}">
+    ${escapeHtml(tag)} <i>${n}</i></button>`;
+}
+
+/** 档口卡：整卡可点，开小窗看标签计数与品类 */
 function stallCard(s) {
   // 照片走 CSS 背景，**不做 <img>**：全站约定（图片都是装饰性背景，
   //    没有 <img> 就没有 alt 的适用场景，见 test_theme_guide.mjs 的反向守卫）
   const photo = s.photo
     ? `<span class="stall-photo" style="background-image:url('${cssUrl(s.photo)}')" role="img" aria-label="${escapeHtml(s.name)}门店照片"></span>`
     : `<span class="stall-photo is-empty" aria-hidden="true">${icon("food", 22)}</span>`;
+  const signature = s.signature ? String(s.signature) : "主营品类待补充";
 
-  // 卡片上只有「门店名 + 主营品类」两行字。
-  // 不显示价位（数据里也不采集，canteens.json 没有 price 键）、不显示营业时间
-  //    （没逐档口采集，全填「待采集」会变成一排黄色警告盖住正事）。
-  //    这两个字段后端仍然返回；要显示就在此处补一行，不改数据结构。
-  const meta = [];
-  if (s.signature) meta.push(String(s.signature));
-
-  return `<div class="card stall">
+  // 外面保持线上原样：只有照片 + 店名 + 品类。不摆标签/分数/按钮，
+  // 免得卡片从「一张档口卡」变成「一堆控件」。整卡仍可点开小窗。
+  return `<div role="button" tabindex="0" class="card stall stall-open"
+    data-stall="${escapeHtml(s.name)}" aria-haspopup="dialog">
     ${photo}
-    <div class="stall-body">
-      <div class="stall-name">${escapeHtml(s.name)}</div>
-      <div class="stall-meta muted">${meta.length ? escapeHtml(meta.join(" · ")) : "主营品类待补充"}</div>
-    </div>
+    <span class="stall-body">
+      <span class="stall-name">${escapeHtml(s.name)}</span>
+      <span class="stall-meta muted">${escapeHtml(signature)}</span>
+    </span>
   </div>`;
 }
 
@@ -437,6 +477,8 @@ async function showDetail(key) {
   CUR.stalls = CUR.stalls || [];
   curFloor = 0;
   curCat = "";
+  // 计数与详情一起拉：小窗打开时数字已经就位，不会再跳一下
+  await loadTagVotes();
   renderDetail();
 }
 
@@ -476,4 +518,117 @@ async function boot() {
   }
 }
 
+/* ---------- 档口小窗 ----------
+   用原生 <dialog>：Esc 关闭、焦点限制、遮罩都自带，比手写一层 div 少出错。
+   关窗后焦点回到刚才那张档口卡 —— 键盘用户不会「关完窗不知道自己在哪」。 */
+let lastStallBtn = null;
+
+function openStallDialog(name) {
+  const dlg = document.getElementById("stall-dlg");
+  if (!dlg) return;
+  const s = (CUR.stalls || []).find((x) => String(x.name) === name);
+  if (!s) return;
+  const tags = REVIEW_TAGS;
+  const canteenName = CUR.name || "";
+
+  const body = dlg.querySelector(".sd-body");
+  if (body) {
+    // 小窗里也放档口照片：没有照片时用同尺寸占位（跟列表卡同一套，不空一块）
+    const hero = s.photo
+      ? `<div class="sd-photo" style="background-image:url('${cssUrl(s.photo)}')"
+           role="img" aria-label="${escapeHtml(s.name)}门店照片"></div>`
+      : `<div class="sd-photo sd-photo-empty" aria-hidden="true">${icon("food", 36)}</div>`;
+    body.innerHTML = `
+      ${hero}
+      <p class="sd-disclaimer muted">
+        数字是全校同学点过的次数：点一下加 1，再点取消；同一账号一个标签只算一次。
+        想反馈可从顶栏的「反馈」入口提交。
+      </p>
+      <div class="sd-tags" role="group" aria-label="档口特点标签">
+        ${tags.map((t) => tagButton(s, t, "sd-tag")).join("")}
+      </div>
+      <div class="sd-note">
+        <b>关于这家</b>
+        <p><span class="sd-k">档口品类</span>${escapeHtml(String(s.signature || "待补充"))}</p>
+        <p><span class="sd-k">所在食堂</span>${escapeHtml(canteenName)}</p>
+        <p><span class="sd-k">位置</span>${Number(s.floor) || 1} 楼 · 以现场为准</p>
+      </div>`;
+  }
+  const title = dlg.querySelector("#sd-title");
+  if (title) title.textContent = s.name;
+  const go = dlg.querySelector("#sd-go");
+  if (go) go.href = `nav.html?to=${encodeURIComponent(String(s.name))}`;
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "");
+}
+
+/** 标签点击：加/取消由后端唯一约束兜底，一个人不会叠出第二条 */
+async function toggleTagFrom(el) {
+  const sid = Number(el.getAttribute("data-stall-id") || 0);
+  const tag = el.getAttribute("data-tag") || "";
+  const key = `${sid}${TAG_SEP}${tag}`;
+  const wasOn = tagMine.has(key);
+  // 先乐观更新：点下去立刻有反应，请求失败再回滚
+  if (wasOn) { tagMine.delete(key); } else { tagMine.add(key); }
+  const bucket = tagCounts[String(sid)] || (tagCounts[String(sid)] = {});
+  bucket[tag] = Math.max(0, Number(bucket[tag] || 0) + (wasOn ? -1 : 1));
+  syncTagButtons(sid, tag);
+  try {
+    await api("/canteen/tag-vote", {
+      method: "PUT",
+      body: JSON.stringify({ stall_id: sid, tag, on: !wasOn }),
+    });
+  } catch (e) {
+    // 失败回滚：不能让页面显示一个后端没记上的数
+    if (wasOn) { tagMine.add(key); } else { tagMine.delete(key); }
+    bucket[tag] = Math.max(0, Number(bucket[tag] || 0) + (wasOn ? 1 : -1));
+    syncTagButtons(sid, tag);
+    if (typeof toast === "function") toast("没记上，请再试一下", "error");
+  }
+}
+
+/** 同一个标签在小窗里可能只有一份，但仍按 stallId+tag 同步，避免漏改 */
+function syncTagButtons(sid, tag) {
+  const key = `${sid}${TAG_SEP}${tag}`;
+  const on = tagMine.has(key);
+  const n = Number((tagCounts[String(sid)] || {})[tag] || 0);
+  document.querySelectorAll(`[data-tag="${CSS.escape(tag)}"]`).forEach((b) => {
+    if (Number(b.getAttribute("data-stall-id")) !== sid) return;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", `${tag}，${n} 人觉得，${on ? "已加，点一下取消" : "点一下加 1"}`);
+    const i = b.querySelector("i");
+    if (i) i.textContent = String(n);
+  });
+}
+
+/** 档口卡点击 / 键盘 Enter、空格都开小窗（按钮自带 Enter/空格，这里只管委托） */
+function bindStallDialog() {
+  view.addEventListener("click", (e) => {
+    // 点卡片上/小窗里的标签：只加/取消计数，不开（或关）小窗
+    const tag = e.target instanceof Element ? e.target.closest("[data-tag]") : null;
+    if (tag) { e.preventDefault(); toggleTagFrom(tag); return; }
+    const btn = e.target instanceof Element ? e.target.closest(".stall-open") : null;
+    if (!btn) return;
+    lastStallBtn = /** @type {HTMLElement} */ (btn);
+    openStallDialog(btn.getAttribute("data-stall") || "");
+  });
+  const dlg = document.getElementById("stall-dlg");
+  if (!dlg) return;
+  dlg.addEventListener("close", () => {
+    if (lastStallBtn && document.contains(lastStallBtn)) lastStallBtn.focus();
+    lastStallBtn = null;
+  });
+  // 点遮罩关闭：dialog 的点击目标是它自己时才算点在遮罩上
+  dlg.addEventListener("click", (e) => {
+    const tag = e.target instanceof Element ? e.target.closest("[data-tag]") : null;
+    if (tag) { toggleTagFrom(tag); return; }
+    if (e.target === dlg) dlg.close();
+  });
+  dlg.querySelectorAll("[data-sd-close]").forEach((b) => {
+    b.addEventListener("click", () => dlg.close());
+  });
+}
+
+bindStallDialog();
 boot();

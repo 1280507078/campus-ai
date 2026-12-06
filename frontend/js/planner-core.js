@@ -170,7 +170,7 @@ function isAppPageLink(url) {
 }
 
 /* 问一句「先保存吗」，三个选择都摆出来：保存并离开 / 不保存直接走 / 留下。
- 返回前不跳转 —— 保存失败就留在原地，不要让用户以为已经存上了。
+ 返回前不跳转 —— 保存失败就留在原地，避免造成已保存的假象。
 */
 function askLeaveThenGo(href) {
   const backTo = document.activeElement;
@@ -429,7 +429,7 @@ function refreshAllViews() {
  @returns {Promise<boolean>} 是否真的写到了账号
 
  返回值是给「删完立刻落库」用的：调用方必须能分清「真同步了」和
-   「只改本机」，失败时要说实话。
+   「只改本机」，失败时如实提示。
 */
 async function saveTimetable(opts) {
   const quiet = !!(opts && opts.quiet);
@@ -530,7 +530,7 @@ onElBind("modal", "click", e => {
   const t = /** @type {HTMLElement} */ (e.target);
   if (t.id === "modal") closeModal();
 });
-// 核对弹窗点遮罩关闭（识别中的进度弹窗刻意关不掉，避免用户以为卡死了乱点）
+// 核对弹窗点遮罩关闭（识别中的进度弹窗刻意关不掉，避免被误判为卡死而反复点击）
 onElBind("review-mask", "click", e => {
   const t = /** @type {HTMLElement} */ (e.target);
   if (t.id === "review-mask") callIfDefined("closeReview");
@@ -591,3 +591,27 @@ async function bootPlanner(active, extraViews, needSlots) {
   (extraViews || []).forEach(n => callIfDefined(n));
 }
 
+
+/* 从别的标签页 / 窗口切回来时，重新读一次时间表。
+   日程提醒、时间表、学业规划三页共用这份 `courses`，它只在进页面时拉过一次 ——
+   另一个标签页里删掉一条待办（连带删了它放进时间表的安排），
+   切回来看到的仍是旧的，「删了还在」就是这么来的。
+   三条保护：
+     · 有未保存改动时不重载，否则会把用户正在编辑的格子冲掉；
+     · 5 秒内只同步一次，来回切标签页不会反复打接口；
+     · 失败静默 —— 这是后台刷新，不该弹提示打断用户。
+*/
+let _lastSyncAt = Date.now();
+function syncTimetableOnReturn() {
+  if (document.hidden) return;
+  if (typeof loadTimetable !== "function") return;
+  if (typeof isDirty === "function" && isDirty()) return;
+  const now = Date.now();
+  if (now - _lastSyncAt < 5000) return;
+  _lastSyncAt = now;
+  loadTimetable(true).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncTimetableOnReturn();
+});
+window.addEventListener("focus", syncTimetableOnReturn);

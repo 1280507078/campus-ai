@@ -70,7 +70,7 @@ def config_file() -> Path:
 
 def is_ready() -> bool:
     """两个文件都在才算就绪 —— 只拷了 onnx 没有 json 时 piper 会自己猜路径，
-    猜不到就抛异常，不如提前判掉。"""
+    无匹配时抛异常，不如提前判掉。"""
     return model_file().is_file() and config_file().is_file()
 
 

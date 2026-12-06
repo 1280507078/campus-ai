@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>天气地图导航 · 小Y同学</title>
   <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
-  <link rel="icon" href="favicon.ico?v=20261204a" sizes="any" />
-  <link rel="icon" type="image/png" href="favicon.png?v=20261204a" />
-  <link rel="apple-touch-icon" href="favicon.png?v=20261204a" />
+  <link rel="icon" href="favicon.ico?v=20261207a" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261207a" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261207a" />
   <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
   <script>
     (function () {
@@ -20,7 +20,7 @@
       } catch (e) { /* 隐私模式读不到，按白天走 */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=20261204a" />
+  <link rel="stylesheet" href="css/style.css?v=20261207a" />
 </head>
 <body>
   <main id="main" class="container">
@@ -43,11 +43,22 @@
       <a class="subnav-pill" href="lostfound.html">失物招领</a>
     </div>
 
-    <!-- 天气提示（API 空：先占位） -->
-    <div class="weather-tip" id="weather-tip">
-      <b><span class="h-ico" id="weather-ico" data-icon="weather" data-icon-size="20"></span>今日天气</b>
-      <div id="weather-text" class="muted" style="margin-top:6px;">正在获取实时天气…</div>
-    </div>
+    <!-- 天气卡：实况 + 出行建议 + 逐日预报共用 weather.js 那一份取数，
+         这里只负责摆版。取不到实况就退化成一行提示，不拼假数字。 -->
+    <section class="weather-tip wx-card" id="weather-tip" aria-label="今日天气">
+      <div class="wx-main">
+        <span class="wx-ico" id="weather-ico" data-icon="weather" aria-hidden="true"></span>
+        <div class="wx-now">
+          <div class="wx-temp" id="wx-temp">--</div>
+          <div class="wx-sub muted" id="wx-place">正在获取实时天气…</div>
+        </div>
+      </div>
+      <div class="wx-advice">
+        <span class="wx-advice-tag">出行建议</span>
+        <p id="weather-text" class="muted">正在获取实时天气…</p>
+      </div>
+      <div class="wx-days" id="wx-days"></div>
+    </section>
 
     <div class="map-layout">
       <!-- 左栏：地图。sticky 固定在视口高度内，滚页面时地图不跑掉。 -->
@@ -195,19 +206,19 @@
     </div>
   </main>
 
-  <script src="js/config.js?v=20261204a"></script>
-  <script src="js/campus.js?v=20261204a"></script>
-  <script src="js/campus-graph.js?v=20261204a"></script>
-  <script src="js/icons.js?v=20261204a"></script>
-  <script src="js/common.js?v=20261204a"></script>
+  <script src="js/config.js?v=20261207a"></script>
+  <script src="js/campus.js?v=20261207a"></script>
+  <script src="js/campus-graph.js?v=20261207a"></script>
+  <script src="js/icons.js?v=20261207a"></script>
+  <script src="js/common.js?v=20261207a"></script>
   <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
-  <script type="module" src="js/theme-morph.js?v=20261204a"></script>
+  <script type="module" src="js/theme-morph.js?v=20261207a"></script>
   <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
-  <script src="js/weather.js?v=20261204a"></script>
+  <script src="js/weather.js?v=20261207a"></script>
   <!-- 行走几何（纯函数）必须在 nav.js 之前：nav.js 直接调 walkSplit/walkProgress 等
 -->
-  <script src="js/walk-nav.js?v=20261204a"></script>
-  <script src="js/walk-filter.js?v=20261204a"></script>
-  <script src="js/nav.js?v=20261204a"></script>
+  <script src="js/walk-nav.js?v=20261207a"></script>
+  <script src="js/walk-filter.js?v=20261207a"></script>
+  <script src="js/nav.js?v=20261207a"></script>
 </body>
 </html>

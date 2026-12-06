@@ -428,7 +428,7 @@ def _renamed(name: str, places: list) -> Optional[dict]:
 
 
 def suggest_places(word: str, limit: int = 4) -> list:
-    """认不出的词，给几个可能是它想要的点位名。猜不到就返回空列表。
+    """认不出的词，给几个可能是它想要的点位名。无候选时返回空列表。
 
     用途：「食堂」不是任何一个点位的名字（它们叫「XX餐厅」），
     与其回一句「没有这个点位」，不如把 4 个餐厅摆出来让用户挑。
