@@ -848,7 +848,7 @@ async def search_docs(query: str, top_k: int = 4, min_score: float = 0.40,
         vecs = []
     if not vecs or len(vecs[0]) != dim:
         # 向量通道不可用（额度不足 / 网络 / 模型降级）时**不能返回 []**：
-        #   47 篇语料全靠 embedding，等于「GLM 一停，校园问答全瘫」，只剩按
+        #   48 篇语料全靠 embedding，等于「GLM 一停，校园问答全瘫」，只剩按
         #   文件名匹配的粗兜底。改走字面通道 —— 召回差一点，但答得出来。
         _lex_only = _bm25_hits(_expanded, top_k, mode="lexical")
         if _lex_only:

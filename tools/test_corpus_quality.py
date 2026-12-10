@@ -109,7 +109,13 @@ for d in DOCS:
     lines = [l.strip() for l in d["text"].splitlines() if l.strip()]
     run = best = 0
     for ln in lines:
-        # 「短 + 无标点」是单元格的典型形态；正文句子通常带标点
+        # 「短 + 无标点」是单元格的典型形态；正文句子通常带标点。
+        # 以 `|` 开头的行是**真的 markdown 表格**，不是被压平的数据 ——
+        #   评分细则里「| 记过 | −5 |」这种两列窄表连着九行，按字符长度判会误伤。
+        #   被压平的长这样：一行一个词、没有竖线，那种才该拦。
+        if ln.startswith("|"):
+            run = 0
+            continue
         if len(ln) <= 18 and not re.search(r"[。！？；：，,]", ln):
             run += 1
             best = max(best, run)

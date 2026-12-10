@@ -1,0 +1,61 @@
+{
+ "baseline": {
+  "answer_n": 282,
+  "refuse_n": 20,
+  "recall1": 0.855,
+  "recall3": 0.979,
+  "mrr5": 0.91,
+  "refuse_acc": 0.4
+ },
+ "cases": 302,
+ "expand": true,
+ "by_source": {
+  "question": {
+   "answer_n": 255,
+   "refuse_n": 0,
+   "recall1": 0.859,
+   "recall3": 0.988,
+   "mrr5": 0.915,
+   "refuse_acc": 0.0
+  },
+  "paraphrase": {
+   "answer_n": 27,
+   "refuse_n": 0,
+   "recall1": 0.815,
+   "recall3": 0.889,
+   "mrr5": 0.855,
+   "refuse_acc": 0.0
+  }
+ },
+ "answer_refusal": {
+  "n": 20,
+  "ok": 20,
+  "acc": 1.0,
+  "miss": []
+ },
+ "weights": {
+  "lex": 0.34,
+  "bm25": 0.14,
+  "title": 0.16,
+  "section": 0.1,
+  "head": 0.06,
+  "len": 0.1,
+  "rank": 0.03
+ },
+ "rerank_test": {
+  "answer_n": 219,
+  "refuse_n": 20,
+  "recall1": 0.881,
+  "recall3": 0.982,
+  "mrr5": 0.931,
+  "refuse_acc": 0.4
+ },
+ "baseline_test": {
+  "answer_n": 219,
+  "refuse_n": 20,
+  "recall1": 0.863,
+  "recall3": 0.982,
+  "mrr5": 0.917,
+  "refuse_acc": 0.4
+ }
+}

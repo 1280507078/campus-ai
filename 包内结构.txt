@@ -1,8 +1,8 @@
 Campus AI Assistant —— 包内结构
 ========================================================
 
-共 438 个文件，合计 81,336,891 字节
-本包构建号：2026-12-07-a
+共 439 个文件，合计 81,385,831 字节
+本包构建号：2026-12-10-a
 
 说明：本包零依赖即用，不需要 Node.js / npm / 构建。
       双击 start-windows.bat 即可（首次会自动装 Python 依赖）。
@@ -12,14 +12,14 @@ Campus AI Assistant —— 包内结构
   · 情绪陪伴与测评：长期记忆、五种量表、心情日历。
   · 校园地图：自建路网、步行导航、食堂档口。
   · 失物招领：发布 / 审核 / 认领，图片识别辅助填表。
-  · 校内文档检索：47 篇语料，字面 + 向量双通道。
+  · 校内文档检索：48 篇语料，字面 + 向量双通道；素养测评评分细则已入库。
 
 --------------------------------------------------------
 
 【.github/】 （1 个）
     .github/workflows/ci.yml                                 9,196 字节
 
-【backend/】 （111 个）
+【backend/】 （112 个）
     backend/.env                                             5,354 字节
     backend/.env.example                                     7,592 字节
     backend/build.txt                                           14 字节
@@ -52,6 +52,7 @@ Campus AI Assistant —— 包内结构
     backend/data/campus_docs/图书馆馆藏分布.md                      3,475 字节
     backend/data/campus_docs/大学生医保参保与待遇.md                   2,653 字节
     backend/data/campus_docs/奖助学金与评优.md                      2,401 字节
+    backend/data/campus_docs/学生素质测评评分细则.md                  11,999 字节
     backend/data/campus_docs/学生证补办流程.md                      1,814 字节
     backend/data/campus_docs/家庭经济困难认定与勤工助学.md                2,953 字节
     backend/data/campus_docs/心理咨询预约.md                       1,648 字节
@@ -90,19 +91,19 @@ Campus AI Assistant —— 包内结构
     backend/routers/feedback.py                              7,173 字节
     backend/routers/lostfound.py                            46,313 字节
     backend/routers/map_weather.py                           6,265 字节
-    backend/routers/planner.py                             420,718 字节
+    backend/routers/planner.py                             420,825 字节
     backend/routers/speech.py                                2,341 字节
     backend/routers/todo.py                                 24,605 字节
     backend/schema.sql                                       7,790 字节
     backend/seed.py                                         27,019 字节
     backend/services/amap.py                                 8,171 字节
-    backend/services/bm25_docs.py                           14,816 字节
+    backend/services/bm25_docs.py                           14,516 字节
     backend/services/campus_route.py                        25,285 字节
     backend/services/data_export.py                         22,300 字节
     backend/services/dialog_state.py                         4,222 字节
     backend/services/docs_fallback.py                       14,239 字节
-    backend/services/docs_lexicon.py                        11,863 字节
-    backend/services/docs_quick.py                           5,958 字节
+    backend/services/docs_lexicon.py                        13,400 字节
+    backend/services/docs_quick.py                           6,696 字节
     backend/services/email_code.py                           4,395 字节
     backend/services/emotion_guard.py                       16,831 字节
     backend/services/glm.py                                 24,477 字节
@@ -116,14 +117,14 @@ Campus AI Assistant —— 包内结构
     backend/services/metrics.py                             11,839 字节
     backend/services/plan_constraints.py                     3,093 字节
     backend/services/plan_review.py                         59,866 字节
-    backend/services/qdrant.py                              46,704 字节
+    backend/services/qdrant.py                              45,749 字节
     backend/services/rag_docs.py                            16,746 字节
     backend/services/rate_limit.py                           4,418 字节
     backend/services/refusal_gate.py                         4,438 字节
     backend/services/refusals.py                            25,923 字节
-    backend/services/rerank_docs.py                          3,507 字节
+    backend/services/rerank_docs.py                          3,420 字节
     backend/services/scan_login.py                           7,610 字节
-    backend/services/study_agent.py                        463,165 字节
+    backend/services/study_agent.py                        465,724 字节
     backend/services/timetable_excel.py                     40,616 字节
     backend/services/trace.py                                1,719 字节
     backend/services/tts.py                                  6,990 字节
@@ -145,8 +146,8 @@ Campus AI Assistant —— 包内结构
     docs/img/shot-mood.jpg                                 187,237 字节
     docs/img/shot-nav.jpg                                  467,466 字节
     docs/img/shot-timetable.jpg                            293,393 字节
-    docs/技术文档.md                                           144,887 字节
-    docs/技术文档.pdf                                        4,144,944 字节
+    docs/技术文档.md                                           147,121 字节
+    docs/技术文档.pdf                                        4,174,381 字节
 
 【frontend/】 （184 个）
     frontend/account.html                                   14,883 字节
@@ -339,7 +340,7 @@ Campus AI Assistant —— 包内结构
     tools/_week_helpers.mjs                                  2,416 字节
     tools/audit_a11y.mjs                                    13,341 字节
     tools/behavior_test.js                                   4,812 字节
-    tools/build_docs_eval.py                                 6,653 字节
+    tools/build_docs_eval.py                                 6,501 字节
     tools/bump_build.py                                      6,844 字节
     tools/check_bat.py                                      13,788 字节
     tools/check_encoding.py                                  5,584 字节
@@ -352,7 +353,7 @@ Campus AI Assistant —— 包内结构
     tools/fix_course_times.py                                5,580 字节
     tools/gen_campus_data.py                                 8,072 字节
     tools/gen_canteen_docs.py                                5,913 字节
-    tools/gen_structure.py                                  14,203 字节
+    tools/gen_structure.py                                  14,239 字节
     tools/get_tts_model.py                                   2,854 字节
     tools/lookup_buildings.py                               10,592 字节
     tools/make_hero.py                                       2,363 字节
@@ -370,7 +371,7 @@ Campus AI Assistant —— 包内结构
     tools/test_account_purge_fuzz.py                        12,568 字节
     tools/test_admin_api.py                                 31,270 字节
     tools/test_amap_cache.py                                 4,206 字节
-    tools/test_answer_scope.py                              95,956 字节
+    tools/test_answer_scope.py                              96,081 字节
     tools/test_api_base.mjs                                 14,111 字节
     tools/test_auth_token.mjs                                9,095 字节
     tools/test_backend_race.py                               9,591 字节
@@ -383,7 +384,7 @@ Campus AI Assistant —— 包内结构
     tools/test_canteen_reply.py                             23,068 字节
     tools/test_capability_list.py                            8,082 字节
     tools/test_chip_answers.py                               6,424 字节
-    tools/test_corpus_quality.py                             9,011 字节
+    tools/test_corpus_quality.py                             9,171 字节
     tools/test_course_on_date.mjs                           13,468 字节
     tools/test_data_export.py                               10,766 字节
     tools/test_db_dialect.py                                 8,113 字节
@@ -392,14 +393,14 @@ Campus AI Assistant —— 包内结构
     tools/test_dialog_state.py                               2,965 字节
     tools/test_docs_fallback.py                              6,225 字节
     tools/test_docs_hybrid.py                               10,271 字节
-    tools/test_docs_lexicon.py                               8,133 字节
-    tools/test_docs_search_api.py                            5,536 字节
+    tools/test_docs_lexicon.py                               8,368 字节
+    tools/test_docs_search_api.py                            6,277 字节
     tools/test_embed_cache.py                                4,275 字节
     tools/test_emotion_chat.py                              70,705 字节
     tools/test_feedback_withdraw.py                          9,015 字节
     tools/test_forgot_password.py                           18,350 字节
     tools/test_guide_seen.py                                 9,908 字节
-    tools/test_hardening.py                                 42,868 字节
+    tools/test_hardening.py                                 43,013 字节
     tools/test_home_cards.mjs                               18,726 字节
     tools/test_injection_guard.py                            4,699 字节
     tools/test_lan_ip.py                                    13,756 字节
@@ -465,7 +466,7 @@ Campus AI Assistant —— 包内结构
     check-windows.bat                                        3,382 字节
     Dockerfile                                               1,934 字节
     jsconfig.json                                              398 字节
-    README.md                                               25,777 字节
+    README.md                                               26,158 字节
     start-windows.bat                                       25,153 字节
 
 --------------------------------------------------------

@@ -502,8 +502,10 @@ def main() -> int:
                          "venv", "dist", "build", "certs",
                          # 隐私目录：数据导出、报告、用户上传
                          "data_export", "reports", "uploads"}
+        # 正式包只带 README.md 与 docs/技术文档（md + pdf）：
+        #   技术文档的 md 已改为**进包**，排除表里只剩 README 的 PDF 版。
         EXPECTED_REL = {"backend/.package_marker", "backend/campus_ai.db",
-                        "docs/README.pdf", "docs/技术文档.md",
+                        "docs/README.pdf",
                         "backend/data/.docs_fingerprint"}
 
         def named_set(src: str, name: str, open_ch: str = "{"):
@@ -522,7 +524,7 @@ def main() -> int:
         check("清单的 EXCLUDE_DIRS 覆盖全部隐私目录（data_export/reports/uploads）",
               gen_dirs == EXPECTED_DIRS,
               f"缺: {sorted(EXPECTED_DIRS - gen_dirs)} / 多: {sorted(gen_dirs - EXPECTED_DIRS)}")
-        check("清单的 EXCLUDE_REL 与约定一致（含 docs 两份与语料指纹）",
+        check("清单的 EXCLUDE_REL 与约定一致（含 README.pdf 与语料指纹）",
               gen_rel == EXPECTED_REL,
               f"缺: {sorted(EXPECTED_REL - gen_rel)} / 多: {sorted(gen_rel - EXPECTED_REL)}")
 

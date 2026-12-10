@@ -14,7 +14,7 @@
 /* 缓存桶的版本号。**换掉不带 ?v= 的静态资源（比如 img/mood 下的表情图）时，
    必须把这个数字加一** —— 那些图片的 URL 不变，stale-while-revalidate 会先把
    旧图发给用户，看起来像「改了没生效」。加一之后 activate 会删掉整个旧桶。 */
-const CACHE = "campus-ai-v76";
+const CACHE = "campus-ai-v77";
 
 /* 哪些静态资源要预缓存：入口页 + 全局脚本/样式 + 图标。
  * 其余页面/脚本在第一次访问时被运行时缓存。 */

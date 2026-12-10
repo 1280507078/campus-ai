@@ -36,8 +36,8 @@ def _snippet(text: str) -> str:
     # (文本, 是否单列表格行)：单列表格多半是「所需材料」这种清单，
     #   两行之间用顿号连成一句，念出来才是「个人 e 卡通、一寸证件照 1 张」。
     pieces = []
-    for ln in (text or "").splitlines():
-        s = ln.strip()
+    lines = [l.strip() for l in (text or "").splitlines()]
+    for idx, s in enumerate(lines):
         if not s:
             continue
         single = False
@@ -46,13 +46,24 @@ def _snippet(text: str) -> str:
         if s.startswith("|"):
             if set(s) <= set("-|: "):
                 continue
-            cells = [c.strip() for c in s.strip("|").split("|")
-                     if c.strip() and c.strip() not in ("—", "-", "－", "/", "／")]
+            raw_cells = [c.strip() for c in s.strip("|").split("|")]
+            cells = [c for c in raw_cells
+                     if c and c not in ("—", "-", "－", "/", "／")]
             # 表头（「楼层 / 区域 开放时间 服务内容 备注」）朗读时是噪音：
             #   全是短词、没有数字，就跳过。数据行几乎都带时间或数字。
-            if cells and all(len(c) <= 10 for c in cells) and not any(
-                    ch.isdigit() for ch in "".join(cells)):
-                continue
+            #   例外是**三列以上的宽表**：评分细则那种「项目 | 国家级 | 省级 | 院级」，
+            #   表头是后面那串数字唯一的列名。丢掉之后就是「演出，5，3，2，1」，
+            #   谁也看不出 5 是国家级还是院级 —— 这种表头得留着。
+            header = bool(cells) and all(len(c) <= 10 for c in cells) and not any(
+                ch.isdigit() for ch in "".join(cells))
+            if header:
+                nxt = next((x for x in lines[idx + 1:] if x), "")
+                if len(cells) < 3 or not nxt.startswith("|"):
+                    continue
+            # 宽表的空单元格要留「—」占位：删掉会让后面的数字串到上一列的列名上
+            #   （「文明班级、文明宿舍，3，1」读起来像国家级 3 分、省级 1 分）。
+            if not header and len(raw_cells) >= 3:
+                cells = [c or "—" for c in raw_cells]
             # 多个单元格用逗号：念出来是「一楼总服务台，周一至周日 8:00-22:00」，
             #   比空格更像人话，也比顿号更像一句陈述。
             single = len(cells) == 1

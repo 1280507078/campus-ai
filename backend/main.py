@@ -104,7 +104,7 @@ async def _warm_docs() -> None:
       放进启动流程自检，空集合当场补录。
 
     为什么放后台任务、不用 await：
-      `ingest()` 要调 embedding，47 篇 175 块要十几秒。启动时 await 它，
+      `ingest()` 要调 embedding，48 篇 190 块要十几秒。启动时 await 它，
       健康检查（Dockerfile 里 30 秒一次）会连着超时，容器被判不健康。
       放后台先能服务，导完自然会好。
 
