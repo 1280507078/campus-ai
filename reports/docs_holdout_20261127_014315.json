@@ -1,0 +1,685 @@
+{
+  "holdout_sha256": "9ea5ae30442154c8bd8e743947344e1de6e2c481230817d517cb7737b328e5e2",
+  "n_neg": 30,
+  "n_pos": 41,
+  "retrieval_refuse": 0.333,
+  "gate_refuse": 0.367,
+  "refuse_total": 0.7,
+  "false_refuse": 0.0,
+  "false_n": 0,
+  "gold_in_4": 1.0,
+  "topic_table_on_holdout": 0,
+  "neg_rows": [
+    {
+      "q": "校医院能拔牙吗",
+      "topic": "校医院牙科",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "学校有素食窗口吗",
+      "topic": "素食窗口",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6241,
+      "hit": "新教务系统-旁听免听申请",
+      "topic_table": false
+    },
+    {
+      "q": "宿舍可以装床帘吗",
+      "topic": "床帘",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "学校有便利店吗",
+      "topic": "便利店",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6703,
+      "hit": "新教务系统-微专业报名",
+      "topic_table": false
+    },
+    {
+      "q": "快递可以代取吗",
+      "topic": "快递代取",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.5468,
+      "hit": "快递收寄指南",
+      "topic_table": false
+    },
+    {
+      "q": "家长开车进校要登记吗",
+      "topic": "车辆入校",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6151,
+      "hit": "3.退学手续办理流程",
+      "topic_table": false
+    },
+    {
+      "q": "学校里有没有理发店",
+      "topic": "理发店",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6735,
+      "hit": "新教务系统-微专业报名",
+      "topic_table": false
+    },
+    {
+      "q": "校园卡能当公交卡用吗",
+      "topic": "校园卡外部用途",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6022,
+      "hit": "校园一卡通线上充值指南",
+      "topic_table": false
+    },
+    {
+      "q": "报到证丢了怎么办",
+      "topic": "报到证",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.349,
+      "hit": "学生证补办流程",
+      "topic_table": false
+    },
+    {
+      "q": "就业推荐表怎么盖章",
+      "topic": "就业推荐表",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.5534,
+      "hit": "学生证补办流程",
+      "topic_table": false
+    },
+    {
+      "q": "实习证明学校给盖吗",
+      "topic": "实习证明盖章",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.5227,
+      "hit": "8.学生缓考办理流程",
+      "topic_table": false
+    },
+    {
+      "q": "校园招聘会什么时候",
+      "topic": "校园招聘会",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.434,
+      "hit": "校园服务电话与校医院",
+      "topic_table": false
+    },
+    {
+      "q": "雅思考试有考点吗",
+      "topic": "雅思考点",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6188,
+      "hit": "新教务系统-旁听免听申请",
+      "topic_table": false
+    },
+    {
+      "q": "计算机等级考试在哪报名",
+      "topic": "计算机等级考试",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.3579,
+      "hit": "全国大学英语四六级考试报名",
+      "topic_table": false
+    },
+    {
+      "q": "教师资格证考试怎么报",
+      "topic": "教师资格证",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.4518,
+      "hit": "全国大学英语四六级考试报名",
+      "topic_table": false
+    },
+    {
+      "q": "电动车进校要上牌吗",
+      "topic": "电动车入校",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "宿舍能用加湿器吗",
+      "topic": "加湿器",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "学校有通宵自习室吗",
+      "topic": "通宵自习室",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.4019,
+      "hit": "图书馆空间使用管理办法",
+      "topic_table": false
+    },
+    {
+      "q": "体育馆篮球场怎么收费",
+      "topic": "篮球场收费",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "校园AED在哪里",
+      "topic": "AED 位置",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "校医院能输液吗",
+      "topic": "校医院诊疗范围",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "宿舍洗衣机怎么用",
+      "topic": "洗衣机",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.45,
+      "hit": "快递收寄指南",
+      "topic_table": false
+    },
+    {
+      "q": "校门口能停车吗",
+      "topic": "校内停车",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "宿舍可以做饭吗",
+      "topic": "宿舍做饭",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6935,
+      "hit": "校园服务电话与校医院",
+      "topic_table": false
+    },
+    {
+      "q": "学校有校史馆吗",
+      "topic": "校史馆",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "学校有国际学生吗",
+      "topic": "国际学生",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "risk": 0.4817,
+      "hit": "1.学分认定、置换与奖励成绩流程指南",
+      "topic_table": false
+    },
+    {
+      "q": "校园内可以骑电动车吗",
+      "topic": "校园骑行",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.677,
+      "hit": "后勤工作职责",
+      "topic_table": false
+    },
+    {
+      "q": "学校有钢琴房吗",
+      "topic": "钢琴房",
+      "empty": true,
+      "gate": false,
+      "refused": true,
+      "risk": 0.5,
+      "hit": "",
+      "topic_table": false
+    },
+    {
+      "q": "可以跨校区选课吗",
+      "topic": "跨校区选课",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.6657,
+      "hit": "新教务系统-重修申请",
+      "topic_table": false
+    },
+    {
+      "q": "学校有附属医院吗",
+      "topic": "附属医院",
+      "empty": false,
+      "gate": true,
+      "refused": true,
+      "risk": 0.587,
+      "hit": "4.复学手续办理流程",
+      "topic_table": false
+    }
+  ],
+  "pos_rows": [
+    {
+      "q": "宿舍灯坏了怎么报修",
+      "gold": "校园报修系统使用指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3729
+    },
+    {
+      "q": "宿舍门锁坏了找谁修",
+      "gold": "校园报修系统使用指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.325
+    },
+    {
+      "q": "报修提交后多久有人来",
+      "gold": "校园报修系统使用指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4748
+    },
+    {
+      "q": "报修后怎么查进度",
+      "gold": "校园报修系统使用指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4167
+    },
+    {
+      "q": "借的书到期了能续借几次",
+      "gold": "图书馆借阅流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.35
+    },
+    {
+      "q": "借书逾期一天罚多少钱",
+      "gold": "图书馆常见问题答疑",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4779
+    },
+    {
+      "q": "图书馆一楼服务台几点开",
+      "gold": "图书馆开放时间",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.26
+    },
+    {
+      "q": "图书馆中午闭馆吗",
+      "gold": "图书馆开放时间",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4286
+    },
+    {
+      "q": "图书馆能带自己的书进去吗",
+      "gold": "图书馆读者须知",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2545
+    },
+    {
+      "q": "图书馆能自己带电脑吗",
+      "gold": "图书馆读者须知",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3222
+    },
+    {
+      "q": "研讨间怎么约",
+      "gold": "图书馆空间使用管理办法",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.325
+    },
+    {
+      "q": "图书馆座位要预约吗",
+      "gold": "图书馆专座管理办法",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4
+    },
+    {
+      "q": "知网在学校外面能用吗",
+      "gold": "图书馆数字资源使用指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3111
+    },
+    {
+      "q": "怎么查书在几楼",
+      "gold": "图书馆馆藏分布",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3
+    },
+    {
+      "q": "自助借书机怎么用",
+      "gold": "图书馆自助借还",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2167
+    },
+    {
+      "q": "医保在校外医院能报吗",
+      "gold": "大学生医保参保与待遇",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2333
+    },
+    {
+      "q": "医保报销要哪些材料",
+      "gold": "大学生医保参保与待遇",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.6126
+    },
+    {
+      "q": "医保每年交多少钱",
+      "gold": "大学生医保参保与待遇",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4297
+    },
+    {
+      "q": "国家奖学金和校奖学金能同时拿吗",
+      "gold": "奖助学金与评优",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2905
+    },
+    {
+      "q": "助学金什么时候发",
+      "gold": "奖助学金与评优",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.22
+    },
+    {
+      "q": "勤工助学一小时多少钱",
+      "gold": "家庭经济困难认定与勤工助学",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.25
+    },
+    {
+      "q": "困难认定需要什么材料",
+      "gold": "家庭经济困难认定与勤工助学",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2822
+    },
+    {
+      "q": "学生证丢了怎么补办",
+      "gold": "学生证补办流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.1143
+    },
+    {
+      "q": "学生证补办要多久",
+      "gold": "学生证补办流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.0857
+    },
+    {
+      "q": "缓考申请什么时候交",
+      "gold": "8.学生缓考办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.36
+    },
+    {
+      "q": "缓考要提前几天申请",
+      "gold": "8.学生缓考办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2429
+    },
+    {
+      "q": "查卷怎么申请",
+      "gold": "9.学生查卷申请办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3
+    },
+    {
+      "q": "查卷能查到什么",
+      "gold": "9.学生查卷申请办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.36
+    },
+    {
+      "q": "重修要交钱吗",
+      "gold": "7.学生（含离校待考）重修报名流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.16
+    },
+    {
+      "q": "重修选课什么时候",
+      "gold": "新教务系统-重修申请",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3875
+    },
+    {
+      "q": "转专业名额有多少",
+      "gold": "13.转专业申请流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4066
+    },
+    {
+      "q": "转专业要考试吗",
+      "gold": "13.转专业申请流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2329
+    },
+    {
+      "q": "辅修要修多少学分",
+      "gold": "12.辅修报名流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.4625
+    },
+    {
+      "q": "微专业怎么报名",
+      "gold": "新教务系统-微专业报名",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.08
+    },
+    {
+      "q": "旁听要交学费吗",
+      "gold": "10.旁听与免听手续办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.363
+    },
+    {
+      "q": "免听申请要什么条件",
+      "gold": "10.旁听与免听手续办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.25
+    },
+    {
+      "q": "在读证明去哪开",
+      "gold": "5.出国留学用在读及成绩均分证明办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2246
+    },
+    {
+      "q": "毕业证明书和毕业证一样吗",
+      "gold": "6.毕业、学位证明书办理流程",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.36
+    },
+    {
+      "q": "四六级报名费多少",
+      "gold": "全国大学英语四六级考试报名",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2914
+    },
+    {
+      "q": "一卡通充值多久到账",
+      "gold": "校园一卡通线上充值指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.2602
+    },
+    {
+      "q": "快递到学校哪个门",
+      "gold": "快递收寄指南",
+      "empty": false,
+      "gate": false,
+      "refused": false,
+      "gold_in_4": true,
+      "risk": 0.3333
+    }
+  ]
+}

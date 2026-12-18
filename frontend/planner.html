@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>时间表 · 学业规划 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261218b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261218b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261218b" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
+       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
+       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261218b" />
+</head>
+<body>
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="planner" data-icon-size="22"></span>我的时间表</h1>
+        <p class="muted">导入或手动排每周时间表，点课程直达教学楼导航；排课占用会同步到「学业规划」。</p>
+      </div>
+      <div class="row">
+        <button class="btn ghost" data-guide="timetable-import" onclick="importTimetable(event)" title="支持 Excel 时间表（.xls .xlsx）/ JSON / CSV">
+          <span class="h-ico" data-icon="upload" data-icon-size="16"></span>导入时间表
+        </button>
+        <button class="btn" data-save-timetable onclick="saveTimetable()">保存时间表</button>
+        <input type="file" id="file-import" accept=".xls,.xlsx,.xlsm,.json,.csv,.txt" style="display:none" onchange="handleImport(event)" />
+      </div>
+    </div>
+
+    <!-- 时间表 / 待办 / 日程提醒 / 学业规划 四个视图共用这一排页签。
+         页面上只用这四个名字，不出现别的叫法。
+-->
+    <div class="subnav-row">
+      <a class="subnav-pill active" href="planner.html">时间表</a>
+      <a class="subnav-pill" href="todo.html">待办</a>
+      <a class="subnav-pill" href="reminder.html">日程提醒</a>
+      <a class="subnav-pill" href="plan.html">学业规划</a>
+    </div>
+
+    <!-- 空时间表的引导：不是一句「还没有数据」就完事，
+         两条路都摆出来 —— 导入自己的时间表，或先放一份示例看看排出来什么样。
+         有任何一门课时这块整体收起来（见 renderTimetable）。 -->
+    <section class="card tt-empty" id="tt-empty" hidden>
+      <h2 class="tt-empty-title">还没有时间表</h2>
+      <p class="muted tt-empty-lead">
+        从教务系统导出 Excel 时间表导入，最省事；也可以先放一份示例，
+        看看排出来是什么样 —— 示例里的课随时能改、能删。
+      </p>
+      <div class="row tt-empty-actions">
+        <button class="btn" type="button" onclick="importTimetable()">
+          <span class="h-ico" data-icon="upload" data-icon-size="16"></span>导入我的时间表
+        </button>
+        <button class="btn ghost" type="button" onclick="insertSampleTimetable()">
+          <span class="h-ico" data-icon="wand" data-icon-size="16"></span>先看示例时间表
+        </button>
+      </div>
+      <p class="muted tt-empty-note">示例只有 5 门课，会放在当前这一周，用来试「下一节课 / 空档 / 导航」这些功能。</p>
+    </section>
+
+    <div class="card" style="margin-bottom:22px;">
+      <div class="spread week-bar">
+        <div class="week-picker">
+          <!-- 学期周次横向滚动选择器（JS 生成胶囊，点哪个切哪个） -->
+          <div class="week-scroll" id="week-scroll" role="tablist" aria-label="选择周次">
+            <!-- JS 填充 -->
+          </div>
+        </div>
+
+      </div>
+
+      <div class="tt-wrap" style="margin-top:16px;">
+        <table class="timetable" id="tt">
+          <colgroup>
+            <col class="col-slot" />
+            <col class="col-day" /><col class="col-day" /><col class="col-day" />
+            <col class="col-day" /><col class="col-day" /><col class="col-day" />
+            <col class="col-day" />
+          </colgroup>
+          <thead id="tt-head"><!-- JS 生成（含当天日期） --></thead>
+          <tbody id="tt-body"><!-- JS 生成 --></tbody>
+        </table>
+      </div>
+      <div class="tt-foot">
+        <p class="muted">点格子里的「＋」添加，点卡片看详情并导航。「导入时间表」支持 <b>Excel 时间表</b>（.xls/.xlsx）和 JSON / CSV：导入后先弹核对表，确认后才写进格子，存疑的会<b>标黄</b>提醒你补。</p>
+        <div class="row tt-foot-actions">
+          <button class="btn ghost sm" type="button" onclick="clearWeekCourses()">清空本周</button>
+          <button class="btn ghost sm tt-danger" type="button" onclick="clearAllCourses()">清空全部</button>
+        </div>
+      </div>
+      <p class="tt-undo" id="tt-undo" hidden></p>
+    </div>
+  </main>
+
+  <!-- 课程编辑/详情弹窗 -->
+  <div class="modal-mask" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <span class="close" role="button" tabindex="0" aria-label="关闭" onclick="closeModal()">×</span>
+      <h2 id="modal-title">课程详情</h2>
+      <div id="modal-body"><!-- 动态内容 --></div>
+    </div>
+  </div>
+
+  <!-- 文件解析进度（Excel / JSON / CSV；不支持图片） -->
+  <div class="modal-mask" id="scan-mask">
+    <div class="modal modal-narrow">
+      <h2><span class="h-ico" data-icon="wand" data-icon-size="20"></span>正在解析时间表…</h2>
+      <p class="muted" style="margin:6px 0 16px;">正在读取你选的文件，通常几秒就好，请别关页面。</p>
+      <div class="scan-bar"><div class="scan-bar-fill"></div></div>
+      <p class="muted" id="scan-step" style="margin-top:12px; min-height:20px;">正在读取文件…</p>
+    </div>
+  </div>
+
+  <!-- 识别结果核对，标黄部分表示需要用户补充信息。 -->
+  <div class="modal-mask" id="review-mask">
+    <div class="modal modal-wide">
+      <span class="close" role="button" tabindex="0" aria-label="关闭" onclick="closeReview()">×</span>
+      <h2 id="review-title">识别结果核对</h2>
+      <div id="review-body"><!-- 动态内容 --></div>
+    </div>
+  </div>
+
+  <!-- 教学楼候选（表单里用 <input list> 引用，可下拉选也可自由输入） -->
+  <datalist id="building-list"><!-- JS 填充 --></datalist>
+
+  <script src="js/config.js?v=20261218b"></script>
+  <script src="js/campus.js?v=20261218b"></script>
+  <script src="js/icons.js?v=20261218b"></script>
+  <script src="js/common.js?v=20261218b"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261218b"></script>
+  <!-- core 库必须位于页脚本之前加载，因为页脚本依赖 core 中的 onEl 和 bootPlanner 函数。 -->
+  <script src="js/planner-core.js?v=20261218b"></script>
+  <script src="js/planner-timetable.js?v=20261218b"></script>
+</body>
+</html>

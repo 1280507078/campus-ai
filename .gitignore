@@ -1,0 +1,67 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+*.db
+*.sqlite3
+# WAL 模式的附带文件：包含最近的提交数据，不应进入仓库或交付包。
+*.db-wal
+*.db-shm
+
+# ---- 环境变量 / 密钥 ----
+.env
+.env.local
+*.key
+# 自签名证书目录（含私钥），不应进入仓库。
+backend/certs/
+
+# 数据导出目录（注销前导出的 JSON，含真实用户数据），不进 git 与交付包。
+backend/data_export/
+
+# ---- Node / 前端构建 ----
+node_modules/
+dist/
+.vite/
+*.local
+
+# ---- 编辑器 / 系统 ----
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- 日志 ----
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ---- 测试 / 缓存 ----
+.pytest_cache/
+.mypy_cache/
+coverage/
+
+# 本地数据库文件（SQLite，运行时自动生成）
+backend/*.db
+
+# 打包/解包标记（解压时写入的时间戳，用于判断包是否更新）
+.package_marker
+backend/.package_marker
+
+# 交付压缩包本身（避免包内嵌套压缩包）
+campus-ai.zip
+*.zip
+
+# 过程截图 / 调试用图（只用于开发时肉眼比对，不是交付物）
+screenshots/
+
+# 本地测试依赖的软链（指向 /tmp/node_modules，不该进仓库）
+node_modules
+
+# 失物招领的上传图片（真实用户内容）：不进 git、不进交付包。
+backend/uploads/
+

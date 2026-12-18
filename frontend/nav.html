@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>天气地图导航 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261218b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261218b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261218b" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底（与其它页面一致） -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261218b" />
+</head>
+<body>
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="map" data-icon-size="22"></span>天气地图导航</h1>
+        <p class="muted">今日天气与降雨提醒，校园地图，校内任意点位之间导航，起终点可自选。</p>
+      </div>
+    </div>
+
+    <!-- 两个页签，和「学业规划」那一排同一个写法（时间表 / 待办 / 日程提醒 / 学业规划）：
+         地图和食堂是同一件事的两个看法 —— 一个是「怎么走」，一个是「有什么吃的」。
+         食堂档口是**开发包独有**的模块（竞赛包没有这块）。
+-->
+    <div class="subnav-row">
+      <a class="subnav-pill active" href="nav.html">地图导航</a>
+      <a class="subnav-pill" href="canteen.html">食堂档口</a>
+      <!-- 失物招领：启事只写地点，不再从公告板带 ?to= 跳回本页
+-->
+      <a class="subnav-pill" href="lostfound.html">失物招领</a>
+    </div>
+
+    <!-- 天气卡：实况 + 出行建议 + 逐日预报共用 weather.js 那一份取数，
+         这里只负责摆版。取不到实况就退化成一行提示，不拼假数字。 -->
+    <section class="weather-tip wx-card" id="weather-tip" aria-label="今日天气">
+      <div class="wx-main">
+        <span class="wx-ico" id="weather-ico" data-icon="weather" aria-hidden="true"></span>
+        <div class="wx-now">
+          <div class="wx-temp" id="wx-temp">--</div>
+          <div class="wx-sub muted" id="wx-place">正在获取实时天气…</div>
+        </div>
+      </div>
+      <div class="wx-advice">
+        <span class="wx-advice-tag">出行建议</span>
+        <p id="weather-text" class="muted">正在获取实时天气…</p>
+      </div>
+      <div class="wx-days" id="wx-days"></div>
+    </section>
+
+    <div class="map-layout">
+      <!-- 左栏：地图。sticky 固定在视口高度内，滚页面时地图不跑掉。 -->
+      <div class="card map-pane">
+        <!-- 将提示信息「你在哪」进行绝对定位，使其显示在地图上。若将提示信息放置在按钮排下方，当一屏无法显示时需要滚动查看。该提示信息需优先展示，不能隐藏在折叠面板中。 -->
+        <div class="map-wrap">
+          <div id="map"></div>
+          <!-- 定位不准 / 猜的楼可能错时才出现（JS 控制 hidden）：直接点用户在哪一栋。
+               比"在地图上找到自己那栋楼再点一下"快得多，也不用先知道楼叫什么。
+-->
+          <div class="where-pick" id="where-pick" hidden>
+            <span class="where-pick-t" id="where-pick-t">点一下你在哪：</span>
+            <div class="where-pick-list" id="where-pick-list"><!-- JS 生成 --></div>
+          </div>
+        </div>
+        <!-- 类型筛选：点一下只看某一类点位，再点一次恢复全部 -->
+        <div class="type-filter" id="type-filter"><!-- JS 生成 --></div>
+        <div class="row map-actions" style="margin-top:10px;">
+          <button class="btn ghost" onclick="clearRoute()">清除路线</button>
+          <button class="btn ghost" type="button" onclick="locateMe()" aria-label="定位到我">
+            <span class="h-ico" data-icon="target" data-icon-size="16"></span> 定位到我
+          </button>
+          <!-- 定位飘了就地校正：算法只能猜最近的点位，人点一下一定对。
+               这排是**常驻**的（不导航时也要能校正），所以和行走面板里那个
+               用同一个 data-pickme 标记，JS 统一改按下态。 -->
+          <button class="btn ghost" type="button" data-pickme onclick="togglePickMe()">自己点位置</button>
+          <!-- 自动定位功能包括页面加载时自动定位和吸附到最近点位。开关状态存储在 localStorage 中，用户关闭一次后系统将记住该设置，无需每次刷新页面时询问。 -->
+          <!-- 和下面「小Y语音助手」用同一个滑动开关样式（.y-switch）：
+               用浏览器原生方勾时，旁边是紫色胶囊 —— 同一排两个开关
+               长得不一样，看着像一个是开关、一个是复选框。
+-->
+          <span class="auto-locate y-switch">
+            <input type="checkbox" id="auto-locate" onchange="onAutoLocateToggle()" />
+            <label for="auto-locate">自动定位</label>
+          </span>
+          <!-- 小Y语音助手显示开关。该开关与自动定位开关位于同一控制组「我的位置」，用于控制小Y语音助手（球体和面板）的显示。开关状态存储在本地，用户关闭后若下次仍显示则可能未记住设置。该开关仅控制显示状态，语音播报由对话中的指令「别念了 / 念给我听」控制。小Y语音助手在所有界面中统一称为「小Y语音助手」，确保用户认知一致性。 -->
+          <span class="auto-locate y-switch">
+            <input type="checkbox" id="y-fab-toggle" checked />
+            <label for="y-fab-toggle">小Y语音助手</label>
+          </span>
+          <!-- 失物招领入口只留页头那排页签。
+               地图按钮排是「和地图本身有关」的动作用，多挂一个跳走的链接会让这排说不清。
+-->
+          <!-- 食堂入口在页头的「食堂档口」页签，这里不放重复的按钮
+-->
+        </div>
+      </div>
+
+      <!-- 右栏：导航设置 + 路线 + 点位。
+           路线展开后卡片会变长，随整页滚动；左栏地图 sticky 吸顶，滚动时仍可见。
+           不建内部滚动区：卡片底边会把正文切在任意一行上。 -->
+      <div class="card side-pane">
+        <h2>导航设置</h2>
+        <p class="muted" style="margin:-4px 0 12px;">
+          也可以直接点地图上的点，会填进<b>刚点过</b>的那个框。
+        </p>
+        <div class="field">
+          <label for="origin">起点（留空 = 用我的位置）</label>
+          <input id="origin" list="building-options" autocomplete="off"
+                 placeholder="留空就用我的位置出发" />
+          <!-- 定位没拿到时才出现：不自动替换起点，由用户点一下确认 -->
+          <p class="origin-fallback" id="origin-fallback" hidden>
+            <span class="origin-fallback-text" id="origin-fallback-text">定位不可用</span>
+            <button type="button" class="btn ghost sm" onclick="useDefaultOrigin()">改用图书馆出发</button>
+          </p>
+        </div>
+        <div class="field">
+          <label for="dest">终点（教学楼 / 宿舍 / 食堂 / 图书馆…）</label>
+          <input id="dest" list="building-options" autocomplete="off"
+                 placeholder="输入或选择校内点位" />
+        </div>
+        <!-- 点位联想候选：原生 datalist，输入时会自动筛选 -->
+        <datalist id="building-options"><!-- JS 生成 --></datalist>
+
+        <p class="muted" style="margin:-4px 0 10px;font-size:12.5px;">
+          <b>起点留空</b>就用「我的位置」出发；拿不到定位会原地提示你，
+          不会自动换成别的起点。校内道路都走真实路网。
+        </p>
+        <div class="row" style="gap:10px;">
+          <button class="btn" style="flex:1" onclick="startNav()">开始导航</button>
+        </div>
+
+        <!-- 实时行走面板：开始导航后出现。
+             箭头跟随行进方向、走过的线变灰，并显示已走 / 剩余距离。
+             定位不可用（内网 http、拒绝授权、精度过差）时不出现，
+             原因放在 toast 里说明。 -->
+        <div id="walk-panel" class="walk-panel" hidden>
+          <div class="walk-head">
+            <span class="walk-led" aria-hidden="true"></span>
+            <b id="walk-state">正在定位…</b>
+            <span class="walk-acc" id="walk-acc"></span>
+            <!-- 本次进度所依据的点位（未吸附 / 吸附到别的楼） -->
+            <span class="walk-acc" id="walk-src"></span>
+          </div>
+          <div class="walk-bar"><i id="walk-fill" style="width:0%"></i></div>
+          <div class="walk-nums">
+            <span>已走 <b id="walk-walked">0</b> 米</span>
+            <span id="walk-remain">剩余 —</span>
+          </div>
+          <div class="walk-warn" id="walk-warn" hidden>
+            <span id="walk-warn-text">你已偏离路线</span>
+            <button class="btn ghost" type="button" onclick="rerouteFromHere()">从当前位置重新规划</button>
+          </div>
+          <!-- 三颗按钮在窄栏里一行放不下，交由 .walk-actions 换行；
+               前两颗都用于校正位置。 -->
+          <div class="row walk-actions">
+            <button class="btn ghost" type="button" onclick="locateMe()">定位到我</button>
+            <!-- 手动校正：算法取最近点位，用户点选优先 -->
+            <button class="btn ghost" type="button" data-pickme onclick="togglePickMe()">自己点位置</button>
+            <button class="btn ghost" type="button" onclick="stopWalk()">停止跟踪</button>
+          </div>
+          <!-- 长说明默认收起：行走面板本身信息密度已高，展开后会把分步指引挤出视口 -->
+          <details class="walk-tip">
+            <summary>使用说明</summary>
+            <p>走过的那段会变灰；箭头朝向行进方向，拐弯时跟随；静止时用手机指南针定向。
+            箭头会贴到路线线上。定位由浏览器提供，连续采样取最稳的点，箭头旁那个虚线圈就是当前精度圈。
+            只有落在精度圈内的楼才会报楼名，圈外改为手动点选：点「自己点位置」（或点地图上
+            那条「点一下你在哪」），再在地图上点一下你站的地方。选择只对本次显示生效。</p>
+          </details>
+        </div>
+
+        <!-- 分步路线指引（JS 填充） -->
+        <div id="route-steps" class="route-steps"></div>
+
+        <hr />
+        <h2>校内点位</h2>
+        <p class="muted" style="margin:-4px 0 10px;font-size:12.5px;">
+          点一下即可填入起终点。教学楼之外，宿舍、食堂、图书馆等也都能导航。
+        </p>
+        <div class="poi-list" id="poi-list"><!-- JS 生成 --></div>
+        <p class="muted" style="margin-top:10px;">提示：从「学业规划」点课程可直接带终点进入本页。</p>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261218b"></script>
+  <script src="js/campus.js?v=20261218b"></script>
+  <script src="js/campus-graph.js?v=20261218b"></script>
+  <script src="js/icons.js?v=20261218b"></script>
+  <script src="js/common.js?v=20261218b"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261218b"></script>
+  <!-- 天气：与首页共用 weather.js（本页只渲染，不自己再写一套取数） -->
+  <script src="js/weather.js?v=20261218b"></script>
+  <!-- 行走几何相关函数（纯函数）需在 nav.js 之前加载，因为 nav.js 直接调用 walkSplit 和 walkProgress 等函数。 -->
+  <script src="js/walk-nav.js?v=20261218b"></script>
+  <script src="js/walk-filter.js?v=20261218b"></script>
+  <script src="js/nav.js?v=20261218b"></script>
+</body>
+</html>

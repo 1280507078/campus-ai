@@ -1,0 +1,55 @@
+启动脚本说明
+============================================================
+
+本目录提供两个脚本：
+
+  start.bat   启动服务（后端 + 前端 + 打开浏览器）
+  check.bat   环境诊断（只读取信息，不启动服务）
+
+脚本文件名与内容均为英文的原因
+------------------------------------------------------------
+1. 脚本编码兼容性
+   .bat 文件包含中文时，若文件编码与 Windows 控制台代码页不一致，
+   中文会显示为乱码，脚本可能异常退出。
+
+2. 依赖清单编码兼容性
+   requirements.txt 由 pip 按系统默认编码读取（中文 Windows 为
+   cp936/GBK）。文件采用 UTF-8 且包含中文时会触发解码错误：
+     UnicodeDecodeError: 'gbk' codec can't decode byte 0xab ...
+   因此 requirements.txt 内的注释统一使用英文。
+
+上述脚本与 requirements.txt 均采用纯 ASCII 编码，在任意 Windows
+环境下无需处理编码问题。
+
+使用步骤
+------------------------------------------------------------
+1. 双击 start.bat。
+
+   脚本会向上查找项目根目录（同时包含 backend 与 frontend 的目录），
+   最多向上查找 4 层。以下位置均可正常运行：
+     - 项目根目录（与 backend、frontend 同级）
+     - 根目录下的 启动工具 文件夹
+     - 启动工具 下的子文件夹（不超过 4 层）
+
+   若输出 "Project root : NOT FOUND"，表示脚本所在位置距项目根目录
+   超过 4 层，请将脚本移动到项目目录内再运行。
+
+2. 首次运行若提示缺少依赖，请按屏幕提示执行：
+     cd /d "<项目目录>\backend"
+     python -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+   安装完成后重新运行 start.bat。
+
+故障排查
+------------------------------------------------------------
+运行 check.bat 并保存屏幕输出，用于定位环境问题。
+
+手动启动（备用方式）
+------------------------------------------------------------
+  cd /d <项目目录>\backend
+  python -m uvicorn main:app --reload --port 8000
+
+  另开命令行窗口：
+  cd /d <项目目录>\frontend
+  python serve_nocache.py 5500 --bind 0.0.0.0
+
+  浏览器访问 http://127.0.0.1:5500/login.html

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录 · 小Y同学</title>
+  <meta name="description" content="小Y同学：整学期时间表、AI 学业规划、校园地图导航、情绪陪伴与学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261218b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261218b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261218b" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
+       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
+       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261218b" />
+</head>
+<body>
+  <!-- 与首页同一张校园线稿：卡片居中，正好压在主建筑正前方 -->
+  <div class="campus-deco" aria-hidden="true"></div>
+  <main id="main" class="auth-page">
+    <div class="auth-wrap" id="auth-wrap">
+      <!-- 右上角那张小贴纸：
+           点一下整张卡翻面（见 login.js 的 flipSwap），二维码就"揭"出来了。
+           贴在卡片**外面**：卡里有 overflow:hidden（裁圆角 + 高度过渡），
+             贴纸放进去会被裁掉半个。
+           只留一个按钮，两种状态换图标与文字：#tab-scan 这个 id 必须保留，
+             扫码流程测试是点它进扫码页的。
+-->
+        <!-- 不要再挂 aria-label：可见文字是「扫码登录在这里」，而 aria-label 若写成
+             「切换到扫码登录」，两者对不上 —— axe 的 label-content-name-mismatch 会报错
+             （WCAG 2.5.3：可访问名必须包含可见文字）。按钮的名字就是它的文字。
+-->
+        <button class="auth-corner" id="tab-scan" type="button"
+                onclick="toggleAuthMode()">
+          <svg class="ac-ico ac-qr" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.6"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.6"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.6"/>
+            <path d="M14 14h3v3h-3zM18.5 18.5H21V21h-2.5z"/>
+          </svg>
+          <svg class="ac-ico ac-key" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="8" cy="8" r="4.2"/>
+            <path d="M11 11l8.5 8.5M16.5 16.5l2-2M19 19l2-2"/>
+          </svg>
+          <span class="ac-txt ac-txt-scan">扫码登录<span class="ac-more">在这里</span></span>
+          <span class="ac-txt ac-txt-pwd">密码登录<span class="ac-more">在这里</span></span>
+        </button>
+
+      <div class="auth-card" id="auth-card">
+        <h1 class="sr-only">登录 / 注册 · 小Y同学</h1>
+        <!-- 卡片头：左对齐的一行品牌 + 一句标题（像淘宝登录那样先说明这一面是什么），
+             不再用居中大 logo 占掉首屏。 -->
+        <div class="auth-brand"><span class="logo-mark" id="auth-logo"></span><span id="auth-name">小Y同学</span></div>
+        <h2 class="auth-title" id="auth-title">账号密码登录</h2>
+        <p class="auth-sub" id="auth-sub">登录后即可保存课表、情绪记录与常用路线</p>
+      <!-- 登录失效 / 账号已注销的常驻说明（由 login.js 按 sessionStorage 填入）。
+           两种都只用 toast 一闪而过时，还没读完就消失；注销是需要解释清楚的状态。
+-->
+      <div class="auth-notice" id="auth-notice" role="status" hidden></div>
+
+
+      <!-- 双栏：左扫码 / 右密码（桌面）。手机上只显示其中一栏，由右上角贴纸切换。 -->
+      <div class="auth-cols" id="auth-cols">
+        <!-- ========== 扫码登录 ========== -->
+        <div id="pane-scan" class="auth-col auth-col-qr">
+          <!-- 左栏标题：只在双栏（桌面）出现；手机上由卡片头的 #auth-title 承担。
+               必须放在 pane-scan **里面**：它是 grid 的子项，放外面会多占一格，
+               把扫码栏和表单栏挤到第二、第三列去。 -->
+          <h2 class="col-title">手机扫码登录</h2>
+          <div class="scan-box" id="scan-box">
+            <!-- 二维码（由 qrcode.js 生成 SVG 后塞进来） -->
+            <div class="scan-qr" id="scan-qr">
+              <div class="scan-qr-loading"><span class="spin"></span></div>
+            </div>
+            <!-- 状态遮罩：已扫描 / 已过期 时盖在二维码上 -->
+            <div class="scan-mask" id="scan-mask" style="display:none">
+              <div class="scan-mask-ico" id="scan-mask-ico"></div>
+              <p id="scan-mask-text"></p>
+              <button class="btn sm" id="scan-refresh" type="button" onclick="newTicket()">刷新二维码</button>
+            </div>
+          </div>
+
+          <p class="scan-hint" id="scan-hint">
+            请用手机浏览器扫码打开
+          </p>
+          <p class="scan-timer"><span id="scan-countdown">--</span> 秒后失效</p>
+
+          <!-- 扫码可用的 App：底部放这些 App 的图标。
+               只有「浏览器」一个。
+               文案口径与本页的提示语、副标题三处保持一致，见 login.js 的 SCAN_APPS。
+-->
+          <div class="scan-apps" id="scan-apps-box">
+            <div class="scan-apps-label" id="scan-apps-label">用手机浏览器扫一扫</div>
+            <div class="scan-apps-list" id="scan-apps"></div>
+          </div>
+
+          <!-- 手机扫码为常见访问方式，明确说明以减少现场指导需求。此处仅放置静态基础文案，login.js 加载后通过 scanNoteHtml() 函数覆盖。该函数在本地或局域网模式下补充「手机需与电脑连接同一网络」提示。静态文案需确保在两种模式下均适用，避免写入特定网络条件（如是否需同 Wi-Fi）。全站统一操作提示为「用手机浏览器扫描上方代码」，界面仅说明使用方式，不解释适用设备或原因。 -->
+          <p class="scan-note" id="scan-note">
+            ⓘ 请用手机上的<b>浏览器</b>扫上面这个码，
+            手机上会打开登录页，在那里<b>注册或登录</b>即可进入移动版。
+          </p>
+        </div>
+        <!-- ========== 账号登录（内部再分 登录 / 注册） ========== -->
+        <div id="pane-pwd" class="auth-col auth-col-form">
+          <div class="auth-subtabs" id="auth-subtabs">
+            <!-- 会跟着选中的页签滑动的下划线（宽度/位置由 login.js 的 moveSubtabRail 算） -->
+            <span class="subtab-rail" aria-hidden="true"></span>
+            <button id="subtab-login" class="active" type="button" onclick="switchTab('login')">密码登录</button>
+            <button id="subtab-register" type="button" onclick="switchTab('register')">注册账号</button>
+          </div>
+
+          <!-- 登录 -->
+          <form id="form-login" onsubmit="return doLogin(event)">
+            <div class="field">
+              <label for="login-username">用户名</label>
+              <input id="login-username" required autocomplete="username" placeholder="请输入用户名" />
+            </div>
+            <div class="field">
+              <label for="login-password">密码</label>
+              <input id="login-password" type="password" required autocomplete="current-password" placeholder="请输入密码" />
+            </div>
+            <button class="btn block" type="submit">密码登录</button>
+            <!-- 忘记密码。
+                 用 <a href> 而不是 onclick 切面板：找回密码要填四栏、还要等验证码，
+                   塞在 490px 的登录卡里会把卡片顶得很高，也没有「后退」可用。
+                   单独一页还能直接收藏/分享链接，刷新不会退回登录面。
+-->
+            <a class="auth-forgot" id="link-forgot" href="forgot.html">忘记密码</a>
+          </form>
+
+          <!-- 注册 -->
+          <form id="form-register" style="display:none" onsubmit="return doRegister(event)">
+            <div class="field">
+              <label for="reg-username">用户名</label>
+              <input id="reg-username" required autocomplete="username" placeholder="设置用户名（至少 2 位）" />
+            </div>
+            <div class="field">
+              <label for="reg-password">密码</label>
+              <input id="reg-password" type="password" required autocomplete="new-password" placeholder="设置密码（至少 6 位）" />
+            </div>
+            <div class="field">
+              <label for="reg-password2">确认密码</label>
+              <input id="reg-password2" type="password" required autocomplete="new-password" placeholder="请再输入一遍密码" />
+              <p id="reg-match-hint" class="pw-hint"></p>
+            </div>
+            <button class="btn block" type="submit">注册并登录</button>
+          </form>
+
+          <!-- 冷启动提示（login.js 在请求变慢时填）：服务闲置会休眠，重新启动要
+               半分钟到一分钟。没有这句话时，按钮一直停在「登录中…」，
+               看起来就是卡死，用户会去刷新 —— 而刷新等于把等待重新开始。 -->
+          <p class="auth-wake" id="auth-wake" role="status" hidden></p>
+
+        </div>
+
+      </div>
+      <p class="auth-footer"><span class="build-tag">构建 2026-12-18-b</span></p>
+      <!-- 后端版本：由 /api/ping 自报，登录后自动填充。
+           重新解压后，界面无法区分不同构建 —— 把后端自报的构建标记
+           摆在登录页，用户一眼就能确认是否换成功，不用再靠猜。
+-->
+        <p class="backend-build" id="backend-build" hidden></p>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261218b"></script>
+  <script src="js/icons.js?v=20261218b"></script>
+  <script src="js/qrcode.js?v=20261218b"></script>
+  <script src="js/common.js?v=20261218b"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261218b"></script>
+  <script src="js/login.js?v=20261218b"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{
+ "baseline": {
+  "answer_n": 256,
+  "refuse_n": 25,
+  "recall1": 0.844,
+  "recall3": 0.98,
+  "mrr5": 0.91,
+  "refuse_acc": 0.24
+ },
+ "cases": 281,
+ "weights": {
+  "lex": 0.24,
+  "bm25": 0.14,
+  "title": 0.16,
+  "section": 0.1,
+  "head": 0.06,
+  "len": 0.1
+ },
+ "rerank_test": {
+  "answer_n": 202,
+  "refuse_n": 25,
+  "recall1": 0.876,
+  "recall3": 0.985,
+  "mrr5": 0.928,
+  "refuse_acc": 0.24
+ },
+ "baseline_test": {
+  "answer_n": 202,
+  "refuse_n": 25,
+  "recall1": 0.856,
+  "recall3": 0.98,
+  "mrr5": 0.917,
+  "refuse_acc": 0.24
+ }
+}

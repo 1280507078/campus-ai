@@ -1,0 +1,11 @@
+{
+ "baseline": {
+  "answer_n": 256,
+  "refuse_n": 25,
+  "recall1": 0.844,
+  "recall3": 0.98,
+  "mrr5": 0.91,
+  "refuse_acc": 0.24
+ },
+ "cases": 281
+}

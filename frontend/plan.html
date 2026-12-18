@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>学业规划 · 小Y同学</title>
+  <meta name="description" content="小Y同学：时间表、AI 学业规划、校园地图导航、情绪陪伴、学校手册问答。">
+  <link rel="icon" href="favicon.ico?v=20261218b" sizes="any" />
+  <link rel="icon" type="image/png" href="favicon.png?v=20261218b" />
+  <link rel="apple-touch-icon" href="favicon.png?v=20261218b" />
+  <!-- 主题要在首次绘制前落到 <html> 上，否则刷新会先闪一下白底。
+       这段**必须是内联**的：换成外链脚本会晚一帧，那一帧就足够看见闪白了。
+       没存过偏好、或选了「跟随系统」时，按系统的深色偏好决定初始主题。 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("theme");
+        if (!t || t === "auto") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        if (t === "dark" || t === "eye") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* 隐私模式读不到，按白天走 */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/style.css?v=20261218b" />
+</head>
+<body class="page-plan">
+  <main id="main" class="container">
+    <div class="page-head">
+      <div>
+        <h1><span class="h-ico" data-icon="brain" data-icon-size="22"></span>学业规划</h1>
+        <p class="muted">像聊天一样说出你的目标。说清楚之后，我会先去查你的时间表和空档，再排出具体作息。</p>
+      </div>
+    </div>
+
+    <div class="subnav-row">
+      <a class="subnav-pill" href="planner.html">时间表</a>
+      <a class="subnav-pill" href="todo.html">待办</a>
+      <a class="subnav-pill" href="reminder.html">日程提醒</a>
+      <a class="subnav-pill active" href="plan.html">学业规划</a>
+    </div>
+
+    <!-- ============================================================
+         整页只有**一个对话框**：没有「生成设置」表单、没有单独的结果框，
+         也没有飘在页面别处的调用记录。
+         学习目标直接说；天数从话里认（「排 3 天」，一次最多 7 天，见
+         planner-plan.js 的 detectDays）；Agent 的调用记录挂在它自己那条
+         回答里面 —— 谁答的就贴在谁下面。
+         ============================================================
+-->
+    <div class="card plan-card">
+      <div class="spread">
+        <h2 style="margin:0; display:flex; align-items:center;">
+          <span class="h-ico" data-icon="chat" data-icon-size="20"></span>和小Y聊聊
+        </h2>
+        <button class="btn ghost sm" onclick="clearPlanChat()">清空对话</button>
+      </div>
+
+      <div class="chat-box plan-chat-box" id="plan-chat" style="margin-top:14px;"></div>
+
+      <!--
+  首屏固定展示常用问法，共五句，均对应后端真实工具或短路命令，点击后必须能给出明确答复：  
+  - 你有什么功能 -> small_talk() 返回固定能力清单（不调用模型或查询数据）  
+  - 系统记了哪些事 -> list_todos 读取待办事项  
+  - 随机推荐一家档口 -> _canteen_reply 从列表中随机选择一家（排除早餐档和超市）  
+  - 明天天气怎么样 -> get_weather 调用高德天气API，返回预报信息  
+  - 什么时候放寒假 -> search_campus_docs 搜索校历文件获取信息  
+
+  其余气泡内容由 planner-plan.js 的 traceChips() 根据当前轮次调用的工具动态生成，渲染前过滤掉用户刚问过的句子，仅保留两条。新增气泡需修改 traceChips 函数，不应直接向首屏固定问法中添加内容。首屏仅展示对所有账号通用的五句问法。显示文案需简短，data-ask 属性存储完整发送给模型的句子，确保句子包含主语和宾语，避免模型反问。能力提示需使用「你有什么功能」，因为 small_talk() 函数基于整句匹配（^…$）进行判断，额外字符会导致请求被路由至计划路径。
+-->
+      <!-- 用 <template>：加载时不渲染，由 planner-plan.js 的 renderPlanChat()
+           在对话为空时克隆到开场白气泡下面；开始对话后让位给按 trace 生成的
+           追问气泡（同一位置，不两排叠着）。
+           template 里的元素不在 document 里，icons.js 的批量注入扫不到 ——
+           克隆完必须再调一次 hydrateIcons()，否则胶囊前面是一排空 span。
+-->
+      <template id="plan-chips-tpl">
+      <div class="chip-row" id="plan-chips" aria-label="常用问法">
+        <button type="button" class="chip" data-ask="你有什么功能？" onclick="askQuick(this)">
+          <span class="h-ico" data-icon="sparkle" data-icon-size="15"></span>你有什么功能
+        </button>
+        <button type="button" class="chip" data-ask="我记的待办还有哪些？" onclick="askQuick(this)">
+          <span class="h-ico" data-icon="inbox" data-icon-size="15"></span>我记了哪些事
+        </button>
+        <button type="button" class="chip" data-ask="食堂随便推荐一家档口吧。" onclick="askQuick(this)">
+          <span class="h-ico" data-icon="food" data-icon-size="15"></span>随机推荐一家档口
+        </button>
+        <button type="button" class="chip" data-ask="明天天气怎么样？" onclick="askQuick(this)">
+          <span class="h-ico" data-icon="weather" data-icon-size="15"></span>明天天气怎么样
+        </button>
+        <button type="button" class="chip" data-ask="什么时候放寒假？" onclick="askQuick(this)">
+          <span class="h-ico" data-icon="snowflake" data-icon-size="15"></span>什么时候放寒假
+        </button>
+      </div>
+      </template>
+
+      <!-- 用 textarea 而不是 input：
+           目标是长句（"期末数据结构冲 90 分，顺便把六级过了"），单行 input 里
+           后半截直接被裁掉，连个滚动条都没有。textarea 由 autoGrowPlanInput()
+           按内容长高、到 3 行封顶后自己滚动；Enter 发送、Shift+Enter 换行。
+-->
+      <div class="plan-composer">
+        <textarea id="plan-msg" rows="1"
+                  aria-label="输入你的学习目标（回车发送）"
+                  placeholder="说说你的目标，比如冲 90 分"
+                  oninput="autoGrowPlanInput(this)"
+                  onkeydown="onPlanInputKey(event)"></textarea>
+        <button class="btn" id="btn-plan-send" onclick="sendPlan()">
+          <span class="h-ico" data-icon="wand" data-icon-size="16"></span>发送
+        </button>
+      </div>
+
+      <!-- 由 planner-plan.js 的 updatePlanTip() 函数填充该行内容，明确告知用户 AI 当次可处理的课程数量，以及如何通过语音指令修改天数（页面上无天数输入框）。 -->
+      <p class="muted" id="plan-tip" style="margin-top:8px;"></p>
+    </div>
+  </main>
+
+  <script src="js/config.js?v=20261218b"></script>
+  <script src="js/campus.js?v=20261218b"></script>
+  <script src="js/icons.js?v=20261218b"></script>
+  <script src="js/common.js?v=20261218b"></script>
+  <!-- 主题按钮的图标变形（morphicons）：模块脚本，加载失败也不影响其它功能 -->
+  <script type="module" src="js/theme-morph.js?v=20261218b"></script>
+  <script src="js/planner-core.js?v=20261218b"></script>
+  <!-- 开场简报要用天气：引 weather.js 是为了共用那份 5 分钟缓存，不要在页内再写一套取数
+-->
+  <script src="js/weather.js?v=20261218b"></script>
+  <script src="js/planner-plan.js?v=20261218b"></script>
+</body>
+</html>

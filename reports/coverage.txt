@@ -1,0 +1,43 @@
+# 后端单元/契约测试覆盖率（开发包）
+
+生成时间：2026-10-22 17:42  |  工具：coverage 7.16.2
+跑法：见 .github/workflows/ci.yml 的 backend-test 作业（本树 2026-10-22 起才有 CI）
+覆盖的测试脚本：tools/test_rag_docs.py · test_study_agent.py · test_scan_login_contract.py · test_data_export.py
+
+## 怎么读这份数字
+
+这些测试不是「每行都过一遍」的单元测试，而是**挑最容易悄悄坏掉的地方钉死**的
+契约测试（数据导出的先后顺序、工具定义、RAG 拒答机制、鉴权头契约）。所以
+总覆盖率不高、但关键模块很高，是设计意图，不是欠账：
+
+- 43% 的分母里有 routers/planner.py（1102 行）、glm.py、vision.py、timetable_excel.py
+  —— 它们的正确性由浏览器端 e2e（tools/run_all_tests.py 的 26 项，含真起服务 + Playwright）
+  来保证，用不上单测；这里统计不到。
+- 真正靠单测守住的几块数字很高：study_agent 72% / rag_docs 69% / data_export 86% /
+  models 81~100%。
+- 本树比竞赛树多 900 多行（待办 / 食堂 / 情绪趋势 / 限流），所以总覆盖率反而更高。
+
+## 明细
+
+Name                                  Stmts   Miss  Cover
+---------------------------------------------------------
+backend\config.py                        34      2    94%
+backend\database.py                     148     72    51%
+backend\errors.py                        47     47     0%
+backend\main.py                         139    139     0%
+backend\models\orm.py                   115      0   100%
+backend\models\schemas.py               300     58    81%
+backend\routers\auth.py                 185    136    26%
+backend\routers\planner.py             1102    900    18%
+backend\seed.py                         113     39    65%
+backend\services\data_export.py         101     14    86%
+backend\services\glm.py                 116    104    10%
+backend\services\llm_json.py            109    102     6%
+backend\services\qdrant.py              282    241    15%
+backend\services\rag_docs.py            137     43    69%
+backend\services\rate_limit.py           14     10    29%
+backend\services\study_agent.py        1413    391    72%
+backend\services\timetable_excel.py     356    317    11%
+backend\services\vision.py              205    192     6%
+---------------------------------------------------------
+TOTAL                                  4916   2807    43%

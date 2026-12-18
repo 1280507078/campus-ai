@@ -1,0 +1,2116 @@
+{
+ "version": 2,
+ "built_from_docs": 47,
+ "n_answer": 282,
+ "n_refuse": 19,
+ "note": "gold = 语料篇名（不含 .md）；refuse = 语料里没有、应拒答",
+ "cases": [
+  {
+   "q": "学分认定怎么申请",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学分置换要什么材料",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "奖励成绩是什么意思",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学分互认在哪办",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学分置换什么时候能办",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教学秘书选哪个",
+   "gold": "1.学分认定、置换与奖励成绩流程指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "旁听怎么办",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "免听怎么申请",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "免听要什么条件",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "免听最多几门",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "哪些课不能免听",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "旁听要审批吗",
+   "gold": "10.旁听与免听手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教室怎么借",
+   "gold": "11.学生多媒体教室申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借教室要提前多久",
+   "gold": "11.学生多媒体教室申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "社团活动能借教室吗",
+   "gold": "11.学生多媒体教室申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "多媒体教室怎么申请",
+   "gold": "11.学生多媒体教室申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借教室谁负责",
+   "gold": "11.学生多媒体教室申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修怎么报名",
+   "gold": "12.辅修报名流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "双学位怎么申请",
+   "gold": "12.辅修报名流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修找谁审批",
+   "gold": "12.辅修报名流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修报名入口在哪",
+   "gold": "12.辅修报名流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "转专业怎么申请",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "转专业什么时候能办",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "转专业要考核吗",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "转专业细则在哪看",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "转专业结果什么时候公示",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学怎么办",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学要什么材料",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学找谁批",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "因病休学要什么证明",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学去哪里办",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学要家长同意吗",
+   "gold": "2.休学手续办理流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "退学怎么办",
+   "gold": "3.退学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "退学要家长同意吗",
+   "gold": "3.退学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "退学找谁批",
+   "gold": "3.退学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "退学后离校手续怎么办",
+   "gold": "3.退学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学怎么办",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学完怎么回来上课",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学要无犯罪记录证明吗",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学要康复证明吗",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学报到单在哪办",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "在读证明怎么开",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "成绩单在哪开",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "均分证明怎么办",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "出国材料几天能拿到",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "在学证明表在哪下载",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "毕业证丢了怎么办",
+   "gold": "6.毕业、学位证明书办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学位证丢了能补吗",
+   "gold": "6.毕业、学位证明书办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "证明书要什么材料",
+   "gold": "6.毕业、学位证明书办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "证明书多久能拿到",
+   "gold": "6.毕业、学位证明书办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "补办证明书要照片吗",
+   "gold": "6.毕业、学位证明书办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修怎么报名",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修怎么选课",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修要交钱吗",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "免听怎么选",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "离校待考怎么重修",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修在哪申请",
+   "gold": "7.学生（含离校待考）重修报名流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "缓考怎么申请",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "缓考在哪办",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "缓考要什么材料",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "缓考什么时候申请",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "考试冲突了怎么办",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "成绩有疑问怎么办",
+   "gold": "9.学生查卷申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "怎么查卷",
+   "gold": "9.学生查卷申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "试卷查询申请表在哪下载",
+   "gold": "9.学生查卷申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "查卷什么时候截止",
+   "gold": "9.学生查卷申请办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "新教务系统怎么登录",
+   "gold": "【全体阳光学子】新教务系统操作指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教务系统密码是什么",
+   "gold": "【全体阳光学子】新教务系统操作指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教务系统能办什么",
+   "gold": "【全体阳光学子】新教务系统操作指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "新教务系统入口",
+   "gold": "【全体阳光学子】新教务系统操作指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "忘记密码怎么办",
+   "gold": "【全体阳光学子】新教务系统操作指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "六级怎么报名",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "四六级报名时间",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "六级多少分才能报",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "准考证在哪打印",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "考试要带什么",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "耳机有什么要求",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "后勤管什么",
+   "gold": "后勤工作职责",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "宿舍调换找谁",
+   "gold": "后勤工作职责",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "水电维修找谁",
+   "gold": "后勤工作职责",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂问题找谁投诉",
+   "gold": "后勤工作职责",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "宿舍报修归哪个部门",
+   "gold": "后勤工作职责",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "专座怎么申请",
+   "gold": "图书馆专座管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "考研座位怎么占",
+   "gold": "图书馆专座管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "专座能用多久",
+   "gold": "图书馆专座管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "专座出勤要求",
+   "gold": "图书馆专座管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆固定座位怎么弄",
+   "gold": "图书馆专座管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书怎么借",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "怎么还书",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "怎么续借",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "工具书能借吗",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "期刊能借出去吗",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "光盘怎么借",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "能推荐买书吗",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆场地怎么借",
+   "gold": "图书馆场地借用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆能办活动吗",
+   "gold": "图书馆场地借用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "场地借用几天批",
+   "gold": "图书馆场地借用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "报告厅怎么申请",
+   "gold": "图书馆场地借用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "进图书馆要刷卡吗",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借书证密码是多少",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "密码忘了怎么办",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆 wifi 怎么连",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "开水房在哪",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "东西能放座位上吗",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "索书号是什么",
+   "gold": "图书馆常见问题答疑",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆几点开门",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆几点关门",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆开放时间",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "自修室开到几点",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "节假日图书馆开吗",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "滨海校区图书馆几点开",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "知网怎么进",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校外能用知网吗",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "数据库怎么用",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "电子书在哪看",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "文献在哪下载",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "超星怎么登录",
+   "gold": "图书馆数字资源使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆能占座吗",
+   "gold": "图书馆空间使用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆为什么清书",
+   "gold": "图书馆空间使用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆可以挪桌子吗",
+   "gold": "图书馆空间使用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书包能放在座位上吗",
+   "gold": "图书馆空间使用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "研讨间怎么用",
+   "gold": "图书馆空间使用管理办法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "自助借书怎么操作",
+   "gold": "图书馆自助借还",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "还书放在哪",
+   "gold": "图书馆自助借还",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借书证密码是什么",
+   "gold": "图书馆自助借还",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借还机怎么用",
+   "gold": "图书馆自助借还",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借书证号是学号吗",
+   "gold": "图书馆自助借还",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "能借几本书",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书能借多久",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "怎么续借",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借书证密码是什么",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书超期了怎么办",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书包能带进去吗",
+   "gold": "图书馆读者须知",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "5楼有什么书",
+   "gold": "图书馆馆藏分布",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "计算机的书在几楼",
+   "gold": "图书馆馆藏分布",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "文学书在哪层",
+   "gold": "图书馆馆藏分布",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书库怎么分布",
+   "gold": "图书馆馆藏分布",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "哪一层是期刊",
+   "gold": "图书馆馆藏分布",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "大学生医保怎么交",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "医保门诊能报多少",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "医保什么时候缴费",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "医保断缴有什么影响",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "困难学生要交医保吗",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "医保卡怎么用",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "国家奖学金要什么条件",
+   "gold": "奖助学金与评优",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "国家励志奖学金多少钱",
+   "gold": "奖助学金与评优",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校级奖学金有哪些",
+   "gold": "奖助学金与评优",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "奖学金什么时候评",
+   "gold": "奖助学金与评优",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "挂过科还能评吗",
+   "gold": "奖助学金与评优",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学生证丢了怎么补",
+   "gold": "学生证补办流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学生证补办要带什么",
+   "gold": "学生证补办流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "补学生证多少钱",
+   "gold": "学生证补办流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学生证多久能拿到",
+   "gold": "学生证补办流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "一站式服务中心在哪",
+   "gold": "学生证补办流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "困难认定什么时候做",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "贫困生怎么申请",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "勤工助学怎么报名",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "勤工助学多少钱一小时",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "临时困难补助怎么申请",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "就业补助多少钱",
+   "gold": "家庭经济困难认定与勤工助学",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "心理中心在哪",
+   "gold": "心理咨询预约",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "心理咨询怎么预约",
+   "gold": "心理咨询预约",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "心理咨询电话是多少",
+   "gold": "心理咨询预约",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "晚上能咨询吗",
+   "gold": "心理咨询预约",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "心理咨询保密吗",
+   "gold": "心理咨询预约",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "快递在哪拿",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "取件码怎么查",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "快递地址怎么填",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "菜鸟驿站几点开门",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "快递怎么寄",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "快递丢了找谁",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "休学在哪申请",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学怎么弄",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学籍异动在哪办",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "退学怎么申请",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "复学要什么材料",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "保留学籍怎么办",
+   "gold": "新教务系统-学籍异动",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "微专业怎么报名",
+   "gold": "新教务系统-微专业报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "微专业在哪报",
+   "gold": "新教务系统-微专业报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "微专业审核人选谁",
+   "gold": "新教务系统-微专业报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "微专业什么时候报名",
+   "gold": "新教务系统-微专业报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "微专业有证书吗",
+   "gold": "新教务系统-微专业报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教室怎么借",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "空教室在哪查",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教室借用找谁批",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借教室要提前多久",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教室借用记录在哪看",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "旁听申请在哪提交",
+   "gold": "新教务系统-旁听免听申请",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "免听申请怎么点",
+   "gold": "新教务系统-旁听免听申请",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "学生免听申请在哪",
+   "gold": "新教务系统-旁听免听申请",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "旁听要上传什么",
+   "gold": "新教务系统-旁听免听申请",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "新教务系统有免听吗",
+   "gold": "新教务系统-旁听免听申请",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "课表在哪看",
+   "gold": "新教务系统-课程表查看",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "教务系统课表怎么查",
+   "gold": "新教务系统-课程表查看",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "整学期课表在哪",
+   "gold": "新教务系统-课程表查看",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "手机怎么查课表",
+   "gold": "新教务系统-课程表查看",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "新教务系统怎么登录",
+   "gold": "新教务系统-课程表查看",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修怎么报名",
+   "gold": "新教务系统-辅修报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修报名在哪",
+   "gold": "新教务系统-辅修报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修报错了怎么改",
+   "gold": "新教务系统-辅修报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修审核人找谁",
+   "gold": "新教务系统-辅修报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "辅修什么时候报名",
+   "gold": "新教务系统-辅修报名",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修怎么报名",
+   "gold": "新教务系统-重修申请",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修在哪选课",
+   "gold": "新教务系统-重修申请",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修能手机办吗",
+   "gold": "新教务系统-重修申请",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修撞课怎么办",
+   "gold": "新教务系统-重修申请",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "重修旁听流程",
+   "gold": "新教务系统-重修申请",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "饭卡怎么充钱",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "一卡通在哪充值",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "完美校园还能用吗",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校园卡没钱了怎么充",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "充值没到账怎么办",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "宿舍东西坏了怎么报修",
+   "gold": "校园报修系统使用指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "报修在哪提交",
+   "gold": "校园报修系统使用指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "怎么查报修进度",
+   "gold": "校园报修系统使用指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "报修电话是多少",
+   "gold": "校园报修系统使用指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "报修要多久",
+   "gold": "校园报修系统使用指南",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校医院电话",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校医院几点开门",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "半夜生病找谁",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "宿舍报修打哪个电话",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校园报警电话",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "心理热线",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校园网密码忘了怎么办",
+   "gold": "校园网准入系统密码找回方法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "上网密码怎么改",
+   "gold": "校园网准入系统密码找回方法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校园网怎么认证",
+   "gold": "校园网准入系统密码找回方法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "wifi 连不上",
+   "gold": "校园网准入系统密码找回方法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "校园网账号是什么",
+   "gold": "校园网准入系统密码找回方法",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "第几节几点上课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "上午几点上课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "下午第一节几点",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "晚上几点下课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "课间休息多久",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "下午最后一节几点下课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "早八几点上课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "什么时候放寒假",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "什么时候开学",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "现在是第几周",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "国庆放几天",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "暑假放到几号",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "什么时候报到",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆管理规定",
+   "gold": "阳光学院图书馆管理办法",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借书规则是什么",
+   "gold": "阳光学院图书馆管理办法",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "书超期怎么罚",
+   "gold": "阳光学院图书馆管理办法",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书丢了怎么赔",
+   "gold": "阳光学院图书馆管理办法",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "借阅证能借给别人吗",
+   "gold": "阳光学院图书馆管理办法",
+   "split": "dev",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂有什么好吃的",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "哪个食堂有麻辣烫",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂在几楼",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "有几个食堂",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "哪家食堂档口多",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "想吃面去哪家",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂几点开门",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂营业到几点",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "食堂几点开饭",
+   "gold": "食堂与档口一览",
+   "split": "test",
+   "kind": "answer",
+   "source": "question"
+  },
+  {
+   "q": "图书馆几点开门",
+   "gold": "图书馆开放时间",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "借的书快到期了能续借吗",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "缓考怎么申请",
+   "gold": "8.学生缓考办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "想换专业要什么条件",
+   "gold": "13.转专业申请流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "宿舍漏水了找谁修",
+   "gold": "校园报修系统使用指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "医保报销怎么弄",
+   "gold": "大学生医保参保与待遇",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "奖学金什么时候评",
+   "gold": "奖助学金与评优",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "快递地址怎么填",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "普通教室怎么借",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "补办学生证多少钱",
+   "gold": "学生证补办流程",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "休学要哪些材料",
+   "gold": "2.休学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "复学手续怎么办",
+   "gold": "4.复学手续办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "四六级什么时候报名",
+   "gold": "全国大学英语四六级考试报名",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "图书馆一次能借几本",
+   "gold": "图书馆借阅流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "校历在哪查",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "寒假放到几号",
+   "gold": "阳光学院2026-2027学年校历",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "上午几点上课",
+   "gold": "阳光学院2026-2027学年上课作息时间",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "在读证明怎么开",
+   "gold": "5.出国留学用在读及成绩均分证明办理流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "宿舍水电费去哪交",
+   "gold": "校园服务电话与校医院",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "快递驿站在哪",
+   "gold": "快递收寄指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "校医院几点开门",
+   "gold": "校园服务电话与校医院",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "图书馆能带奶茶吗",
+   "gold": "图书馆读者须知",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "一卡通怎么充值",
+   "gold": "校园一卡通线上充值指南",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "心理咨询怎么预约",
+   "gold": "心理咨询预约",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "宿舍报修打哪个电话",
+   "gold": "校园服务电话与校医院",
+   "split": "dev",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "借教室要提前多久",
+   "gold": "新教务系统-教室借用",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "转专业什么时候申请",
+   "gold": "13.转专业申请流程",
+   "split": "test",
+   "kind": "answer",
+   "source": "paraphrase"
+  },
+  {
+   "q": "校园卡丢了怎么补办",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "学校有健身房吗",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "宿舍能养宠物吗",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "怎么报考驾照",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "打印店在哪里",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "校车时刻表在哪看",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "宿舍空调怎么开",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "学校附近有什么好吃的",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "怎么申请出国交换",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "操场晚上几点关灯",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "宿舍熄灯后还能上网吗",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "怎么加入学生会",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "社团招新在什么时候",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "学校有洗衣房吗",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "哪里可以修自行车",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "怎么申请走读",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "补考没过怎么办",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "毕业典礼什么时候",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  },
+  {
+   "q": "学校邮箱怎么申请",
+   "gold": null,
+   "split": "test",
+   "kind": "refuse",
+   "source": "negative"
+  }
+ ]
+}
